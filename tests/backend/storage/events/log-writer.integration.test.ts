@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +19,7 @@ import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { boundProfileCredentials, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { openAuthorityHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
@@ -114,6 +115,39 @@ it("waits for shutdown while the writer keeps acknowledging progress", async () 
   } finally {
     try { await exit(); } finally { vi.useRealTimers(); }
   }
+});
+
+it("aborts a run log wait without dropping its queued work or waiting for a later flush", async () => {
+  const { writer, thread, exit } = stalledWriter();
+  try {
+    thread.emit("message", { kind: "ready" });
+    const runId = RunIdSchema.parse(randomUUID()), otherRunId = RunIdSchema.parse(randomUUID());
+    const acknowledged = vi.fn();
+    writer.publish({ kind: "purge-runs", runIds: [runId] }, acknowledged);
+    const controller = new AbortController();
+    const cancelled = writer.waitForRunLogs([runId], controller.signal);
+    const survivor = writer.waitForRunLogs([runId]);
+    let flushed = false;
+    const flushing = writer.flush().then(() => { flushed = true; });
+    const reason = new Error("fixture read expired");
+    assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+    controller.abort(reason);
+    await assert.rejects(cancelled, error => error === reason);
+    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+    await writer.waitForRunLogs([otherRunId]);
+    assert.equal(acknowledged.mock.calls.length, 0);
+
+    thread.emit("message", { kind: "committed", through: 1, rows: [], notes: [] });
+    await survivor;
+    assert.equal(acknowledged.mock.calls.length, 1);
+    assert.equal(flushed, false);
+    thread.emit("message", { kind: "committed", through: 2, rows: [], notes: [] });
+    await flushing;
+    const closing = writer.close();
+    thread.emit("message", { kind: "committed", through: 3, rows: [], notes: [] });
+    thread.postMessage("fixture-exit");
+    await closing;
+  } finally { await exit(); }
 });
 
 it.each(["startup", "flush"] as const)("reports a stalled log writer during %s before thread exit", async phase => {

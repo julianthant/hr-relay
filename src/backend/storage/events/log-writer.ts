@@ -6,6 +6,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { waitForLogCommit, waitForRunLogCommit, type CommitWaiter } from "./log-writer-commit-wait.js";
 
 const REPLY_DEADLINE_MS = 30_000;
 const EXIT_PROOF_MS = 5_000;
@@ -17,7 +18,6 @@ type Pending = {
   reject?(error: Error): void;
 };
 type CommitReply = Extract<ReturnType<typeof LogWriterReplySchema.parse>, { kind: "committed" }>;
-type CommitWaiter = { through: number; committed(): void; failed(error: Error): void };
 type TimelineListener = (notes: readonly TimelineEventRecord[]) => void;
 interface LogWriterOptions {
   statePath: string;
@@ -80,9 +80,7 @@ function settleCommit({ committed, results }: ReturnType<typeof matchReceipts>, 
     for (const listener of listeners) queueMicrotask(() => listener(reply.notes));
   }
   for (const waiter of waiters) {
-    if (waiter.through > reply.through) continue;
-    waiters.delete(waiter);
-    waiter.committed();
+    if (waiter.through <= reply.through) waiter.committed();
   }
 }
 
@@ -168,7 +166,6 @@ export function startLogWriter(input: LogWriterOptions) {
     for (const entry of pending.values()) entry.reject?.(error);
     pending.clear();
     for (const waiter of waiters) waiter.failed(error);
-    waiters.clear();
     input.onFault(error);
   };
   const failAfterExit = (error: Error) => { exited.resolve(); fail(error); };
@@ -278,9 +275,11 @@ export function startLogWriter(input: LogWriterOptions) {
       await ready.promise;
       if (failure !== undefined) throw failure;
       if (through === sent) return;
-      const deferred = Promise.withResolvers<void>();
-      waiters.add({ through: sent, committed: deferred.resolve, failed: deferred.reject });
-      await deferred.promise;
+      await waitForLogCommit(waiters, sent);
+    },
+    waitForRunLogs: async (runIds: readonly string[], signal?: AbortSignal) => {
+      if (failure !== undefined) throw failure;
+      await waitForRunLogCommit(pending.values(), waiters, runIds, signal);
     },
     publish,
     appendDebug: (record: DebugTimelineAppend): Promise<LogAppendSuccess> => {

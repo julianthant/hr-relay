@@ -4,6 +4,7 @@ import { afterEach, it, vi } from "vitest";
 import type * as WriteSafety from "../../../../../src/backend/app/composition/dashboard/write-safety.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
+import { LanePanelSchema, requestRunRead } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
@@ -132,17 +133,24 @@ it.each([["separations", "assistant-only"], ["ucpath-check", "served"]])(
   },
 );
 
-it("flushes the pending log batch for a Run Detail read instead of waiting out its timer", async () => {
+it("includes every line queued for the run before the panel read", async () => {
   const fixture = await startAdmissionFixture();
   try {
     const composed = wiring.composed.at(-1);
-    assert.ok(composed?.waitForLogBatch);
+    assert.ok(composed);
     const writer = activeLogWriter(join(composed.stateRoot, "state.db"));
     assert.ok(writer);
-    const flush = vi.spyOn(writer, "flush");
-    const waiting = composed.waitForLogBatch();
-    assert.equal(flush.mock.calls.length, 1);
-    await waiting;
+    const { runId, note } = queuedRun(fixture);
+    const { response } = await writer.withPausedQueue(() => {
+      note("First queued line");
+      note("Second queued line");
+      const response = requestRunRead(composed.runDetailDeps, { kind: "panel", runId, captures: { state: "absent", reason: "no captures" } });
+      return Promise.resolve({ response });
+    });
+    const body = await response;
+    assert.ok(body);
+    const panel = LanePanelSchema.parse(JSON.parse(body));
+    assert.deepEqual(panel.logs.notes.map(entry => entry.message), ["First queued line", "Second queued line"]);
   } finally {
     await fixture.close();
   }
