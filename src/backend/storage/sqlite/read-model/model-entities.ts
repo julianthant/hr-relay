@@ -37,15 +37,27 @@ function notificationHealth(authority: AuthorityRepositories) {
   });
 }
 
+const keylessReads = {
+  notifications: (authority: AuthorityRepositories) => authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID),
+  notification_states: notificationHealth,
+  worker_pools: (authority: AuthorityRepositories) => authority.workerPools.list(),
+  worker_slots: (authority: AuthorityRepositories) => authority.workerSlots.list(),
+  auth_leases: (authority: AuthorityRepositories) => authority.duoCeremonyLeases.list(),
+} as const;
+
+export function readKeylessRows(authority: AuthorityRepositories, table: typeof KEYLESS_MODEL_TABLES[number]): readonly unknown[] {
+  return keylessReads[table](authority);
+}
+
 function readGlobals(database: AuthorityDatabase) {
   const { authority } = database;
   return {
-    notices: authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID),
-    health: notificationHealth(authority),
-    pools: authority.workerPools.list(),
-    slots: authority.workerSlots.list(),
+    notices: keylessReads.notifications(authority),
+    health: keylessReads.notification_states(authority),
+    pools: keylessReads.worker_pools(authority),
+    slots: keylessReads.worker_slots(authority),
     batches: authority.runSessions.list(),
-    leases: database.dashboard.readApplicationActivity("non-terminal").duoLeases,
+    leases: keylessReads.auth_leases(authority),
   };
 }
 
@@ -115,11 +127,11 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
     changed.set(id, run === undefined ? undefined : runEvidence(authority, run));
   }
   const globals = { ...entities.globals };
-  if (tables.has("notifications")) globals.notices = authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
-  if (tables.has("notification_states")) globals.health = notificationHealth(authority);
-  if (tables.has("worker_pools")) globals.pools = authority.workerPools.list();
-  if (tables.has("worker_slots")) globals.slots = authority.workerSlots.list();
+  if (tables.has("notifications")) globals.notices = keylessReads.notifications(authority);
+  if (tables.has("notification_states")) globals.health = keylessReads.notification_states(authority);
+  if (tables.has("worker_pools")) globals.pools = keylessReads.worker_pools(authority);
+  if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(authority);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
-  if (tables.has("auth_leases")) globals.leases = database.dashboard.readApplicationActivity("non-terminal").duoLeases;
+  if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(authority);
   return { changed, globals, tables };
 }

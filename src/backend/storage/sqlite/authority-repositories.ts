@@ -425,6 +425,7 @@ export type DuoCeremonyLeaseRepository = Readonly<{
   acquire(input: unknown): DuoCeremonyLeaseAcquireOutcome;
   release(input: Readonly<{ token: unknown; now: string }>): DuoCeremonyLeaseReleaseOutcome;
   get(credentialKey: string): DuoCeremonyLeaseRecord | undefined;
+  list(): DuoCeremonyLeaseRecord[];
 }>;
 
 export type AuthorityRepositories = Readonly<{

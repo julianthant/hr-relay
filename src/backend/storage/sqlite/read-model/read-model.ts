@@ -24,51 +24,91 @@ function unavailable(cause?: unknown): Error {
   return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
 }
 
-export function createReadModel(send: (request: ModelRequest) => void, maxBodyBytes?: number) {
-  let position: ModelPosition = Object.freeze({ generation: 1, seq: 0, state: "rebuilding" });
-  const bodies = createModelBodyCache<ReadyBody>(maxBodyBytes);
-  const pending = new Set<() => void>();
-  const body = (view: ViewKey) => position.state === "live" ? bodies.get(view) : undefined;
-  function wait<Value>(read: () => Value | undefined, signal: AbortSignal, request: ModelRequest): Promise<Value> {
-    return new Promise((resolve, reject) => {
-      const finish = () => { pending.delete(settle); signal.removeEventListener("abort", abort); };
-      const abort = () => { finish(); reject(unavailable(signal.reason)); };
-      const settle = () => {
-        if (position.state === "degraded") { finish(); reject(unavailable()); return; }
-        const value = read();
-        if (value !== undefined) { finish(); resolve(value); }
-      };
-      if (signal.aborted) { abort(); return; }
-      if (position.state === "degraded") { settle(); return; }
-      pending.add(settle);
-      signal.addEventListener("abort", abort, { once: true });
-      try { send(request); settle(); }
-      catch (error) { finish(); reject(unavailable(error)); }
-    });
-  }
-  function publish(frame: ModelFrame): void {
-    const { generation, seq } = position;
-    if (frame.state === "live") {
-      for (const key of frame.removed) bodies.remove(key);
-      for (const item of frame.views) bodies.set(item.key, Object.freeze({ generation, seq: frame.seq, body: item.body }), item.pinned);
-      position = Object.freeze({ generation, seq: frame.seq, state: "live" });
-    } else {
-      bodies.clear();
-      position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
-    }
-    for (const settle of pending) settle();
-  }
-  const readModel: ReadModel = Object.freeze({
-    position: () => position,
-    body,
-    whenAt: (seq: number, signal: AbortSignal) => wait(() => position.state === "live" && position.seq >= seq ? true : undefined,
-      signal, { kind: "model-tick" }).then(() => undefined),
-    open: (key: ViewKey, signal: AbortSignal) => {
-      if (!signal.aborted && position.state !== "degraded") {
-        signal.addEventListener("abort", () => send({ kind: "model-release", key }), { once: true });
-      }
-      return wait(() => body(key)?.body, signal, { kind: "model-open", key });
-    },
+type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey };
+interface Host {
+  position: ModelPosition;
+  issued: number;
+  acknowledged: number;
+  readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
+  readonly pending: Set<() => void>;
+  readonly opens: Map<ViewKey, number>;
+  readonly send: (request: ModelRequest) => void;
+}
+
+function bodyOf(host: Host, view: ViewKey): ReadyBody | undefined {
+  return host.position.state === "live" ? host.bodies.get(view) : undefined;
+}
+
+function issue(host: Host, request: RequestBody): number {
+  host.issued += 1;
+  host.send(request.kind === "model-tick" ? { kind: request.kind, request: host.issued } : { ...request, request: host.issued });
+  return host.issued;
+}
+
+function wait<Value>(host: Host, read: (request: number) => Value | undefined, signal: AbortSignal, request: RequestBody): Promise<Value> {
+  return new Promise((resolve, reject) => {
+    let mine = Infinity;
+    const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
+    const abort = () => { finish(); reject(unavailable(signal.reason)); };
+    const settle = () => {
+      if (host.position.state === "degraded") { finish(); reject(unavailable()); return; }
+      const value = read(mine);
+      if (value !== undefined) { finish(); resolve(value); }
+    };
+    if (signal.aborted) { abort(); return; }
+    if (host.position.state === "degraded") { settle(); return; }
+    host.pending.add(settle);
+    signal.addEventListener("abort", abort, { once: true });
+    try { mine = issue(host, request); settle(); }
+    catch (error) { finish(); reject(unavailable(error)); }
   });
-  return { readModel, publish };
+}
+
+function release(host: Host, key: ViewKey): void {
+  const count = host.opens.get(key) ?? 0;
+  if (count > 1) host.opens.set(key, count - 1);
+  else host.opens.delete(key);
+  issue(host, { kind: "model-release", key });
+}
+
+function openView(host: Host, key: ViewKey, signal: AbortSignal): Promise<string> {
+  if (!signal.aborted && host.position.state !== "degraded") {
+    host.opens.set(key, (host.opens.get(key) ?? 0) + 1);
+    signal.addEventListener("abort", () => { release(host, key); }, { once: true });
+  }
+  return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, { kind: "model-open", key });
+}
+
+function publish(host: Host, frame: ModelFrame): void {
+  const { generation, seq } = host.position;
+  if (frame.state === "live") {
+    for (const key of frame.removed) host.bodies.remove(key);
+    for (const item of frame.views) host.bodies.set(item.key, Object.freeze({ generation, seq: frame.seq, body: item.body }), item.pinned);
+    host.acknowledged = frame.acknowledged;
+    host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });
+  } else {
+    host.bodies.clear();
+    host.acknowledged = 0;
+    host.position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
+  }
+  for (const settle of host.pending) settle();
+}
+
+function reopen(host: Host): void {
+  for (const [key, count] of host.opens) {
+    for (let index = 0; index < count; index += 1) issue(host, { kind: "model-open", key });
+  }
+}
+
+export function createReadModel(send: (request: ModelRequest) => void, maxBodyBytes?: number) {
+  const host: Host = { position: Object.freeze({ generation: 1, seq: 0, state: "rebuilding" }), issued: 0, acknowledged: 0,
+    bodies: createModelBodyCache<ReadyBody>(maxBodyBytes), pending: new Set(), opens: new Map(), send };
+  const readModel: ReadModel = Object.freeze({
+    position: () => host.position,
+    body: (view: ViewKey) => bodyOf(host, view),
+    whenAt: (seq: number, signal: AbortSignal) => wait(host, () => host.position.state === "live" && host.position.seq >= seq ? true : undefined,
+      signal, { kind: "model-tick" }).then(() => undefined),
+    open: (key: ViewKey, signal: AbortSignal) => openView(host, key, signal),
+  });
+  return { readModel, publish: (frame: ModelFrame) => { publish(host, frame); }, reopen: () => { reopen(host); }, tick: () => { issue(host, { kind: "model-tick" }); } };
 }

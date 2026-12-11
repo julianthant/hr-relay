@@ -1,12 +1,15 @@
 import { runClaim } from "../../../../models/run/record.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
+import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
+import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, ViewBody, ViewKey } from "./model-protocol.js";
 
 const STARTUP_PAGE_SIZE = 25;
+const REBUILD_DEADLINE_MS = 120_000;
 
 function sourcePosition(database: AuthorityDatabase) {
   const { authorityGeneration } = database.getMeta();
@@ -15,17 +18,21 @@ function sourcePosition(database: AuthorityDatabase) {
 }
 
 type SourcePosition = ReturnType<typeof sourcePosition>;
-class ColdScanMovedError extends Error {}
+class ModelSourceMovedError extends Error {}
+
+function sourceMoved(error: unknown): boolean {
+  return error instanceof ModelSourceMovedError || error instanceof AuthoritySnapshotChangedError;
+}
 
 function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
   const current = sourcePosition(database);
   if (current.schemaCookie !== cursor.schemaCookie || current.authorityGeneration < cursor.authorityGeneration || current.seq < cursor.seq
     || (current.seq === cursor.seq && current.authorityGeneration !== cursor.authorityGeneration)) {
-    throw new Error("dashboard-model-authority-reset");
+    throw new ModelSourceMovedError("dashboard-model-authority-reset");
   }
   const entries = database.changes.readChangePage(cursor.seq);
   if (entries.length !== Math.min(current.seq - cursor.seq, CHANGE_LOG_PAGE_ENTRIES)
-    || entries.some((entry, index) => entry.seq !== cursor.seq + index + 1)) throw new Error("dashboard-model-change-log-gap");
+    || entries.some((entry, index) => entry.seq !== cursor.seq + index + 1)) throw new ModelSourceMovedError("dashboard-model-change-log-gap");
   return { current, entries };
 }
 
@@ -35,7 +42,7 @@ function runKey(key: ViewKey): string | undefined {
 
 function currentHistoryView<Value>(replica: Replica, read: () => Value) {
   return replica.history.withAuthorityReadSnapshot(() => {
-    if (sourcePosition(replica.database).seq !== replica.cursor?.seq) throw new ColdScanMovedError("dashboard-model-history-source-moved");
+    if (sourcePosition(replica.database).seq !== replica.cursor?.seq) throw new ModelSourceMovedError("dashboard-model-history-source-moved");
     return read();
   });
 }
@@ -90,13 +97,17 @@ interface Replica {
   readonly observed: Set<ViewKey>;
   readonly opened: Map<ViewKey, number>;
   readonly dirty: Set<ViewKey>;
+  readonly clock: Pick<Clock, "monotonicMs">;
   entities: ModelEntities | undefined;
   cursor: SourcePosition | undefined;
   offset: number | undefined;
   degraded: boolean;
+  acknowledged: number;
+  rebuildStartedAt: number | undefined;
 }
 
 function request(replica: Replica, message: ModelRequest): void {
+  replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
   const { key } = message;
   const count = replica.opened.get(key) ?? 0;
@@ -111,33 +122,44 @@ function addActiveViews(dirty: Set<ViewKey>, id: string): void {
   dirty.add(`run-panel:${id}`);
 }
 
+function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewBody | undefined {
+  const id = runKey(key);
+  const run = id === undefined ? undefined : model.runs.get(id)?.run;
+  const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
+  try { return { key, pinned, body: JSON.stringify(modelView(replica, model, key)) }; }
+  catch (error) {
+    if (sourceMoved(error)) return undefined;
+    throw error;
+  }
+}
+
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
   const { dirty, bodies, observed, opened } = replica;
-  const views: ViewBody[] = [], removed = new Set<ViewKey>();
+  const views: ViewBody[] = [], removed = new Set<ViewKey>(), retry = new Set<ViewKey>();
   for (const key of dirty) {
     if (key.startsWith("startup:") && !opened.has(key)) {
       observed.delete(key); bodies.remove(key); removed.add(key); continue;
     }
-    const id = runKey(key);
-    const run = id === undefined ? undefined : model.runs.get(id)?.run;
-    const pinned = opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
-    const item = { key, pinned, body: JSON.stringify(modelView(replica, model, key)) };
+    const item = renderView(replica, model, key);
+    if (item === undefined) { retry.add(key); continue; }
     removed.delete(key);
-    for (const evicted of bodies.set(key, item, pinned)) {
+    for (const evicted of bodies.set(key, item, item.pinned)) {
       observed.delete(evicted);
       removed.add(evicted);
     }
     if (!removed.has(key)) { observed.add(key); views.push(item); }
   }
   dirty.clear();
-  replica.emit({ state: "live", seq, views: views.filter(({ key }) => !removed.has(key)), removed: [...removed] });
+  for (const key of retry) dirty.add(key);
+  replica.emit({ state: "live", seq, views: views.filter(({ key }) => !removed.has(key)), removed: [...removed], acknowledged: replica.acknowledged });
+  replica.rebuildStartedAt = undefined;
 }
 
 function coldLoad(replica: Replica): boolean {
   const { database, offset = 0 } = replica;
   const cold = database.withAuthorityReadSnapshot(() => {
     const baseline = replica.cursor ?? sourcePosition(database);
-    if (offset > 0 && !database.changes.readChangeInterval(baseline.seq, ["runs"]).clear) throw new ColdScanMovedError("dashboard-model-cold-scan-moved");
+    if (offset > 0 && !database.changes.readChangeInterval(baseline.seq, ["runs"]).clear) throw new ModelSourceMovedError("dashboard-model-cold-scan-moved");
     const page = readColdModelPage(database, replica.history, offset);
     return { baseline, page, model: replica.entities ?? startColdModel(database) };
   });
@@ -180,32 +202,49 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   const seq = entries.at(-1)?.seq ?? after.seq;
   replica.cursor = { ...current, seq };
   if (seq < current.seq) return true;
-  if (dirty.size > 0 || seq !== after.seq) publishViews(replica, model, seq);
-  return false;
+  if (dirty.size > 0 || seq !== after.seq || replica.rebuildStartedAt !== undefined) publishViews(replica, model, seq);
+  return dirty.size > 0;
 }
 
-function invalidate(replica: Replica, degraded: boolean): boolean {
+function resetScan(replica: Replica): void {
   replica.entities = undefined;
   replica.cursor = undefined;
   replica.offset = undefined;
   replica.bodies.clear();
   replica.observed.clear();
   replica.dirty.clear();
+}
+
+function invalidate(replica: Replica, degraded: boolean): boolean {
+  resetScan(replica);
   replica.degraded = degraded;
+  replica.rebuildStartedAt = degraded ? undefined : replica.clock.monotonicMs();
   replica.emit({ state: degraded ? "degraded" : "rebuilding" });
   return !degraded;
+}
+
+function recover(replica: Replica, error: unknown): boolean {
+  const started = replica.rebuildStartedAt;
+  const expired = started !== undefined && replica.clock.monotonicMs() - started >= REBUILD_DEADLINE_MS;
+  if (error instanceof AuthoritySnapshotChangedError && !expired) return true;
+  if (started === undefined) return invalidate(replica, false);
+  if (!(error instanceof ModelSourceMovedError) || expired) return invalidate(replica, true);
+  resetScan(replica);
+  return true;
 }
 
 function step(replica: Replica): boolean {
   if (replica.degraded) return false;
   const { entities, cursor, offset } = replica;
-  const cold = offset !== undefined || entities === undefined || cursor === undefined;
-  try { return cold ? coldLoad(replica) : follow(replica, entities, cursor); }
-  catch (error) { return invalidate(replica, cold && !(error instanceof ColdScanMovedError)); }
+  try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
+  catch (error) { return recover(replica, error); }
 }
 
-export function createModelReplica(database: AuthorityDatabase, history: AuthorityDatabase, emit: Replica["emit"], limit?: number) {
-  const replica: Replica = { database, history, emit, bodies: createModelBodyCache(limit), observed: new Set(), opened: new Map(), dirty: new Set(),
-    entities: undefined, cursor: undefined, offset: undefined, degraded: false };
+export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
+  readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
+  const clock = input.clock ?? systemClock;
+  const replica: Replica = { database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
+    observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
+    acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }

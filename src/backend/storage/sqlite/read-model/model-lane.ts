@@ -11,7 +11,7 @@ export function runModelLane(port: MessagePort, input: unknown): void {
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
-  const model = createModelReplica(native, history, frame => send({ kind: "model", frame }));
+  const model = createModelReplica({ database: native, history, emit: frame => send({ kind: "model", frame }) });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
