@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { planRedOnBase } from "../../../scripts/test/red-on-base.js";
-import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
+import { expression, job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 import { redOnBaseCases } from "../../support/fixtures/red-on-base-cases.js";
 
 const roots: string[] = [];
@@ -143,13 +143,14 @@ describe("red-on-base plan", () => {
 
 function workflowFixture() {
   const repo = fixture();
+  repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
-  repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { throw Error("must stay unrun"); });');
+  repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   const base = repo.commit();
   repo.git("update-ref", "refs/remotes/origin/development", base);
   repo.git("checkout", "-b", "task/fixture");
   symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(repo.root, "node_modules"));
-  return { ...repo, base };
+  return repo;
 }
 
 function runProof(root: string) {
@@ -168,13 +169,27 @@ function runProof(root: string) {
 }
 
 describe("red-on-base workflow proof", () => {
+  it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
+    const proof = job(checks, "red-on-base");
+    const condition = proof.match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(condition);
+    expect(proof).toContain("runs-on: ubuntu-latest");
+    const taskPush = { ref_name: "task/ci/demo", event_name: "push" };
+    expect(expression(condition, {}, taskPush, "fast")).toBe(true);
+    for (const kind of ["full", "feasibility", "portable", "release"]) {
+      expect(expression(condition, {}, taskPush, kind)).toBe(false);
+    }
+    expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);
+    expect(expression(condition, {}, { ...taskPush, ref_name: "development" }, "fast")).toBe(false);
+  });
+
   it.each([true, false])("grades the overlaid test against the base (passing=%s)", (pass) => {
     const repo = workflowFixture();
     repo.write("value.ts", "export const value = 2;\n");
     repo.write(changedFile, [
       'import { expect, it } from "vitest";',
       'import { value } from "../value.js";',
-      `it("unchanged", () => { throw Error("must stay unrun"); }); it("regression", () => expect(value).toBe(${pass ? 1 : 2}));`,
+      `it("unchanged", () => { process.exit(42); }); it("regression", () => expect(value).toBe(${pass ? 1 : 2}));`,
     ].join("\n"));
     repo.commit();
     const result = runProof(repo.root);
@@ -183,6 +198,32 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain("regression");
     expect(result.summary).toContain(pass ? "passed" : "failed");
     expect(result.summary).not.toContain("unchanged");
+  });
+
+  it("matches a dynamic parameterized declaration and requires every row to fail", () => {
+    const repo = workflowFixture();
+    repo.write(newFile, [
+      'import { expect, it } from "vitest";',
+      'const title = "a row %i";',
+      'it.each([[1], [2]])(title, n => expect(n).toBe(1));',
+    ].join("\n"));
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain('"title": passed, failed');
+  });
+
+  it("records a ticket-wide exception and reports excluded files", () => {
+    const repo = workflowFixture();
+    const excluded = "tests/electron/main.integration.test.ts";
+    const test = 'import { expect, it } from "vitest"; it("already green", () => expect(1).toBe(1));';
+    repo.write(newFile, test);
+    repo.write(excluded, 'import { it } from "vitest"; it("excluded", () => process.exit(42));');
+    repo.commit(JSON.stringify({ all: true, reason: "test-only move" }));
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain("all cases: test-only move");
+    expect(result.summary).toContain(`"${excluded}": excluded (NATIVE_FILES)`);
   });
 
   it("finds a case exception in a branch commit when HEAD is a development merge", () => {
@@ -211,6 +252,7 @@ describe("red-on-base workflow proof", () => {
 
   it.each([
     { trailer: '{"all":true,"reason":123}', error: "Malformed" },
+    { trailer: "", error: "Malformed" },
     { trailer: '{"file":"tests/typo.test.ts","case":"typo","reason":"move"}', error: "matches no listed case" },
   ])("rejects an invalid or stale trailer with $error", ({ trailer, error }) => {
     const repo = workflowFixture();

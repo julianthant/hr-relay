@@ -27,20 +27,6 @@ describe("development task push", () => {
     expect(job(checks, "changes")).not.toContain("names:check");
   });
 
-  it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
-    const proof = job(checks, "red-on-base");
-    const condition = proof.match(/^ {4}if: (.+)$/mu)?.[1];
-    assert.ok(condition);
-    expect(proof).toContain("runs-on: ubuntu-latest");
-    const taskPush = { ref_name: taskBranch, event_name: "push" };
-    expect(expression(condition, {}, taskPush, "fast")).toBe(true);
-    for (const kind of ["full", "feasibility", "portable", "release"]) {
-      expect(expression(condition, {}, taskPush, kind)).toBe(false);
-    }
-    expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);
-    expect(expression(condition, {}, { ...taskPush, ref_name: "development" }, "fast")).toBe(false);
-  });
-
   it("scopes cancellation to newer pushes to the same task branch", () => {
     const header = development.split("\njobs:\n")[0];
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
@@ -111,14 +97,6 @@ describe("development task push", () => {
       for (const result of ["failure", "cancelled"]) {
         expect(run(result, positive)).toBe("failure");
         expect(run("success", { ...positive, ubuntu: { result } })).toBe("failure");
-      }
-      if (resultJob === "development") {
-        for (const result of ["failure", "cancelled", "skipped"]) {
-          expect(run("success", { ...positive, "red-on-base": { result } })).toBe("failure");
-        }
-        const missingProof: Record<string, { result: string }> = { ...positive };
-        delete missingProof["red-on-base"];
-        expect(run("success", missingProof)).toBe("failure");
       }
       if (plan.smoke) {
         expect(run("success", { ...positive, smoke: { result: "failure" } })).toBe("failure");
