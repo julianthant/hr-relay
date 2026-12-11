@@ -15,10 +15,8 @@ import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from ".
 
 afterEach(disposeHttpRouteHarness);
 
-/** The served Analytics report, read from the backend routes over a seeded run, not the composition's local sample. */
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 
-/** A remembered session with every read, the session read included, delayed 2.5 s. */
 async function delayedStart(at: string) {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));
