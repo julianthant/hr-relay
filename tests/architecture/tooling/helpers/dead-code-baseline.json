@@ -48,7 +48,6 @@
     "src/backend/storage/sqlite/assistant-chains.ts": 1,
     "src/backend/storage/sqlite/authority-change-log.ts": 1,
     "src/backend/storage/sqlite/authority-repositories.ts": 1,
-    "src/backend/storage/sqlite/backup-service.ts": 1,
     "src/backend/storage/sqlite/generated-artifacts.ts": 1,
     "src/backend/storage/sqlite/index.ts": 10,
     "src/backend/storage/sqlite/migrations.ts": 9,
