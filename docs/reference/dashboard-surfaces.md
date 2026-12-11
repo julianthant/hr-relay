@@ -120,7 +120,8 @@ Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
-population. Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
+population. In Options, the Status menu lists Interrupted under Finished with its own count.
+Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
 keep their known input title. Operator names remain separate from the system subject.

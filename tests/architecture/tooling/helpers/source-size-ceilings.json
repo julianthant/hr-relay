@@ -167,7 +167,7 @@
     "src/models/config/schema.ts": 276,
     "src/models/config/secrets.ts": 265,
     "src/models/config/settings.ts": 354,
-    "src/models/dashboard/activity.ts": 656,
+    "src/models/dashboard/activity.ts": 655,
     "src/models/dashboard/assistant/messages.ts": 359,
     "src/models/dashboard/explorer.ts": 488,
     "src/models/dashboard/notification-wire.ts": 258,
