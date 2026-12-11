@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
@@ -145,7 +145,14 @@ async function runCases(baseRoot: string, run: ProofFile[], states: Map<ProofCas
     maxWorkers: 3, reporters: [], update: false });
   try {
     const files = new Map(run.map(file => [join(baseRoot, file.file), file]));
-    const collected = await runner.collect([...files.keys()], { staticParse: false });
+    const projectFor = (file: string) => {
+      const named = (name: string) => runner.projects.find(project => project.name === name);
+      const project = runner.projects.find(project => project.matchesTestGlob(file))
+        ?? (/\.integration\.test\.tsx?$/u.test(file) ? named("integration") : undefined) ?? named("unit") ?? runner.projects[0];
+      if (!project) throw new Error(`The base Vitest config has no project for ${relative(baseRoot, file)}`);
+      return project;
+    };
+    const collected = await runner.collectTests([...files.keys()].map(file => projectFor(file).createSpecification(file)));
     const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
     for (const module of collected.testModules) {
