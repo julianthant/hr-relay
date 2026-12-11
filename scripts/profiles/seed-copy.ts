@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
 import { notificationTitle } from "../../src/models/dashboard/notification-wire.js";
