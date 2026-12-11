@@ -59,7 +59,12 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.equal(blake.lifecycle.state, "parked-gate");
     const decision = f.card(blake);
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);
-    assert.match(decision.context ?? "", /Hires, row 3 · Legal name: spreadsheet “Zebedee Quillfeather”, workflow “[^”]+”/u);
+    const { title, context, strip } = decision;
+    assert.deepEqual(
+      { title, context, strip },
+      { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 3",
+        strip: { label: "Legal name", value: "Example, Blake", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+    );
     assert.equal(JSON.stringify(f.events(blake)).includes(ROW_ONLY_NAME), false);
     assert.equal(f.saves(AVERY), 1);
 
@@ -85,7 +90,7 @@ describe("Emergency Contact reference spreadsheet check", () => {
     await f.execute();
     const member = f.member(BLAKE);
     assert.equal(member.lifecycle.state, "parked-gate");
-    assert.match(f.card(member).context ?? "", /Legal name/u);
+    assert.equal(f.card(member).title, "Legal name differs from the spreadsheet");
     assert.equal(f.continueAnyway(member).state, "applied");
 
     const parent = await f.execute();
