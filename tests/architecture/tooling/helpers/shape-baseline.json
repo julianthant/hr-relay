@@ -563,7 +563,6 @@
     "tests/dashboard/surfaces/sessions/session-panel.feedback.test.ts": 1,
     "tests/dashboard/surfaces/shell/onboarding-model.reenrol.test.ts": 1,
     "tests/fast-duo/src/relay-options.test.ts": 1,
-    "tests/scripts/profiles/seed-copy.integration.test.ts": 2,
     "tests/scripts/release/github.test.ts": 1,
     "tests/scripts/release/production-smoke.test.ts": 1,
     "tests/smoke/dashboard-skeletons.smoke.ts": 2,

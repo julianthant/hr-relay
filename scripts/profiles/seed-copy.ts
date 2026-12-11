@@ -1,16 +1,6 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { z } from "zod";
+import type { z } from "zod";
 import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
-import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
-import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { noSymlinkAncestry, withOperationProof } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import type { DirectoryIdentity } from "../../src/backend/storage/file-identity.js";
-import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
-import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { notificationTitle } from "../../src/models/dashboard/notification-wire.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/types.js";
@@ -28,7 +18,7 @@ import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/i
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema } from "../../src/rules/identity/ids.js";
-import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
+import { capturedInstantClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
@@ -36,8 +26,6 @@ import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, t
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 
-const CopyProfileSchema = z.enum(["development", "staging"]);
-type CopyProfile = z.infer<typeof CopyProfileSchema>;
 const seedStates = ["succeeded", "failed", "waiting", "paused", "cancelled", "needs-review"] as const;
 type SeedState = typeof seedStates[number];
 const liveStates = ["queued", "running", "cancelling", "needs-duo", ...seedStates] as const;
@@ -178,7 +166,7 @@ const seedInputs = new Map<string, unknown>([
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {
-  if (raw === undefined) throw new SeedCopyError(`seed-copy-input-missing: ${workflow.id}`);
+  if (raw === undefined) throw new Error(`seed-copy-input-missing: ${workflow.id}`);
   const protectedBindings = workflow.protectedInputs?.map(declaration => ({
     ...declaration, kind: "protected-store" as const,
     valueId: deriveStableUuid(seedNamespace, `${workflow.id}/${declaration.name}`),
@@ -235,7 +223,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
   const writeStep = steps.findIndex(node => node.id === writeNode?.id);
-  if (writeNode !== undefined && writeStep < 0) throw new SeedCopyError(`seed-copy-write-step-missing: ${workflow.id}`);
+  if (writeNode !== undefined && writeStep < 0) throw new Error(`seed-copy-write-step-missing: ${workflow.id}`);
   const current = writeNode !== undefined ? writeStep : state === "needs-duo" ? 0 : Math.max(Math.min(1, steps.length - 1),
     live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
   const step = steps[current];
@@ -260,7 +248,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
     : state === "waiting"
     ? { state: "parked-gate", gateId: gate?.id ?? "synthetic-review", resumeAt: step?.id ?? "synthetic-review", parkedAt: settledAt }
     : state === "paused" ? { state: "queued" }
-    : state === "running" || state === "cancelling" || state === "needs-duo" ? (() => { throw new SeedCopyError(`seed-copy-worker-missing: ${state}`); })()
+    : state === "running" || state === "cancelling" || state === "needs-duo" ? (() => { throw new Error(`seed-copy-worker-missing: ${state}`); })()
     : { state: "terminal", outcome: outcome[state] satisfies Extract<RunLifecycle, { state: "terminal" }>["outcome"], endedAt: settledAt,
       ...(failure === undefined ? {} : { failureId: failure.failureId, errorSummary: failure.summary }) };
   const run = RunRecordSchema.parse({
@@ -311,7 +299,7 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, 
 function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileId: string, now: Date) {
   const example = (state: SeedState) => {
     const found = runs.find(row => row.state === state);
-    if (found === undefined) throw new SeedCopyError(`seed-copy-notification-missing-example: ${state}`);
+    if (found === undefined) throw new Error(`seed-copy-notification-missing-example: ${state}`);
     return found.run.envelope.runId;
   };
   const links = {
@@ -337,57 +325,6 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
   });
 }
 
-class SeedCopyError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "SeedCopyError";
-  }
-}
-
-async function withStoppedCopy<T>(profile: CopyProfile, work: (admission: RuntimeAdmission) => Promise<T>): Promise<T> {
-  const copy = CopyProfileSchema.parse(profile);
-  const { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } = await import("../../src/backend/app/config/runtime-isolation.js");
-  const workspace = applicationDataWorkspace(undefined, copy);
-  const { lockPort } = runtimeProfiles[copy];
-  const { backendPort, frontendPort, lockPort: productionLockPort } = runtimeProfiles.production;
-  const productionPorts: readonly number[] = [backendPort, frontendPort, productionLockPort];
-  if (runtimeProfile !== copy || workspace === applicationDataWorkspace(undefined, "production")
-    || productionPorts.includes(lockPort)) {
-    throw new SeedCopyError("seed-copy-target-refused");
-  }
-  const control = join(workspace, ".tracker", "control");
-  const identities = new Map<string, DirectoryIdentity>();
-  const assertCopyPaths = () => {
-    try {
-      noSymlinkAncestry(join(workspace, rebuildRuntimeIsolation.artifactRoot), identities);
-      return noSymlinkAncestry(control, identities);
-    } catch (cause) { throw new SeedCopyError("seed-copy-target-refused", { cause }); }
-  };
-  assertCopyPaths();
-  const lock = await acquireRuntimeLifetimeLock(lockPort).catch((error: unknown) => {
-    if (error instanceof RuntimeAlreadyRunningError) throw new SeedCopyError(`seed-copy-profile-running: stop the ${copy} dashboard`, { cause: error });
-    throw error;
-  });
-  let retain = false;
-  try {
-    if (!assertCopyPaths() || !lstatSync(join(control, "installation.json"), { throwIfNoEntry: false })?.isFile()) {
-      throw new SeedCopyError("seed-copy-signup-required: sign in to the copy and stop its dashboard");
-    }
-    const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try {
-      const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new SeedCopyError("seed-copy-signin-required: sign in to the copy and stop its dashboard");
-      const admission = machine.profiles.admitProfile(activeProfileId);
-      try { return await withOperationProof(() => work(admission)); }
-      finally { admission.release(); }
-    } finally { machine.release(); }
-  } catch (error) {
-    retain = hasUnprovedSourceClosure(error);
-    throw error;
-  } finally { if (!retain) await lock.close(); }
-}
-
 type SeedModule = Readonly<{ descriptor: AnyWorkflowDescriptor }>;
 
 export function planCopySeed(input: Readonly<{ now: Date; existing: readonly RunRecord[]; modules: readonly SeedModule[];
@@ -409,7 +346,7 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
   const notifications = seedNotifications(runs, profileId, now);
   const batches = live.batches.map(({ sessionId, workflow }) => {
     const startedAt = runs.find(row => row.run.sessionId === sessionId)?.run.envelope.enqueuedAt;
-    if (startedAt === undefined) throw new SeedCopyError("seed-copy-batch-empty");
+    if (startedAt === undefined) throw new Error("seed-copy-batch-empty");
     return RunSessionRecordSchema.parse({ sessionId, workflow: workflow.id, startedAt, createdAt: startedAt, groupInQueue: true, version: 1,
       origin: { kind: "start-plan", startPlanId: deriveStableUuid(seedNamespace, `plan/${sessionId}`), actorId: LOCAL_OPERATOR_ACTOR_ID } });
   });
@@ -429,45 +366,4 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
     return { workerId, payload: sampleSession(planned, run?.run.envelope.runId) };
   });
   return { runs, notifications, batches, sessions, counts: { byState, todayByState, sessionsByState, byNotificationKind } };
-}
-
-async function seedCopy(profile: CopyProfile) {
-  return withStoppedCopy(profile, async admission => {
-    const [{ seedIsolatedHistory }, { COPY_HISTORY_SEED_BUILD }, { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES, workflowQueueCapabilities }] = await Promise.all([
-      import("../../src/backend/storage/maintenance/isolated-history-import.js"),
-      import("../../src/backend/storage/sqlite/isolated-history-store.js"),
-      import("../../src/backend/app/registries/workflow-registry.js"),
-    ]);
-    const now = systemClock.now(), { profileId } = admission.profileBinding;
-    const fromDay = dateAtOffset(Date.parse(`${searchPartitionDay(now)}T00:00:00Z`), 89);
-    let counts: ReturnType<typeof planCopySeed>["counts"] | undefined;
-    const report = await seedIsolatedHistory(admission, profile, { fromDay, build(existing) {
-      const plan = planCopySeed({ now, existing, modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId, buildId: COPY_HISTORY_SEED_BUILD });
-      counts = plan.counts;
-      return plan;
-    } });
-    const skippedChildOnlyWorkflows = CHILD_ONLY_WORKFLOW_MODULES.map(({ descriptor }) => descriptor.id);
-    return { ...report, ...counts, skippedChildOnlyWorkflows };
-  });
-}
-
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  const selected = z.tuple([CopyProfileSchema]).safeParse(process.argv.slice(2));
-  if (!selected.success) {
-    process.stderr.write("Usage: tsx scripts/profiles/seed-copy.ts <development|staging>\n");
-    process.exitCode = 1;
-  } else {
-    const [profile] = selected.data;
-    process.env[RUNTIME_PROFILE_ENV] = profile;
-    try { process.stdout.write(`${JSON.stringify(await seedCopy(profile), null, 2)}\n`); }
-    catch (error) {
-      const reason = error instanceof SeedCopyError ? error.message
-        : error instanceof z.ZodError ? `seed-copy-invalid-data: ${error.issues.map(issue => issue.code).join(", ")}`
-        : error instanceof Error && "code" in error && typeof error.code === "string" && /^[A-Z][A-Z0-9_]{1,80}$/u.test(error.code) ? error.code
-        : error instanceof Error && /^[a-z-]{5,80}(?:: [a-z_]+)?$/u.test(error.message) ? error.message : "seed-copy-failed";
-      process.stderr.write(`${reason}\n`);
-      process.exitCode = 1;
-    }
-  }
 }

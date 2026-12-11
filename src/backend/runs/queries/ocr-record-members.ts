@@ -17,7 +17,7 @@ import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import { RetainedOcrPageAccountingSchema, RetainedOcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { titleCasePersonName } from "../../../models/fields/cell-coercion.js";
-import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
+import { deriveRunStatus, panelKindOf, type RunQueueStatus } from "../../../rules/runs/run-status.js";
 import { directIdentifierDisplay } from "../../../rules/redaction/redaction.js";
 import { LocalDateSchema } from "../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
@@ -72,16 +72,19 @@ function originalCheckpoint(repositories: AuthorityRepositories, group: Authenti
   return { checkpoint: source.checkpoint, scope };
 }
 
+const stoppedMemberLabels = { failed: "Failed", blocked: "Blocked", cancelled: "Cancelled", interrupted: "Interrupted" } as const;
+
+function isStoppedMember(status: RunQueueStatus | undefined): status is keyof typeof stoppedMemberLabels {
+  return status !== undefined && Object.hasOwn(stoppedMemberLabels, status);
+}
+
 function readingMember(repositories: AuthorityRepositories, owner: RunRecord, pages: AuthenticatedGroup,
   childRunIds: readonly string[], status: QueueRecordMembers["members"][number]["status"], workflowLabel: (workflowId: string) => string, reviewAvailable: boolean) {
   const prepared = ReadOcrSourcePages.output.parse(originalCheckpoint(repositories,pages,"read-source-pages").checkpoint.output.value);
   return { kind: "reading" as const, ownerRunId: owner.envelope.runId,
     title: `${prepared.manifest.pageCount} ${prepared.manifest.pageCount === 1 ? "page" : "pages"}`,
-    status, statusLabel: status === "failed" ? "Failed" : status === "blocked" ? "Blocked" : status === "cancelled" ? "Cancelled" : "Reading",
-    childRunIds, target: { runId: owner.envelope.runId, workflowId: owner.envelope.workflow,
-      partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(owner.envelope.enqueuedAt))), label: workflowLabel(owner.envelope.workflow),
-      status: deriveRunStatus({ ...owner,delegationWait: repositories.dependencies.waitState(owner.envelope.runId) }),
-      panelKind: panelKindOf(owner.envelope.shape, reviewAvailable), section: "logs" as const } };
+    status, statusLabel: isStoppedMember(status) ? stoppedMemberLabels[status] : "Reading",
+    childRunIds, target: { ...runLink(repositories, owner, workflowLabel, reviewAvailable), section: "logs" as const } };
 }
 
 function runStatus(repositories: AuthorityRepositories, run: RunRecord) {
@@ -220,8 +223,6 @@ export function endedUnfinished(run: RunRecord): boolean {
   return run.lifecycle.state === "terminal" && ["cancelled", "discarded", "superseded"].includes(run.lifecycle.outcome);
 }
 
-/** The OCR review a queue or run summary read offers for this run. A run that ended without finishing offers none, so its retained
- * revision is re-verified only when its review is opened, and a refusal there never fails the queue. */
 export function offeredOcrReview(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   ocr: RunRecord, resolve: WorkflowResolver): ReturnType<typeof readOcrReviewAuthority> {
   return endedUnfinished(ocr) || ocrReviewDescriptor(repositories, ocr, resolve) === undefined
@@ -287,7 +288,7 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
     });
     if (applyLookupVisibility && children.length > 0 && children.every(member => member.visibility === "linked"
       || member.visibility === "hidden-unless-failed" && member.status !== "failed")) return [];
-    const selectedChild = children.find(member => member.status === "failed" || member.status === "blocked" || member.status === "cancelled")
+    const selectedChild = children.find(member => isStoppedMember(member.status))
       ?? children.find(member => member.status !== "done") ?? children[0];
     const child = selectedChild?.child, childStatus = selectedChild?.status;
     const current = review === undefined ? initial.get(record.recordId) : review.revision.records.find(current => current.recordId === record.recordId);
@@ -308,12 +309,12 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
       .filter(part => part !== null).join(" · ") || `Page ${record.sourcePage}`;
     const pending = childStatus !== undefined && childStatus !== "done"
       || children.length === 0 && requested.has(record.recordId) && review === undefined;
-    const status = current.discarded ? "cancelled" : childStatus === "failed" || childStatus === "blocked" || childStatus === "cancelled" ? childStatus
+    const status = current.discarded ? "cancelled" : isStoppedMember(childStatus) ? childStatus
       : pending ? "running" : current.assertedEid !== null && current.provenance === undefined ? "done" : "awaiting-approval";
-    const statusLabel = current.discarded ? "Not approved" : status === "failed" ? "Failed" : status === "blocked" ? "Blocked"
-      : status === "cancelled" ? "Cancelled" : status === "running" ? "Looking up" : status === "done" ? "Verified"
+    const statusLabel = current.discarded ? "Not approved" : isStoppedMember(status) ? stoppedMemberLabels[status]
+      : status === "running" ? "Looking up" : status === "done" ? "Verified"
         : current.provenance !== undefined ? current.assertedEid === null ? "Needs review" : "Ready" : "Needs lookup";
-    const target: QueueMemberTarget = review !== undefined && status !== "failed" && status !== "blocked"
+    const target: QueueMemberTarget = review !== undefined && (!isStoppedMember(status) || status === "cancelled")
       ? { ...link(owner), panelKind: "review", section: "review", record: ref }
       : { ...link(child ?? owner), section: "logs" };
     return [{ kind: "record" as const, record: ref, title, status, statusLabel, childRunIds, target }];
@@ -326,12 +327,11 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
   return readOcrRecordPresentation(repositories,reader,runId,resolve,true);
 }
 
-/** The person's row opens the logs of a delegated child that needs an operator decision. */
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
-    const status = deriveRunStatus({ ...child.child,delegationWait: repositories.dependencies.waitState(child.child.envelope.runId) });
-    if (status === "failed" || status === "blocked" || status === "awaiting-approval") return { run: child.child, status, history: child.history };
+    const status = runStatus(repositories, child.child);
+    if (status === "failed" || status === "blocked" || status === "interrupted" || status === "awaiting-approval") return { run: child.child, status, history: child.history };
   }
   return undefined;
 }
@@ -392,39 +392,39 @@ function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick
     if (member === undefined || group === undefined) return true;
     const visibility = group.invocation.policy.visibility;
     return visibility === "inline" || visibility === "hidden-unless-failed"
-      && deriveRunStatus({ ...member.child,delegationWait: repositories.dependencies.waitState(member.child.envelope.runId) }) === "failed";
+      && runStatus(repositories, member.child) === "failed";
   }).map(row => {
     if (row.kind !== "record") return row;
     if (!selected.has(row.record.recordId)) return { ...row, status: "cancelled", statusLabel: "Not approved" };
     const member = bound.get(row.record.recordId);
     if (member === undefined) {
-      const status = deriveRunStatus({ ...parent,delegationWait: repositories.dependencies.waitState(parent.envelope.runId) });
+      const status = runStatus(repositories, parent);
       if (status === "done") return { ...row, status: "cancelled", statusLabel: "Skipped" };
-      return { ...row, status: ["failed","blocked","cancelled"].includes(status) ? status : "running",
-        statusLabel: status === "failed" ? "Failed" : status === "blocked" ? "Blocked" : status === "cancelled" ? "Cancelled" : parent.envelope.dryRun ? "Previewing" : "Saving" };
+      return { ...row, status: isStoppedMember(status) ? status : "running",
+        statusLabel: isStoppedMember(status) ? stoppedMemberLabels[status] : parent.envelope.dryRun ? "Previewing" : "Saving" };
     }
     const { held: waiting, filing } = presentations.get(row.record.recordId) ?? {};
     const childRunIds = [...new Set([...row.childRunIds, ...member.history, ...waiting?.history ?? [], ...filing?.history ?? []])];
-    if (waiting !== undefined && (filing?.legacy === true || waiting.run.envelope.runId !== filing?.filing.current.runId)) {
+    if (waiting !== undefined && (waiting.status === "interrupted" || filing?.legacy === true || waiting.run.envelope.runId !== filing?.filing.current.runId)) {
       return { ...row, filing: filing?.filing, childRunIds, status: waiting.status,
-        statusLabel: waiting.status === "failed" ? "Failed" : waiting.status === "blocked" ? "Blocked" : "Needs review",
-        target: { ...runLink(repositories, waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+        statusLabel: isStoppedMember(waiting.status) ? stoppedMemberLabels[waiting.status] : "Needs review",
+        target: { ...runLink(repositories, waiting.status !== "interrupted" && waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
     }
     const child = member.child, descriptor = resolve(child.envelope.workflow);
     const exactDescriptor = descriptor?.version === child.envelope.descriptorVersion
       && descriptor.contractFingerprint === child.envelope.contractFingerprint;
     const support = exactDescriptor ? workflowDryRunSupport(descriptor) : undefined;
     const readOnly = support?.state === "unsupported" && support.reason === "no-transaction-node";
-    const status = deriveRunStatus({ ...child,delegationWait: repositories.dependencies.waitState(child.envelope.runId) });
+    const status = runStatus(repositories, child);
     const terminal = member.terminal;
     if (status === "done" && terminal?.state !== "satisfied") throw new OcrReviewRefusedError();
     const omittedWrite = terminal?.state === "satisfied" && terminal.kind === "ordinary" && exactDescriptor
       && omittedMemberWrite(child, descriptor, resolve);
-    const statusLabel = status === "failed" ? "Failed" : status === "blocked" ? "Blocked" : status === "cancelled" ? "Cancelled"
+    const statusLabel = isStoppedMember(status) ? stoppedMemberLabels[status]
       : terminal?.state === "satisfied" ? terminal.kind === "preview" ? "Previewed" : omittedWrite ? "Done outside Relay"
         : !exactDescriptor ? "Done" : readOnly ? "Verified" : "Saved"
       : !exactDescriptor ? "Running" : readOnly ? "Looking up" : child.envelope.dryRun ? "Previewing" : "Saving";
-    return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || status === "failed" || status === "blocked" || status === "cancelled" ? status : "running", statusLabel,
+    return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running", statusLabel,
       target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }) });
 }
@@ -465,7 +465,6 @@ export function readQueueRecordMembers(repositories: AuthorityRepositories, read
           if (pages.length > 1) throw new OcrReviewRefusedError();
           if (pages[0] === undefined) return [];
           const runIds = [...new Set(groups.flatMap(({ group }) => group.children.flatMap(child => child.history)))];
-          // A failed page stays on the host's row with its own Logs; once no page is left reading, nothing says Reading.
           const failures = pageFailureMembers(repositories, member.child, pages[0].group, page => runLink(repositories, page, workflowLabel, false));
           const failed = new Set(failures.flatMap(failure => failure.childRunIds));
           const reading = failures.length < pages[0].group.children.length

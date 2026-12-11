@@ -44,7 +44,7 @@ export const ResolvedInstanceSchema = z.strictObject({
 });
 
 export const QueueStatusSchema = z.enum([
-  "queued", "running", "cancelling", "blocked", "awaiting-approval", "done", "failed", "cancelled", "partial",
+  "queued", "running", "cancelling", "blocked", "awaiting-approval", "done", "failed", "interrupted", "cancelled", "partial",
 ]);
 
 const PipelineStepWireSchema = z.strictObject({
@@ -89,7 +89,7 @@ const MemberFilingSchema = z.strictObject({
 });
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
-  statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved", "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Cancelled", "Skipped", "Done outside Relay"]),
+  statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved", "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Skipped", "Done outside Relay"]),
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({
@@ -261,7 +261,7 @@ const QueueBaseFields = {
 } as const;
 
 export const TERMINAL_QUEUE_STATUSES: ReadonlySet<z.infer<typeof QueueStatusSchema>> =
-  new Set(["done", "failed", "cancelled", "partial"]);
+  new Set(["done", "failed", "interrupted", "cancelled", "partial"]);
 
 export function isTerminalQueueStatus(status: string): boolean {
   return TERMINAL_QUEUE_STATUSES.has(QueueStatusSchema.parse(status));
