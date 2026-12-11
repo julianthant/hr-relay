@@ -84,7 +84,7 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
       let verdict: InspectionVerdict;
       try { verdict = await inspectStore(input.admission, join(stateRoot, "state.db"), input.signal); }
       finally { if (inFlight.get(database) === flight) inFlight.delete(database); }
-      integrityFailed = verdict === "overtaken" ? prior?.integrityFailed ?? database.authority.notificationHealth.get("integrity-check")?.active === true : verdict === "failed";
+      integrityFailed = verdict === "overtaken" ? prior?.integrityFailed === true : verdict === "failed";
       if (verdict !== "overtaken") inspected.set(database, { key: flight.key, writerVersion: flight.key === opening ? writerVersion : undefined, integrityFailed, heartbeats });
     }
   }
@@ -143,12 +143,12 @@ export function createNotificationHealthObserver(input: { database: AuthorityDat
     for (const concern of StorageHealthConcernSchema.options) {
       if (concern === "outbox-stalled") continue;
       const previous = database.authority.notificationHealth.get(concern);
-      const active = concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "integrity-check" ? reading.integrityFailed : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
+      const active = concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
       const occurrence = (previous?.occurrence ?? 0) + (active && previous?.active !== true ? 1 : 0);
       const sources = concern === "backup" ? reading.failedBackups.filter(file => !publishedBackups.has(file))
         : active && previous?.active !== true ? [String(occurrence)] : [];
       for (const source of sources) {
-        await input.inbox.publish({ kind: "storage-degraded", concern, state: concern === "backup" || concern === "integrity-check" ? "failed" : "degraded",
+        await input.inbox.publish({ kind: "storage-degraded", concern, state: concern === "backup" ? "failed" : "degraded",
           diagnosticFingerprint: sha256Hex(`notification-health:${concern}`) },
         { identity: sha256Hex(`notification-health:${concern}:${source}`), occurredAt: at });
       }

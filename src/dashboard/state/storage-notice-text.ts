@@ -5,7 +5,6 @@ type NoticeContext = Extract<NotificationWire, { kind: "notification" }>["contex
 const storageDetails = {
   "disk-space": "Free disk space was low.",
   "wal-growth": "Relay compacted its growing database log.",
-  "integrity-check": "Relay found a problem and used a backup.",
   "backup": "Relay made a fresh backup.",
   "outbox-stalled": "Relay restarted a stalled save queue.",
   "lease-stalled": "Relay released a stalled session lock.",

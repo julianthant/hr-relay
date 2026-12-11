@@ -20,6 +20,16 @@ import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-w
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 
+function storedHealthConcerns(path: string): string[] {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return database.prepare("SELECT id FROM notification_states ORDER BY id").all().map(row => {
+      if (row === null || typeof row !== "object" || !("id" in row) || typeof row.id !== "string") throw new Error("notification-health-id-missing");
+      return row.id;
+    });
+  } finally { database.close(); }
+}
+
 describe("canonical notification producers", () => {
   it("reports a scratch failure without raising an integrity alert and retries the unchanged store", async () => {
     const f = await fixture();
@@ -29,13 +39,14 @@ describe("canonical notification producers", () => {
       const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: f.root });
       await observer.observe();
       expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
-      expect(f.db.authority.notificationHealth.get("integrity-check")).toBeUndefined();
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
       expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 });
 
       await observer.observe();
       expect(inspect).toHaveBeenCalledTimes(2);
       expect(observer.status()).toEqual({ state: "ready", pending: 0 });
-      expect(f.db.authority.notificationHealth.get("integrity-check")?.active).toBe(false);
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
+      expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(false);
     } finally { inspect.mockRestore(); await f.close(); }
   });
 
@@ -46,7 +57,7 @@ describe("canonical notification producers", () => {
       const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(root), database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: root });
       await observer.observe();
       expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
-      expect(f.db.authority.notificationHealth.get("integrity-check")).toBeUndefined();
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
       expect(observer.status()).toEqual({ state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 });
     } finally { rmSync(root, { recursive: true, force: true }); await f.close(); }
   });
@@ -109,7 +120,7 @@ describe("canonical notification producers", () => {
         }
       } },
     { failure: "an invalid SQLite file", damage: undefined },
-  ])("raises an integrity alert for $failure", async ({ damage, beforeCopy }) => {
+  ])("publishes no integrity notice for $failure", async ({ damage, beforeCopy }) => {
     const f = await fixture();
     const root = mkdtempSync(join(tmpdir(), "relay-health-verdict-"));
     const path = join(root, "state.db");
@@ -126,8 +137,8 @@ describe("canonical notification producers", () => {
 
       const { observer, inbox } = createTrustNotifications({ admission: syntheticStateRoot(root), database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, stateRoot: root });
       await observer.observe();
-      expect(f.db.authority.notificationHealth.get("integrity-check")?.active).toBe(true);
-      expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toHaveLength(1);
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
+      expect(inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
       expect(observer.status()).toEqual({ state: "ready", pending: 0 });
     } finally { rmSync(root, { recursive: true, force: true }); await f.close(); }
   });
@@ -334,7 +345,8 @@ describe("canonical notification producers", () => {
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toEqual([]);
       f.clock.advanceWall(60_000); reading.walBytes += 1; await observe(); expect(f.inbox.list("local-operator")).toHaveLength(1);
       f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3 - 1; reading.integrityFailed = true; reading.failedBackups = ["failed.manifest.json"]; reading.leaseExpired = true; await observe();
-      expect(f.inbox.list("local-operator")).toHaveLength(5);
+      expect(f.inbox.list("local-operator")).toHaveLength(4);
+      expect(f.inbox.list("local-operator").some(row => row.title.includes("integrity-check"))).toBe(false);
       f.clock.advanceWall(60_000); reading.freeBytes = 1024 ** 3; await observe();
       f.clock.advanceWall(60_000); reading.freeBytes -= 1; await observe();
       expect(f.inbox.list("local-operator").find(row => row.title.includes("disk-space"))?.count).toBe(2);

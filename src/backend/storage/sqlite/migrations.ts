@@ -22,6 +22,7 @@ import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
+  INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
   UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS as upgradeableAuthoritySchemaVersions,
   isSupportedStoppedAuthoritySchemaVersion,
@@ -1316,6 +1317,10 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   WORKBOOK_NO_VERSIONS_MIGRATION,
   { version: RUN_PAUSE_ORIGIN_SCHEMA_VERSION, statements: ["DROP TRIGGER run_results_immutable", RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_RESULTS_IMMUTABLE_SQL] },
   WORKBOOK_RUN_VERSIONS_MIGRATION,
+  { version: INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION, statements: [
+    "DELETE FROM notification_states WHERE id='integrity-check' OR json_extract(payload_json,'$.concern')='integrity-check'",
+    "DELETE FROM notifications WHERE EXISTS (SELECT 1 FROM json_each(publications_json) item WHERE json_extract(item.value,'$.event.concern')='integrity-check')",
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

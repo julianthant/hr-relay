@@ -17,8 +17,17 @@ const { fixture } = createNotificationCompositionTestWorld();
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const read = (f: Fixture, signal?: AbortSignal) => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock,
   ...(signal === undefined ? {} : { signal }) });
-/** Blocked scenario results increase the inspection workload without adding live runs. */
 const LARGE_STORE_ROWS = 60_000;
+
+function storedHealthConcerns(path: string): string[] {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return database.prepare("SELECT id FROM notification_states ORDER BY id").all().map(row => {
+      if (row === null || typeof row !== "object" || !("id" in row) || typeof row.id !== "string") throw new Error("notification-health-id-missing");
+      return row.id;
+    });
+  } finally { database.close(); }
+}
 function seedLargeStore(f: Fixture): void {
   using database = new DatabaseSync(f.path);
   const { NOT_STARTED_BLOCKED_RESULT: row } = dryRunScenarioResultRecords("a".repeat(64), f.clock.now().toISOString());
@@ -29,7 +38,6 @@ function seedLargeStore(f: Fixture): void {
     .run(LARGE_STORE_ROWS, row.scenarioId, row.workflow, row.subjectLabel, row.manifestDigest, row.verdict, row.execution.state, row.wallTimeMs, JSON.stringify(row), row.recordedAt);
 }
 
-/** A consistent copy of the store in its own state root, with an audit row whose command does not exist: it fails foreign-key validation. */
 function damagedCopy(f: Fixture): string {
   const root = mkdtempSync(join(tmpdir(), "relay-damaged-state-"));
   const source = new DatabaseSync(f.path, { readOnly: true });
@@ -47,29 +55,27 @@ describe("notification health off the event loop", () => {
     const f = await fixture();
     try {
       seedLargeStore(f);
-      // Admit the fixture's bulk peer commit before timing the integrity inspection.
       expect(f.reader.list({ disposition: "live", limit: 1 }).state).not.toBe("refused");
       let last = performance.now(), longestGap = 0;
       const ticks = setInterval(() => { const now = performance.now(); longestGap = Math.max(longestGap, now - last); last = now; }, 10);
       const started = performance.now();
       try { expect((await read(f)).integrityFailed).toBe(false); }
       finally { clearInterval(ticks); }
-      // A reading that held the loop to its end leaves no tick behind to see the block.
       longestGap = Math.max(longestGap, performance.now() - last);
       expect(performance.now() - started).toBeGreaterThan(1_000);
       expect(longestGap).toBeLessThan(250);
     } finally { await f.close(); }
   });
 
-  it("still raises the integrity-check concern for a damaged store", async () => {
+  it("publishes no integrity notice for a damaged store", async () => {
     const f = await fixture();
     const damaged = damagedCopy(f);
     try {
       const observe = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
         read: () => readNotificationHealth({ admission: syntheticStateRoot(damaged), database: f.db, reader: f.reader, stateRoot: damaged, clock: f.clock }) });
       await observe();
-      expect(f.db.authority.notificationHealth.get("integrity-check")?.active).toBe(true);
-      expect(f.inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toHaveLength(1);
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
+      expect(f.inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
     } finally { rmSync(damaged, { recursive: true, force: true }); await f.close(); }
   });
 
@@ -84,7 +90,7 @@ describe("notification health off the event loop", () => {
       await pass;
       expect(observer.status().state).toBe("stopped");
       expect(inbox.list("local-operator")).toEqual([]);
-      expect(f.db.authority.notificationHealth.get("integrity-check")).toBeUndefined();
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
     } finally { inspections.mockRestore(); await f.close(); }
   });
 
@@ -101,16 +107,15 @@ describe("notification health off the event loop", () => {
     } finally { inspections.mockRestore(); await f.close(); }
   });
 
-  it("an overtaken first inspection after a restart keeps a stored integrity-check failure", async () => {
+  it("an overtaken inspection publishes no integrity notice", async () => {
     const f = await fixture();
     const inspections = vi.spyOn(authorityInspection, "inspectAuthorityOffThread");
     try {
-      const at = f.clock.now().toISOString();
-      f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "integrity-check", active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
       inspections.mockRejectedValueOnce(new AuthoritySourceChangedError());
       await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: () => read(f) })();
       expect(inspections).toHaveBeenCalledTimes(1);
-      expect(f.db.authority.notificationHealth.get("integrity-check")?.active).toBe(true);
+      expect(storedHealthConcerns(f.path)).not.toContain("integrity-check");
+      expect(f.inbox.list("local-operator").filter(row => row.title.includes("integrity-check"))).toEqual([]);
     } finally { inspections.mockRestore(); await f.close(); }
   });
 });
