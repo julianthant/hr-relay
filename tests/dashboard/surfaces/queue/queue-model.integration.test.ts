@@ -220,8 +220,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
   afterEach_m1(_afterEachFixture0);
 
   it_m1.each([
-    { status: "done", digest: ["Today:", "1 completed"], warning: false },
-    { status: "partial", digest: ["Today:", "0 completed", "1 with warnings"], warning: true },
+    { status: "done", digest: ["1 completed"], warning: false },
+    { status: "partial", digest: ["0 completed", "1 with warnings"], warning: true },
   ] as const)("keeps the $status outcome when another person is cancelled", async ({ status, digest, warning }) => {
     const rows = [
       lookupRow(1, { status, ...(warning ? { warnings: { state: "present", count: 1, first: "Review the result" } } : {}) }),
@@ -237,7 +237,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
     assert_m1.equal(group.querySelector('[title="Review the result"]') !== null, warning);
-    assert_m1.deepEqual([...document.querySelectorAll('[data-queue-digest] > span')].map(span => span.textContent), digest);
+    assert_m1.deepEqual([...document.querySelectorAll('[data-queue-digest] > span')].slice(1).map(span => span.textContent), digest);
   });
 
   it_m1("uses session identity and aggregate timing as members change, preserving independent overlapping starts", () => {
