@@ -499,7 +499,7 @@ half of `docs:check`. Documents were naming scripts, pages and files that did no
 and fails on:
 
 - `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
-  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+  placeholder such as `npm run test:<suite>` matches any script with that prefix.
 - a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
 - a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
   or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
