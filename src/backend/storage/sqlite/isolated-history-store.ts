@@ -31,6 +31,7 @@ import { checkHistoryIdentities } from "./isolated-history-identities.js";
 import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
 import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
+
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
@@ -53,12 +54,14 @@ const tables = Object.entries(historyTables);
 const Column = z.string().regex(/^[a-z_][a-z0-9_]*$/u);
 type HistoryValidation = Readonly<{ version: number; schemaCookie: number; through: number }>;
 const historyValidation = new WeakMap<DatabaseSync, HistoryValidation | undefined>();
+
 function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): string[] {
   const present = new Set(archive.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map(row => z.object({ name: z.string() }).parse(row).name));
   return native.prepare(`SELECT name,sql FROM main.sqlite_master WHERE type='index' AND sql IS NOT NULL
     AND tbl_name IN (SELECT value FROM json_each(?)) ORDER BY name`).all(JSON.stringify(Object.keys(historyTables)))
     .map(row => z.object({ name: z.string(), sql: z.string() }).parse(row)).filter(index => !present.has(index.name)).map(index => index.sql);
 }
+
 export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_workflow_day_idx" | "runs_parent_idx" | "runs_nonterminal_idx"): string {
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
@@ -71,7 +74,9 @@ export function checkpointHistoryTable(database: DatabaseSync, runId: string | u
   if (database.prepare("SELECT 1 FROM history.runs WHERE id=?").get(owner) !== undefined) return "history.run_checkpoints";
   throw new Error("isolated-history-checkpoint-owner-unavailable");
 }
+
 type HistoryArchiveContents = Readonly<{ at: IsoInstant; timelineLog?: string | undefined }>;
+
 export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, contents: HistoryArchiveContents) {
   return materializeHistoryArchive(source, path, binding, contents);
 }
@@ -141,7 +146,9 @@ function materializeHistoryArchive(source: DatabaseSync, path: string, binding: 
     return counts;
   } finally { archive.close(); }
 }
+
 export const COPY_HISTORY_SEED_BUILD = sha256Hex("relay-copy-seed");
+
 export type CopyHistorySeed = Readonly<{
   fromDay: string;
   build(runs: readonly RunRecord[]): Readonly<{
@@ -152,6 +159,7 @@ export type CopyHistorySeed = Readonly<{
     sessions: readonly Readonly<{ workerId: string; payload: unknown }>[];
   }>;
 }>;
+
 export async function cloneHistoryArchive(path: string, stage: string): Promise<boolean> {
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return false;
   assertArchiveFile(path);
@@ -205,26 +213,18 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       `SELECT max(coalesce((SELECT max(cursor) FROM timeline_events),0),coalesce((SELECT max(cursor) FROM run_evidence),0),
         coalesce((SELECT max(cursor) FROM run_state_facts),0)) AS cursor`).get());
     const membership = archive.prepare("INSERT INTO copy_seed_members(kind,id) VALUES(?,?)");
-    const statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-    const prepare = (sql: string) => {
-      const cached = statements.get(sql);
-      if (cached !== undefined) return cached;
-      const statement = archive.prepare(sql);
-      statements.set(sql, statement);
-      return statement;
-    };
     const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "run_evidence" | "timeline_events" | "notifications" | "run_checkpoints", columns: Record<string, SQLInputValue>) => {
       const key = table === "run_search" ? "run_id" : "id";
-      if (prepare(`SELECT 1 FROM ${table} WHERE ${key}=? LIMIT 1`).get(columns[key]) !== undefined) throw new Error(`copy-seed-id-collision: ${table}`);
+      if (archive.prepare(`SELECT 1 FROM ${table} WHERE ${key}=? LIMIT 1`).get(columns[key]) !== undefined) throw new Error(`copy-seed-id-collision: ${table}`);
       const keys = Object.keys(columns);
-      prepare(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(columns));
+      archive.prepare(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(columns));
     };
     const batches = new Map(population.batches.map(input => RunSessionRecordSchema.parse(input)).map(batch => [batch.sessionId, batch]));
     for (const batch of batches.values()) {
-      if (prepare("SELECT 1 FROM run_batches WHERE id=?").get(batch.sessionId) !== undefined) throw new Error("copy-seed-id-collision: run_batches");
-      prepare("INSERT INTO run_batches(id,workflow,started_at,payload_json,created_at,group_in_queue,version) VALUES(?,?,?,?,?,?,?)")
+      if (archive.prepare("SELECT 1 FROM run_batches WHERE id=?").get(batch.sessionId) !== undefined) throw new Error("copy-seed-id-collision: run_batches");
+      archive.prepare("INSERT INTO run_batches(id,workflow,started_at,payload_json,created_at,group_in_queue,version) VALUES(?,?,?,?,?,?,?)")
         .run(batch.sessionId, batch.workflow, batch.startedAt, canonicalJsonStringify(batch), batch.createdAt, batch.groupInQueue ? 1 : 0, batch.version);
-      prepare("INSERT INTO copy_seed_batches(id) VALUES(?)").run(batch.sessionId);
+      archive.prepare("INSERT INTO copy_seed_batches(id) VALUES(?)").run(batch.sessionId);
     }
     const byWorkflow: Record<string, number> = {};
     for (const row of population.runs) {
@@ -238,7 +238,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       let admission: RunAdmissionFact | undefined, index = 0;
       const repository: Pick<TimelineRepository, "append"> = { append: input => {
         const append = TimelineAppendSchema.parse(input);
-        const found = prepare("SELECT 1 FROM timeline_events WHERE id=?").get(append.eventId) !== undefined;
+        const found = archive.prepare("SELECT 1 FROM timeline_events WHERE id=?").get(append.eventId) !== undefined;
         const record = TimelineEventRecordSchema.parse({ ...append, cursor: found ? cursor : ++cursor });
         if (found) return { state: "existing", record };
         if (isRunEvidence(record)) insert("run_evidence", timelineEventColumns(record));
@@ -255,7 +255,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
           outcome: event.outcome, notRunReason: event.notRunReason ?? null };
         createTimelineEmitter({ repository, clock: capturedInstantClock(event.ts), pid: event.pid,
           uuid: () => deriveStableUuid("relay-copy-seed-event", `${runId}/${String(index)}`) }).emit(event);
-        if (fact !== undefined) prepare("INSERT INTO run_state_facts(cursor,run_id,payload_json,kind,worker_id) VALUES(?,?,?,?,?)")
+        if (fact !== undefined) archive.prepare("INSERT INTO run_state_facts(cursor,run_id,payload_json,kind,worker_id) VALUES(?,?,?,?,?)")
           .run(cursor, runId, canonicalJsonStringify(fact), fact.kind, fact.kind === "claimed" ? fact.workerId : null);
         index += 1;
       }

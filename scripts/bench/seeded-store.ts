@@ -100,7 +100,7 @@ function sizedNotifications(base: Plan["notifications"], count: number): Plan["n
   });
 }
 
-function seededHistory(size: SeededStoreSize, now: Date, profileId: string): CopyHistorySeed {
+export function seededHistory(size: SeededStoreSize, now: Date, profileId: string): CopyHistorySeed {
   const today = Date.parse(`${searchPartitionDay(now)}T00:00:00Z`);
   return { fromDay: searchPartitionDay(new Date(today - HISTORY_DAYS * DAY_MS)), build(existing) {
     const { runs, notifications } = historyRows(size, { now, existing, modules: WORKFLOW_MODULES,
@@ -115,7 +115,7 @@ function nativeStatePath(directory: string): string {
   return join(directory, path);
 }
 
-function nativeTemplates(now: Date, profileId: string, size: SeededStoreSize) {
+export function nativeTemplates(now: Date, profileId: string, size: SeededStoreSize) {
   const { runs } = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
     profileId, buildId: COPY_HISTORY_SEED_BUILD });
   const eligible = runs.filter(row => !("live" in row) && artifactReferencesIn(row.run).length === 0);
