@@ -34,13 +34,11 @@ function BulkResultRow({ outcome, subject, reason, onOpen }: { outcome: keyof ty
   return <BareButton type="button" onClick={onOpen}
     className={cn("flex min-w-0 cursor-pointer items-center text-left h-[var(--ds-h-md)] gap-[var(--ds-space-snug)] px-[var(--ds-space-tight)]", dsRadius.sm, dsText.meta, dsFocus, dsMotion.fast, "hover:bg-[var(--ds-surface-3)]")}>
     <OutcomeChip outcome={outcome} />
-    {/* Unknown subjects display their real ID rather than an invented name. */}
     <span className="w-40 shrink-0 truncate text-[color:var(--ds-fg-secondary)]">{subject}</span>
     <span className="min-w-0 flex-1 truncate text-[color:var(--ds-fg-muted)]">{reason}</span>
   </BareButton>;
 }
 
-/** The toast only notifies; its Priority notification item opens the per-run review (`reviewing`), and closing the review clears the result. */
 export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, onSelectRun }: {
   bulkOutcome: BulkBatchOutcome | null; reviewing: boolean; onReviewed: () => void; onSelectRun: (runId: string) => void;
 }) {
@@ -59,7 +57,6 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
       {reviewing !== null && <DialogContent size="md" title={`${reviewing.plan.label} result`} description={counts}>
         <DialogBody><div aria-live="polite" data-queue-bulk-result={reviewing.response.state}>
           {vector === undefined ? (
-            /* Whole-request refusal reached no run; the served sentence is the complete answer. */
             <p className={cn(dsText.meta, "text-[color:var(--ds-danger)]")}>
               {reviewing.response.state === "refused" ? reviewing.response.message : ""}
             </p>
@@ -70,16 +67,13 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
                   reason={entry.outcome === "conflict" ? `Changed before the ${reviewing.plan.label.toLowerCase()}` : entry.detail.replace(/\.$/u, "")}
                   onOpen={() => { onReviewed(); onSelectRun(entry.runId); }} />
               ))}
-              {/* Skipped rows keep a place so missing outcomes reconcile with the original selection. */}
               {reviewing.plan.skipped.map(row => <BulkResultRow key={row.runId} outcome="not-attempted" subject={row.title} reason={reviewing.plan.skippedReason ?? `Not offered ${reviewing.plan.label.toLowerCase()}`}
                 onOpen={() => { onReviewed(); onSelectRun(row.runId); }} />)}
             </div>
           )}
 
-          {/* Unavailable rows retain their IDs; no served titles exist to display. */}
           {reviewing.plan.unavailable.length > 0 && (
             <p className={cn(dsText.meta, "mt-[var(--ds-space-snug)] text-[color:var(--ds-fg-muted)]")}>
-              {/* Outcome copy describes row availability when the batch was sent, never the present day. */}
               {bulkUnavailableSentence(reviewing.plan.unavailable.length, "past")}:{" "}
               <span className={dsText.nums}>{reviewing.plan.unavailable.join(", ")}</span>
             </p>
@@ -107,13 +101,6 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
   </>;
 }
 
-/** Quitting leaves runs paused: the queue offers to resume them all from its top. */
-export function PausedRunsStrip({ count, onResumeAll }: { count: number; onResumeAll?: () => void }) {
-  if (count === 0) return null;
-  return <div role="status" className="queue-paused-strip"><span>{count} {count === 1 ? "run" : "runs"} paused ·</span><Button size="sm" variant="ghost" disabled={onResumeAll === undefined} onClick={onResumeAll}>Resume all</Button></div>;
-}
-
-/** Ctrl+Q asks here: it quits once every run is paused. */
 export function QuitDialog({ requested, canQuit, onDismiss, onQuit }: { requested: boolean; canQuit: boolean; onDismiss: () => void; onQuit: () => void }) {
   return <Dialog open={requested} onOpenChange={open => { if (!open) onDismiss(); }}><DialogContent size="sm" title="Quit Relay?" description={QUIT_EFFECT} onCloseAutoFocus={event => { event.preventDefault(); document.getElementById("dashboard-main-region")?.focus(); }}>
     <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} onClick={() => { onDismiss(); onQuit(); }}>Quit</Button></DialogFooter>

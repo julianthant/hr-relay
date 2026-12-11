@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { z } from "zod";
-import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
+import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
@@ -30,6 +30,24 @@ export const resumeKey = "relay.profile.resume";
 
 export class CopySigninError extends Error {
   constructor(code: string) { super(code); this.name = "CopySigninError"; }
+}
+
+function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string | undefined): void {
+  if (profile !== "development" || runtimeProfile !== "development" || fixtureWorkspace !== undefined || disposableProfileWorkspace === undefined) {
+    throw new CopySigninError("copy-signin-disposable-replay-required");
+  }
+}
+
+export function parseCopySigninLaunch(argv: readonly string[]) {
+  const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore";
+  const args = skipQueuedRestore ? argv.slice(0, -1) : argv;
+  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
+  const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
+  const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
+  if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development> [--skip-queued-restore]");
+  const fixtureWorkspace = child || fixture ? args[2] : undefined;
+  if (skipQueuedRestore) assertCopySigninReplay(profile.data, fixtureWorkspace);
+  return { profile: profile.data, child, fixtureWorkspace, skipQueuedRestore };
 }
 
 export function readCopySigninCredentials(path: string): SignInCredentials {
@@ -58,14 +76,12 @@ export function assertCopySigninTarget(profile: CopyProfile, workspace: string,
   } catch { throw new CopySigninError("copy-signin-target-refused"); }
 }
 
-/** Refuses a copy sign-in fixture unless it is a real path beneath the temporary root and outside every live profile root. */
 export function assertCopySigninFixture(profile: CopyProfile, workspace: string, temporary: string,
   liveRoots: readonly string[] = RuntimeProfileSchema.options.map(name => applicationDataWorkspace(undefined, name))): void {
   const within = (path: string, root: string) => path === root || path.startsWith(`${root}${sep}`);
   const canonical = (path: string) => { try { return realpathSync(path); } catch { return path; } };
   let real: string;
   try { real = realpathSync(workspace); } catch { throw new CopySigninError("copy-signin-target-refused"); }
-  // Case-insensitive volumes alias one directory under several spellings, so existing live roots are matched by device and inode.
   const identity = (path: string) => { try { const { dev, ino } = statSync(path, { bigint: true }); return `${String(dev)}:${String(ino)}`; } catch { return undefined; } };
   const live = new Set(liveRoots.map(identity).filter(id => id !== undefined));
   const ancestry = (path: string): string[] => dirname(path) === path ? [path] : [path, ...ancestry(dirname(path))];
@@ -74,7 +90,6 @@ export function assertCopySigninFixture(profile: CopyProfile, workspace: string,
     || liveRoots.some(root => within(workspace, canonical(root)) || within(workspace, root))) throw new CopySigninError("copy-signin-target-refused");
 }
 
-/** Test fixtures only: binds this process to an existing temporary copy workspace before anything reads or writes one. */
 export function useCopySigninFixture(profile: CopyProfile, workspace: string): void {
   if (runtimeProfile !== profile) throw new CopySigninError("copy-signin-target-refused");
   assertCopySigninFixture(profile, workspace, tmpdir());
@@ -121,7 +136,6 @@ export async function driveCopySignin(profile: CopyProfile, dashboard: ProfileDa
   }
 }
 
-/** One line per Duo capture point: its stage, the known screen name and each frame's allowlist name. */
 export function formatCopyDuoScreens(screens: readonly CopyDuoScreen[]): string {
   return screens.map(({ stage, screen, frames, framesTruncated }) =>
     `duo ${stage}: ${screen} (frames: ${frames.join(", ") || "none"}${framesTruncated ? ", truncated" : ""})\n`).join("");
@@ -131,7 +145,7 @@ export function operatorCredentials(): SignInCredentials {
   return readCopySigninCredentials(join(homedir(), ".config", "relay", "operator-signin.env"));
 }
 
-async function runCopyBackend(profile: CopyProfile, fixtureWorkspace: string | undefined): Promise<void> {
+async function runCopyBackend({ profile, fixtureWorkspace, skipQueuedRestore }: ReturnType<typeof parseCopySigninLaunch>): Promise<void> {
   if (process.send === undefined || !process.connected || runtimeProfile !== profile) throw new CopySigninError("copy-signin-profile-refused");
   if (fixtureWorkspace !== undefined) useCopySigninFixture(profile, fixtureWorkspace);
   assertCopySigninTarget(profile, applicationDataWorkspace(undefined, profile), rebuildRuntimeIsolation);
@@ -141,6 +155,7 @@ async function runCopyBackend(profile: CopyProfile, fixtureWorkspace: string | u
   await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
     copySignin: {
       profile,
+      ...(skipQueuedRestore ? { skipQueuedRestore: true } : {}),
       credentials() {
         const { UCPATH_USERNAME: userId, UCPATH_PASSWORD: password } = operatorCredentials();
         return { userId, password };
@@ -166,7 +181,6 @@ export async function waitForFrontend(port: number, ownerNonce: string, signal: 
   throw new CopySigninError("copy-signin-dashboard-not-owned");
 }
 
-/** A visible window follows the OS size. Headless keeps Playwright's default viewport. */
 export function copySigninLaunchOptions(headless: boolean) {
   return {
     headless, channel: "chromium" as const, acceptDownloads: false as const,
@@ -177,7 +191,6 @@ export function copySigninLaunchOptions(headless: boolean) {
 
 type BindableContext = { browser(): Pick<Browser, "bind" | "unbind"> | null };
 
-/** Shares the signed-in browser with playwright-cli for this session, on loopback only. Prints the attach command, never the endpoint. */
 export async function bindCopySigninBrowser(context: BindableContext, profile: CopyProfile): Promise<string> {
   const browser = context.browser(), name = `relay-${profile}`;
   if (browser === null) throw new CopySigninError("copy-signin-bind-failed");
@@ -190,7 +203,6 @@ export async function bindCopySigninBrowser(context: BindableContext, profile: C
   return endpoint;
 }
 
-/** Keeps the resume proof only in the signed-in window, opens the dashboard there and shares that window with playwright-cli. */
 export async function handOverCopySignin(context: BrowserContext, page: Page,
   handover: Readonly<{ profile: CopyProfile; origin: string; resumeProof: string; summary: string }>): Promise<string> {
   const { profile, origin, resumeProof, summary } = handover;
@@ -203,7 +215,7 @@ export async function handOverCopySignin(context: BrowserContext, page: Page,
   return bindCopySigninBrowser(context, profile);
 }
 
-async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string | undefined): Promise<void> {
+async function openCopyDashboard({ profile, fixtureWorkspace, skipQueuedRestore }: ReturnType<typeof parseCopySigninLaunch>): Promise<void> {
   if (fixtureWorkspace !== undefined) useCopySigninFixture(profile, fixtureWorkspace);
   const ports = runtimeProfiles[profile], workspace = applicationDataWorkspace(undefined, profile);
   assertCopySigninTarget(profile, workspace, ports);
@@ -213,6 +225,7 @@ async function openCopyDashboard(profile: CopyProfile, fixtureWorkspace: string 
   const finished = runDevDashboard({ profile, signals, copySignin: {
     backendEntry: fileURLToPath(import.meta.url),
     ...(fixtureWorkspace === undefined ? {} : { fixtureWorkspace }),
+    ...(skipQueuedRestore ? { skipQueuedRestore: true } : {}),
     ready: ready.resolve,
     phone() { approvals = 1; },
     screens(seen) { screens = seen; },
@@ -266,16 +279,13 @@ const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
   delete process.env.DEBUG;
   const args = process.argv.slice(2);
-  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
   try {
-    const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
-    const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
-    if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development>");
-    if (child) await runCopyBackend(profile.data, args[2]);
-    else await openCopyDashboard(profile.data, fixture ? args[2] : undefined);
+    const launch = parseCopySigninLaunch(args);
+    if (launch.child) await runCopyBackend(launch);
+    else await openCopyDashboard(launch);
   } catch (error) {
     process.stderr.write(`${error instanceof CopySigninError ? error.message : "copy-signin-failed"}\n`);
-    if (child) process.exit(1);
+    if (args[0] === "--owned-backend") process.exit(1);
     process.exitCode = 1;
   }
 }

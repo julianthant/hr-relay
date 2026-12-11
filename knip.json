@@ -17,7 +17,7 @@
     "scripts/bench/{dashboard-checkpoint,dashboard-checkpoint-finish,dashboard-checkpoint-serve,footprint-bench,idle-three-tab,logs-window,notification-scan,queue-day,read-lanes,run-detail-lane,search-lane,settings-editor}.ts",
     "scripts/build/generate-assistant-knowledge.ts",
     "scripts/ci/full-coverage.ts",
-    "scripts/profiles/{copy-signin,disposable-upgrade,headless-copy-signin,seed-copy}.ts",
+    "scripts/profiles/{copy-signin,disposable-upgrade,headless-copy-signin}.ts",
     "scripts/proof/accounts-upgrade-receipt.ts",
     "scripts/release/production-smoke.ts",
     "tests/perf/storage-read-benchmark.ts"

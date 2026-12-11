@@ -49,7 +49,7 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
   const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
-    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID },
+    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID }, lifecycle,
     launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
     spawn: scriptedWorkerSpawner(children), onFault: error => { failures.push(error); },
     settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,

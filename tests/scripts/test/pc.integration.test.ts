@@ -20,6 +20,7 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
   const workflow = join(root, ".github/workflows/checks.yml");
   mkdirSync(dirname(workflow), { recursive: true });
   writeFileSync(workflow, 'env:\n  RELAY_TEST_RAM_MB: "2048"\n  RELAY_TEST_TIME_SCALE: "2.5"\n');
+  writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: `>=${process.versions.node}` } }));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "--quiet");
   git("add", ".");
@@ -64,6 +65,19 @@ function realVitest(root: string, sources: Readonly<Record<string, string>>): Pc
 }
 
 describe("full-suite run command", () => {
+  it("refuses a host below the checkout's Node floor before running any command", async () => {
+    const f = fixture();
+    const floor = ">=999.0.0";
+    writeFileSync(join(f.host.root, "package.json"), JSON.stringify({ engines: { node: floor } }));
+    writeFileSync(f.resultFile, "stale receipt");
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(existsSync(f.resultFile)).toBe(false);
+    expect(stderr.mock.calls).toEqual([[`test:pc could not run: Node ${process.versions.node} is below ${floor}\n`]]);
+  });
+
   it("writes a strict result listing each red file with its first error", async () => {
     const f = fixture();
     await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(1);

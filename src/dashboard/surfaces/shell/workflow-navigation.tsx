@@ -12,7 +12,7 @@ const WorkflowNavigationRow = memo(function WorkflowNavigationRow({ node, select
     <span className="truncate">{node.entry.label}</span>{node.harness && <WorkflowHarnessTag harness={node.harness} />}{metadata}
   </button>;
   if (onStart === undefined || unavailable !== undefined) return row;
-  return <div className="workflow-rail-item">{row}<button type="button" className={`workflow-rail-start ${dsFocus}`} aria-label={`Start a ${node.entry.label} run`} title="Start run" onClick={() => onStart(node.entry.id)}><Plus aria-hidden className="size-3.5" /></button></div>;
+  return <div className="workflow-rail-item">{row}<button type="button" className={`workflow-rail-start ${dsFocus}`} aria-label={`Start run: ${node.entry.label}`} title={`Start run: ${node.entry.label}`} onClick={() => onStart(node.entry.id)}><Plus aria-hidden className="size-3.5" /></button></div>;
 });
 
 const WorkflowTile = memo(function WorkflowTile({ node, selected, onSelect, metadata, description }: {

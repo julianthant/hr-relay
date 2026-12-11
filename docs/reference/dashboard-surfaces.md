@@ -120,7 +120,8 @@ Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
-population. Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
+population. In Options, the Status menu lists Interrupted under Finished with its own count.
+Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
 keep their known input title. Operator names remain separate from the system subject.
@@ -191,7 +192,8 @@ keeps its page-count Reading line while OCR reads pages. Once OCR offers its rev
 OCR's record lines, which open that review. After OCR
 releases its approved result, the parent exposes its record lines in source order within the existing
 status tiers. The native approved snapshot and member binding determine Saving, Saved, Not approved and failure states; dry-run members
-show Previewing or Previewed, and read-only completions remain Verified. Line clicks and the name button select the exact
+show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
+and link to the stopped run’s Logs. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
 words. A line has no Retry control: the failed child's own Logs header uses its served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
@@ -274,6 +276,10 @@ Machine-verified identity is not an approval ceremony. Operator approval binds t
 record/source set, corrected values, and revision. A completed command requires a matching result;
 an optimistic click or navigation cannot certify it.
 
+A reference spreadsheet review names the differing field or the number of mismatches. The card
+shows the first mismatch's source, worksheet and row, then the run and spreadsheet values in the
+value strip. Continue anyway answers the review. Cancel run uses the served queue action.
+
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
 `check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
@@ -320,6 +326,8 @@ spreadsheet and worksheets when they are still available. The operator inspects 
 confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
+
+A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
 
 Parsed identifier entries trim and collapse whitespace, follow the declared separators, and deduplicate identities. The two-column preview retains the total count; each remove button updates the textbox and planned population. Normalization on blur preserves typing, while protected Match tuples retain their raw editor values and masked preview.
 
@@ -661,7 +669,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
-20-row paging; the view consumes its authoritative rows and counts once. Pending filter reads retain
+20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
+and appear in its drilldown. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
@@ -778,19 +787,15 @@ The served pause record identifies its origin as `operator`, `shutdown`, or `sig
 pauses remain held for Resume. Relay applies the normal Resume lifecycle operation to eligible
 shutdown and sign-out pauses after startup recovery. Pauses from older stores migrate as operator
 pauses. Parked or unknown writes keep their existing resolution flow.
-When every target is paused it offers Resume all, retaining each command outcome. Resume all
-leaves out a target whose snapshot marks `resumeUnavailable` because its retried members have not
-settled; the strip hides when no paused target remains eligible. A single Resume,
-Retry shows the queued-run worker warning instead of the confirmed toast when that result
-carries worker startup. Resume all keeps the confirmed toast and adds one warning naming how many
-runs have no worker, including when another run keeps the batch from confirming. While a workflow
-has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
+A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
+result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
 worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
 that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
-(the profile logged out, or a never-claimed run from a previous day was cancelled at startup). Command-Q opens
+(the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
+member's sign-in failed and no worker was left). Command-Q opens
 “Pause all and quit?” with Keep working and confirmation, without a run list. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,
 and unknown closure never becomes a completed pause or clean shutdown. Exact command recovery keeps

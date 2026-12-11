@@ -1,4 +1,3 @@
-
 import assert_m0 from "node:assert/strict";
 import { describe as describe_m0,it as it_m0 } from "vitest";
 import {
@@ -222,8 +221,6 @@ describe_m0("Session Panel authority joins", () => {
       slots: [],
       unindexedCards: [],
     });
-    // The by-id fold IS the roster's fold: a workflow the roster already
-    // holds answers identically through either door.
     assert_m0.deepEqual(
       sessionPoolGroupFor_m0("person-lookup", day.workerCards, day.workerPools),
       buildSessionPanelView_m0(day.queueSurfaces, day.workerCards, day.workerPools).poolGroups[0],
@@ -298,7 +295,9 @@ describe_m1("totalCount — the `All` segment", () => {
     expect_m1(totalCount_m1(counts)).toBe(4);
     expect_m1(statusPillOrder_m1(counts, "all")).toContain("cancelling");
     expect_m1(statusPillOrder_m1([], "cancelling")).toContain("cancelling");
-    expect_m1(statusPillOrder_m1([], "all")).toHaveLength(8);
+    expect_m1(statusPillOrder_m1([], "all")).toEqual([
+      "queued", "running", "awaiting-approval", "blocked", "done", "partial", "failed", "interrupted", "cancelled",
+    ]);
   });
 
   it_m1("folds the SAME array the pills render, and matches the served row total", () => {

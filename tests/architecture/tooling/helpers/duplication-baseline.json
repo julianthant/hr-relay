@@ -3,7 +3,6 @@
     "scripts/test/ci-files.ts": 31,
     "src/backend/runs/commands/command-arms.ts": 42,
     "src/backend/runs/lifecycle/approved-ocr-records.ts": 74,
-    "src/dashboard/surfaces/run-start/run-start.tsx": 42,
     "src/models/dashboard/xlsx-export.ts": 48,
     "src/models/systems/kuali/match-separation-finalization.ts": 30,
     "src/models/systems/kuali/verify-separation-finalization.ts": 31,
