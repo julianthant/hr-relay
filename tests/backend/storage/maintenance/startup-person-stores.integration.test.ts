@@ -2,22 +2,13 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
-import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { createOperatorRunDetail, detailDescriptors } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
-import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { randomUUID } from "node:crypto";
-import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
-import { readRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { LocalizedRunDamageUnprovedError } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -50,11 +41,7 @@ function corruptCheckpointOverflow(path: string) {
   );
 }
 
-function classifyStartup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, profileId: string) {
-  return withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
-}
-
-async function bootWithoutRestore(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
+async function bootAndCountRestores(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
   const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
   try {
@@ -87,46 +74,21 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
   fixture.admission.release();
   fixture.machine.release();
   corruptCheckpointOverflow(fixture.path);
-  return { damaged, healthy };
 }
 
-it("keeps a damaged run on the live database and still reads a healthy run added after backup", async () => {
+it.each(["terminal", "non-terminal"] as const)("holds the person without restoring for checkpoint damage on a %s run", async state => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
   try {
-    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true);
-    expect(await classifyStartup(fixture, profileId)).toEqual({ kind: "localized-run-damage" });
+    await seedDamagedCheckpoint(fixture, state === "terminal");
     const inode = statSync(fixture.path).ino;
-    expect(await bootWithoutRestore(fixture)).toBe(0);
-    expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
+    const bytes = readFileSync(fixture.path);
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({
+      standing: "held", step: "repair", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED",
+    });
     expect(statSync(fixture.path).ino).toBe(inode);
-    const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
-    try {
-      const profile = machine.profiles.admitProfile(profileId);
-      try {
-        using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock);
-        const reader = createRunReadLaneReader(database);
-        const projection = createOperatorProjection({ stateRoot: fixture.stateRoot, clock, database, reader,
-          appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A), ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
-        const deps = createOperatorRunDetail({ database, projection, stateRoot: fixture.stateRoot, runReader: reader,
-          canonical: { database, reader, descriptors: detailDescriptors } });
-        await expect(readRunDetail(deps, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });
-        await expect(readRunDetail(deps, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
-      } finally { profile.release(); }
-    } finally { machine.release(); }
-  } finally { await fixture.close(); }
-});
-
-it("holds a person whose damaged checkpoint belongs to a run that is not independently terminal", async () => {
-  const fixture = await createBoundProfileFixture();
-  const { profileId } = fixture.admission.profileBinding;
-  try {
-    await seedDamagedCheckpoint(fixture, false);
-    await expect(classifyStartup(fixture, profileId)).rejects.toBeInstanceOf(LocalizedRunDamageUnprovedError);
-    const inode = statSync(fixture.path).ino;
-    expect(await bootWithoutRestore(fixture)).toBe(0);
-    expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(true);
-    expect(statSync(fixture.path).ino).toBe(inode);
+    expect(readFileSync(fixture.path)).toEqual(bytes);
   } finally { await fixture.close(); }
 });
 
@@ -142,8 +104,10 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
     fixture.machine.release();
     if (kind === "missing") rmSync(fixture.path);
     else writeFileSync(fixture.path, Buffer.alloc(8_192, 0x5a));
-    await bootWithoutRestore(fixture);
-    expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(true);
+    await bootAndCountRestores(fixture);
+    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({
+      standing: "held", step: "repair", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED",
+    });
     if (kind === "missing") expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
     else expect(readFileSync(fixture.path)).toEqual(Buffer.alloc(8_192, 0x5a));
   } finally { await fixture.close(); }
