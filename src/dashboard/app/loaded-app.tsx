@@ -32,7 +32,7 @@ import { resolveDateSelection, routeForStartedRun } from "./navigation/date-stat
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { PanelRight } from "lucide-react";
 import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
-import { BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
 import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
@@ -70,7 +70,6 @@ type QueueSortKey,
 } from "../surfaces/queue/queue-model.js";
 import {
 BulkCommandFeedback,
-PausedRunsStrip,
 QuitDialog,
 } from "../surfaces/queue/queue-toolbar.js";
 import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
@@ -576,16 +575,6 @@ export function LoadedApp({
     return confirmed;
   }, [commandScope, commandFeedback, executor, client, day, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
-  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true && target.resumeUnavailable !== true) ?? [];
-  const resumeAll = () => {
-    if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
-    const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
-    const targets = pausedRuns.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
-    const plan: BulkVerbPlan = { verb: "resume", label: "Resume", eligible: targets.map(target => ({ ...target,
-      title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? target.runId })), skipped: [], unavailable: [] };
-    void executeShell(BulkRunCommandRequestSchema.parse({ ...envelope, bulkCommandId: envelope.commandId, family: "run", type: "resume", targets, mode: "best-effort" }), "Resume all runs", plan).then(() => lifecycle.refresh());
-  };
-
   const quitApplication = () => {
     if (application === undefined || application.state !== "ready" || application.quitUnavailable === true || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
@@ -1009,7 +998,6 @@ export function LoadedApp({
               <QueueHeader title={workflowLabelOf(activeWorkflowId)} ask={<AssistantLauncher />} startId={RUN_START_DOOR_ID} onStartRun={openStart}
                 day={day} today={today} onDay={next => setRoute({ ...route, day: next, run: undefined })} dayMark={keptDay !== undefined ? <KeptDayMark /> : undefined}
                 sort={sort} order={order} onSort={onSort} active={filter} counts={scopedStatusCounts} onFilter={onFilter} />
-              <PausedRunsStrip count={pausedRuns.length} onResumeAll={application?.state === "ready" && !applicationBusy && !quitting ? resumeAll : undefined} />
               {shownDay === undefined || !queueWorkflowAvailable ? (
                 dateError === undefined && dayResource.state !== "failed" && shownDay === undefined && !streamDown ? <QueueSkeleton /> : <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
                   {dateError === undefined && dayResource.state === "failed" ? <FailureNotice sentence="Couldn't load the queue."
