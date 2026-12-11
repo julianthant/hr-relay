@@ -4,9 +4,10 @@ import { createClientDayFixtures } from "../../../support/helpers/dashboard/clie
 import { subscribeDashboardDay } from "../../../../src/dashboard/client/subscriptions/subscription.js";
 import type { DashboardTransport, SseMessage, StreamHandle } from "../../../../src/dashboard/client/transport.js";
 import type { DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
+import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
 
-const DAY = "2026-08-03";
-const OTHER_DAY = "2026-08-04";
+const DAY = LocalDateSchema.parse("2026-08-03");
+const OTHER_DAY = LocalDateSchema.parse("2026-08-04");
 const HASH_D = "d".repeat(64);
 const RUN_ID = "3b8f0a1e-2c4d-4e6f-8a9b-0c1d2e3f4a5b";
 const { surfaceOf, dayOf } = createClientDayFixtures(DAY, HASH_D);

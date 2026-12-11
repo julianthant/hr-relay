@@ -49,13 +49,17 @@ function queueRunsChanged(before: QueueRows, next: QueueRows): boolean {
   return false;
 }
 
+function changedCountDays(held: ReadonlyMap<string, number>, counts: ReadonlyMap<string, number>): string[] {
+  return [...new Set([...held.keys(), ...counts.keys()])].filter(day => held.get(day) !== counts.get(day));
+}
+
 export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
   const state = stateFor(client);
   const touched = new Set<string>();
   if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
   if (monthCounts === "ready") {
     const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
-    if (state.counts !== undefined) for (const day of new Set([...state.counts.keys(), ...counts.keys()])) if (state.counts.get(day) !== counts.get(day)) touched.add(day);
+    if (state.counts !== undefined) for (const day of changedCountDays(state.counts, counts)) touched.add(day);
     state.counts = counts;
   }
   if (touched.size === 0) return;

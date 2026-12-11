@@ -3,9 +3,10 @@ import { describe, it } from "vitest";
 import { createClientDayFixtures } from "../../support/helpers/dashboard/client-day-fixtures.js";
 import { noteRunData, subscribeRunData } from "../../../src/dashboard/state/run-data-changes.js";
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
 
-const DAY = "2026-08-03";
-const OTHER_DAY = "2026-08-04";
+const DAY = LocalDateSchema.parse("2026-08-03");
+const OTHER_DAY = LocalDateSchema.parse("2026-08-04");
 const { dayOf } = createClientDayFixtures(DAY, "d".repeat(64));
 const frame = (monthCounts: DashboardDayWire["monthCounts"]): DashboardDayWire => ({ ...dayOf([], "pc:1"), monthCounts });
 
