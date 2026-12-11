@@ -21,7 +21,7 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { admitLocalizedRunDamage, liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
+import { inspectAdmittingCheckpointDamage, liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
   type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
@@ -151,10 +151,10 @@ function validateReadOnlyDatabase(handle: NativeHandle, existingVersion: number 
     else inspectOpenDatabase(database, false);
     return;
   }
-  try {
+  inspectAdmittingCheckpointDamage(database, () => {
     if (readLaneImageProved(database, laneImage, observe)) checkInspectionPragmas(database, false);
     else assertReadLaneDatabase(database);
-  } catch (error) { admitLocalizedRunDamage(database, error); }
+  });
 }
 
 function checksStartupCheckpoint({ existed, purpose }: NativeHandle): boolean {
@@ -166,8 +166,8 @@ function inspectWritableOpen(handle: NativeHandle, dataVersion: number, observe:
   const violations = auditMigrationTableCoverage();
   if (violations.length > 0) throw new Error(violations.join("; "));
   if (checksStartupCheckpoint(handle)) {
-    try { return validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe); }
-    catch (error) { admitLocalizedRunDamage(database, error, true); return undefined; }
+    const inspected = inspectAdmittingCheckpointDamage(database, () => validateStartupCheckpoint(database, admission, { path: options.path, dataVersion }, observe), true);
+    return inspected.state === "inspected" ? inspected.value : undefined;
   }
   inspectOpenDatabase(database, true);
   return undefined;

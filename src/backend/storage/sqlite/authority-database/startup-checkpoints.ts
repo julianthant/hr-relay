@@ -6,7 +6,7 @@ import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
 import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
 import { inspectStoredData } from "../authority-errors.js";
-import { proveLocalizedRunDamage } from "../authority-run-damage.js";
+import { inspectAdmittingRunDamage, type RunDamageInspection } from "../authority-run-damage.js";
 import { assertNativeSchema, assertReadLaneDatabase, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
   startupImageDigest } from "../authority-inspection.js";
 import { validateNotificationMetadata } from "../notification-publications.js";
@@ -164,6 +164,6 @@ export function publishClosingCheckpoint(owner: StartupOwner, checkpoint: Startu
   }
 }
 
-export function admitLocalizedRunDamage(database: DatabaseSync, cause: unknown, requireOperationalPragmas = false): void {
-  proveLocalizedRunDamage(database, cause, () => { assertReadLaneDatabase(database, requireOperationalPragmas); });
+export function inspectAdmittingCheckpointDamage<T>(database: DatabaseSync, inspect: () => T, requireOperationalPragmas = false): RunDamageInspection<T> {
+  return inspectAdmittingRunDamage(database, inspect, () => { assertReadLaneDatabase(database, requireOperationalPragmas); });
 }

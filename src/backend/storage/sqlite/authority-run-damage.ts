@@ -24,6 +24,17 @@ function independentTerminalRun(database: DatabaseSync, checkpoint: CheckpointOw
     .get(checkpoint.run_id, checkpoint.workflow, checkpoint.item_id) !== undefined;
 }
 
+type LocalizedRunDamageHold = "run-not-independent" | "verify-failed" | "continuation-pending" | "not-localized";
+
+export class LocalizedRunDamageUnprovedError extends Error {
+  readonly reason: LocalizedRunDamageHold;
+  constructor(reason: LocalizedRunDamageHold, cause: unknown) {
+    super(`localized-run-damage-unproved: ${reason}`, { cause });
+    this.name = "LocalizedRunDamageUnprovedError";
+    this.reason = reason;
+  }
+}
+
 function identifyDamage(database: DatabaseSync): LocalizedDamage {
   const read = database.prepare("SELECT payload_json FROM run_checkpoints WHERE rowid=?");
   const rows = new Set<number>(), items = new Set<string>();
@@ -31,7 +42,8 @@ function identifyDamage(database: DatabaseSync): LocalizedDamage {
     const checkpoint = CheckpointOwnerSchema.parse(raw);
     try { read.get(checkpoint.rowid); }
     catch (error) {
-      if (!isSqliteDamage(error) || !independentTerminalRun(database, checkpoint)) throw error;
+      if (!isSqliteDamage(error)) throw error;
+      if (!independentTerminalRun(database, checkpoint)) throw new LocalizedRunDamageUnprovedError("run-not-independent", error);
       rows.add(checkpoint.rowid);
       items.add(itemKey(checkpoint.workflow, checkpoint.item_id));
     }
@@ -39,21 +51,28 @@ function identifyDamage(database: DatabaseSync): LocalizedDamage {
   return { rows, items };
 }
 
-export class LocalizedRunDamageUnprovedError extends Error {
-  constructor(cause: unknown) {
-    super("localized-run-damage-unproved", { cause });
-    this.name = "LocalizedRunDamageUnprovedError";
-  }
-}
-
-export function proveLocalizedRunDamage(database: DatabaseSync, cause: unknown, verify: () => void): void {
+export function localizedRunDamage(database: DatabaseSync, verify: () => void): boolean {
   const damage = identifyDamage(database);
-  if (damage.rows.size === 0) throw cause;
+  if (damage.rows.size === 0) return false;
   inspecting.set(database, damage);
   try { verify(); }
-  catch (error) { throw new LocalizedRunDamageUnprovedError(error); }
+  catch (error) { throw new LocalizedRunDamageUnprovedError("verify-failed", error); }
   finally { inspecting.delete(database); }
   admitted.set(database, damage);
+  return true;
+}
+
+export type RunDamageInspection<T> = Readonly<{ state: "inspected"; value: T }> | Readonly<{ state: "localized-run-damage" }>;
+
+export function inspectAdmittingRunDamage<T>(database: DatabaseSync, inspect: () => T, verify: () => void): RunDamageInspection<T> {
+  try { return { state: "inspected", value: inspect() }; }
+  catch (error) { if (!localizedRunDamage(database, verify)) throw error; }
+  return { state: "localized-run-damage" };
+}
+
+export function storeIntegrityOk(database: DatabaseSync): boolean {
+  const integrity = z.array(z.strictObject({ integrity_check: z.string() })).parse(database.prepare("PRAGMA integrity_check").all());
+  return integrity.length === 1 && integrity[0]?.integrity_check === "ok";
 }
 
 export function isDamagedCheckpointItem(database: DatabaseSync, workflow: string, item: string): boolean {
