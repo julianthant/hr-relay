@@ -94,6 +94,13 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
+open's injected async dependencies and give each replay fresh state. The harness discovers the
+dependency calls on a successful open, holds each call's result in a separate replay, and starts
+close before letting the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
@@ -419,6 +426,18 @@ shebangs, coverage directives, lint and type suppressions with a reason, and a f
 `// @vitest-environment <name>` directive. A kept comment
 must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+`loosened-assertions` compares changed TypeScript test files against the development ratchet base.
+It matches literal test titles within their suites and reports the original file, line and test title
+when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.
+Deleting a case or moving it to a different file is outside this comparison. The check is heuristic.
+Review still checks changes to assertion helpers, computed titles and expected values.
+
+Record an operator-approved exception in
+[`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
+using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
+`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
+violation leaves the comparison, because unused entries fail the check.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema

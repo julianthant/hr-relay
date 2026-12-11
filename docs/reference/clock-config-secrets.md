@@ -912,6 +912,9 @@ the bytes again before publication. Changed content, identity, permissions or an
 
 Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It refuses when current critical evidence or immutable identity cannot be inspected, or when a backup would weaken it; it never unions databases. Current runtime roots must match the admitted person.
 
+For backups from schema 57 onward, restore and interrupted replay install the verified timeline
+and dashboard databases. The next stopped upgrade uses that pair to take its own verified backup.
+
 The private `authority-restore-evidence.ts` validates the external control `journal.json` restore
 record (schema 3). The journal binds source, stage, quarantine and manifest bytes, the current
 canonical credential head, retained files and browser membership. `authority-restore-lease.ts`

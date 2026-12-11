@@ -29,7 +29,6 @@ export class RunLogIdentityError extends Error {
   readonly code = "LOGS_IDENTITY_REFUSED";
 }
 
-/** The run moved past the selected row while it was read; its logs are still the selected run's to show. */
 class RunLogSelectionBehindError extends RunLogIdentityError {
   override name = "RunLogSelectionBehindError";
   constructor(readonly snapshot: RunLogSnapshot) { super("RUN_DETAIL_REVISION_AHEAD"); }
@@ -45,7 +44,6 @@ function requireOrder(value: number | undefined): number {
   return value;
 }
 
-/** The timeline event the identity review takes the place of: the gate opening at the review's log position. */
 function gateTimelineOwner(detail: RunDetailWire, gate: IdentityGateDetailWire): RunDetailWire["timeline"]["events"][number] | undefined {
   return gate.order === undefined ? undefined : detail.timeline.events.find(event => event.native?.order === gate.order);
 }
@@ -63,7 +61,6 @@ export function sameHeldOccurrence(envelope: DashboardCommandRequest, write: Par
 }
 
 type RunReads = Pick<DashboardClient, "runDetail" | "runSection">;
-/** What a panel is checked against: the queue row's identity and revision. */
 export type RowIdentity = Pick<LogSelection["row"], "runId" | "attempt" | "traceId" | "workflowId" | "rowRevision">;
 export interface RunLogSnapshot {
   readonly detail: RunDetailWire;
@@ -72,12 +69,10 @@ export interface RunLogSnapshot {
   readonly unavailableEvidence: readonly string[];
 }
 
-/** The sections a run panel carries beside its detail and logs, each only when the detail declares it. */
 const PANEL_SECTIONS: readonly string[] = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"];
 
 export async function readRunLogs(client: RunReads, selection: LogSelection, signal: AbortSignal): Promise<RunLogSnapshot> {
   const { row } = selection;
-  // The first log page is requested with the detail; the detail's identity and capability checks still gate its use.
   const firstPage = client.runSection(row.runId, "logs", undefined, signal).catch((error: unknown) => ({ error }));
   const detail = await client.runDetail(row.runId, signal);
   if (detail.runId !== row.runId || detail.rowRevision < row.rowRevision || detail.header.traceId !== row.traceId
@@ -109,7 +104,6 @@ export async function readRunLogs(client: RunReads, selection: LogSelection, sig
   return snapshot;
 }
 
-/** The checks a panel's detail and log must pass against the selected row, before its sections are looked at. */
 function checkRunPanelLogs(row: RowIdentity, detail: RunDetailWire, logs: NotePage): string[] {
   if (detail.captures !== undefined && detail.captures.state !== "error" && ((detail.captures.state === "available") !== detail.availableSections.includes("captures"))) throw new RunLogIdentityError("RUN_CAPTURE_CAPABILITY_MISMATCH");
   if (logRowsOf(logs, "identity").some(log => log.kind !== "note" && (log.attempt > row.attempt || log.traceId !== row.traceId))) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_MISMATCH");
@@ -118,7 +112,6 @@ function checkRunPanelLogs(row: RowIdentity, detail: RunDetailWire, logs: NotePa
   return unavailableEvidence;
 }
 
-/** The checks each section must pass against the detail and the selected row; returns the validated panel. */
 function checkRunPanelSections(row: RowIdentity, detail: RunDetailWire, logs: NotePage, sections: readonly RunDetailSectionResponse[], unavailableEvidence: string[]): RunLogSnapshot {
   for (const section of sections) {
     if (section.section === "workbook-writes" && section.payload.runId !== row.runId) throw new RunLogIdentityError("RUN_WORKBOOK_IDENTITY_MISMATCH");
@@ -142,10 +135,8 @@ function checkRunPanelSections(row: RowIdentity, detail: RunDetailWire, logs: No
   return snapshot;
 }
 
-/** How many runs' loaded logs a page keeps; the least recently used is dropped first. */
 export const KEPT_RUN_LOGS_LIMIT = 20;
 
-/** The authority a kept snapshot was read under: a sign-in, profile or actor change discards everything kept. */
 export interface RunLogAuthority { readonly epoch: object | undefined; readonly actorId: string | undefined }
 const keptRunLogs = createKeptResults<RunLogSnapshot>(KEPT_RUN_LOGS_LIMIT);
 
@@ -153,8 +144,6 @@ export function keepRunLogs(client: object, authority: RunLogAuthority, snapshot
   keptRunLogs.keep(client, [authority.epoch, authority.actorId], snapshot.detail.runId, { value: snapshot, at: snapshot.detail.rowRevision });
 }
 
-/** The last loaded logs of this exact run under this authority, shown while the fresh read runs. Display only:
- * it stays `loading`, so no decision reads it, and every visit reads the run again. */
 export function keptRunLogsState(client: object, authority: RunLogAuthority, row: RowIdentity): RunWiringState | undefined {
   const snapshot = keptRunLogs.get(client, [authority.epoch, authority.actorId], row.runId)?.value;
   if (snapshot === undefined) return undefined;
@@ -266,8 +255,6 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
   return { categories, categoryOf };
 }
 
-/** The composite the stream carried for this run, held to the checks `readRunLogs` makes: detail against the row,
- * log rows against the row, each section against the detail. A panel read after the row is ahead of it, and is shown. */
 export function runPanelSnapshot(row: RowIdentity, panel: Extract<RunPanel, { state: "available" }>): RunLogSnapshot {
   const { detail, logs, sections } = panel;
   if (detail.runId !== row.runId || detail.header.traceId !== row.traceId
@@ -275,7 +262,6 @@ export function runPanelSnapshot(row: RowIdentity, panel: Extract<RunPanel, { st
   if (!detail.availableSections.includes("logs")) throw new RunLogIdentityError("RUN_LOGS_UNAVAILABLE");
   if (logs.runId !== row.runId) throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
   logRowsOf(logs, "initial");
-  // The per-request reads asked for each declared section by name and checked its owner; the stream must carry exactly those.
   const declared = detail.availableSections.filter(name => PANEL_SECTIONS.includes(name) && (name !== "captures" || detail.captures?.state === "available"));
   const carried = new Set(sections.map(section => section.section));
   if (carried.size !== sections.length || carried.size !== declared.length || declared.some(name => !carried.has(name))) throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
@@ -364,7 +350,6 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
       else {
         const reason = row.note.fields.find(field => field.key === "reason" && field.kind === "text")?.value;
         const captureFailure = row.note.fields.find(field => field.key === "captureFailure" && field.kind === "text")?.value;
-        // The failed step's card already says why it has no screenshot.
         const told = sections.some(section => section.section === "failure" && section.payload.state === "available"
           && section.payload.value.nodeId === requireNative(row.native).nodeId && section.payload.value.attempt === requireNative(row.native).attempt
           && failureScreenshotReason(section.payload.value) !== undefined);
@@ -433,7 +418,6 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   let gateDecisionShown = false;
   for (const event of detail.timeline.events) {
     if (decisionEvents.has(requireNative(event.native).eventId)) continue;
-    // A served gate-arm decision (open) or its recorded answer (resolved) takes the gate's own timeline line.
     const gate = detail.gate;
     const gateCard = gateDecisionShown || gate.state === "absent" || gate.nodeId === undefined || requireNative(event.native).nodeId !== gate.nodeId ? undefined
       : gate.state === "open" && event.state === "blocked" && gate.decision !== undefined ? { title: gate.decision.title, served: gate.decision }
@@ -445,23 +429,22 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
       steps.push({ id: gate.gateId, time, title: plainStepLabel(gate.label), entries: [{ kind: "decision", id: gate.gateId, time, decision: { state: "review", ...gateCard } }] });
       continue;
     }
-    // Every step that started or finished has its own row with its own title, state and time, beside any failure card.
     if (event.state === "pending") continue;
     const time = formatTimeWithSeconds(event.at);
     groupable.add(event.noteId);
     order.set(event.noteId, requireNative(event.native).order); node.set(event.noteId, requireNative(event.native).nodeId);
-    const state = { done: "Done", active: "Running", failed: "Failed", blocked: "Waiting", cancelled: "Cancelled", skipped: "Skipped" }[event.state];
+    const interruptedHere = detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked");
+    const state = interruptedHere ? "Interrupted" : { done: "Done", active: "Running", failed: "Failed", blocked: "Waiting", cancelled: "Cancelled", skipped: "Skipped" }[event.state];
     const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
     const typed = detail.timeline.steps?.find(category => category.key === event.categoryKey)?.typedValues;
     const typedFields = typed?.fields.length ?? 0;
     const replacedReading = event.state === "skipped" && reason === "operator-asserted" && typedFields > 0;
-    // A form action, or a step whose form types nothing, was done outside Relay; a read or gate turned off was replaced by typed values.
     const byHand = typed?.doneByHand?.some(nodeId => nodeId === requireNative(event.native).nodeId) === true;
     const why = reason === "step-omitted" && typedFields > 0 && !byHand ? "operator-asserted" : reason;
     const recorded = event.state === "done" || event.state === "active" || event.state === "failed" ? event.state : undefined;
     steps.push({ id: event.noteId, time, title: plainStepLabel(event.label), entries: [{ kind: "note", id: event.noteId, time,
-      message: replacedReading ? REPLACED_READING : recorded !== undefined ? `${plainStepLabel(event.label)} · ${state}` : reasoned(state, why),
-      ...(recorded === undefined ? {} : { state: recorded }), ...(recorded === "failed" ? { tone: "danger" as const } : {}) }] });
+      message: replacedReading ? REPLACED_READING : interruptedHere ? `${plainStepLabel(event.label)} · Interrupted here. The run stopped before this step finished.` : recorded !== undefined ? `${plainStepLabel(event.label)} · ${state}` : reasoned(state, why),
+      ...(recorded === undefined || interruptedHere ? {} : { state: recorded }), ...(recorded === "failed" ? { tone: "danger" as const } : {}) }] });
   }
   const { grouped, named } = groupProjectedSteps(steps, order, node, groupable, categoryOf);
   const timeline: LogTimelineStage[] = categories.map(category => {
@@ -529,7 +512,6 @@ function groupProjectedSteps(
   return { grouped, named };
 }
 
-/** The run-level card is stamped at the last recorded row, not at its stage's heading. */
 function lastRecordedTime(steps: readonly LogStep[]): string | undefined {
   const last = steps.at(-1), entry = last?.entries.at(-1);
   return entry !== undefined && "time" in entry && typeof entry.time === "string" ? entry.time : last?.time;
