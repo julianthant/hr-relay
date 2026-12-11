@@ -300,7 +300,8 @@ project`, and the proof job fails on it. The command emits the plan without runn
 
 On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
 `origin/development`, overlays only the listed test files from the pushed tree and runs the
-listed declarations with the base's own `vitest.config.ts`, using the listed files as filters, on Ubuntu. A parameterized declaration must fail for every
+listed declarations with the base's own `vitest.config.ts`, using the listed files as filters, on
+Ubuntu. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
 A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
 `fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary
