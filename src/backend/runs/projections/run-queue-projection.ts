@@ -79,7 +79,7 @@ export class RunQueueProjection {
     this.#dayReads = new QueueDayReads(deps, {
       health: () => this.#fold.health(),
       baseline: () => this.#fold.baseline(),
-      buildDay: day => this.buildDashboardDayWire(day),
+      buildDay: (...args) => this.buildDashboardDayWire(...args),
       buildCount: () => this.#dayCache.buildCount(),
       foldCursor: position => this.#fold.foldCursor(position),
       whenFolded: (position, signal) => this.#fold.whenFolded(position, signal),
@@ -231,12 +231,12 @@ export class RunQueueProjection {
     for (const change of changes) this.#emit(change);
   }
 
-  buildDashboardDayWire(day: string): DashboardDayWire {
+  buildDashboardDayWire(day: string, omitMonthCounts?: true): DashboardDayWire {
     const health = this.#fold.health();
     if (health.state === "degraded") {
       throw new ProjectionDegradedError(`the run/queue projection is degraded and refuses to serve counts: ${health.lastError ?? "unknown"}`);
     }
-    return this.#dayCache.read(day);
+    return this.#dayCache.read(day, omitMonthCounts);
   }
 
   foldCursor(position: number): FoldCursor {
@@ -247,8 +247,8 @@ export class RunQueueProjection {
     return this.#fold.whenFolded(position, signal);
   }
 
-  buildLaneDay(day: string): ReturnType<QueueDayReads["buildLaneDay"]> {
-    return this.#dayReads.buildLaneDay(day);
+  buildLaneDay(day: string, omitMonthCounts?: true): ReturnType<QueueDayReads["buildLaneDay"]> {
+    return this.#dayReads.buildLaneDay(day, omitMonthCounts);
   }
 
   processFactsChanged(): void {
@@ -263,7 +263,7 @@ export class RunQueueProjection {
     return this.#dayReads.stampDay(day, read, cursor);
   }
 
-  servedDashboardDay(day: string, request: Omit<DashboardDayReadOptions, "initialSnapshot"> = {}): Promise<string> {
+  servedDashboardDay(day: string, request: Pick<DashboardDayReadOptions, "signal" | "slot"> = {}): Promise<string> {
     return this.#dayReads.servedDashboardDay(day, request);
   }
 
