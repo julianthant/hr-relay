@@ -37,7 +37,6 @@ export interface DashboardStreamConnection {
 interface DashboardStreamProjection extends SnapshotProjection {
   onChange(listener: (change: RunQueueProjectionChange) => void): () => void;
   health(): { readonly state: "live" | "degraded" };
-  generation(): number;
   cursor(): ChangeEnvelope["cursor"];
   descriptorSetHash(): string;
 }
@@ -274,20 +273,7 @@ export class DashboardStreamHub {
     if (this.#projection.health().state === "degraded") {
       subscriber.replace([this.#health("degraded")]);
     } else if (resume === undefined) {
-      this.#projection.takeCursor();
-      const framed = Promise.withResolvers<void>();
-      subscriber.framed = framed;
-      const abort = () => framed.reject(signal?.reason);
-      signal?.addEventListener("abort", abort, { once: true });
-      try {
-        this.#snapshots.handoff(subscriber, deferMonthCounts);
-        this.#subscribers.add(subscriber);
-        subscriber.push(this.#health("live"));
-        await framed.promise;
-      } catch (error) {
-        this.#closeSubscriber(subscriber);
-        throw error;
-      } finally { signal?.removeEventListener("abort", abort); }
+      await this.#frameInitialDay(subscriber, signal, deferMonthCounts);
     } else {
       const handoff: OutboxEntry[] = [this.#health("live")];
       for (const entry of resume.replay) {
@@ -300,18 +286,32 @@ export class DashboardStreamHub {
     }
     const initial: DashboardStreamEnvelope[] = [hello];
     subscriber.drainInitial(initial);
-
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
       { projection: this.#projection, change: input => this.#unstamped(input), diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
       next: read,
-      get pending(): number {
-        return subscriber.pending;
-      },
+      get pending(): number { return subscriber.pending; },
       close: (): void => { this.#closeSubscriber(subscriber); },
     });
+  }
+
+  async #frameInitialDay(subscriber: Subscriber, signal: AbortSignal | undefined, deferMonthCounts?: true): Promise<void> {
+    this.#projection.takeCursor();
+    const framed = Promise.withResolvers<void>();
+    subscriber.framed = framed;
+    const abort = () => framed.reject(signal?.reason);
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      this.#snapshots.handoff(subscriber, deferMonthCounts);
+      this.#subscribers.add(subscriber);
+      subscriber.push(this.#health("live"));
+      await framed.promise;
+    } catch (error) {
+      this.#closeSubscriber(subscriber);
+      throw error;
+    } finally { signal?.removeEventListener("abort", abort); }
   }
 }
 
