@@ -416,6 +416,14 @@ Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
 Other stream transport reports name the `dashboard-day` and optional `run` topic kinds, with the HTTP status when one arrived.
 
+A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
+`monthCountsPending: true` and carries an empty `payload.monthCounts` while the counts are pending.
+Reading past that snapshot starts the full month-count proof. The stream sends the result in a
+later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
+reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
+the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
+subscription supplies month counts in its first snapshot.
+
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
 topics, never patched. A Settings or notification list read still pending when the first day
 snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
