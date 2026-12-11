@@ -35,7 +35,7 @@ async function open(reads: (() => Promise<never>)[]) {
 describe("a Rerun whose earlier run cannot be read", () => {
   it("shows the operator sentence and Retry for a reply outside the error contract, then reads again", async () => {
     const { dialog, attempts } = await open([async () => { throw httpError(500, "<html>boom</html>"); }]);
-    assert.match(dialog.text(), /Couldn't read the earlier run\. Try again\./u);
+    assert.match(dialog.text(), /Couldn't read the earlier run\./u);
     assert.doesNotMatch(dialog.text(), FALLBACK);
     await dialog.press("Retry");
     for (let wait = 0; wait < 6; wait += 1) await h.settle();

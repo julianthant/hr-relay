@@ -671,7 +671,7 @@ describe("runDialogControls", () => {
       { activity: { kind: "planning", request: 1, for: FP } }, { activity: { kind: "checking-warnings", request: 1, for: FP } }, { activity: submitting() }, { activity: replanning },
       { detached: [submitting()] }, { detached: [replanning] }, { recovery: { state: "unreadable", message: "m" } }, { recovery: { state: "retained", command: command(PLAN_A) } },
       { recovery: { state: "retained", command: command(PLAN_B) }, shown: shownA }, { source: rerunReady() }, { source: rerunReady({ warning: WARNING }) }, { source: rerunReady({ warning: WARNING, warningFor: FP }) },
-      { source: { kind: "rerun", request: RERUN, load: { state: "loading", request: 1 } } }, { source: { kind: "rerun", request: RERUN, load: { state: "failed", message: "m" } } }];
+      { source: { kind: "rerun", request: RERUN, load: { state: "loading", request: 1 } } }, { source: { kind: "rerun", request: RERUN, load: { state: "failed", message: "m", retryable: true } } }];
     let admitted = 0, refused = 0;
     for (const gate of variants) for (const stage of ["Input", "Steps", "Start"] as const) for (const patch of states) {
       const state = at({ stage, ...patch });
