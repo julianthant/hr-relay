@@ -175,10 +175,11 @@ async function checkDraft(branch: string | undefined): Promise<void> {
   if (!/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(draft)) {
     reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
   }
-  const merge = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_REF?.endsWith("/merge");
-  if (process.env.GITHUB_EVENT_NAME === "push" && branch && process.env.GITHUB_REF_NAME !== branch &&
-    gitText(["rev-parse", "--is-shallow-repository"]) === "true") return;
-  const base = merge ? gitText(["rev-parse", "HEAD^1"]) : gitText(["merge-base", "origin/development", "HEAD"]);
+  const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
+  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
+  const merge = sparse && shallow;
+  if (shallow && !sparse && branch && gitText(["branch", "--show-current"]) !== branch) return;
+  const base = merge ? gitText(["rev-parse", "--verify", "HEAD^1"]) : gitText(["merge-base", "origin/development", "HEAD"]);
   if (merge && !existsSync("node_modules/typescript")) {
     execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
   }

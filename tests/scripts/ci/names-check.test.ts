@@ -103,7 +103,7 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
   const draft = `Closes #2758\nObligation: ${path}:1 | ${rule} | ${test}:`;
   const check = (input: string) => spawnSync(process.execPath, [
     resolve("scripts/ci/names-check.ts"), "--branch", "task/storage/damage", "--base", "development", "--closing-line",
-  ], { cwd: root, encoding: "utf8", input, env: { ...process.env, GITHUB_EVENT_NAME: undefined } });
+  ], { cwd: root, encoding: "utf8", input });
   try {
     initRepo(root);
     mkdirSync(join(root, "src"));
