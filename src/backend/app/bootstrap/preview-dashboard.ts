@@ -57,18 +57,21 @@ async function servePreviewDashboard({ backendPort, lockPort, storeDirectory }: 
   }
 }
 
-function handleShutdown(stop: () => Promise<void>): void {
+function handleShutdown(stop: () => Promise<void>): () => void {
   const onSignal = (): void => {
     void previewClosureCode(stop()).then(code => { process.exit(code); });
   };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
+  return onSignal;
 }
 
 export async function runEphemeralPreview(storeDirectory: string): Promise<void> {
   validatePreviewStoreDirectory(storeDirectory);
   const { backendPort, lockPort, stop } = await servePreviewDashboard({ backendPort: 0, lockPort: 0, storeDirectory });
-  handleShutdown(stop);
+  const shutdown = handleShutdown(stop);
+  if (!process.connected) return shutdown();
+  process.once("disconnect", shutdown);
   process.send?.({ type: "hrauto-dashboard-ready", backendPort, lockPort });
 }
 

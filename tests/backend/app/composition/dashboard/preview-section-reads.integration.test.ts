@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -38,6 +38,18 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
+function previewExit(child: ChildProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let failure: Error | undefined;
+    child.once("error", error => { failure = error; });
+    child.once("close", (code, signal) => {
+      if (failure !== undefined) reject(failure);
+      else if (code === null) reject(new Error(`preview terminated by signal ${String(signal)}`));
+      else resolve(code);
+    });
+  });
+}
+
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
 function launchPreview(directory: string, entry = previewEntry) {
@@ -49,8 +61,8 @@ function launchPreview(directory: string, entry = previewEntry) {
         ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) },
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
-    const stopped = once(child, "close").then(([code]: unknown[]) => z.number().int().parse(code)).finally(release);
-    const stop = () => { child.kill("SIGTERM"); return stopped; };
+    const stopped = previewExit(child).finally(release);
+    const stop = () => { if (child.connected) child.disconnect(); return stopped; };
     const ready = Promise.race([
       once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
       stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
@@ -100,7 +112,12 @@ async function startPreview(directory: string, entry?: string) {
     }
     throw thrown(last);
   } catch (error) {
-    await stop();
+    try {
+      const code = await stop();
+      if (code !== 0) throw new Error(`preview cleanup exited with code ${String(code)}`);
+    } catch (cleanup) {
+      if (cleanup !== error) throw new AggregateError([error, cleanup], "preview startup and cleanup failed");
+    }
     throw error;
   }
 }
