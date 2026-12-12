@@ -70,6 +70,21 @@ function pageBudget(table: string, row: unknown) {
   return { row, counts };
 }
 
+function startupChecks(reads: readonly Read[]) {
+  return {
+    checkScan(table: string) {
+      const scans = reads.filter(read => !read.invariant && read.tables.has(table)
+        && !read.tables.has("ocr_review_revisions") && read.lookups() === 0);
+      assert.deepEqual(scans.map(read => read.executions()), [1], table + " scan budget");
+    },
+    checkInvariants(table: string, expected: number[]) {
+      const matches = reads.filter(read => read.invariant && read.tables.has(table));
+      assert.deepEqual(matches.map(read => read.tables.get(table)), expected, table + " invariant budget");
+      for (const read of matches) assert.equal(read.executions(), 1, table + " invariant executions");
+    },
+  };
+}
+
 function observeReads(repeat = false, fault?: StartupFault) {
   const prepareRead = createReadPreparer({ DatabaseSync, constants });
   const reads: Read[] = [];
@@ -97,16 +112,7 @@ function observeReads(repeat = false, fault?: StartupFault) {
   });
   return {
     decoded: rows.decoded, checkPage: rows.checkPage,
-    checkScan(table: string) {
-      const scans = reads.filter(read => !read.invariant && read.tables.has(table)
-        && !read.tables.has("ocr_review_revisions") && read.lookups() === 0);
-      assert.deepEqual(scans.map(read => read.executions()), [1], table + " scan budget");
-    },
-    checkInvariants(table: string, expected: number[]) {
-      const matches = reads.filter(read => read.invariant && read.tables.has(table));
-      assert.deepEqual(matches.map(read => read.tables.get(table)), expected, table + " invariant budget");
-      for (const read of matches) assert.equal(read.executions(), 1, table + " invariant executions");
-    },
+    ...startupChecks(reads),
     count(name: string, include: (tables: ReadonlyMap<string, number>) => boolean = () => true) {
       const matches = reads.filter(read => !read.invariant && read.tables.has(name) && include(read.tables));
       return { prepares: matches.filter(read => read.prepared).length, queries: matches.reduce((sum, read) => sum + read.executions(), 0),

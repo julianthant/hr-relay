@@ -193,7 +193,7 @@ it("loads no candidates for a missing run and one origin per requested run acros
       assert.equal(observed.read(() => journal.findRunOrigin(missing), { commands: [], audits: [] }), undefined);
       assert.equal(observed.projections.length, 0);
       for (const [index, id] of ids.entries()) {
-        const origin = origins[index];
+        const origin: ReturnType<typeof journal.findRunOrigin> = origins[index];
         assert.ok(origin);
         const selection = { commands: [origin.commandId], audits: [] };
         assert.deepEqual(observed.read(() => journal.findRunOrigin(id), selection), origin);
