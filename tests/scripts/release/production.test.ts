@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { startRelay } from "../../../scripts/dev/relay.js";
 import { githubRelease, remote, repository } from "../../../scripts/release/github.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import { ProductionSmokeError } from "../../../scripts/release/production-smoke.js";
@@ -41,14 +42,20 @@ function installCheckout(checkout: string, output: string, status: number) {
   chmodSync(tsx, 0o755);
 }
 
-function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false, failedBuilds = [] }: {
+function temporaryHome() {
+  const home = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-smoke-test-"));
+  temporaries.push(home);
+  return home;
+}
+
+function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false, failedBuilds = [], listener }: {
+  listener?: { home: string; command: string };
   postSmokeLookup?: () => Promise<void>;
   checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["deployAndRestartDashboard"]>[2];
   competingListener?: boolean;
   failedBuilds?: readonly ("attempted" | "previous")[];
 } = {}) {
-  const home = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-smoke-test-"));
-  temporaries.push(home);
+  const home = listener?.home ?? temporaryHome();
   const checkout = join(home, "Projects", "hr-relay");
   if (postSmokeLookup === undefined) installCheckout(checkout, "failed: sign-in route\n", 1);
   else installCheckout(checkout, "passed\n", 0);
@@ -118,7 +125,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   vi.mocked(execFileSync).mockImplementation((program, args = []) => {
     const command = args.join(" ");
     if (program === "lsof") return `n${checkout}`;
-    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
+    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : listener?.command ?? `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
     operations.push(`${program} ${command}`.replace(` -C ${checkout}`, ""));
     if (program === "npm") {
       if (command === "run web:build") {
@@ -170,6 +177,21 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
 }
 
 describe("failed production release", () => {
+  it("recognizes the bundled launcher's backend command before stopping the dashboard", async () => {
+    const home = temporaryHome();
+    const outdir = join(home, "Projects", "hr-relay", "dist", "backend", "a".repeat(64));
+    const intercepted = new Error("intercept backend spawn");
+    let command = "";
+    vi.mocked(spawn).mockImplementationOnce((program, args) => {
+      command = [program, ...(args ?? [])].join(" ");
+      throw intercepted;
+    });
+    await expect(startRelay({ directory: join(home, "launcher"), lockPort: 0, outdir })).rejects.toBe(intercepted);
+    const { release, operations } = failedRelease(true, { listener: { home, command } });
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
+    expect(operations).toContain("stop dashboard");
+  });
+
   it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
 
