@@ -119,7 +119,8 @@ function unseekedTableReads(plan: readonly string[]): string[] {
   return plan.filter(line => {
     const table = /^(?:SCAN|SEARCH) (?:(?:main|history)\.)?(commands|run_references)\b/u.exec(line)?.[1];
     if (!table) return false;
-    if (line === `SCAN ${table}` && plan.includes(`CO-ROUTINE ${table}`) &&
+    const readsResult = line === `SCAN ${table}` || line.startsWith(`SEARCH ${table} USING AUTOMATIC `);
+    if (readsResult && plan.includes(`CO-ROUTINE ${table}`) &&
       ["main", "history"].every(schema => plan.some(step => step.startsWith(`SEARCH ${schema}.${table} `)))) return false;
     return !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line);
   });
