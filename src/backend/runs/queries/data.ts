@@ -76,7 +76,7 @@ function provenanceFor(run: RunRecord, descriptor: AnyWorkflowDescriptor | undef
   }
   const asserted = stored.assertion === undefined ? {} : {
     assertedStep: String(stored.assertion.step),
-    ...(descriptor === undefined ? {} : { typedMark: typedMarkOf(run, descriptor, String(stored.assertion.step), String(stored.nodeId), fieldPath) }),
+    ...(descriptor === undefined ? {} : { typedMark: typedMarkOf(run, descriptor, String(stored.assertion.step), { nodeId: String(stored.nodeId), fieldPath }) }),
   };
   if (best === undefined) return asserted;
   return {
