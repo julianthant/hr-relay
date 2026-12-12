@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { importProfileLibrary } from "../../../scripts/profiles/profile-copy.js";
 import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { branchProfilePorts, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, rmSync: vi.fn(actual.rmSync) };
+});
 
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
@@ -140,4 +145,58 @@ it("refuses branch library imports before reading source backups or opening the 
       sourceWorkspace: tmpdir(), targetWorkspace, sourceProfile: randomUUID(),
     }, lock)).rejects.toThrow("destination-not-isolated");
   } finally { await lock.close(); }
+});
+
+it.each(["ports", "branch"])("rejects a structurally valid %s substitution on reuse and removal", async field => {
+  const { root, registry, options } = fixture();
+  await runBranchCopy(options);
+  const original = readFileSync(registry, "utf8");
+  const branch = field === "branch" ? "task-one" : options.branch;
+  const changed = field === "branch" ? original.replace(options.branch, branch)
+    : original.replace(/1800[0-3]/gu, port => String(Number(port) + 4));
+  expect(changed).not.toEqual(original);
+  writeFileSync(registry, changed);
+  const marker = join(root, "branch-task-one", ".relay-branch");
+  const bytes = readFileSync(marker);
+  for (const remove of [false, true]) {
+    await expect(runBranchCopy({ ...options, branch, remove })).rejects.toThrow("branch-owner-mismatch");
+    expect(readFileSync(registry, "utf8")).toBe(changed);
+    expect(readFileSync(marker)).toEqual(bytes);
+  }
+});
+
+it.each(["missing", "stale"])("preserves an orphaned branch when the registry is %s", async kind => {
+  const { options, registry, root } = fixture();
+  await runBranchCopy(options);
+  const stale = '{"schemaVersion":1,"profiles":[]}';
+  if (kind === "missing") rmSync(registry);
+  else writeFileSync(registry, stale);
+  await expect(runBranchCopy({ ...options, branch: "second" })).rejects.toThrow("branch-registry-mismatch");
+  expect(existsSync(join(root, "branch-task-one", ".relay-branch"))).toBe(true);
+  expect(existsSync(join(root, "branch-second"))).toBe(false);
+  if (kind === "missing") expect(existsSync(registry)).toBe(false);
+  else expect(readFileSync(registry, "utf8")).toBe(stale);
+});
+
+it("retains the owner and ports through a failed deletion until removal succeeds on retry", async () => {
+  const { options, root, registry } = fixture();
+  await runBranchCopy(options);
+  const folder = join(root, "branch-task-one");
+  const marker = join(folder, ".relay-branch");
+  const owner = readFileSync(marker);
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  vi.mocked(rmSync).mockImplementation((path, flags) => {
+    if (String(path).endsWith(".tracker") || String(path).includes(".removing-")) throw new Error("file locked");
+    actual.rmSync(path, flags);
+  });
+  try {
+    await expect(runBranchCopy({ ...options, remove: true })).rejects.toThrow("file locked");
+  } finally { vi.mocked(rmSync).mockRestore(); }
+  expect(readFileSync(marker)).toEqual(owner);
+  expect(readFileSync(registry, "utf8")).toContain(options.branch);
+  await expect(runBranchCopy(options)).rejects.toThrow("removal-pending");
+  expect(await runBranchCopy({ ...options, branch: "second" })).toContain("backend 18004");
+  await runBranchCopy({ ...options, remove: true });
+  expect(existsSync(folder)).toBe(false);
+  expect(await runBranchCopy({ ...options, branch: "third" })).toContain("backend 18000");
 });
