@@ -54,7 +54,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const close of cleanups.splice(0).reverse()) await close();
 });
-
 it("reads continuation issuance for several runs without rescanning the journal for each run", async () => {
   const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
   cleanups.push(h.dispose);
@@ -138,7 +137,6 @@ async function settledRetriedDelegation() {
 function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
   return observeJournalLookups({ DatabaseSync, StatementSync, constants }, { projectionSchemas, validations }, passes, fault);
 }
-
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
   const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
   cleanups.push(h.dispose);
@@ -262,7 +260,6 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
   finally { fault.mockRestore(); }
   assert.deepEqual(batch(), receipt);
 }
-
 it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
   const { f, runs, manifests, retryIds, fixture } = await settledRetriedDelegation();
   const journal = f.database.authority.lifecycleJournal;
@@ -286,26 +283,29 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
   } finally { observed.restore(); }
   checkRefreshedReceipt(f);
   using raw = new DatabaseSync(f.path, { readOnly: true });
-  const invocation = expected.invocations[0];
-  assert.ok(invocation);
-  const row = raw.prepare("SELECT * FROM commands WHERE id=?").get(invocation.commandId);
-  assert.ok(row);
-  const repeated = () => {
-    const result = lookupRead(journal, runs, manifests, retryIds);
-    assert.deepEqual(commandFromRow(row), invocation);
-    return result;
-  };
-  const duplicate = repeated();
-  assert.deepEqual(duplicate, expected);
-  const control = observeLookups();
-  try {
-    f.database.withAuthorityReadSnapshot(() => {
-      f.database.dashboard.summaryWorkflows();
-      assert.throws(() => control.read(repeated, lookupBudget(duplicate, fixture).first), /selected command decoders/u);
-    });
-  } finally { control.restore(); }
+  for (const refresh of [false, true]) {
+    const command = refresh ? expected.runs[0].refreshes[0] : expected.invocations[0];
+    assert.ok(command);
+    const row = raw.prepare("SELECT * FROM commands WHERE id=?").get(command.commandId);
+    assert.ok(row);
+    const repeated = () => {
+      const result = lookupRead(journal, runs, manifests, retryIds);
+      assert.deepEqual(commandFromRow(row), command);
+      if (refresh) result.runs[0].refreshes = [...result.runs[0].refreshes, command];
+      return result;
+    };
+    const duplicate = repeated();
+    if (refresh) assert.equal(duplicate.runs[0].refreshes.length, expected.runs[0].refreshes.length + 1);
+    else assert.deepEqual(duplicate, expected);
+    const control = observeLookups();
+    try {
+      f.database.withAuthorityReadSnapshot(() => {
+        f.database.dashboard.summaryWorkflows();
+        assert.throws(() => control.read(repeated, lookupBudget(duplicate, fixture).first), /selected command decoders/u);
+      });
+    } finally { control.restore(); }
+  }
 });
-
 it("reads archived and current lifecycle commands through the attached history in archive-then-native order", async () => {
   const { f, runs: archivedRuns, manifests, retryIds, fixture } = await settledRetriedDelegation();
   const backups = new AuthorityBackupService(f.profile.admission, f.database.backup, { directory: join(f.stateRoot, "backups", "authority") }, f.clock);
@@ -345,7 +345,6 @@ it("reads archived and current lifecycle commands through the attached history i
     assert.deepEqual(observed.scans, [], "archive lookups seek commands and run references by index");
   } finally { observed.restore(); }
 });
-
 it("keeps recovery issuance on the new run and respects exact resume versions", async () => {
   const h = await sourceBoundHarness(failedSourceReadDescriptor, world => sourceBoundReadStores(world, 2));
   cleanups.push(h.dispose);

@@ -196,6 +196,13 @@ describe("list index plans", () => {
 function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
   using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
   const store = tagged.createTagStore();
+  const earlier = tagged.prepare("SELECT id FROM run_failures ORDER BY id");
+  const preloaded = reopenForAudit(fixture);
+  try {
+    assert.throws(() => auditBatchReads(preloaded, pages, false, () => {
+      assert.ok(earlier.get());
+    }), /page counters/u);
+  } finally { preloaded.close(); }
   const batchControl = reopenForAudit(fixture);
   try {
     assert.throws(() => auditBatchReads(batchControl, pages, false, () => {
@@ -227,6 +234,9 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
       if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
     }
     auditStartupReads(fixture.profile.path, ids.length);
+    for (const schema of ["run", "native"]) {
+      assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, () => validations.repeatNormalized(schema)), /startup counters/u);
+    }
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, "decode-run-row"),
       /startup counters/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
