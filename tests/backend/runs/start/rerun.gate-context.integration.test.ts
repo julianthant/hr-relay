@@ -162,6 +162,21 @@ it("plans a fresh rerun from a transaction with a recorded conditional gate skip
   assert.notEqual(h.start(confirmed).envelope.runId, source.runId);
 });
 
+it("previews a transaction after an earlier claim skipped its gate in the same attempt", async () => {
+  const h = await harness(gateTransaction, [1]);
+  const { run, source, skip } = await skippedGateRerunSource(h);
+  const [checkpoint] = transactionEffects(h).checkpoints;
+  assert.ok(checkpoint && skip.fact.kind === "step-finished");
+  assert.equal(skip.fact.attempt, checkpoint.attempt);
+  assert.equal(skip.fact.execution, `${run.envelope.traceId}/approval#1.1`);
+  const repositories = h.database.authority;
+  const preview = previewRerunWarnings({ ...repositories,
+    runs: { ...repositories.runs, get: () => ({ ...run, claimGeneration: 2 }) },
+    runCheckpoints: { ...repositories.runCheckpoints, listByItem: () => [{ ...checkpoint, claimGeneration: 2 }] },
+  }, h.descriptor, source);
+  assert.deepEqual(preview.warnings.map(({ nodeId }) => nodeId), [WRITE_FIXTURE_NODE_ID]);
+});
+
 it("refuses a rerun when the conditional gate has neither a result nor a recorded skip", async () => {
   const h = await harness(gateTransaction, [1]);
   const { source, skip } = await skippedGateRerunSource(h);
