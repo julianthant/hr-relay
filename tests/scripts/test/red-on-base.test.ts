@@ -55,7 +55,6 @@ describe("red-on-base plan", () => {
     write(changedFile, redOnBaseCases.after);
     write(newFile, redOnBaseCases.newCase);
     const head = commit();
-
     const expected = {
       run: [
         { file: changedFile, cases: ["changed", "variant %i", "added"] },
@@ -79,7 +78,6 @@ describe("red-on-base plan", () => {
     ];
     for (const { file } of excluded) write(file, redOnBaseCases.newCase);
     const head = commit();
-
     expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded });
   });
 
@@ -95,7 +93,6 @@ describe("red-on-base plan", () => {
     write("tests/support/fixture.ts", redOnBaseCases.newCase);
     write(changedFile, `const helper = 1;\n${redOnBaseCases.before}`);
     const head = commit();
-
     expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [] });
   });
 
@@ -103,7 +100,6 @@ describe("red-on-base plan", () => {
     const { root, commit } = fixture();
     const sha = commit();
     const result = runCommand(root, invalid === "base" ? "missing-base" : sha, invalid === "head" ? "missing-head" : sha);
-
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("RedOnBaseRefError");
@@ -117,7 +113,6 @@ describe("red-on-base plan", () => {
     write(newFile, redOnBaseCases.newCase);
     const head = commit();
     const result = runCommand(root, base, head);
-
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       run: [
@@ -134,13 +129,18 @@ describe("red-on-base plan", () => {
     write(newFile, redOnBaseCases.malformed);
     const head = commit();
     const result = runCommand(root, base, head);
-
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("RedOnBaseParseError");
     expect(result.stderr).toContain(newFile);
   });
 });
+
+const withMissingResult = (cases: string) => `import { existsSync, writeFileSync } from "node:fs";
+import { expect, it } from "vitest";
+${cases}
+if (!existsSync(".collected")) it("covered", () => expect(1).toBe(2));
+writeFileSync(".collected", "yes");`;
 
 function workflowFixture() {
   const repo = fixture();
@@ -209,15 +209,11 @@ describe("red-on-base workflow proof", () => {
   it("annotates every refusal once, escapes commands and keeps the summary plain", () => {
     const repo = workflowFixture();
     const unmatched = "tests/row,1%25.test.tsx";
-    repo.write(newFile, [
-      'import { existsSync, writeFileSync } from "node:fs";',
-      'import { expect, it } from "vitest";',
-      'it("green%0A\\r\\n::warning::", () => expect(1).toBe(1));',
+    repo.write(newFile, withMissingResult(['it("green%0A\\r\\n::warning::", () => expect(1).toBe(1));',
       'if (!existsSync(".collected")) it("missing", () => expect(1).toBe(2));',
-      'writeFileSync(".collected", "yes");',
-    ].join("\n"));
+    ].join("\n")));
     repo.write(unmatched, 'import { it } from "vitest"; it("tsx", () => {});');
-    repo.commit();
+    repo.commit(JSON.stringify({ file: newFile, case: "covered", reason: "move" }));
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain("Missing base result for");
@@ -226,21 +222,25 @@ describe("red-on-base workflow proof", () => {
       prefix + "green%250A%0D%0A::warning::: requires a failing base result, got passed",
       expect.stringMatching(/^::error file=tests\/new\.test\.ts::missing: Missing base result for .+/u),
       prefix + "missing: requires a failing base result, got pending",
+      expect.stringMatching(/^::error file=tests\/new\.test\.ts::covered: Missing base result for .+/u),
       "::error file=tests/row%2C1%2525.test.tsx::cannot grade: not collected by any Vitest project",
     ]);
     expect(result.summary).toBe([
       "## Red-on-base proof", "", `Base: ${repo.git("rev-parse", "origin/development")}`, "", "~~~text",
       `"${newFile}" · "green%0A\\r\\n::warning::": passed`, `"${newFile}" · "missing": pending`,
+      `"${newFile}" · "covered": pending; exception: "move"`,
       `"${unmatched}": not collected by any Vitest project`, "~~~", "",
     ].join("\n"));
   });
 
   it("emits no errors for a red case and an excepted passing case", () => {
     const repo = workflowFixture();
-    repo.write(newFile, 'import { expect, it } from "vitest"; it("red", () => expect(1).toBe(2)); it("green", () => expect(1).toBe(1));');
+    repo.write(newFile, withMissingResult('it("red", () => expect(1).toBe(2)); it("green", () => expect(1).toBe(1));'));
+    repo.commit(JSON.stringify({ file: newFile, case: "covered", reason: "move" }));
     repo.commit(JSON.stringify({ file: newFile, case: "green", reason: "move" }));
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Missing base result for");
     expect(result.annotations).toEqual([]);
   });
 
