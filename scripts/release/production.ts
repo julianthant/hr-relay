@@ -47,6 +47,7 @@ async function stopSpawnedDashboard(pid: number | undefined): Promise<void> {
   }
 }
 
+// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.
 function runsBundledBackend(pid: string, checkout: string): boolean {
   const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
