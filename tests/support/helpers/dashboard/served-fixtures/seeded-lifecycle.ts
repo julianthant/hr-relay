@@ -409,7 +409,7 @@ function terminalizeDone(world: SeedWorld, run: RunRecord, _outboxId: string): v
       { state: "resolved", nodeId: "active-status", checkpoint },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
     ],
-    manualClock(SEEDED_AT),
+    { clock: manualClock(SEEDED_AT) },
   );
   const result = built.record;
   world.database.runLifecycle.terminalizeSuccess({

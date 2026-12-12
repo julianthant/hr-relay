@@ -195,7 +195,7 @@ function seedTerminalAuthority(database: AuthorityDatabase) {
     ...identityEvidence,
     { state: "resolved", nodeId: "active-status", checkpoint },
     { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
-  ], CLOCK);
+  ], { clock: CLOCK });
   const successAuthorization = {
     kind: "done" as const,
     runId: built.record.runId,

@@ -86,8 +86,10 @@ describe("fanOutQueuedRuns", () => {
     const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => {} });
     const descriptor = { ...personLookupDescriptor, enqueue: "supersede-active" as const };
     const seed = (sessionId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-      repositories, lifecycle, message => { throw new Error(message); }, descriptor,
-      baseEnvelope(database, sessionId), [plannedEntry(eid)], NOW, "fixture fan-out",
+      repositories, lifecycle, message => { throw new Error(message); }, {
+        descriptor,
+        envelope: baseEnvelope(database, sessionId), planned: [plannedEntry(eid)], now: NOW, origin: "fixture fan-out",
+      },
     )).runs[0];
     const owned = seed("bbbbbbbb-0003-4000-8000-000300000000", "20202020");
     assert.ok(owned);
@@ -106,8 +108,10 @@ describe("fanOutQueuedRuns", () => {
 
     try {
       assert.throws(() => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-        repositories, lifecycle, message => { throw new Error(message); }, descriptor,
-        baseEnvelope(database, sessionId), [plannedEntry("10101010"), plannedEntry("20202020")], NOW, "fixture fan-out",
+        repositories, lifecycle, message => { throw new Error(message); }, {
+          descriptor,
+          envelope: baseEnvelope(database, sessionId), planned: [plannedEntry("10101010"), plannedEntry("20202020")], now: NOW, origin: "fixture fan-out",
+        },
       )), new RegExp(`^Error: superseding run ${owned.envelope.runId} unexpectedly reported refused inside an exclusive authority transaction$`, "u"));
 
       assert.deepEqual(database.authority.runs.listByWorkflow(descriptor.id), before);
@@ -129,8 +133,10 @@ describe("fanOutQueuedRuns", () => {
     const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
     const sessionId = "bbbbbbbb-0007-4000-8000-000700000000";
     const fanOut = (commandId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-      repositories, lifecycle, message => { throw new Error(message); }, personLookupDescriptor,
-      { ...baseEnvelope(database, sessionId), commandId }, [plannedEntry(eid)], NOW, "fixture fan-out",
+      repositories, lifecycle, message => { throw new Error(message); }, {
+        descriptor: personLookupDescriptor,
+        envelope: { ...baseEnvelope(database, sessionId), commandId }, planned: [plannedEntry(eid)], now: NOW, origin: "fixture fan-out",
+      },
     ));
     fanOut(sessionId, "10101010");
     const before = database.authority.runs.listByWorkflow(personLookupDescriptor.id);
@@ -148,8 +154,10 @@ describe("fanOutQueuedRuns", () => {
     const database = await openDatabase();
     const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
     const fanOut = (sessionId: string, eids: readonly string[]) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-      repositories, lifecycle, message => { throw new Error(message); }, personLookupDescriptor,
-      baseEnvelope(database, sessionId), eids.map(plannedEntry), NOW, "fixture fan-out",
+      repositories, lifecycle, message => { throw new Error(message); }, {
+        descriptor: personLookupDescriptor,
+        envelope: baseEnvelope(database, sessionId), planned: eids.map(plannedEntry), now: NOW, origin: "fixture fan-out",
+      },
     ));
     const [active] = fanOut("bbbbbbbb-0009-4000-8000-000900000000", ["20202020"]).runs;
     assert.ok(active);
@@ -173,9 +181,11 @@ describe("fanOutQueuedRuns", () => {
     const refusals: unknown[] = [];
 
     assert.throws(() => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-      repositories, lifecycle, (message, refusal) => { refusals.push(refusal); throw new Error(message); }, personLookupDescriptor,
-      { ...baseEnvelope(database, sessionId), relaunch: { archivedRunId: UUID_4, archiveFingerprint: "f".repeat(64) } },
-      [plannedEntry("10101010")], NOW, "fixture fan-out",
+      repositories, lifecycle, (message, refusal) => { refusals.push(refusal); throw new Error(message); }, {
+        descriptor: personLookupDescriptor,
+        envelope: { ...baseEnvelope(database, sessionId), relaunch: { archivedRunId: UUID_4, archiveFingerprint: "f".repeat(64) } },
+        planned: [plannedEntry("10101010")], now: NOW, origin: "fixture fan-out",
+      },
     )), /^Error: archive relaunch is retired$/u);
 
     assert.deepEqual(refusals, [{ reason: "invalid-state" }]);
@@ -196,8 +206,10 @@ describe("fanOutQueuedRuns", () => {
     const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
 
     assert.throws(() => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
-      repositories, lifecycle, message => { throw new Error(message); }, personLookupDescriptor,
-      envelope, [plannedEntry("10101010")], NOW, "fixture fan-out",
+      repositories, lifecycle, message => { throw new Error(message); }, {
+        descriptor: personLookupDescriptor,
+        envelope, planned: [plannedEntry("10101010")], now: NOW, origin: "fixture fan-out",
+      },
     )), /^Error: fan-out has no active runtime config$/u);
 
     assert.deepEqual(database.authority.runs.listByWorkflow(personLookupDescriptor.id), []);
@@ -211,11 +223,13 @@ describe("fanOutQueuedRuns", () => {
       repositories,
       new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
       (message) => { throw new Error(message); },
-      personLookupDescriptor,
-      baseEnvelope(database, "bbbbbbbb-0001-4000-8000-000100000000", stepOmissions),
-      [plannedEntry("10873698")],
-      NOW,
-      "fixture fan-out",
+      {
+        descriptor: personLookupDescriptor,
+        envelope: baseEnvelope(database, "bbbbbbbb-0001-4000-8000-000100000000", stepOmissions),
+        planned: [plannedEntry("10873698")],
+        now: NOW,
+        origin: "fixture fan-out",
+      },
     ));
     const run = database.authority.runs.listByWorkflow("person-lookup")[0];
     assert.ok(run !== undefined);
@@ -228,11 +242,13 @@ describe("fanOutQueuedRuns", () => {
       repositories,
       new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
       (message) => { throw new Error(message); },
-      personLookupDescriptor,
-      baseEnvelope(database, "bbbbbbbb-0002-4000-8000-000200000000"),
-      [plannedEntry("10101010")],
-      NOW,
-      "fixture fan-out",
+      {
+        descriptor: personLookupDescriptor,
+        envelope: baseEnvelope(database, "bbbbbbbb-0002-4000-8000-000200000000"),
+        planned: [plannedEntry("10101010")],
+        now: NOW,
+        origin: "fixture fan-out",
+      },
     ));
     const run = database.authority.runs.listByWorkflow("person-lookup")[0];
     assert.ok(run !== undefined);

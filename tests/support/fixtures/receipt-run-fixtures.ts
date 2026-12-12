@@ -40,7 +40,7 @@ export function seedPersonLookupExitRun(
       { state: "resolved", nodeId: "active-status", checkpoint: activeStatus },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
     ],
-    manualClock(new Date(EXIT_TERMINAL_AT)),
+    { clock: manualClock(new Date(EXIT_TERMINAL_AT)) },
   );
   database.runLifecycle.terminalizeSuccess(
     {
@@ -207,7 +207,7 @@ export function identityGateReceiptEvidence(): IdentityGateReceiptEvidence {
       version: 17,
     },
     [{ state: "resolved", nodeId: "approval", checkpoint: approvalCheckpoint }],
-    manualClock(new Date(GATE_TERMINAL_AT)),
+    { clock: manualClock(new Date(GATE_TERMINAL_AT)) },
   );
 
   return {

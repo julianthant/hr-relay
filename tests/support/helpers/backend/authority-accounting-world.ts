@@ -341,7 +341,7 @@ export function createAuthorityAccountingTestWorld() {
       ...identityEvidence,
       { state: "resolved", nodeId: "active-status", checkpoint },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
-    ], CLOCK);
+    ], { clock: CLOCK });
     return {
       request: {
         result: built.record,

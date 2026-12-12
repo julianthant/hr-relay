@@ -12,12 +12,13 @@ import {
 
 export { TerminalDependencyEvidenceSchema };
 
+type ResultOptions = { clock: Clock; schemaReader?: EvidenceSchemaReader };
 
 export function buildRunResult(
   descriptor: AnyWorkflowDescriptor,
   currentRun: unknown,
   evidence: unknown,
-  ...[clock, schemaReader]: [clock: Clock, schemaReader?: EvidenceSchemaReader]
+  { clock, schemaReader }: ResultOptions,
 ): Readonly<{ record: RunResultRecord; authorization: object }> {
   return workflowTerminalResultExecution(descriptor).build(
     RunRecordSchema.parse(currentRun),
@@ -27,11 +28,10 @@ export function buildRunResult(
   );
 }
 
-
 export function buildRunPreviewResult(
   descriptor: AnyWorkflowDescriptor,
   currentRun: unknown,
-  ...[preview, evidence, clock, schemaReader]: [preview: unknown, evidence: unknown, clock: Clock, schemaReader?: EvidenceSchemaReader]
+  { preview, evidence, clock, schemaReader }: ResultOptions & { preview: unknown; evidence: unknown },
 ): Readonly<{ record: RunResultRecord; authorization: object }> {
   return workflowTerminalResultExecution(descriptor).buildPreview(
     RunRecordSchema.parse(currentRun),
