@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import { predecessorEvidenceSchemaHash } from "../../../../src/backend/storage/sqlite/evidence-schema-upgrade.js";
 import { JsonValueSchema, type JsonValue } from "../../../../src/rules/validation/canonical-json.js";
+import type { compositionClaimRunning, compositionHarness } from "../separations-composition-fixtures.js";
 import { simulatePreviousSeparationsInputGeneration } from "./retired-separations-run.js";
 
 function merge(example: JsonValue, value: JsonValue): JsonValue {
@@ -27,10 +28,9 @@ function mockPredecessorHashes() {
   });
 }
 
-type Composition = typeof import("../separations-composition-fixtures.js");
-type Harness = Awaited<ReturnType<Composition["compositionHarness"]>>;
+type Harness = Awaited<ReturnType<typeof compositionHarness>>;
 
-async function recordQueuedRun(h: Harness, run: ReturnType<Composition["compositionClaimRunning"]>["run"], title: string) {
+async function recordQueuedRun(h: Harness, run: ReturnType<typeof compositionClaimRunning>["run"], title: string) {
   const { createTimelineEmitter } = await import("../../../../src/backend/storage/events/timeline-emitter.js");
   const { runQueuedSpanEvent } = await import("../../../../src/backend/runs/commands/run-queued-span.js");
   const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../../../src/rules/identity/ids.js");
@@ -38,8 +38,9 @@ async function recordQueuedRun(h: Harness, run: ReturnType<Composition["composit
     actorId: LOCAL_OPERATOR_ACTOR_ID, title }));
 }
 
-async function commitPredecessor(h: Harness, { compositionQueuedRun, compositionClaimRunning,
-  compositionContext, COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE }: Composition) {
+async function commitPredecessor(h: Harness) {
+  const { compositionQueuedRun, compositionClaimRunning, compositionContext, COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE } =
+    await import("../separations-composition-fixtures.js");
   const { FINALIZATION_SCOPE_OUTPUTS } = await import("../kuali-finalization-fixtures.js");
   const { RunRecordSchema } = await import("../../../../src/models/run/record.js");
   const { RunCheckpointRecordSchema } = await import("../../../../src/models/workflow/checkpoint.js");
@@ -81,12 +82,11 @@ async function commitPredecessor(h: Harness, { compositionQueuedRun, composition
 export async function predecessorSeparationsRerun(options: Readonly<{ predecessorCredentials?: boolean; keepOpen?: boolean }> = {}) {
   mockPredecessorHashes();
   const restoreBuild = simulatePreviousSeparationsInputGeneration();
-  const composition = await import("../separations-composition-fixtures.js");
-  const { compositionHarness, COMPOSITION_TIMEKEEPER, FINALIZE_NODE } = composition;
+  const { compositionHarness, COMPOSITION_TIMEKEEPER, FINALIZE_NODE } = await import("../separations-composition-fixtures.js");
   const h = await compositionHarness();
   try {
     const { run, context, descriptor, valueId, testRunLifecycle, requireLifecycleApplied,
-      buildNodeFailureRecord, buildTerminalAuthorization, NodeIdSchema } = await commitPredecessor(h, composition);
+      buildNodeFailureRecord, buildTerminalAuthorization, NodeIdSchema } = await commitPredecessor(h);
     const current = h.database.authority.runs.get(run.envelope.runId); assert.ok(current);
     const failure = buildNodeFailureRecord({ writes: [], run: current, failureId: randomUUID(), nodeId: NodeIdSchema.parse(FINALIZE_NODE), taskId: context.node.commit.uses.id,
       error: new Error("synthetic post-completion diagnostic failure"), occurredAt: h.clock.now().toISOString() });

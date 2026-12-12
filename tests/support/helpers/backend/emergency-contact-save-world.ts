@@ -134,13 +134,14 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
     assert.equal(context.screenshot.state, "available");
     const port = ports.at(-1); assert.ok(port);
     const snapshot = await port.snapshot(); captures.push(snapshot);
-    if (options.failure === "identity-before-click" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
-    if (options.failure === "staged-page-drift" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") {
+    if (context.trigger.kind !== "task-point") return;
+    if (options.failure === "identity-before-click" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
+    if (options.failure === "staged-page-drift" && context.trigger.boundary === "before-submit") {
       await port.demotePrimary(1, defaultEmergencyContactCountry(desired));
     }
-    if (options.failure === "capture-prepare" && snapshot.observation === "staged" && context.trigger.kind === "task-point" && context.trigger.boundary === "step") throw new Error("fixture-prepare-capture-failed");
-    if (options.failure === "capture-before" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");
-    if (options.failure === "capture-after" && context.trigger.kind === "task-point" && context.trigger.boundary === "after-submit") throw new Error("fixture-after-capture-failed");
+    if (options.failure === "capture-prepare" && snapshot.observation === "staged" && context.trigger.boundary === "step") throw new Error("fixture-prepare-capture-failed");
+    if (options.failure === "capture-before" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");
+    if (options.failure === "capture-after" && context.trigger.boundary === "after-submit") throw new Error("fixture-after-capture-failed");
   } } });
   return { h, stores, state, sessions, filing };
 }

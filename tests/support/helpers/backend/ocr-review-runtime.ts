@@ -21,6 +21,7 @@ import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, defineWorkflowStore, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { READ_AT } from "../../fixtures/ocr/source-pages.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
+import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import type { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
 import type { z } from "zod";
@@ -51,7 +52,7 @@ interface ReviewedPageFacts {
 
 export type OcrFixtureStartSteps = Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
 
-type World = ReturnType<typeof createRunExecutorTestWorld>;
+type World = ReturnType<typeof createRunExecutorTestWorld<BoundProfileStorageFixture>>;
 export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" | "skip"; record?: boolean; release?: boolean; pageCount?: number;
   retainedProducer?: boolean; coordinator?: boolean; fileName?: string; dryRun?: boolean; extractWithOcr?: boolean;
   parent?: WorkflowModule; ocr?: Pick<WorkflowModule, "descriptor"> & Partial<Pick<WorkflowModule, "stores">>; ocrPage?: WorkflowModule;
