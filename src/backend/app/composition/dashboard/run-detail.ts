@@ -127,7 +127,7 @@ function composeRunReads({ native, history, start, logs }: LaneComposeContext, i
       scope = runId;
       replayRunLogs(projection, through);
       if (input === undefined) return deps;
-      return { ...deps, authority: { ...deps.authority, listGateResults: gateReader(input, deps.authority.listGateResults) } };
+      return { ...deps, authority: { ...deps.authority, listGateResults: gateReader(input, id => deps.authority.listGateResults(id)) } };
     },
   };
 }

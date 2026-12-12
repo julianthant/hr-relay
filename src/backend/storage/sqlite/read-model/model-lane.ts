@@ -33,7 +33,7 @@ export async function runModelLane(port: MessagePort, input: unknown): Promise<v
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
   const retained: { close(): void }[] = [];
-  const runView = factory?.({ native, history, start, retain: resource => { retained.push(resource); } });
+  const runView = factory?.({ native, history, start: lane.start, retain: resource => { retained.push(resource); } });
   const model = createModelReplica({ runView, database: native, history, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));

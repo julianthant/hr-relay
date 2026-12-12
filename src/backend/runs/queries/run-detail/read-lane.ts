@@ -14,7 +14,7 @@ import { ProjectionDegradedError, LogIdentityRefusedError, LogDisplayRefusedErro
   DiagnosticBundleBytesMissingError, TargetNotFoundError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import type { RunViewInput } from "../../../storage/sqlite/read-model/run-views.js";
-import { openRunBodies } from "./model-bodies.js";
+import { openRunBodies, readModelSlot } from "./model-bodies.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, searchRunStepNotes, type RunNoteScanCache } from "../run-logs.js";
 import { buildRunSection } from "../run-sections.js";
@@ -137,11 +137,11 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneC
 
 type RunLaneDefinition = LaneReadDefinition<z.output<typeof AuxiliaryRequestSchema>, LaneReply>;
 const runReadBindings = new WeakMap<RunDetailQueryDeps, {
-  lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForRunLogs?: LogWriter["waitForRunLogs"];
+  slots: Map<string, AbortController>; lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForRunLogs?: LogWriter["waitForRunLogs"];
 }>();
 
 export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition, waitForRunLogs?: LogWriter["waitForRunLogs"]): void {
-  runReadBindings.set(deps, { lanes, definition, revision: 0, waitForRunLogs });
+  runReadBindings.set(deps, { slots: new Map(), lanes, definition, revision: 0, waitForRunLogs });
 }
 
 export function hasRunDetailReadLane(deps: RunDetailQueryDeps): boolean {
@@ -215,7 +215,9 @@ export async function requestRunRead(
   }
   markRunReadPhase(signal, "lane");
   if ("captures" in parsed || parsed.kind === "panels") {
-    const body = await openRunBodies(binding.lanes.model, parsed, key, { signal, unwrap: unwrapRunReply, panel: LanePanelSchema.parse });
+    const subscriber = tab === undefined ? undefined : JSON.stringify([tab, slot]);
+    const body = await readModelSlot(binding.slots, subscriber, signal, current =>
+      openRunBodies(binding.lanes.model, parsed, key, { signal: current, unwrap: unwrapRunReply, panel: value => LanePanelSchema.parse(value) }));
     markRunReadPhase(signal, "finish");
     return body;
   }

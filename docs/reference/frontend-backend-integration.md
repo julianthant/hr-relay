@@ -460,7 +460,9 @@ serves. If the read is aborted, its commit wait ends and the writer continues pr
 The model lane keeps active and open run details and panels pinned. It refreshes them after
 committed run-tree and item changes and when the presentation log advances. A read waits for a live
 model within its deadline or fails with `DASHBOARD_READ_MODEL_UNAVAILABLE`. Capture availability
-is verified for each request. Navigation serves lazy sections, log search and attempt history. A refusal the read returned is not retried. Overflow, close and
+is verified for each request. In one tab, a newer detail request for the same run or a panel batch
+for the same set of runs supersedes the pending read with HTTP 409 and `READ_SUPERSEDED`.
+Navigation serves lazy sections, log search and attempt history. A refusal the read returned is not retried. Overflow, close and
 generation change empty the outbox and abort reads nobody else is owed.
 
 Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.

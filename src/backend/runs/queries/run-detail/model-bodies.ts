@@ -1,4 +1,5 @@
 import { RunDetailWireSchema, type RunCaptureAvailabilityWire, type RunDetailWire } from "../../../../models/dashboard/run-detail.js";
+import { ReadSupersededError } from "../../../storage/sqlite/dashboard-read-host.js";
 import { setRunViewFacts, type ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
 import type { ViewKey } from "../../../storage/sqlite/read-model/model-protocol.js";
 
@@ -15,6 +16,25 @@ function verifiedDetail(detail: RunDetailWire, target: Target) {
   return RunDetailWireSchema.parse({ ...detail, captures: target.captures, availableSections });
 }
 
+export async function readModelSlot(slots: Map<string, AbortController>, slot: string | undefined,
+  signal: AbortSignal | undefined, read: (signal: AbortSignal | undefined) => Promise<string>) {
+  if (slot === undefined) return read(signal);
+  const controller = new AbortController();
+  const previous = slots.get(slot);
+  slots.set(slot, controller);
+  previous?.abort(new ReadSupersededError());
+  try {
+    const body = await read(signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]));
+    controller.signal.throwIfAborted();
+    return body;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    if (slots.get(slot) === controller) slots.delete(slot);
+  }
+}
+
 export async function openRunBodies(model: ReadModel | undefined, request: Request, facts: string, options: {
   signal: AbortSignal | undefined;
   unwrap: (body: string) => string | undefined;
@@ -29,7 +49,8 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   const keys = targets.map((target): ViewKey => request.kind === "detail" ? `run-detail:${target.runId}` : `run-panel:${target.runId}`);
   setRunViewFacts(model, facts);
   try {
-    await Promise.all(keys.map(key => model.open(key, signal)));
+    const openView = model.open.bind(model);
+    await Promise.all(keys.map(key => openView(key, signal)));
     const bodies = targets.map((target, index) => {
       const key = keys[index];
       const current = key === undefined ? undefined : model.body(key);

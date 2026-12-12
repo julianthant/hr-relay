@@ -43,7 +43,8 @@ function previewModel(store: PreviewStore) {
   const { database: native, history, logs, lane, retain } = store;
   const { start } = lane;
   const outbox: ModelFrame[] = [];
-  let scheduled = false, closed = false;
+  let scheduled = false;
+  const lifetime = new AbortController();
   const host = createReadModel(message => {
     replica.request(message);
     if (message.kind !== "model-touch") schedule();
@@ -51,20 +52,20 @@ function previewModel(store: PreviewStore) {
   const replica = createModelReplica({ database: native, history, emit: frame => { outbox.push(frame); },
     runView: createRunDetailView({ native, history, start, logs }) });
   function schedule() {
-    if (scheduled || closed) return;
+    if (scheduled || lifetime.signal.aborted) return;
     scheduled = true;
     setImmediate(() => {
       scheduled = false;
-      if (closed) return;
+      if (lifetime.signal.aborted) return;
       try {
-        if (provedModelStep({ withProvedSource: lane.withProvedSource, step: replica.step, outbox, send: host.publish })) schedule();
-      } catch {
-        closed = true;
+        if (provedModelStep({ withProvedSource: read => lane.withProvedSource(read), step: replica.step, outbox, send: host.publish })) schedule();
+      } catch (error) {
+        lifetime.abort(error);
         host.publish({ state: "degraded" });
       }
     });
   }
-  retain({ close() { closed = true; } });
+  retain({ close() { lifetime.abort(); } });
   schedule();
   return host.readModel;
 }
