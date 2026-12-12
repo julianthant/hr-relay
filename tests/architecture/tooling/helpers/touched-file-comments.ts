@@ -85,7 +85,7 @@ function missingProof({ source, ruling }: KeptComment): string | undefined {
   if (!ruling || !/^https:\/\/github\.com\/julianthant\/hr-relay\/issues\/[1-9]\d*#issuecomment-[1-9]\d*$/u.test(ruling)) {
     return "operator ruling";
   }
-  if (!source || !/^https:\/\/[^\s/@\\?#]+(?:\/[^\s\\]*)?$/u.test(source) || !URL.canParse(source)) return "source";
+  if (!source || !/^https:\/\/[^\s/@\\?#]+(?:[/?#][^\s\\]*)?$/u.test(source) || !URL.canParse(source)) return "source";
   return undefined;
 }
 
