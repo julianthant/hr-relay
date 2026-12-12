@@ -25,7 +25,7 @@ export function writeFenceFixtureInput(database: AuthorityDatabase, input: unkno
   if (database.authority.runs.get(intent.runId) === undefined) seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT, confirmedAt: intent.fencedAt, outcome,
     transaction: { ...ATOMIC_WRITE_COMMIT.transaction, ...identity, fencedAt: intent.fencedAt, confirmedAt: intent.fencedAt },
     committedSpan: { ...ATOMIC_WRITE_COMMIT.committedSpan, ...identity, occurredAt: intent.fencedAt, outcome },
-  }, databasePath, 3);
+  }, databasePath, { preferredPoolIndex: 3 });
   let run = database.authority.runs.get(intent.runId);
   assert.ok(run);
   if (run.lifecycle.state === "queued") {
