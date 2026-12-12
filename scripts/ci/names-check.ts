@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,17 +182,34 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
-async function checkDraft(request: Request): Promise<void> {
+async function checkDeclarations(request: Request): Promise<void> {
   if (request.issue === undefined && request.draft === undefined && !request.owned.length) return;
   if (request.all || request.closingLine) reject("Use draft mode separately from --all and --closing-line");
+  if (request.issue === undefined && !request.owned.length) return;
   const { draftProblems } = await import("./names-check-draft.ts");
   const problems = draftProblems(request);
   if (problems.length) reject(problems.map(problem => report("PR_BODY", problem)).join("\n"));
 }
 
+function checkDocsImpact(request: Request): void {
+  if (!request.closingLine && request.draft === undefined) return;
+  const body = readFileSync(request.draft ?? 0, "utf8");
+  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
+    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
+  }
+  if (request.draft === undefined && !(request.base === "development" && request.branch?.startsWith("task/"))) return;
+  const base = request.draft === undefined ? "HEAD^1" : request.base ?? "development";
+  const script = fileURLToPath(new URL("./docs-existence.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--draft", "-", base], {
+    input: body, stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(1);
+}
+
 async function main(): Promise<void> {
   const request = parse(process.argv.slice(2));
-  await checkDraft(request);
+  await checkDeclarations(request);
   if (request.all) {
     const lines = listOffPattern(request.originBranches);
     if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
@@ -217,9 +234,7 @@ async function main(): Promise<void> {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(readFileSync(0, "utf8"))) {
-    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
-  }
+  checkDocsImpact(request);
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);
