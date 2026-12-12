@@ -197,14 +197,12 @@ function pidAlive(pid: number): boolean {
 function snapshotSources(sourcePath: string) {
   const sources: Array<{ path: string; suffix: string; stats: BigIntStats | undefined }> = [];
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-    const source: typeof sources[number] = { path: `${sourcePath}${suffix}`, suffix,
-      stats: inspect(`${sourcePath}${suffix}`) };
-    sources.push(source);
-    if (source.stats === undefined) {
-      if (suffix === "") throw new Error("authority-readonly-source-missing");
-      continue;
+    const path = `${sourcePath}${suffix}`, stats = inspect(path);
+    sources.push({ path, suffix, stats });
+    if (suffix === "" && stats === undefined) throw new Error("authority-readonly-source-missing");
+    if (suffix === "-journal" && stats !== undefined && stats.size > 0n) {
+      throw new Error("authority-readonly-source-journal-unsettled");
     }
-    if (suffix === "-journal" && source.stats.size > 0n) throw new Error("authority-readonly-source-journal-unsettled");
   }
   return sources;
 }
@@ -214,7 +212,7 @@ function ownerSourceChanged(suffix: string, initial: BigIntStats | undefined, cu
 }
 
 function prepareSnapshot(sourcePath: string) {
-  const sources = snapshotSources(sourcePath);
+  let sources: ReturnType<typeof snapshotSources>;
   const directory = process.platform === "win32"
     ? join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-${randomUUID()}`)
     : mkdtempSync(join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-`));
@@ -246,6 +244,8 @@ function prepareSnapshot(sourcePath: string) {
     }
   };
   const snapshot = Object.freeze({ path, assertUnchanged, dispose });
+  try { sources = snapshotSources(sourcePath); }
+  catch (error) { return disposeFailedCopy(snapshot, error); }
   return { snapshot, sources, fileIdentity, holdOwnerImage: (identity: DirectoryIdentity) => { ownerImage = identity; } };
 }
 
