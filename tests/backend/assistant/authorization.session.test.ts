@@ -130,7 +130,7 @@ for (const fault of ["none", "turn retired", "full access off before planning", 
     if (fault === "full access off before planning") s.setFullAccess(false);
     prepare.release();
     if (fault !== "full access off before planning") {
-      await waiting.promise;
+      await assert.doesNotReject(Promise.race([waiting.promise, started]));
       if (fault === "turn retired") retired = true;
       if (fault === "full access off during submit") s.setFullAccess(false);
       effect.release();
