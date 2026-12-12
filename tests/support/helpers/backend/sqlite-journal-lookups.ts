@@ -2,6 +2,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import assert from "node:assert/strict";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { vi } from "vitest";
 import { measureJournal, observeProjectionValidations } from "./sqlite-column-decodes.js";
 import { observeHydration } from "./sqlite-read-audit.js";
@@ -124,6 +125,12 @@ export function observeJournalLookups(sqlite: Parameters<typeof observeHydration
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
   const candidates: Record<string, unknown>[] = [];
+  let decodeCache = false;
+  const commandRow = () => {
+    const { lookup_json, ...command } = candidates[0];
+    assert.ok(lookup_json);
+    return command;
+  };
   const validations = observeProjectionValidations(schemas);
   const read = measureJournal(decoded.mock.calls, candidates, hydration.auditIds, fault);
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
@@ -146,12 +153,14 @@ export function observeJournalLookups(sqlite: Parameters<typeof observeHydration
         reads.set(key, (reads.get(key) ?? 0) + 1);
         const rows = all(key, ...parameters);
         recordCandidates({ rows, sql, key }, { candidates, projections, hydration, parse });
+        if (decodeCache) commandFromRow(commandRow());
         return rows;
       };
     }
     return statement;
   });
   return { read, reads, statements, scans, projections, projectedStatements, repeatValidation: () => validations.repeat(),
+    commandRow, decodeCacheEntry() { decodeCache = true; },
     checkArchiveScan: () => checkArchiveScan(prepareProjection), checkBudget() {
       hydration.check(reads);
       assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");

@@ -32,6 +32,7 @@ vi.mock("zod", async importOriginal => {
   return { ...actual, z: { ...z,
     strictObject(...args: Parameters<typeof z.strictObject>) {
       const schema = z.strictObject(...args);
+      if ("request_digest" in args[0] && "outcome_json" in args[0]) projectionSchemas.set("command", schema);
       if ("continuationOwnerRunId" in args[0]) projectionSchemas.set("lookup", schema);
       return schema;
     },
@@ -167,18 +168,28 @@ it("loads no candidates for a missing run and one origin per requested run acros
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   const origin = origins[0];
   assert.ok(origin);
-  for (const fault of ["discard audit", "repeat validation"]) {
+  for (const fault of ["discard audit", "repeat validation", "unused prepare", "row validation", "cache decode"] as const) {
     const control = observeLookups();
     try {
+      if (fault === "cache decode") control.decodeCacheEntry();
       h.database.withAuthorityReadSnapshot(() => {
         h.database.dashboard.summaryWorkflows();
-        assert.deepEqual(control.read(() => journal.findRunOrigin(ids[0]), { commands: [origin.commandId], audits: [] }), origin);
-        if (fault === "discard audit") {
-          raw.prepare("SELECT * FROM command_audits WHERE command_id = ? ORDER BY id").all(origin.commandId);
-        } else {
-          control.repeatValidation();
+        const read = () => control.read(() => journal.findRunOrigin(ids[0]), { commands: [origin.commandId], audits: [] });
+        if (fault === "cache decode") {
+          assert.throws(read, /selected command decoders/u);
+          return;
         }
-        assert.throws(() => control.checkBudget(), fault === "discard audit" ? /audit executions/u : /projection validations/u);
+        assert.deepEqual(read(), origin);
+        if (fault === "discard audit" || fault === "unused prepare") {
+          const prepared = raw.prepare("SELECT * FROM command_audits WHERE command_id = ? ORDER BY id");
+          if (fault === "discard audit") prepared.all(origin.commandId);
+        } else if (fault === "row validation") {
+          const schema = projectionSchemas.get("command");
+          assert.ok(schema);
+          schema.parse(control.commandRow());
+        } else control.repeatValidation();
+        const reason = fault === "discard audit" ? /audit executions/u : fault === "repeat validation" ? /projection validations/u : /journal counters/u;
+        assert.throws(() => control.checkBudget(), reason);
       });
     } finally { control.restore(); }
   }
