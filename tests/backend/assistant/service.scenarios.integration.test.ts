@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import type { AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
@@ -131,9 +132,14 @@ it("finishes an approved save before cancellation queued after its result", asyn
   });
   const context = { signal: controller.signal, conversationId, operatorText: "Prepare separations", actorId: LOCAL_OPERATOR_ACTOR_ID,
     references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} } as const;
-  const preview = await chains.propose({ steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] },
+  const preview: {
+    modelText: string;
+    parts: AssistantReplyPart[];
+    chainId?: string;
+    drafts?: Parameters<typeof chains.issue>[1];
+  } = await chains.propose({ steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] },
     accepted, context, workflow => workflow);
-  assert.ok("drafts" in preview && preview.drafts !== undefined);
+  assert.ok(preview.chainId !== undefined && preview.drafts !== undefined);
   const renderedMessageId = randomUUID();
   assert.ok(history.history.settle(accepted, { delivery: "answered",
     usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
