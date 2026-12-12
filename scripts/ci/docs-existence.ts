@@ -17,8 +17,7 @@ interface DocsInput {
 }
 
 type Tree = ReturnType<typeof readTree>;
-interface Passage { text: string; line: number; folder: string; section: string; ordinal: number }
-interface Mention { path: string; found: boolean; resolved?: string[] }
+interface Mention { path: string; found: boolean; resolved?: string }
 
 function required(texts: DocsInput["texts"], file: string): string {
   const text = texts[file];
@@ -100,18 +99,23 @@ function mapPaths(text: string): string[] {
     .flatMap(expand);
 }
 
-function rowMentions(line: string, base: string, tree: Tree): Mention[] {
+function rowMentions(line: string, base: string, tree: Tree, paths = mapPaths): Mention[] {
   const [, first = "", ...rest] = line.split(/(?<!\\)\|/u);
-  const owners = mapPaths(first);
-  const siblings = owners.map((path) => `${posix.dirname(base + path)}/`);
   const locate = (path: string, roots: string[]): Mention => {
-    const resolved = roots.map((root) => root + path).filter(tree.has);
-    return { path, resolved, found: resolved.length > 0 };
+    const resolved = roots.map((root) => root + path).find(tree.has);
+    return resolved === undefined ? { path, found: false } : { path, resolved, found: true };
   };
-  const column = owners.map((path) => locate(path, [base, "", ...siblings]));
-  const near = owners.flatMap((path) => folders(path.endsWith("/") ? base + path : posix.dirname(base + path)));
-  const roots = [...near, base, "", "src/"];
-  const described = mapPaths(rest.join("|")).map((path) => {
+  const column: Mention[] = [];
+  const owners: string[] = [];
+  for (const path of mapPaths(first)) {
+    const mention = locate(path, [...owners, base].filter(Boolean).concat(""));
+    column.push(mention);
+    const resolved = mention.resolved;
+    if (resolved) owners.push(resolved.endsWith("/") ? resolved : `${posix.dirname(resolved)}/`);
+  }
+  const near = owners.flatMap((path) => folders(path).reverse());
+  const roots = [...near, base, "", "src/"].filter((root) => root !== "./");
+  const described = paths(rest.join("|")).map((path) => {
     const mention = locate(path, roots);
     if (mention.found || path.replace(/\/$/u, "").includes("/")) return mention;
     return { path, found: tree.hasName(path) };
@@ -186,63 +190,62 @@ function exemptions(body: string): Set<string> {
   return pages;
 }
 
-function passagePaths(page: string, text: string, folder: string): string[] {
-  const paths = mapPaths(text);
+function linkPaths(page: string, text: string): string[] {
+  const paths: string[] = [];
   for (const [, target = ""] of text.matchAll(/\]\(<?([^\s)>?#]+)/gu)) {
     if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
     const path = decodeURIComponent(target);
     paths.push(path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(page), path));
   }
-  const prose = text.replace(/\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
-  for (const [name] of prose.matchAll(/(?<![\w./-])[\w.-]+\.[a-z0-9]+\b/giu)) {
+  return paths;
+}
+
+function prosePaths(text: string): string[] {
+  const visible = text.replace(/\[[^\]]*\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
+  const paths = mapPaths(visible);
+  for (const [name] of visible.matchAll(/(?<![\w./-])[\w.-]+\.[a-z0-9]+\b/giu)) {
     if (FILE_TYPE.test(name)) paths.push(name);
   }
-  for (const [path] of prose.matchAll(/(?<![\w./-])(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]+\b/giu)) paths.push(path);
-  return paths.flatMap((path) => [posix.normalize(path), posix.join(folder, path)]);
+  for (const [path] of visible.matchAll(/(?<![\w./-])(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]+\b/giu)) paths.push(path);
+  return [...new Set(paths)];
 }
 
-function passages(text: string) {
-  let headings: string[] = [];
-  const result: Passage[] = [];
-  let ordinal = 0;
-  let folder = "", pending = "";
-  let start = 1;
-  function flush(): void {
-    if (pending) result.push({ text: pending, line: start, folder, section: JSON.stringify(headings), ordinal });
-    pending = "";
+function addedLines(base: string, page: string): Set<number> {
+  const patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", "--inter-hunk-context=0", base, "HEAD", "--", page);
+  const lines = new Set<number>();
+  for (const [, start, count = "1"] of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gmu)) {
+    const first = Number(start);
+    for (let line = first; line < first + Number(count); line += 1) lines.add(line);
   }
-  for (const [index, line] of text.split("\n").entries()) {
-    const row = line.startsWith("|");
-    if (row || /^(?:\s*$|#|[-*] |\d+\. )/u.test(line)) flush();
-    const marker = /^#+/u.exec(line)?.[0];
-    if (marker) {
-      ordinal += 1;
-      folder = "";
-      const title = line.trim().replace(/\s+#+$/u, "").replace(/\s+/gu, " ");
-      headings = [...headings.filter((heading) => !heading.startsWith(marker)), title];
-    }
-    folder = /relative to `([^`]+\/)`/u.exec(line)?.[1] ?? folder;
-    for (const part of row ? [line] : line.split(/(?<=[.!?])\s+/u)) {
-      if (!pending) start = index + 1;
-      pending = `${pending} ${part}`.trim().replace(/\s+/gu, " ");
-      if (/[.!?]$/u.test(pending)) flush();
-    }
-    if (row || marker) flush();
-  }
-  flush();
-  return result;
+  return lines;
 }
 
-function changedPassages(page: string, [input, other]: [Passage[], Passage[]], tree: Tree, changed: ReadonlyMap<string, string>) {
-  const sections = new Set(other.map(({ section }) => section));
-  return input.map(({ text, folder, line, section, ordinal }) => {
-    const key = JSON.stringify([sections.has(section) ? section : ordinal, folder, text]);
-    const row = page === MAP && text.startsWith("|") ? rowMentions(text, folder, tree) : [];
-    const paths = [...row.flatMap((mention) => mention.resolved ?? []), ...passagePaths(page, text, folder)];
-    const matches = paths.map((name) => tree.has(name) ? name : tree.unique(name))
-      .flatMap((name) => name === undefined ? [] : changed.get(name.replace(/\/+$/u, "")) ?? []);
-    return { key, text, line, path: matches.find((name) => !name.endsWith("/")) ?? matches[0] };
-  });
+function referencePaths(page: string, text: string, folder: string, tree: Tree) {
+  const paths = page === MAP && text.startsWith("|")
+    ? rowMentions(text, folder, tree, prosePaths).map(({ path, resolved }) => resolved ?? tree.unique(path))
+    : prosePaths(text).map((path) => {
+      const owned = posix.join(folder, path);
+      const root = posix.normalize(path);
+      if (tree.has(owned)) return owned;
+      return tree.has(root) ? root : tree.unique(root);
+    });
+  return [...paths, ...linkPaths(page, text)];
+}
+
+function pageProblems(page: string, base: string, tree: Tree, changed: ReadonlyMap<string, string>): string[] {
+  const added = changed.has(page) ? addedLines(base, page) : new Set<number>();
+  const problems: string[] = [];
+  let folder = "";
+  for (const [index, text] of git("show", `HEAD:${page}`).split("\n").entries()) {
+    if (/^#+ /u.test(text)) folder = "";
+    folder = /relative to `([^`]+\/)`/u.exec(text)?.[1] ?? folder;
+    if (added.has(index + 1)) continue;
+    const matches = referencePaths(page, text, folder, tree)
+      .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? []);
+    const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
+    if (path) problems.push(`${page}:${index + 1}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
+  }
+  return problems;
 }
 
 function draftProblems(body: string, branch: string): string[] {
@@ -255,20 +258,18 @@ function draftProblems(body: string, branch: string): string[] {
   const headFiles = new Set(files("HEAD"));
   const before = readTree(baseFiles);
   const after = readTree([...headFiles]);
+  const tree = {
+    ...after,
+    has: (path: string) => after.has(path) || before.has(path),
+    unique: (path: string) => after.unique(path) ?? before.unique(path),
+  };
   for (const folder of new Set(diff.flatMap((file) => folders(posix.dirname(file))))) {
     if (before.has(folder) !== after.has(folder)) changed.set(folder.slice(0, -1), folder);
   }
   const problems: string[] = [];
   for (const page of baseFiles) {
     if (!/^docs\/reference\/.+\.md$/u.test(page) || !headFiles.has(page) || exempt.has(page)) continue;
-    const current = passages(git("show", `HEAD:${page}`));
-    const original = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
-    const retained = new Map(changedPassages(page, [original, current], before, changed).map(({ key, path }) => [key, path]));
-    for (const row of changedPassages(page, [current, original], after, changed)) {
-      const path = row.path ?? retained.get(row.key);
-      if (!path || !retained.has(row.key)) continue;
-      problems.push(`${page}:${row.line}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${row.text}`);
-    }
+    problems.push(...pageProblems(page, base, tree, changed));
   }
   return problems;
 }

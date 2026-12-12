@@ -528,9 +528,10 @@ removing a label reruns the metadata check on development PRs.
 
 Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
-to paths and links in `docs/reference/`. It reports unchanged sentences and table rows, including
-references to deleted files and both names of a renamed file. The codebase map resolves paths
-against the section and row owner in both revisions. A shortened path can identify a file or
+to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
+including references to deleted files and both names of a renamed file. Each reference resolves to
+one path. The check searches for paths under the section or row owner in both revisions before
+falling back to the repository root. A shortened path can identify a file or
 directory when its suffix is unique. Moving or removing the directory flags its reference.
 Editing a file inside the directory keeps the directory reference valid. Update each
 reported passage.
