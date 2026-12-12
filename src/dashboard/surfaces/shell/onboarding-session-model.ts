@@ -59,10 +59,10 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
   }, [core, profileId]);
 }
 
-function everySecond(busy: RefObject<boolean>, read: () => Promise<void>): () => void {
+export function everySecond(blocked: () => boolean, read: () => Promise<void>): () => void {
   let reading = false;
   const timer = window.setInterval(() => {
-    if (busy.current || reading) return;
+    if (reading || blocked()) return;
     reading = true;
     void read().finally(() => { reading = false; });
   }, 1000);
@@ -72,7 +72,7 @@ function everySecond(busy: RefObject<boolean>, read: () => Promise<void>): () =>
 function useOnboardingPoll(core: SessionCore, onboarding: ProfileOnboardingState | undefined, settleRead: SettleRead) {
   useEffect(() => {
     if (!core.enabled || !onboarding) return;
-    return everySecond(core.busy, () => readSession(core, core.watch(++core.generation.current), value => {
+    return everySecond(() => core.busy.current, () => readSession(core, core.watch(++core.generation.current), value => {
       if (value.state === "active" && value.profileId === onboarding.profileId) core.settle(value);
       else settleRead(value, onboarding);
     }));
@@ -92,7 +92,7 @@ function useAwaitingSessionPoll(core: SessionCore, { awaitingSession, loggingOut
     const { client } = core;
     if (!core.enabled || !awaitingSession) return;
     const askAgain = (value: PublicProfileState) => value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" || value.state === "active" && pendingLogout === undefined;
-    return everySecond(core.busy, () => {
+    return everySecond(() => core.busy.current, () => {
       const current = core.watch(core.generation.current);
       return client.readProfileSession().then(value => current() && loggingOut && askAgain(value) ? client.logOutProfile() : value).then(value => {
         if (current() && settlesWait(value, loggingOut, pendingLogout, recovering)) core.settle(value);

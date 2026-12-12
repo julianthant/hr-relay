@@ -790,7 +790,7 @@ export function LoadedApp({
   const onRailLogout = useCallback(() => setLogoutOpen(true), []);
   const railSessionControls = useMemo(() => <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />, [sessionsOpen, setSessionsOpen]);
   const railProfile = useMemo(() => ({ account: railAccount, onSettings: onRailSettings, onLogout: onRailLogout, sessionControls: railSessionControls }), [railAccount, onRailSettings, onRailLogout, railSessionControls]);
-  const railWorkflows = useMemo(() => ({ workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: onRailSelect, onStartRun: openStartFor, canStartRun }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, onRailSelect, openStartFor, canStartRun]);
+  const railWorkflows = useMemo(() => ({ workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: onRailSelect, onStart: openStartFor, canStart: canStartRun }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, onRailSelect, openStartFor, canStartRun]);
   const harness = workflowComposition.harness;
   const LogPreview = harness?.LogPreview;
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: dateError, rows: queueRows, workflowLabel: workflowLabelOf });

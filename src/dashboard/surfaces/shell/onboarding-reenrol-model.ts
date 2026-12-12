@@ -4,6 +4,7 @@ import type { DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, Public
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
 import { confirmRequest, draftRequired, failedState, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
+import { everySecond } from "./onboarding-session-model.js";
 
 type ReenrolScope = { client: DashboardClient; operationId: string | undefined; profileId: string | undefined; enabled: boolean; pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; closed: boolean; revision: number; counts: ProfileBusyCounts | undefined };
 type SwitchState = { scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
@@ -55,7 +56,6 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
   useEffect(() => {
     const { client, operationId } = scope;
     if (operationId === undefined) return;
-    let reading = false;
     const refused = (error: unknown) => {
       if (waitError(error)) {
         const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
@@ -67,7 +67,7 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
       if (error instanceof Error && "kind" in error && error.kind === "http") { scope.pending = undefined; setSwitchState(settled(scope, reenrolFailure(error))); }
       setUnavailable(true);
     };
-    const read = async () => {
+    return everySecond(() => scope.closing || !current(), async () => {
       const revision = scope.revision;
       const stale = () => !current() || scope.revision !== revision;
       try {
@@ -78,13 +78,7 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
         setDraft(next); setUnavailable(false);
         if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
       } catch (error) { if (!stale()) refused(error); }
-    };
-    const timer = window.setInterval(() => {
-      if (reading || scope.closing || !current()) return;
-      reading = true;
-      void read().finally(() => { reading = false; });
-    }, 1000);
-    return () => window.clearInterval(timer);
+    });
   }, [scope, current, finish, setDraft, setUnavailable, setSwitchState]);
 }
 

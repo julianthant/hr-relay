@@ -18,7 +18,7 @@ import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{
   workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[] | undefined; active: string;
-  onSelect: (id: string) => void; onStartRun: (id: string) => void; canStartRun: (id: string) => boolean;
+  onSelect: (id: string) => void; onStart: (id: string) => void; canStart: (id: string) => boolean;
 }>;
 type WorkspaceRailProfile = Readonly<{
   account?: { name: string; initials: string; email?: string | undefined } | undefined; onSettings: () => void; onLogout: () => void; sessionControls: ReactNode;
@@ -33,7 +33,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   onSearch: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
 }) {
-  const { workflows, counts, active, onSelect, onStartRun, canStartRun } = rail;
   const { account, onSettings, onLogout, sessionControls } = profile;
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<NotificationsShow>("all");
@@ -53,11 +52,11 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
         </Tooltip>
         <NotificationsPopover state={notificationRail.state} open={open} onOpenChange={notificationRail.changeOpen} show={show} onShow={setShow} notice={inbox.notice}
           onReadAll={notificationRail.onReadAll} onClear={notificationRail.onClear} onClearAll={() => notificationRail.onClearAll(show)} onOpen={notificationRail.onOpenItem} onControl={(id, control) => { void notificationRail.onControl(id, control); }} canAct={notificationRail.canAct} canClear={notificationRail.canClear} />
-        <RailSearch data={searchData} workflows={workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={onSelect} onResult={onSearch} />
+        <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>
     <div className="workspace-rail-body">
-      <WorkflowRail workflows={workflows} counts={counts} active={active} onSelect={onSelect} collapsed={collapsed} onStart={onStartRun} canStart={canStartRun} />
+      <WorkflowRail {...rail} collapsed={collapsed} />
     </div>
     <footer className="workspace-rail-footer">
       {account && <div className="workspace-rail-profile" title={collapsed ? [account.name, account.email].filter(Boolean).join(" · ") : account.email}><span aria-hidden className="workspace-rail-avatar">{account.initials}</span>

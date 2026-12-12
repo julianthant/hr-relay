@@ -2035,7 +2035,6 @@
     "src/dashboard/surfaces/shell/assistant-launcher-model.ts": 1,
     "src/dashboard/surfaces/shell/composer-model.ts": 1,
     "src/dashboard/surfaces/shell/onboarding-duo-model.ts": 1,
-    "src/dashboard/surfaces/shell/onboarding-reenrol-model.ts": 1,
     "src/dashboard/surfaces/shell/onboarding-session-model.ts": 1
   },
   "shape/value-exports": {

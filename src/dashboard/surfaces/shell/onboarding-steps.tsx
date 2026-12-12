@@ -83,8 +83,10 @@ function openWindowTitle({ waiting, stage }: DuoWindow): string {
 function windowState(duo: DuoWindow, setup: NonNullable<DuoWindow["setupWindow"]>, keyAdded: boolean): readonly [icon: LucideIcon, title: string, description?: string] {
   const { state } = setup;
   if (state === "failed") return [duo.opening ? LoaderCircle : TriangleAlert, `Could not ${setup.code === "DUO_SETUP_OPEN_FAILED" ? "open" : "reopen"} setup window`, operatorFailureSentence(setup.code)];
-  if (duo.opening && state === "reopening") return [LoaderCircle, duo.openingStage === "still" ? "Still opening setup window…" : "Reopening setup window…", "Closing the previous window first."];
-  if (duo.opening) return [LoaderCircle, duo.openingStage === "still" ? "Still opening setup window…" : "Opening setup window…"];
+  if (duo.opening) {
+    const reopening = state === "reopening", doing = reopening ? "Reopening" : "Opening";
+    return [LoaderCircle, `${duo.openingStage === "still" ? "Still opening" : doing} setup window…`, reopening ? "Closing the previous window first." : undefined];
+  }
   if (state === "open") return [PanelTop, openWindowTitle(duo)];
   if (state === "closed") return [PanelTopClose, "Setup window closed", keyAdded ? "Your security key is confirmed. Reopen or finish." : "Reopen to continue."];
   return [CircleHelp, "Checking setup window…", "Relay cannot read the window. Reopen to check."];
