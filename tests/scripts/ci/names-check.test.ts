@@ -178,9 +178,8 @@ describe("task PR declarations", () => {
 });
 
 describe("pre-review draft boundaries", () => {
-  it.each(inventoryChanges)("isolates $label", ({ before, after, changes }) => {
+  it.each(inventoryChanges)("isolates $label", ({ before, after, changes, path = "docs/guard-inventory.json" }) => {
     withTask(root => {
-      const path = "docs/guard-inventory.json";
       commitFiles(root, { [path]: before });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       commitFiles(root, { [path]: after });
@@ -301,6 +300,7 @@ describe("pre-review draft boundaries", () => {
         expect(draftResult(root, closing + "\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
       }
       expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(0);
+      expect(draftResult(root, "Closes #2706\n# " + path, [path]).status).toBe(0);
       expect(draftResult(root, "Closes #2706\ntests/`x`architecture/example.ts", [path]).status).toBe(1);
       expect(draftResult(root, "Closes #2706\ntests&#47;architecture&sol;example.ts", [path]).status).toBe(0);
     });

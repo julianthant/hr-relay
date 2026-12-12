@@ -126,6 +126,7 @@ const ruling = { path: "example.test.ts", title: "case", line: "first" };
 
 export const inventoryChanges = [
   {
+    path: "tests/architecture/inventory.json",
     label: "unknown nested leaves and added, changed and removed rows",
     before: { rows: [{ name: "old" }, { name: "stable", limit: 1 }], policy: [{ nested: { limit: 1 } }] },
     after: { rows: [{ name: "new" }, { name: "stable", limit: 2 }], policy: [{ nested: { limit: 2 } }] },
@@ -145,18 +146,21 @@ export const inventoryChanges = [
   },
   { label: "a container replacement", before: { rows: [1] }, after: { rows: { "0": 1 } }, changes: ["changed /rows"] },
   {
+    path: "tests/architecture/tooling/helpers/module-interfaces.json",
     label: "modules and nested frozen imports before unchanged siblings",
     before: { modules: [{ folder: "old" }, { ...moduleRow, frozenImports: [frozen, retained] }, { folder: "same" }, { folder: "same", private: [] }] },
     after: { modules: [moduleRow, { folder: "same" }, { folder: "same", private: [] }] },
     changes: ["removed /modules old", "removed /modules stable /frozenImports a one"],
   },
   {
+    path: "tests/architecture/dashboard/fixtures/pending-wire-bindings.json",
     label: "a wire binding",
     before: { bindings: [{ binding: "old" }, { binding: "stable" }] },
     after: { bindings: [{ binding: "stable" }] },
     changes: ["removed /bindings old"],
   },
   {
+    path: "tests/architecture/tooling/helpers/loosened-assertion-rulings.json",
     label: "an assertion ruling",
     before: [ruling, { ...ruling, line: "second" }],
     after: [{ ...ruling, line: "second" }],
