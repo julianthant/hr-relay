@@ -5,7 +5,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as storedRows from "../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
-import { createReadPreparer } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { createReadPreparer, observeTaggedReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
@@ -20,7 +20,8 @@ type Read = {
   invariant: boolean;
   lookups: () => number;
   executions: () => number;
-  restore: () => void;
+  prepared: boolean;
+  restore?: () => void;
 };
 
 function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<typeof createReadPreparer>, repeat: boolean) {
@@ -48,6 +49,9 @@ function observeReads(repeat = false, fault?: StartupFault) {
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
+  const tags = observeTaggedReads(DatabaseSync, prepareRead, ({ tables }) => {
+    reads.push({ tables, invariant, prepared: false, lookups: () => 0, executions: () => 1 });
+  });
   const validate = storedRows.invariantViolations;
   const validation = vi.spyOn(storedRows, "invariantViolations").mockImplementation((database, scope) => {
     invariant = true;
@@ -60,7 +64,7 @@ function observeReads(repeat = false, fault?: StartupFault) {
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const injected = invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
     const read = trackRead(this, injected, prepareRead, repeat);
-    reads.push({ ...read, invariant });
+    reads.push({ ...read, invariant, prepared: true });
     return read.statement;
   });
   return {
@@ -76,14 +80,15 @@ function observeReads(repeat = false, fault?: StartupFault) {
     },
     count(name: string, include: (tables: ReadonlyMap<string, number>) => boolean = () => true) {
       const matches = reads.filter(read => !read.invariant && read.tables.has(name) && include(read.tables));
-      return { prepares: matches.length, queries: matches.reduce((sum, read) => sum + read.executions(), 0),
+      return { prepares: matches.filter(read => read.prepared).length, queries: matches.reduce((sum, read) => sum + read.executions(), 0),
         decoded: decode.mock.calls.filter(([table]) => table === name).length };
     },
     restore() {
       spy.mockRestore();
       validation.mockRestore();
       decode.mockRestore();
-      for (const read of reads) read.restore();
+      tags.restore();
+      for (const read of reads) read.restore?.();
     },
   };
 }
@@ -105,17 +110,18 @@ function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: num
   assert.equal(observed.count("run_receipts").queries, 1 + indexed, "run_receipts scan budget");
 }
 
-export function auditStartupReads(path: string, rows: number, extra?: StartupFault) {
+export function auditStartupReads(path: string, rows: number, extra?: StartupFault | ((raw: DatabaseSync) => void)) {
   using raw = new DatabaseSync(path, { readOnly: true });
   raw.exec("BEGIN");
   const ready = raw.prepare("SELECT search_state FROM database_states WHERE id=1").get()?.search_state === "ready";
   const stored = raw.prepare("SELECT lifecycle_json, payload_json FROM runs JOIN run_failures ON runs.id=run_failures.run_id").all();
   assert.equal(stored.length, rows);
   const decoded = vi.spyOn(JSON, "parse");
-  const observed = observeReads(false, extra);
+  const observed = observeReads(false, typeof extra === "function" ? undefined : extra);
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
-    if (extra && !extra.name && !extra.replace) raw.prepare(extra.sql).all();
+    if (typeof extra === "function") extra(raw);
+    else if (extra && !extra.name && !extra.replace) raw.prepare(extra.sql).all();
     checkStartupBudget(observed, rows, ready);
     for (const row of stored) {
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.lifecycle_json).length, ready ? 4 : 3, "run and owner decodes");
