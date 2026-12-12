@@ -1,10 +1,9 @@
 import type { RunDecisionWire } from "../../models/dashboard/run-decision.js";
 import type { IdentityGateDetailWire, ParkedWriteDetailWire } from "../../models/dashboard/run-detail.js";
-import { DashboardCommandRequestSchema } from "../../rules/commands/commands.js";
 import type { CommandAction } from "../app/commands/command-dispatch.js";
 import { answeredRow, lookupTyped } from "../surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceChoiceId, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
-import { actionOption, chosenAction, composeAnswer, confirmAnswer, prepareCorrection, servedOption, type DecisionAnswerContext, type PickedOption } from "./run-answer-send.js";
+import { actionOption, chosenAction, composeAnswer, confirmAnswer, decisionEnvelope, prepareCorrection, servedOption, type DecisionAnswerContext, type PickedOption } from "./run-answer-send.js";
 import { dispatchIfDecisionCurrent, dispatchRunCommand } from "./run-command-send.js";
 import { answerFailure } from "./run-failure-answer.js";
 import { gateOpen } from "./run-log-decisions.js";
@@ -51,8 +50,7 @@ function answerGateArm(context: DecisionAnswerContext, decision: RunDecisionWire
   if (option?.send.via !== "gate-arm") return;
   const { gateNodeId, expectedVersion, arm } = option.send;
   const rowId = answeredRow(option, pick.answer)?.id;
-  const envelope = DashboardCommandRequestSchema.parse({ family: "gate", type: "answer-gate-arm", commandId: crypto.randomUUID(),
-    requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "run-detail",
+  const envelope = decisionEnvelope(binding, { family: "gate", type: "answer-gate-arm",
     target: { runId: session.row.runId, gateId: gateNodeId, expectedVersion }, payload: { arm, ...(rowId === undefined ? {} : { rowId }) } });
   if (option.confirm === undefined) { dispatchRunCommand(session, envelope); return; }
   confirmAnswer(context, { kind: "command", key: option.id, label: option.label, intent: option.confirm.tone === "destructive" ? "destructive" : "primary", placement: ["review"],

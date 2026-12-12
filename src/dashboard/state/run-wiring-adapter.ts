@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { DecisionOptionWire } from "../../models/dashboard/run-decision.js";
 import type { RunPanel } from "../../models/dashboard/subscription.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
+import type { CommandAction } from "../app/commands/command-dispatch.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import { createRunLaunchService } from "../surfaces/run-start/run-launch-model.js";
@@ -9,7 +10,7 @@ import type { LogDecisionAnswer } from "../surfaces/run-detail/logs/log-decision
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { UcpathFoundDecision } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { createRowWait } from "./row-wait.js";
-import { composeAnswer, type RunWiringConfirm } from "./run-answer-send.js";
+import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-answer-send.js";
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
 import { answerDecision } from "./run-decision-answer.js";
@@ -25,10 +26,17 @@ export type { RunWiringConfirm } from "./run-answer-send.js";
 
 export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; diagnostic?: unknown }>;
 
+function failedState(diagnostic: unknown, error: string, retryable = false): RunWiringState {
+  return { state: "failed", retryable, diagnostic, error };
+}
+
+function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "DASHBOARD_READ_FAILED"): string {
+  return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
+}
+
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
-  if (error.code === "LOGS_IDENTITY_REFUSED") return { state: "failed", retryable: false, diagnostic: error, error: identityRefusalReason(undefined) };
-  const catalog = error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED";
-  return { state: "failed", retryable: error.retryable, diagnostic: error, error: formatErrorCatalogFailure(createErrorCatalogFailure(catalog, {})).text };
+  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
+  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? error.code : "DASHBOARD_READ_FAILED"), error.retryable);
 }
 
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
@@ -40,11 +48,9 @@ function streamedRunState({ client, authority, row, panel, behind }: StreamedRun
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
     projectRunLogs(snapshot, client);
-    if (snapshot.detail.rowRevision >= row.rowRevision) return { state: "loaded", snapshot };
-    return { state: "loading", snapshot };
+    return { state: snapshot.detail.rowRevision >= row.rowRevision ? "loaded" : "loading", snapshot };
   } catch (cause) {
-    if (cause instanceof RunLogIdentityError) return { state: "failed", retryable: false, diagnostic: cause, error: identityRefusalReason(cause) };
-    return { state: "failed", retryable: false, diagnostic: cause, error: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_READ_FAILED", {})).text };
+    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("DASHBOARD_READ_FAILED"));
   }
 }
 
@@ -102,18 +108,16 @@ function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, co
 
 function useRetries(session: RunCommandSession, facts: RunDecisionFacts, loaded: boolean) {
   const { binding, live } = session;
-  const onChildRetry = useCallback(() => {
+  return useMemo(() => {
+    const retry = (action: CommandAction | undefined, extras: ComposeExtras) => {
+      if (!loaded || binding === undefined || action === undefined) return;
+      const envelope = composeAnswer(session, binding, action, extras);
+      if (envelope !== undefined) dispatchIfDecisionCurrent(live, envelope);
+    };
     const childRetry = facts.detail?.childRetry;
-    if (!loaded || binding === undefined || childRetry === undefined) return;
-    const envelope = composeAnswer(session, binding, childRetry, { childRetry });
-    if (envelope !== undefined) dispatchIfDecisionCurrent(live, envelope);
+    return { onChildRetry: () => retry(childRetry, { childRetry }),
+      onBatchMemberRetry: () => retry(facts.batchRetry, { batchMemberRetry: session.row }) };
   }, [loaded, session, binding, live, facts]);
-  const onBatchMemberRetry = useCallback(() => {
-    if (!loaded || binding === undefined || facts.batchRetry === undefined) return;
-    const envelope = composeAnswer(session, binding, facts.batchRetry, { batchMemberRetry: session.row });
-    if (envelope !== undefined) dispatchIfDecisionCurrent(live, envelope);
-  }, [loaded, session, binding, live, facts]);
-  return { onChildRetry, onBatchMemberRetry };
 }
 
 function useDecisionAnswers(input: Readonly<{ session: RunCommandSession; facts: RunDecisionFacts; loaded: boolean; workflowLabel: string; confirm: RunWiringConfirm | undefined }>) {

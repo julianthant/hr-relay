@@ -4,7 +4,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
 import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay } from "../surfaces/run-detail/logs/workbook-write-model.js";
+import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import type { CorrectionLaunches, RunCommandAttempt } from "./run-command-model.js";
 import { sameHeldOccurrence, type RunLogSnapshot } from "./run-log-adapter.js";
 
@@ -68,18 +68,23 @@ function matchesRetry(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): 
   return current && failure?.recovery !== undefined && failure.recovery.expectedVersion === row.rowRevision;
 }
 
+type WorkbookResolution = WorkbookWrite["resolution"] | WorkbookReferenceChoice["resolution"];
+
+const resolvesTarget = ({ target }: FamilyRequest<"run">) => ({ resolution }: Readonly<{ resolution: WorkbookResolution }>): boolean =>
+  resolution.state === "available" && canonicalJsonStringify(resolution.target) === canonicalJsonStringify(target);
+
+function matchesResolved(facts: RunDecisionFacts, envelope: FamilyRequest<"run">, resolution: WorkbookResolution | undefined, context: Partial<CommandContext>): boolean {
+  return resolution?.state === "available" && resolution.action.kind === "command" && composesTo(facts, envelope, resolution.action, context);
+}
+
 function matchesReferenceRow(facts: RunDecisionFacts, envelope: Extract<DashboardCommandRequest, { type: "resolve-workbook-reference-row" }>): boolean {
-  const choice = facts.workbook?.referenceChoices?.find(({ resolution }) => resolution.state === "available"
-    && canonicalJsonStringify(resolution.target) === canonicalJsonStringify(envelope.target));
-  return choice?.resolution.state === "available" && choice.resolution.action.kind === "command"
-    && composesTo(facts, envelope, choice.resolution.action, { workbookReferenceChoice: choice, workbookReferenceAnswer: envelope.payload });
+  const choice = facts.workbook?.referenceChoices?.find(resolvesTarget(envelope));
+  return matchesResolved(facts, envelope, choice?.resolution, { workbookReferenceChoice: choice, workbookReferenceAnswer: envelope.payload });
 }
 
 function matchesWorkbookRow(facts: RunDecisionFacts, envelope: Extract<DashboardCommandRequest, { type: "resolve-workbook-row" }>): boolean {
-  const operation = facts.workbook?.operations.find(({ resolution }) => resolution.state === "available"
-    && canonicalJsonStringify(resolution.target) === canonicalJsonStringify(envelope.target));
-  return operation?.resolution.state === "available" && operation.resolution.action.kind === "command"
-    && composesTo(facts, envelope, operation.resolution.action, { workbookWrite: operation, workbookAnswer: envelope.payload });
+  const operation = facts.workbook?.operations.find(resolvesTarget(envelope));
+  return matchesResolved(facts, envelope, operation?.resolution, { workbookWrite: operation, workbookAnswer: envelope.payload });
 }
 
 function matchesParkedWrite(facts: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {

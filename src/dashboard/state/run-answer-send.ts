@@ -24,7 +24,7 @@ export interface DecisionAnswerContext {
 
 export interface PickedOption { readonly picked: DecisionOptionWire; readonly answer: LogDecisionAnswer }
 type ServedOptions = Pick<RunDecisionWire, "options"> | undefined;
-type ComposeExtras = Omit<CommandContext, "actorId" | "source" | "requestedAt">;
+export type ComposeExtras = Omit<CommandContext, "actorId" | "source" | "requestedAt">;
 
 export function servedOption(decision: ServedOptions, { picked, answer }: PickedOption): DecisionOptionWire | undefined {
   const option = decision?.options.find(candidate => candidate.id === picked.id);
@@ -47,6 +47,10 @@ export function composeAnswer(session: RunCommandSession, binding: DashboardComm
   const composed = composeCommandRequest(action, { runId: row.runId, expectedVersion }, {
     ...context, actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now() });
   return composed.state === "ready" ? DashboardCommandRequestSchema.parse(composed.request) : undefined;
+}
+
+export function decisionEnvelope({ authority, scope }: DashboardCommandBinding, request: object): DashboardCommandRequest {
+  return DashboardCommandRequestSchema.parse({ ...request, commandId: crypto.randomUUID(), requestedAt: authority.now(), requestedBy: scope.actorId, source: "run-detail" });
 }
 
 export function confirmAnswer(context: DecisionAnswerContext, action: PendingCommand["action"], envelope: DashboardCommandRequest, expectedVersion?: number): void {
