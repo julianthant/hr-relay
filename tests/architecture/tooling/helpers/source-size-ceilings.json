@@ -22,7 +22,6 @@
     "src/backend/assistant/service.ts": 743,
     "src/backend/assistant/typed-proposals.ts": 824,
     "src/backend/profiles/profile-onboarding.ts": 463,
-    "src/backend/profiles/profile-runtime.ts": 467,
     "src/backend/profiles/profile-session.ts": 1386,
     "src/backend/runs/commands/command-kernel.ts": 491,
     "src/backend/runs/commands/intake-commands.ts": 491,

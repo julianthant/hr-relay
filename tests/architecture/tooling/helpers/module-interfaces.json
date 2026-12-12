@@ -1607,7 +1607,11 @@
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
-      "private": ["src/backend/profiles/profile-runtime-logout.ts"],
+      "private": [
+        "src/backend/profiles/profile-runtime-drain.ts",
+        "src/backend/profiles/profile-runtime-logout.ts",
+        "src/backend/profiles/profile-runtime-storage.ts"
+      ],
       "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
       "frozenImports": []
     },
