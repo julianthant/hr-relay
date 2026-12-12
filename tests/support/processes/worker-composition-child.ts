@@ -73,7 +73,7 @@ try {
     outcomes: report.outcomes.map(value => value.state), closure: report.closure, stopped: report.stopped,
     loadedParsers: [...loadedParsers].sort(),
     preflightFailure: refusal === undefined ? undefined : {
-      phase: refusal.runId === undefined ? "boot" : "claim", code: refusal.code, reason: refusal.reason, summary: refusal.summary,
+      phase: refusal.runId === undefined ? "boot" : "claim", code: refusal.code, reason: refusal.reason,
     } }) });
 } catch (error) {
   const failureHash = createHash("sha256").update(error instanceof Error ? `${error.name}:${error.message}` : typeof error).digest("hex");

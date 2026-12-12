@@ -244,7 +244,7 @@ export function createWorkerCompositionTestWorld() {
     const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
       device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
       workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.string(),
-      loadedParsers: z.array(z.string()), preflightFailure: WorkerPreflightRefusalSchema.pick({ code: true, reason: true, summary: true }).extend({ phase: z.enum(["boot", "claim"]) }).optional() });
+      loadedParsers: z.array(z.string()), preflightFailure: WorkerPreflightRefusalSchema.pick({ code: true, reason: true }).extend({ phase: z.enum(["boot", "claim"]) }).optional() });
     let failure: unknown;
     let reports: z.infer<typeof report>[] = [];
     const logWriter = startLogWriter({ statePath: fixture.path, root: fixture.stateRoot, onFault: error => { failure ??= error; } });

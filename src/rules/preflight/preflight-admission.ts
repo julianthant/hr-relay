@@ -5,7 +5,7 @@ import type { Clock } from "../time/clock.js";
 import { ConfigSnapshotIdSchema, FingerprintSchema } from "../identity/ids.js";
 import { PreflightReportWireSchema, RuntimeCapabilitySchema } from "../../models/preflight/preflight-contract.js";
 import { createPreflightAuthority, preflightRunnerTimeout, type PreflightDeadlineScheduler, type PreflightRunner } from "../../models/preflight/preflight.js";
-import { bindErrorOrigin, serializeErrorCauses } from "../../models/failures/error-origins.js";
+import { bindErrorOrigin } from "../../models/failures/error-origins.js";
 
 export const PreflightAdmissionScopeSchema = z.strictObject({
   configSnapshotId: ConfigSnapshotIdSchema,
@@ -104,8 +104,7 @@ export function createPreflightAdmission(input: Readonly<{
       } catch (error) {
         delete entry.report; delete entry.completedAt;
         if (error instanceof PreflightAdmissionRefusal) throw error;
-        const observationSummary = serializeErrorCauses(error).map(({ name, code, reason, stack }) => `${name}:${code}:${reason}:${stack.split("\n").slice(1, 4).join(" < ")}`).join("; ").slice(0, 4096);
-        throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: error, observationSummary });
+        throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: error });
       } finally { entry.pending -= 1; }
     },
     read,
