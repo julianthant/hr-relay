@@ -127,4 +127,4 @@ export {
   type AssistantTurnQueue,
   AssistantTurnQueueSchema,
 } from "./assistant/edits.js";
-export { ASSISTANT_FAILURES, type AssistantFailureCode } from "./assistant/shared.js";
+export { ASSISTANT_FAILURES, type AssistantFailureCode } from "./assistant/vocabulary.js";

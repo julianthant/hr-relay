@@ -11,7 +11,7 @@ export const ArtifactOutboxStorageRecordSchema = z.strictObject({
   artifactId: ArtifactIdSchema,
   projectionId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   stableKeyFingerprint: FingerprintSchema,
-  /** Ordered declared-key pairs, never an open map (ref data-intake-and-edit-data's own rule). */
+
   keyValues: ArtifactProjectionKeyValueSchema.array().min(1),
   sinkId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   sourceRunId: RunIdSchema,
@@ -22,7 +22,6 @@ export const ArtifactOutboxStorageRecordSchema = z.strictObject({
   projectedAt: IsoInstantSchema.optional(),
 });
 
-/** Update sink heads under CAS; changed workbook bytes park the projector. */
 export const ArtifactSinkHeadRecordSchema = z.strictObject({
   sinkId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   contentSha256: FingerprintSchema,
@@ -31,13 +30,11 @@ export const ArtifactSinkHeadRecordSchema = z.strictObject({
   projectedAt: IsoInstantSchema,
 });
 
-/** The repository ack: CAS `pending → projected`, stamping the instant. */
 export const ArtifactOutboxAckRequestSchema = z.strictObject({
   outboxId: OutboxIdSchema,
   projectedAt: IsoInstantSchema,
 });
 
-/** The repository head upsert; `generation` is assigned by the repository. */
 export const ArtifactSinkHeadRecordRequestSchema = z.strictObject({
   sinkId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   contentSha256: FingerprintSchema,
@@ -78,15 +75,20 @@ export const GeneratedArtifactSchema = z.strictObject({
     if ((update.record.state === "projected") !== (update.record.projectedAt !== undefined)) issue("generated artifact acknowledgement mismatch");
   }
   if (file.head !== null && (file.head.sinkId !== file.sinkId || !identities.has(file.head.lastOutboxId))) issue("generated artifact head has no owned update");
+}).superRefine((file, context) => {
+  const issue = (message: string) => context.addIssue({ code: "custom", message });
   if (file.state === "ready" && (file.updates.some((u) => u.record.state === "pending") || file.versions.at(-1)?.state !== "verified")) issue("ready artifact requires verified bytes and settled work");
   const lastVersion = file.versions.at(-1);
   if(file.head!==null && lastVersion?.state === "verified" && lastVersion.artifact.sha256!==file.head.contentSha256)issue("generated head version mismatch");
   if((file.registration===null)!==(file.exportRequest===null))issue("generated export registration incomplete");
   if(file.sinkId!==null&&(file.exportRequest!==null||file.registration!==null))issue("managed sink cannot carry export registration");
   if((file.exportEvidenceJson===null)!==(file.exportEvidenceFingerprint===null))issue("generated export evidence fingerprint missing");
+}).superRefine((file, context) => {
+  const issue = (message: string) => context.addIssue({ code: "custom", message });
   if (file.exportEvidenceJson !== null) {
     if(sha256Hex(file.exportEvidenceJson)!==file.exportEvidenceFingerprint)issue("generated export evidence fingerprint mismatch");
     try {
+      const lastVersion = file.versions.at(-1);
       const evidence = OperatorXlsxExportEvidenceSchema.parse(JSON.parse(file.exportEvidenceJson));
       if(file.mediaType!==evidence.artifact.mediaType || (file.registration===null&&file.createdAt!==evidence.createdAt))issue("generated export metadata mismatch");
       if(lastVersion?.state==="verified"&&canonicalJsonStringify(lastVersion.artifact)!==canonicalJsonStringify(evidence.artifact))issue("generated export artifact version mismatch");
