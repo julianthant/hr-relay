@@ -262,7 +262,6 @@
     "tests/architecture/workflow-kit/task-contract-sealing.test.ts": 414,
     "tests/architecture/workflow-kit/workflow-layout.test.ts": 517,
     "tests/backend/accounts/chatgpt-account-service.integration.test.ts": 703,
-    "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts": 784,
     "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts": 740,
     "tests/backend/app/composition/dashboard/timeline.background-work.integration.test.ts": 799,
     "tests/backend/app/composition/explain-compose.integration.test.ts": 699,

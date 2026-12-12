@@ -63,25 +63,29 @@ it(runWatchScenario.name, async () => {
     const proposal = fixture.context.database.authority.assistantProposals.open(conversationId);
     assert.ok(proposal);
     const providerCalls = transport.calls.length;
-    assert.equal((await client.assistantHistory?.())?.watchEvents?.length, 0);
-    assert.equal(CommandResultSchema.parse(await post('commands', { commandId: randomUUID(), requestedAt: clock.now().toISOString(),
-      requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'queue-row', family: 'run', type: 'cancel', target: { runId: run.envelope.runId, expectedVersion: run.version } })).state, 'applied');
+    const cancelAndReadWatchEvent = async () => {
+      assert.equal((await client.assistantHistory?.())?.watchEvents?.length, 0);
+      assert.equal(CommandResultSchema.parse(await post('commands', { commandId: randomUUID(), requestedAt: clock.now().toISOString(),
+        requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'queue-row', family: 'run', type: 'cancel', target: { runId: run.envelope.runId, expectedVersion: run.version } })).state, 'applied');
 
-    const event = await vi.waitFor(async () => {
-      const history = await client.assistantHistory?.();
-      assert.equal(history?.watchEvents?.length, 1);
-      const event = history?.watchEvents?.[0]; assert.ok(event);
-      return event;
-    }, { timeout: 10_000, interval: 50 });
-    assert.equal(event.conversationId, conversationId);
-    assert.equal(event.state, 'finished');
-    assert.deepEqual(event.target, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
-    const chat = await client.assistantConversation?.(conversationId); assert.ok(chat);
-    const caption = chat.messages.at(-1); assert.ok(caption);
-    assert.equal(caption.id, event.id);
-    assert.equal(caption.payload.recording.kind, 'run-watch');
-    assert.deepEqual(caption.payload.parts, [{ kind: 'text', runs: [{ kind: 'plain', text: `${event.title}. ` }, { kind: 'link', label: 'View run', target: event.target }] }]);
-    assert.equal(transport.calls.length, providerCalls);
+      const event = await vi.waitFor(async () => {
+        const history = await client.assistantHistory?.();
+        assert.equal(history?.watchEvents?.length, 1);
+        const event = history?.watchEvents?.[0]; assert.ok(event);
+        return event;
+      }, { timeout: 10_000, interval: 50 });
+      assert.equal(event.conversationId, conversationId);
+      assert.equal(event.state, 'finished');
+      assert.deepEqual(event.target, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+      const chat = await client.assistantConversation?.(conversationId); assert.ok(chat);
+      const caption = chat.messages.at(-1); assert.ok(caption);
+      assert.equal(caption.id, event.id);
+      assert.equal(caption.payload.recording.kind, 'run-watch');
+      assert.deepEqual(caption.payload.parts, [{ kind: 'text', runs: [{ kind: 'plain', text: `${event.title}. ` }, { kind: 'link', label: 'View run', target: event.target }] }]);
+      assert.equal(transport.calls.length, providerCalls);
+      return { event, chat };
+    };
+    const { event, chat } = await cancelAndReadWatchEvent();
 
     const answered = await respond('yes', chat.revision);
     assert.ok(answered.kind === 'result' && answered.result.state === 'answered');

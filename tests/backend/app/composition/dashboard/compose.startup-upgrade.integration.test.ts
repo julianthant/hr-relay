@@ -268,21 +268,24 @@ it("drains startup producers before inventory when the real HTTP listener cannot
     sourceClosed = true;
   } catch (error) { primary = { error }; }
   finally {
-    releaseProducer?.();
-    if (startup !== undefined) {
-      try { await startup; } catch (error) { if (error !== startupPrimary) cleanupFailures.push(error); }
-    }
-    if (unexpected !== undefined) {
-      try { await unexpected.stop(); sourceClosed = true; } catch (error) { cleanupFailures.push(error); }
-    }
-    inventory.mockRestore(); notifications.mockRestore();
-    if (blocker.listening) {
-      try { await new Promise<void>((resolve, reject) => blocker.close(error => error === undefined ? resolve() : reject(error))); }
-      catch (error) { sourceClosed = false; cleanupFailures.push(error); }
-    }
-    if (sourceClosed) {
-      try { await runtime.logout.close(); await f.close(); } catch (error) { sourceClosed = false; cleanupFailures.push(error); }
-    }
+    const closeStartupResources = async () => {
+      releaseProducer?.();
+      if (startup !== undefined) {
+        try { await startup; } catch (error) { if (error !== startupPrimary) cleanupFailures.push(error); }
+      }
+      if (unexpected !== undefined) {
+        try { await unexpected.stop(); sourceClosed = true; } catch (error) { cleanupFailures.push(error); }
+      }
+      inventory.mockRestore(); notifications.mockRestore();
+      if (blocker.listening) {
+        try { await new Promise<void>((resolve, reject) => blocker.close(error => error === undefined ? resolve() : reject(error))); }
+        catch (error) { sourceClosed = false; cleanupFailures.push(error); }
+      }
+      if (sourceClosed) {
+        try { await runtime.logout.close(); await f.close(); } catch (error) { sourceClosed = false; cleanupFailures.push(error); }
+      }
+    };
+    await closeStartupResources();
   }
   const failures = [...(primary === undefined ? [] : [primary.error]), ...cleanupFailures];
   if (failures.length > 0) {
@@ -423,28 +426,37 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
         await upgradeRegisteredPersonStores(currentWorkspace, held, hostFacts, f.clock);
       })();
       if (intent !== undefined) {
-        const unresolved = (error: unknown) => error instanceof RegisteredPersonUpgradeRefusedError && error.code === "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES";
-        if (move) await assert.rejects(upgrade, unresolved);
-        else { await upgrade; await assertStartupHeld(currentWorkspace, held, unresolved, "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES"); }
-        const refused = rows(currentPath, 10);
-        for (const table of ["runs", "write_intents", "write_attempts", "worker_leases", "auth_leases", "deleted_runs"]) assert.deepEqual(refused[table], before[table], table);
-        assert.equal(readProfileDatabaseBinding(currentPath).schemaVersion, 10);
+        const assertRefusedUpgrade = async () => {
+          const unresolved = (error: unknown) => error instanceof RegisteredPersonUpgradeRefusedError && error.code === "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES";
+          if (move) await assert.rejects(upgrade, unresolved);
+          else { await upgrade; await assertStartupHeld(currentWorkspace, held, unresolved, "STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES"); }
+          const refused = rows(currentPath, 10);
+          for (const table of ["runs", "write_intents", "write_attempts", "worker_leases", "auth_leases", "deleted_runs"]) assert.deepEqual(refused[table], before[table], table);
+          assert.equal(readProfileDatabaseBinding(currentPath).schemaVersion, 10);
+        };
+        await assertRefusedUpgrade();
         return;
       }
       await upgrade;
       const after = rows(currentPath, 10);
       assert.deepEqual(after.runs ?? [], []);
       assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]), [[f.run.envelope.runId, "pending"]]);
-      for (const [table, previous] of Object.entries(before)) {
-        if (assertEmptyRetiredWorkbookTable(currentPath, table, previous)) continue;
-        if (custodyConverted(table, after)) continue;
-        if (["runs", "deleted_runs", "commands", "command_audits", "timeline_events", "run_search", "run_results", "run_receipts", "run_failures", "run_checkpoints"].includes(table)) continue;
-        if (move && ["database_states", "settings", "run_search"].includes(table)) continue;
-        if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
-        else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-        else if (table === "database_upgrades" || move && ["commands", "command_audits", "settings_snapshots"].includes(table)) assert.deepEqual(after[table]?.slice(0, previous.length).map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-        else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
-      }
+      const assertRetainedRows = () => {
+        const assertTableRows = (table: string, previous: (typeof before)[string]) => {
+          if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
+          else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+          else if (table === "database_upgrades" || move && ["commands", "command_audits", "settings_snapshots"].includes(table)) assert.deepEqual(after[table]?.slice(0, previous.length).map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
+          else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
+        };
+        for (const [table, previous] of Object.entries(before)) {
+          if (assertEmptyRetiredWorkbookTable(currentPath, table, previous)) continue;
+          if (custodyConverted(table, after)) continue;
+          if (["runs", "deleted_runs", "commands", "command_audits", "timeline_events", "run_search", "run_results", "run_receipts", "run_failures", "run_checkpoints"].includes(table)) continue;
+          if (move && ["database_states", "settings", "run_search"].includes(table)) continue;
+          assertTableRows(table, previous);
+        }
+      };
+      assertRetainedRows();
       await initializeRegisteredPersonStores(currentWorkspace, lifetime, hostFacts, f.clock);
       machine = acquireSharedRuntimeAdmission(currentWorkspace, lifetime); admission = machine.profiles.admitProfile(profileId);
       database = AuthorityDatabase.open(admission, { path: currentPath, migrationOwner: "startup-upgrade-recovery", busyTimeoutMs: 250 }, f.clock,
@@ -500,12 +512,16 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
       source.close(); historicalTen(f.path);
       let operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
-      const old = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-      const fingerprint = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, 10).authorityContentFingerprint);
-      const operation = LogoutOperationSchema.parse({ ...old, settlement: { phase, stoppedAt: old.at, processId: process.pid,
-        before: phase === "done" ? "a".repeat(64) : fingerprint,
-        ...(phase === "prepared" ? {} : { after: phase === "done" ? fingerprint : "b".repeat(64) }), requests: [] } });
-      f.machine.machine.publishProfileOperation(operation);
+      const publishSettlement = () => {
+        const old = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
+        const fingerprint = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, 10).authorityContentFingerprint);
+        const operation = LogoutOperationSchema.parse({ ...old, settlement: { phase, stoppedAt: old.at, processId: process.pid,
+          before: phase === "done" ? "a".repeat(64) : fingerprint,
+          ...(phase === "prepared" ? {} : { after: phase === "done" ? fingerprint : "b".repeat(64) }), requests: [] } });
+        f.machine.machine.publishProfileOperation(operation);
+        return operation;
+      };
+      const operation = publishSettlement();
       session.close(); sourceAdmission.release(); await f.closeController();
       await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
       convert.mockImplementationOnce(() => { throw new Error("interrupted-after-schema-commit"); });
@@ -514,14 +530,17 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       assert.deepEqual(LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))), operation);
       convert.mockRestore();
       await upgradeRegisteredPersonStores(f.workspace, lifetime, hostFacts);
-      const next = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-      const { settlement: previousSettlement, ...previousIdentity } = operation, { settlement, ...identity } = next;
-      assert.deepEqual(identity, previousIdentity); assert.ok(previousSettlement && settlement);
-      const current = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
-      assert.deepEqual(settlement.requests, previousSettlement.requests);
-      assert.equal(settlement.phase, phase === "done" ? "done" : "prepared");
-      assert.equal(phase === "done" ? settlement.after : settlement.before, current);
-      assert.equal(readdirSync(join(f.stateRoot, "backups", "authority")).filter(name => name.endsWith(".manifest.json")).length, 1);
+      const assertConvertedSettlement = () => {
+        const next = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
+        const { settlement: previousSettlement, ...previousIdentity } = operation, { settlement, ...identity } = next;
+        assert.deepEqual(identity, previousIdentity); assert.ok(previousSettlement && settlement);
+        const current = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, CURRENT_AUTHORITY_SCHEMA_VERSION).authorityContentFingerprint);
+        assert.deepEqual(settlement.requests, previousSettlement.requests);
+        assert.equal(settlement.phase, phase === "done" ? "done" : "prepared");
+        assert.equal(phase === "done" ? settlement.after : settlement.before, current);
+        assert.equal(readdirSync(join(f.stateRoot, "backups", "authority")).filter(name => name.endsWith(".manifest.json")).length, 1);
+      };
+      assertConvertedSettlement();
       let workspace = f.workspace, stateRoot = f.stateRoot;
       if (target !== undefined) {
         await prepareApplicationDataWorkspace(f.workspace, target, lifetime, hostFacts);

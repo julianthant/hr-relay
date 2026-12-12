@@ -75,51 +75,61 @@ async function runEditScenarios({ context, transport, origin, clock }: ServedAss
         "changeWorkbookAfterRead" in scenario ? "Autumn tracker" : nameBefore);
       continue;
     }
-    assert.ok(envelope.kind === "result" && envelope.result.state === "answered", JSON.stringify(envelope));
-    const rows = envelope.result.reply.parts;
-    assert.equal(rows.length, 1);
-    const part = rows[0], edit = edits.find(row => row.turn.messageId === messageId);
-    assert.ok(part?.kind === "text" && part.editId !== undefined && edit !== undefined);
-    assert.equal(part.editId, edit.id);
-    assert.equal(edit.actorId, "local-operator");
-    const value = part.runs.find(run => run.kind === "value");
-    assert.ok(value?.kind === "value" && value.previous !== undefined);
-    if ("expectedLink" in scenario) {
-      assert.ok(edit.details.kind === "spreadsheets" && edit.details.command === "link");
-      const linked = db.authority.workbooks.catalog().find(row => row.libraryId === libraryId)?.metadata;
-      assert.equal(linked?.sharePoint?.url, scenario.expectedLink);
-      assert.deepEqual(edit.details.next, linked);
-      assert.equal(value.value, scenario.expectedLink);
-    } else if ("expectedName" in scenario) {
-      assert.ok(edit.details.kind === "spreadsheets" && edit.details.command === "rename");
-      assert.equal(edit.details.next, scenario.expectedName);
-      assert.equal(value.value, scenario.expectedName);
-      assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, scenario.expectedName);
-    } else if (index === 0) {
-      assert.equal(value.previous, privateName);
-      assert.equal(value.value, "Summer tracker");
-      assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, "Summer tracker");
-    } else if (edit.details.kind === "spreadsheets" && edit.details.location.kind === "cell") {
-      assert.ok(privateCell.length > 8000);
-      assert.equal(edit.details.prior, privateCell);
-      assert.equal(edit.details.next, "Reviewed");
-      assert.ok(value.previous.endsWith("…") && privateCell.startsWith(value.previous.slice(0, -1)));
-      assert.equal(value.value, "Reviewed");
-      assert.equal(db.authority.workbooks.read(libraryId)?.workbook.sheets[0]?.rows[1]?.cells[0]?.value, "Reviewed");
-    } else {
-      assert.equal(value.value, "Off");
-      const settings = await client.editableSettings();
-      const leaves = settings.sections.flatMap(section => section.leaves);
-      const headless = leaves.find(leaf => leaf.path === "browser.headless");
-      assert.ok(headless);
-      assert.equal(headless.label, "Headless browser");
-      assert.equal(part.runs[0]?.kind === "plain" && part.runs[0].text, `Changed ${headless.label} to `);
-      const reply = replyText(rows);
-      for (const leaf of leaves) assert.ok(!reply.includes(leaf.path), `Internal setting path in reply: ${leaf.path}`);
-      assert.ok(edit.details.kind === "settings" && edit.details.path === headless.path);
-      assert.equal(db.authority.settingsCurrent.get()?.settings.browser?.headless, false);
-      assert.ok(db.authority.commandAudits.findByCommand(edit.id));
-    }
+    const readAppliedEdit = () => {
+      assert.ok(envelope.kind === "result" && envelope.result.state === "answered", JSON.stringify(envelope));
+      const rows = envelope.result.reply.parts;
+      assert.equal(rows.length, 1);
+      const part = rows[0], edit = edits.find(row => row.turn.messageId === messageId);
+      assert.ok(part?.kind === "text" && part.editId !== undefined && edit !== undefined);
+      assert.equal(part.editId, edit.id);
+      assert.equal(edit.actorId, "local-operator");
+      const value = part.runs.find(run => run.kind === "value");
+      assert.ok(value?.kind === "value" && value.previous !== undefined);
+      return { rows, part, edit, value, previous: value.previous };
+    };
+    const { rows, part, edit, value, previous } = readAppliedEdit();
+    const assertEditDetails = async () => {
+      if ("expectedLink" in scenario) {
+        assert.ok(edit.details.kind === "spreadsheets" && edit.details.command === "link");
+        const linked = db.authority.workbooks.catalog().find(row => row.libraryId === libraryId)?.metadata;
+        assert.equal(linked?.sharePoint?.url, scenario.expectedLink);
+        assert.deepEqual(edit.details.next, linked);
+        assert.equal(value.value, scenario.expectedLink);
+      } else if ("expectedName" in scenario) {
+        assert.ok(edit.details.kind === "spreadsheets" && edit.details.command === "rename");
+        assert.equal(edit.details.next, scenario.expectedName);
+        assert.equal(value.value, scenario.expectedName);
+        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, scenario.expectedName);
+      } else if (index === 0) {
+        assert.equal(previous, privateName);
+        assert.equal(value.value, "Summer tracker");
+        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, "Summer tracker");
+      } else if (edit.details.kind === "spreadsheets" && edit.details.location.kind === "cell") {
+        assert.ok(privateCell.length > 8000);
+        assert.equal(edit.details.prior, privateCell);
+        assert.equal(edit.details.next, "Reviewed");
+        assert.ok(previous.endsWith("…") && privateCell.startsWith(previous.slice(0, -1)));
+        assert.equal(value.value, "Reviewed");
+        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.sheets[0]?.rows[1]?.cells[0]?.value, "Reviewed");
+      } else {
+        const assertHeadlessChange = async () => {
+          assert.equal(value.value, "Off");
+          const settings = await client.editableSettings();
+          const leaves = settings.sections.flatMap(section => section.leaves);
+          const headless = leaves.find(leaf => leaf.path === "browser.headless");
+          assert.ok(headless);
+          assert.equal(headless.label, "Headless browser");
+          assert.equal(part.runs[0]?.kind === "plain" && part.runs[0].text, `Changed ${headless.label} to `);
+          const reply = replyText(rows);
+          for (const leaf of leaves) assert.ok(!reply.includes(leaf.path), `Internal setting path in reply: ${leaf.path}`);
+          assert.ok(edit.details.kind === "settings" && edit.details.path === headless.path);
+          assert.equal(db.authority.settingsCurrent.get()?.settings.browser?.headless, false);
+          assert.ok(db.authority.commandAudits.findByCommand(edit.id));
+        };
+        await assertHeadlessChange();
+      }
+    };
+    await assertEditDetails();
     const repeated = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond(message));
     assert.equal(repeated.kind, "delivery");
     assert.equal(db.authority.assistantAppliedEdits.list(since).length, ++applied);

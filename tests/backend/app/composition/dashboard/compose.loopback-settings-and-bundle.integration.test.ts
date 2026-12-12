@@ -36,13 +36,13 @@ function reportRealPortPhase(
   process.stdout.write(`[compose-real-port] ${phase}:${state}\n`);
 }
 
-function protectedSettingsCommand(
-  commandId: string,
-  requestedAt: string,
-  expectedRevision: number,
-  writeId: string,
-  value: string,
-) {
+function protectedSettingsCommand({ commandId, requestedAt, expectedRevision, writeId, value }: {
+  commandId: string;
+  requestedAt: string;
+  expectedRevision: number;
+  writeId: string;
+  value: string;
+}) {
   return ProtectedSettingsCommandRequestSchema.parse({
     commandId,
     requestedAt,
@@ -95,13 +95,13 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     assert.equal(protectedSettings.state, "available");
     if (protectedSettings.state !== "available") throw new Error("fixture-protected-settings-unavailable");
     const protectedRevision = protectedSettings.readback.revision;
-    const first = await firstClient.executeCommand(protectedSettingsCommand(
-      "33333333-3333-4333-8333-333333333333",
-      clock.now().toISOString(),
-      protectedRevision,
+    const first = await firstClient.executeCommand(protectedSettingsCommand({
+      commandId: "33333333-3333-4333-8333-333333333333",
+      requestedAt: clock.now().toISOString(),
+      expectedRevision: protectedRevision,
       writeId,
-      "https://roster.example.test/first-fixture",
-    ));
+      value: "https://roster.example.test/first-fixture",
+    }));
     assert.equal(first.state, "applied");
     if (first.state === "applied") assert.equal(first.revision, protectedRevision + 1);
     const protectedPath = join(profile.stateRoot, "credentials", "protected.json");
@@ -127,13 +127,13 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     const resumedProtectedRevision = resumedProtectedSettings.readback.revision;
     assert.equal(resumedProtectedRevision, protectedRevision + 1);
     const committedBytes = readFileSync(protectedPath);
-    const reused = await restartedClient.executeCommand(protectedSettingsCommand(
-      "55555555-5555-4555-8555-555555555555",
-      clock.now().toISOString(),
-      resumedProtectedRevision,
+    const reused = await restartedClient.executeCommand(protectedSettingsCommand({
+      commandId: "55555555-5555-4555-8555-555555555555",
+      requestedAt: clock.now().toISOString(),
+      expectedRevision: resumedProtectedRevision,
       writeId,
-      "https://roster.example.test/second-fixture",
-    ));
+      value: "https://roster.example.test/second-fixture",
+    }));
 
     assert.equal(reused.state, "rejected");
     if (reused.state === "rejected") {
@@ -364,7 +364,6 @@ settingsSchemaHash: SETTINGS_SCHEMA_HASH,
     });
     const authoritySource = nativeSources();
 
-    // Missing bundle must not alter the existing profile authority.
     await assert.rejects(
       composeDashboardRuntime({ lifetimeLock: profile.lifetime,
         ...profile.dashboardInput,

@@ -116,16 +116,16 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
 });
 
 it.each([
-  ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', { 'job-row': job }, job],
-  ['transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
-    'read-transaction', { 'read-transaction': transaction }, transaction],
-  ['not-saved transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
-    'read-transaction', { 'read-transaction': notSavedTransaction }, notSavedTransaction],
-  ['emergency contacts', { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
-    'read-emergency-contacts', { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
-    { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
-      phone: { type: 'Primary', number: contact.phone }, otherPhones: contact.otherPhones, address: contact.address }] }],
-] as const)('reads a settled UCPath %s through the served assistant', async (kind, input, nodeId, outputs, expected) => {
+  ['job row', { input: { emplId: EXECUTOR_EID, checkKind: 'job-row' }, nodeId: 'job-row', outputs: { 'job-row': job }, expected: job }],
+  ['transaction', { input: { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    nodeId: 'read-transaction', outputs: { 'read-transaction': transaction }, expected: transaction }],
+  ['not-saved transaction', { input: { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    nodeId: 'read-transaction', outputs: { 'read-transaction': notSavedTransaction }, expected: notSavedTransaction }],
+  ['emergency contacts', { input: { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
+    nodeId: 'read-emergency-contacts', outputs: { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
+    expected: { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
+      phone: { type: 'Primary', number: contact.phone }, otherPhones: contact.otherPhones, address: contact.address }] } }],
+] as const)('reads a settled UCPath %s through the served assistant', async (kind, { input, nodeId, outputs, expected }) => {
   await withServedAssistant(async ({ context, transport, clock, origin }) => {
     const { database } = context;
     const { descriptor } = workflowModuleOf('ucpath-check');

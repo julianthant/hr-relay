@@ -114,7 +114,6 @@ it("admits the fixed ordinary Person Lookup and serves private, run-scoped relea
     try {
       assert.deepEqual(await readCounts(), { writeIntents: 1, writeAttempts: 1, confirmedOperations: 0 });
     } finally {
-      // Restore the isolated store before shutdown proves there is no in-flight write.
       raw.exec("BEGIN IMMEDIATE");
       withTriggersDropped(raw, ["write_attempts", "write_intents"], () => {
         assert.equal(Number(raw.prepare("DELETE FROM write_attempts WHERE id = ?").run(attempt.writeAttemptId).changes), 1);
@@ -150,7 +149,8 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
 
     const db = f.context.database;
     const workbooks = createWorkbookLibraryService({ repository: db.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
-    const makeReference = (typeId: string, fields: readonly string[], keyFieldId: string, sheet: string, values: readonly string[], extraSheets: readonly string[] = []) => {
+    const makeReference = (typeId: string, fields: readonly string[], keyFieldId: string,
+      { sheet, values, extraSheets = [] }: { sheet: string; values: readonly string[]; extraSheets?: readonly string[] }) => {
       workbooks.putType({ id: typeId, name: typeId, keyFieldId, fields: [...fields], defaultWorkbookId: null });
       const record = workbooks.create({ name: typeId, themes: [], hasFormulas: false, sheets: [sheet, ...extraSheets].map(name => ({
         id: name, name, width: fields.length, hidden: [], headerRow: 1,
@@ -164,13 +164,13 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     const workStudyEid = "10000002", email = "canary-roster@example.test";
     const rosterName = "Synthetic Canary";
     const rosterFields = [...ONBOARDING_ROSTER_FIELDS];
-    const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", "private-roster",
-      rosterFields.map(field => field === "email" ? email : field === "fullName" ? rosterName : ""));
-    const onboardingCheck = { ...makeReference(REFERENCE_CHECK_ID, ["email"], "email", "Extra check", [email]), typeId: REFERENCE_CHECK_ID };
-    const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", "private-contact", ["10000001", "Synthetic Contact"]);
+    const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", { sheet: "private-roster",
+      values: rosterFields.map(field => field === "email" ? email : field === "fullName" ? rosterName : "") });
+    const onboardingCheck = { ...makeReference(REFERENCE_CHECK_ID, ["email"], "email", { sheet: "Extra check", values: [email] }), typeId: REFERENCE_CHECK_ID };
+    const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", { sheet: "private-contact", values: ["10000001", "Synthetic Contact"] });
     const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
-    const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues, ["Archive"]);
-    const unverifiedHistory = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Unverified", historyValues);
+    const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", { sheet: "Sheet 1", values: historyValues, extraSheets: ["Archive"] });
+    const unverifiedHistory = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", { sheet: "Unverified", values: historyValues });
     const activeHistory = history;
     const archive = { ...activeHistory, sheetId: "Archive", typeId: I9_CHECK_REFERENCE.typeId };
     const referenceWorkbookPath = join(root, "canary-private-history.xlsx");
@@ -230,15 +230,19 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       const plan = StartPlanWireSchema.parse(JSON.parse(body));
       assert.deepEqual(plan.refused, []);
       assert.equal(plan.planned.length, 1);
-      const uploaded = expectedField === "document" || expectedField === "documents";
-      assert.equal(plan.planned[0].title, uploaded ? `${label}.pdf` : "Protected test subject");
-      assert.equal(plan.planned[0].outputs, undefined);
-      for (const privateValue of [workStudyEid, email, contactPath, packetPath, referenceWorkbookPath, roster.libraryId, rowId])
-        assert.equal(body.includes(privateValue), false, "Start exposed a private input");
-      const entry = db.authority.startPlans.get(plan.startPlanId)?.planned[0];
-      assert.ok(entry);
-      assert.equal(entry.input.protectedBindings?.[0]?.inputPath, uploaded ? undefined : expectedField);
-      assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
+      const assertProtectedPlan = () => {
+        const uploaded = expectedField === "document" || expectedField === "documents";
+        assert.equal(plan.planned[0].title, uploaded ? `${label}.pdf` : "Protected test subject");
+        assert.equal(plan.planned[0].outputs, undefined);
+        for (const privateValue of [workStudyEid, email, contactPath, packetPath, referenceWorkbookPath, roster.libraryId, rowId])
+          assert.equal(body.includes(privateValue), false, "Start exposed a private input");
+        const entry = db.authority.startPlans.get(plan.startPlanId)?.planned[0];
+        assert.ok(entry);
+        assert.equal(entry.input.protectedBindings?.[0]?.inputPath, uploaded ? undefined : expectedField);
+        assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
+        return { uploaded, entry };
+      };
+      const { uploaded, entry } = assertProtectedPlan();
       if (workflow === "work-study") {
         const matchKeyFor = async (effectiveDate: string) => {
           const response = await request(workflow, label, { effectiveDate });
@@ -251,115 +255,124 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.equal(await matchKeyFor("01/02/2026"), plan.planned[0].matchKey);
         assert.notEqual(await matchKeyFor("01/03/2026"), plan.planned[0].matchKey);
       }
-      if (expectedField === "documents") {
-        const sheets = (entry.workbookReferences ?? []).map(reference => {
-          const { snapshot } = parseRunWorkbookReference(reference);
-          assert.equal(snapshot.version, history.expectedVersion);
-          return snapshot.worksheets[0].sheetId;
-        });
-        assert.deepEqual(sheets, refs.map(ref => ref.sheetId));
-      }
-      if (uploaded) {
-        const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
-        const artifact = input.document ?? input.documents?.[0]?.document;
-        assert.ok(artifact);
-        assert.equal(db.authority.ocrReviews.source(artifact.id)?.artifact.id, artifact.id);
-      }
+      const assertUploadSources = () => {
+        if (expectedField === "documents") {
+          const sheets = (entry.workbookReferences ?? []).map(reference => {
+            const { snapshot } = parseRunWorkbookReference(reference);
+            assert.equal(snapshot.version, history.expectedVersion);
+            return snapshot.worksheets[0].sheetId;
+          });
+          assert.deepEqual(sheets, refs.map(ref => ref.sheetId));
+        }
+        if (uploaded) {
+          const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
+          const artifact = input.document ?? input.documents?.[0]?.document;
+          assert.ok(artifact);
+          assert.equal(db.authority.ocrReviews.source(artifact.id)?.artifact.id, artifact.id);
+        }
+      };
+      assertUploadSources();
       assert.deepEqual(db.authority.runs.listByWorkflow(workflow), previousRuns);
       if (uploaded && previousRuns.length === 0) {
-        const run = await start(plan);
-        expectedSpawns += 1;
-        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
-        const cancelled = await cancel(run);
-        const module = workflowModuleOf(workflow);
-        assert.ok(module);
-        const selectedStepKeys = module.descriptor.timeline.map(step => step.key);
-        const rerunRequest = { workflowId: workflow, submissions: [cancelled.input.raw], workbookReferences: refs, selectedStepKeys,
-          rerunSource: { runId: cancelled.envelope.runId, expectedVersion: cancelled.version, intent: "rerun", selectedStepKeys } };
-        const live = await f.post("start-plans", { ...rerunRequest, dryRun: false });
-        assert.equal(live.status, 409);
-        assert.match(await live.text(), /test subject can only be rerun as a dry run/u);
-        if (workflow === "i9-check-start") {
-          const changed = await f.post("start-plans", { ...rerunRequest, dryRun: true, workbookReferences: [history, unverifiedHistory] });
-          assert.equal(changed.status, 409);
-          assert.match(await changed.text(), /keeps the original workbook references/u);
-          const prior = I9CheckStartInput.parse(cancelled.input.raw);
-          const replaced = await f.post("start-plans", { ...rerunRequest, dryRun: true, submissions: [{ ...prior,
-            documents: [{ ...prior.documents[0], readingId: randomUUID() }],
-          }] });
-          assert.equal(replaced.status, 409);
-          assert.match(await replaced.text(), /keeps the original PDF inputs/u);
-        }
-        const dry = await f.post("start-plans", { ...rerunRequest, dryRun: true });
-        const dryBody = await dry.text();
-        assert.equal(dry.status, 200, dryBody);
-        const replan = StartPlanWireSchema.parse(JSON.parse(dryBody));
-        assert.equal(replan.planned.length, 1);
-        assert.equal(db.authority.startPlans.get(replan.startPlanId)?.testSubject, label);
+        const checkUploadRerun = async () => {
+          const run = await start(plan);
+          expectedSpawns += 1;
+          await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
+          const cancelled = await cancel(run);
+          const module = workflowModuleOf(workflow);
+          assert.ok(module);
+          const selectedStepKeys = module.descriptor.timeline.map(step => step.key);
+          const rerunRequest = { workflowId: workflow, submissions: [cancelled.input.raw], workbookReferences: refs, selectedStepKeys,
+            rerunSource: { runId: cancelled.envelope.runId, expectedVersion: cancelled.version, intent: "rerun", selectedStepKeys } };
+          const live = await f.post("start-plans", { ...rerunRequest, dryRun: false });
+          assert.equal(live.status, 409);
+          assert.match(await live.text(), /test subject can only be rerun as a dry run/u);
+          if (workflow === "i9-check-start") {
+            const changed = await f.post("start-plans", { ...rerunRequest, dryRun: true, workbookReferences: [history, unverifiedHistory] });
+            assert.equal(changed.status, 409);
+            assert.match(await changed.text(), /keeps the original workbook references/u);
+            const prior = I9CheckStartInput.parse(cancelled.input.raw);
+            const replaced = await f.post("start-plans", { ...rerunRequest, dryRun: true, submissions: [{ ...prior,
+              documents: [{ ...prior.documents[0], readingId: randomUUID() }],
+            }] });
+            assert.equal(replaced.status, 409);
+            assert.match(await replaced.text(), /keeps the original PDF inputs/u);
+          }
+          const dry = await f.post("start-plans", { ...rerunRequest, dryRun: true });
+          const dryBody = await dry.text();
+          assert.equal(dry.status, 200, dryBody);
+          const replan = StartPlanWireSchema.parse(JSON.parse(dryBody));
+          assert.equal(replan.planned.length, 1);
+          assert.equal(db.authority.startPlans.get(replan.startPlanId)?.testSubject, label);
+        };
+        await checkUploadRerun();
       }
       if (workflow === "onboarding") {
-        const run = await start(plan);
-        assert.ok(run.input.workbookReferences?.[0]);
-        const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
-        const [check] = run.input.workbookReferences.slice(1).map(parseRunWorkbookReference);
-        assert.ok(check);
-        assert.equal(check.request.typeId, REFERENCE_CHECK_ID);
-        assert.equal(check.snapshot.libraryId, onboardingCheck.libraryId);
-        assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
-        assert.equal(held.snapshot.libraryId, roster.libraryId);
-        assert.equal(held.snapshot.version, roster.expectedVersion);
-        expectedSpawns += 1;
-        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
-        const [slot] = db.authority.workerSlots.active(workflow);
-        assert.ok(slot);
-        const endedAt = f.clock.now().toISOString();
-        const claimed = db.authority.runs.claimNext({ workflow, workerId: slot.workerId, now: endedAt });
-        assert.ok(claimed.state === "claimed");
-        assert.equal(claimed.run.envelope.runId, run.envelope.runId);
-        const interrupted = db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
-          now: endedAt, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration },
-          lifecycle: { state: "terminal", outcome: "interrupted", endedAt },
-        });
-        assert.ok(interrupted.state === "applied");
-        const settled = interrupted.run;
-        const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
-        const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
-        assert.equal(rerun.status, 200);
-        const rerunBody = await rerun.text();
-        const result = RerunValuesResponseSchema.parse(JSON.parse(rerunBody));
-        assert.equal(result.state, "available");
-        assert.equal(result.snapshot.source.outcome, "interrupted");
-        assert.deepEqual(result.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
-        assert.equal(result.snapshot.spreadsheets, undefined);
-        const selectedStepKeys = result.snapshot.steps.map(step => step.key);
-        const replanned = await f.post("start-plans", { workflowId: workflow, dryRun: true, submissions: [], selectedStepKeys,
-          rerunSource: { runId: settled.envelope.runId, expectedVersion: settled.version, intent: "rerun", selectedStepKeys },
-        });
-        const replanBody = await replanned.text();
-        assert.equal(replanned.status, 200, replanBody);
-        const replan = StartPlanWireSchema.parse(JSON.parse(replanBody));
-        assert.equal(replan.planned.length, 1);
-        assert.equal(replan.planned[0].workbookReferences, undefined);
-        assert.deepEqual(db.authority.startPlans.get(replan.startPlanId)?.planned[0]?.workbookReferences, run.input.workbookReferences);
-        for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId]) {
-          assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
-          assert.equal(replanBody.includes(JSON.stringify(privateValue)), false, "Interrupted replan exposed a private input");
-        }
-        const continued = await start(replan);
-        expectedSpawns += 1;
-        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
-        const cancelled = await cancel(continued);
-        const receiptResponse = await fetch(`${origin}/api/v1/runs/${cancelled.envelope.runId}/receipt`, { headers: { origin } });
-        const receiptBody = await receiptResponse.text();
-        assert.equal(receiptResponse.status, 200, receiptBody);
-        const receipt = RunDetailSectionResponseSchema.parse(JSON.parse(receiptBody));
-        assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
-        for (const field of ["email", "workbookId", "sheetId", "rowId", "legalName"]) {
-          assert.ok(receipt.payload.value.input.some(fact => fact.field === field && fact.state === "satisfied" && fact.value.state === "redacted"));
-        }
-        for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId, rosterName]) {
-          assert.equal(receiptBody.includes(privateValue), false, "Receipt exposed a private roster value");
-        }
+        const checkInterruptedOnboarding = async () => {
+          const run = await start(plan);
+          assert.ok(run.input.workbookReferences?.[0]);
+          const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
+          const [check] = run.input.workbookReferences.slice(1).map(parseRunWorkbookReference);
+          assert.ok(check);
+          assert.equal(check.request.typeId, REFERENCE_CHECK_ID);
+          assert.equal(check.snapshot.libraryId, onboardingCheck.libraryId);
+          assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
+          assert.equal(held.snapshot.libraryId, roster.libraryId);
+          assert.equal(held.snapshot.version, roster.expectedVersion);
+          expectedSpawns += 1;
+          await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
+          const [slot] = db.authority.workerSlots.active(workflow);
+          assert.ok(slot);
+          const endedAt = f.clock.now().toISOString();
+          const claimed = db.authority.runs.claimNext({ workflow, workerId: slot.workerId, now: endedAt });
+          assert.ok(claimed.state === "claimed");
+          assert.equal(claimed.run.envelope.runId, run.envelope.runId);
+          const interrupted = db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
+            now: endedAt, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration },
+            lifecycle: { state: "terminal", outcome: "interrupted", endedAt },
+          });
+          assert.ok(interrupted.state === "applied");
+          const settled = interrupted.run;
+          const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
+          const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
+          assert.equal(rerun.status, 200);
+          const rerunBody = await rerun.text();
+          const result = RerunValuesResponseSchema.parse(JSON.parse(rerunBody));
+          assert.equal(result.state, "available");
+          assert.equal(result.snapshot.source.outcome, "interrupted");
+          assert.deepEqual(result.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
+          assert.equal(result.snapshot.spreadsheets, undefined);
+          const selectedStepKeys = result.snapshot.steps.map(step => step.key);
+          const replanned = await f.post("start-plans", { workflowId: workflow, dryRun: true, submissions: [], selectedStepKeys,
+            rerunSource: { runId: settled.envelope.runId, expectedVersion: settled.version, intent: "rerun", selectedStepKeys },
+          });
+          const replanBody = await replanned.text();
+          assert.equal(replanned.status, 200, replanBody);
+          const replan = StartPlanWireSchema.parse(JSON.parse(replanBody));
+          assert.equal(replan.planned.length, 1);
+          assert.equal(replan.planned[0].workbookReferences, undefined);
+          assert.deepEqual(db.authority.startPlans.get(replan.startPlanId)?.planned[0]?.workbookReferences, run.input.workbookReferences);
+          for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId]) {
+            assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
+            assert.equal(replanBody.includes(JSON.stringify(privateValue)), false, "Interrupted replan exposed a private input");
+          }
+          const continued = await start(replan);
+          expectedSpawns += 1;
+          await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
+          const cancelled = await cancel(continued);
+          const receiptResponse = await fetch(`${origin}/api/v1/runs/${cancelled.envelope.runId}/receipt`, { headers: { origin } });
+          const receiptBody = await receiptResponse.text();
+          assert.equal(receiptResponse.status, 200, receiptBody);
+          const receipt = RunDetailSectionResponseSchema.parse(JSON.parse(receiptBody));
+          assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
+          for (const field of ["email", "workbookId", "sheetId", "rowId", "legalName"]) {
+            assert.ok(receipt.payload.value.input.some(fact => fact.field === field && fact.state === "satisfied" && fact.value.state === "redacted"));
+          }
+          for (const privateValue of [email, roster.libraryId, roster.sheetId, rowId, rosterName]) {
+            assert.equal(receiptBody.includes(privateValue), false, "Receipt exposed a private roster value");
+          }
+        };
+        await checkInterruptedOnboarding();
       }
     }
     assert.equal(f.spawns(), 4);

@@ -39,27 +39,30 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<ty
       const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
         ids: sequentialIdFactory("idle"), reader: f.reader, stateRoot: f.root, sampleLogWriterState: writer?.sampleStateVersion });
       const debugEvents = writer === undefined ? undefined : createDebugEventWriter({ enqueue: writer.appendDebug, clock: f.clock, build: "test", development: false });
-      for (let elapsed = 0; elapsed <= IDLE_MS; elapsed += GATE_PARK_WATCH_MS) {
-        if (debugEvents !== undefined && elapsed % 60_000 === 0) {
-          const before = f.db.changeKey();
-          const receipt = debugEvents.emit({ category: "boot", phase: "settled", area: "event-loop", reason: "event-loop-stall", correlationId: `00000000-0000-4000-8000-${String(elapsed).padStart(12, "0")}`, durationMs: 250 });
-          await Promise.all([receipt, writer?.flush()]);
-          expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
-          if (elapsed === IDLE_MS / 2 && peer !== undefined) {
-            const captured = f.db.changes.capturedChangeKey();
-            const beforePeer = f.db.changeKey();
-            peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
-            expect(f.db.changes.capturedChangeKey()).toEqual(captured);
-            const afterPeer = f.db.changeKey();
-            expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
-            expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);
+      const observeIdlePeriod = async () => {
+        for (let elapsed = 0; elapsed <= IDLE_MS; elapsed += GATE_PARK_WATCH_MS) {
+          if (debugEvents !== undefined && elapsed % 60_000 === 0) {
+            const before = f.db.changeKey();
+            const receipt = debugEvents.emit({ category: "boot", phase: "settled", area: "event-loop", reason: "event-loop-stall", correlationId: `00000000-0000-4000-8000-${String(elapsed).padStart(12, "0")}`, durationMs: 250 });
+            await Promise.all([receipt, writer?.flush()]);
+            expect(f.db.changeKey().dataVersion).toBe(before.dataVersion);
+            if (elapsed === IDLE_MS / 2 && peer !== undefined) {
+              const captured = f.db.changes.capturedChangeKey();
+              const beforePeer = f.db.changeKey();
+              peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
+              expect(f.db.changes.capturedChangeKey()).toEqual(captured);
+              const afterPeer = f.db.changeKey();
+              expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
+              expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);
+            }
           }
+          await observer.observe();
+          expect(observer.status().state).toBe("ready");
+          if (elapsed === IDLE_MS / 2 && peer !== undefined) expect(liveRunLists).toHaveBeenCalledTimes(2);
+          f.clock.advanceWall(GATE_PARK_WATCH_MS);
         }
-        await observer.observe();
-        expect(observer.status().state).toBe("ready");
-        if (elapsed === IDLE_MS / 2 && peer !== undefined) expect(liveRunLists).toHaveBeenCalledTimes(2);
-        f.clock.advanceWall(GATE_PARK_WATCH_MS);
-      }
+      };
+      await observeIdlePeriod();
       await observer.stop();
       expect(observer.status().state).toBe("stopped");
       expect(faults).toEqual([]);
