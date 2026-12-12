@@ -51,7 +51,6 @@ const reviewed = new Map([
   ["src/backend/systems/new-kronos/session.ts#verifyNewKronosAuthenticatedApplication", "Waits for evidence that the New Kronos landing is complete."],
 ]);
 type TimerKind = "setInterval" | "setTimeout";
-
 function timerName(name: string | undefined): TimerKind | undefined { return name === "setInterval" || name === "setTimeout" ? name : undefined; }
 
 function timersModule(node: ts.Expression): boolean {
