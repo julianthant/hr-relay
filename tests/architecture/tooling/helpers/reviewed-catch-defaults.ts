@@ -43,19 +43,17 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/backend/runtime/browser/onboarding-duo-provider.ts",
-    "reason": "Failed UNKNOWN retention or failure callbacks retain both causes and keep closure unproved. The browser pump sends a negative acknowledgment on request failure, revokes before retaining its original failure, and aggregates diagnostic-report failures without retrying a failed sink. Only a Playwright target-close poll failure whose worker did not close before its context may settle with context closing. Genuine poll failures keep their original causes even when closing overtakes their asynchronous catches or a prior failure is already reporting; closing status never substitutes for its event or native proof. A macOS return-to-Relay focus refusal logs its closed diagnostic and preserves the Duo state. Setup and slow-warning failures keep their original causes and attempt existing physical closure. Captured software keys stay UNKNOWN; diagnostic failure alone does not make proved physical closure uncertain. Profile removal and replacement still require settled callbacks, exact owner/private paths and native closure proofs; native failures never trigger a second ceremony.",
+    "path": "src/backend/runtime/browser/onboarding-duo-attempt.ts",
+    "reason": "Failed UNKNOWN retention or failure callbacks retain both causes and keep closure unproved. A captured software key stays UNKNOWN.",
     "statements": [
-      {
-        "kind": "try",
-        "sha256": "55b1cd67b096a2180af59efbb2f2b54955f255998b96df19a0cd9c0acc4dde53",
-        "occurrences": 1
-      },
-      {
-        "kind": "promise",
-        "sha256": "6fd70e8524795dd44d893c0924dcc4ed3f45f4270b02f981be7c9f3f308d129c",
-        "occurrences": 1
-      }
+      { "kind": "try", "sha256": "635ac5290cf66c05bec1b9fb90a0978484c2851cf07987feb7f50d89ef307ca2", "occurrences": 1 }
+    ]
+  },
+  {
+    "path": "src/backend/runtime/browser/onboarding-duo-window.ts",
+    "reason": "A failed browser poll revokes the session before retaining its cause. Only target closure after context closure can settle the poll. Reporting failures aggregate with the original failure without retrying the sink or the ceremony.",
+    "statements": [
+      { "kind": "promise", "sha256": "65c3fb454fb0a4a9194a4db9e99193520cd4ae421615313b55c593a0292d2612", "occurrences": 1 }
     ]
   },
   {

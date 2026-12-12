@@ -23,16 +23,13 @@ export class PreflightRerunRefusedError extends Error {
   }
 }
 
-/** One bounded read-only replay namespace across dashboard and workflow scopes. */
-export function createPreflightReportService(input: Readonly<{
-  dashboard: ReturnType<typeof createPreflightAuthority>; runtime: PreflightReportRuntime; clock: Clock;
-}>) {
+function rerunReplay(clock: Clock) {
   const starts: number[] = [];
   let active = false;
-  const replay = createPreflightCommandReplay<Result>({
+  return createPreflightCommandReplay<Result>({
     admit() {
       if (active) throw new PreflightRerunRefusedError("active");
-      const now = input.clock.monotonicMs();
+      const now = clock.monotonicMs();
       while (starts[0] !== undefined && starts[0] <= now - RERUN_WINDOW_MS) starts.shift();
       if (starts.length >= RERUN_WINDOW_LIMIT) throw new PreflightRerunRefusedError("rate-limited");
       starts.push(now);
@@ -42,6 +39,13 @@ export function createPreflightReportService(input: Readonly<{
     divergent: () => new PreflightAdmissionRefusal("scope-mismatch", "Preflight command was replayed with a divergent request."),
     busy: () => new PreflightAdmissionRefusal("unavailable", "Preflight command capacity is occupied by active reruns."),
   });
+}
+
+type ReportOptions = Readonly<{
+  dashboard: ReturnType<typeof createPreflightAuthority>; runtime: PreflightReportRuntime; clock: Clock;
+}>;
+
+function reportHistory(input: ReportOptions) {
   const lastCompleted = new Map<string, Extract<PreflightReadinessWire, { state: "present" }>["report"]>();
   const current = (selection: PreflightSelection) => input.runtime.currentScope(selection.workflowId, selection.requestedInstance);
   const remember = (selection: PreflightSelection, report: Extract<PreflightReadinessWire, { state: "present" }>["report"]): void => {
@@ -50,7 +54,7 @@ export function createPreflightReportService(input: Readonly<{
     if (lastCompleted.size >= 256) lastCompleted.delete(lastCompleted.keys().next().value as string);
     lastCompleted.set(key, report);
   };
-  return Object.freeze({
+  return { current, remember,
     read(selection?: PreflightSelection): PreflightReadinessWire {
       const selected = selection === undefined ? undefined : PreflightSelectionSchema.parse(selection);
       let previous = selected === undefined ? undefined : lastCompleted.get(canonicalJsonStringify(selected));
@@ -76,6 +80,14 @@ export function createPreflightReportService(input: Readonly<{
         throw error;
       }
     },
+  };
+}
+
+export function createPreflightReportService(input: ReportOptions) {
+  const replay = rerunReplay(input.clock);
+  const { read, current, remember } = reportHistory(input);
+  return Object.freeze({
+    read,
     async execute(raw: unknown, signal: AbortSignal): Promise<Result> {
       const command = PreflightRerunCommandRequestSchema.parse(raw);
       return replay(command, async () => {

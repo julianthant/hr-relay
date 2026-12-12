@@ -19,7 +19,6 @@ async function workflowWorker(context: BrowserContext, config: Config) {
 
 export async function workflowExtensionTabId(context: BrowserContext, page: Page, config: Config): Promise<number> {
   const worker = await workflowWorker(context, config);
-  // A new tab's initial about:blank can leave page.evaluate waiting forever for its main-world context; a committed navigation provides one.
   await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
   const marker = `relay-tab-${randomUUID()}`;
   await page.evaluate(title => { document.title = title; }, marker);
@@ -33,7 +32,6 @@ export async function workflowExtensionTabId(context: BrowserContext, page: Page
       const add: unknown = Reflect.get(updated, "addListener"), remove: unknown = Reflect.get(updated, "removeListener");
       if (typeof add !== "function" || typeof remove !== "function") throw new Error("duo-worker-unavailable");
       return await new Promise<unknown[]>(resolve => {
-        // Object methods: tsx wraps a named inner function in a __name helper the worker realm lacks.
         const probe = {
           id(tab: unknown): unknown { return typeof tab === "object" && tab !== null ? Reflect.get(tab, "id") : undefined; },
           finish(found: unknown[]): void { clearTimeout(timer); Reflect.apply(remove, updated, [probe.listener]); resolve(found); },
@@ -92,6 +90,75 @@ export function startWorkflowDuoCeremony(assertOwner: () => void, start: (scope:
   });
 }
 
+function brokerCalls(worker: Awaited<ReturnType<typeof workflowWorker>>) {
+  const call = (method: "install" | "next" | "assertContext" | "reply" | "stop", args: readonly unknown[] = []) => worker.evaluate(async command => {
+    const owner: unknown = Reflect.get(globalThis, "relayWorkflow");
+    if (typeof owner !== "object" || owner === null) throw new Error("duo-worker-unavailable");
+    const operation: unknown = Reflect.get(owner, command.method);
+    if (typeof operation !== "function") throw new Error("duo-worker-unavailable");
+    const result: unknown = await Reflect.apply(operation, owner, command.args);
+    return result;
+  }, { method, args });
+  let stopping: Promise<void> | undefined;
+  const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined, async (error: unknown) => {
+    if (await worker.evaluate(() => true).then(() => true, () => false)) { stopping = undefined; throw error; }
+  });
+  return { call, stopWorker };
+}
+
+async function pumpRequests(input: Parameters<typeof provisionWorkflowDuo>[0],
+  { call, current, signingCurrent, halted, stopped }: {
+    call: ReturnType<typeof brokerCalls>["call"]; current(): void; signingCurrent(): void; halted: Promise<void>; stopped(): boolean;
+  }) {
+  const { source } = input;
+  await Promise.race([input.admitted, halted]);
+  while (!stopped()) {
+    current();
+    const raw = await call("next");
+    if (stopped() && raw === null) return;
+    current();
+    const { id, request } = RequestSchema.parse(raw);
+    signingCurrent();
+    await call("assertContext", [id]); signingCurrent();
+    const owner = input.accountName.includes("@") ? input.accountName : `${input.accountName}@ucsd.edu`;
+    if (request.accountNames.some(name => !duoAccountMatches(owner, name))
+      || request.allowCredentials.length === 0 && request.accountNames.length === 0) throw new Error("duo-account-mismatch");
+    const credential = source.credentials().find(credential => credential.rpId === request.rpId
+      && (request.allowCredentials.length > 0
+        ? request.allowCredentials.some(allowed => Buffer.from(allowed, "base64").equals(Buffer.from(credential.credentialId, "base64url")))
+        : credential.isResidentCredential && credential.userHandle !== undefined && credential.userHandle.length > 0));
+    let value: unknown = { ok: false };
+    if (credential !== undefined) {
+      const signing = source.sign({ requestId: request.requestId, origin: request.origin, rpId: request.rpId,
+        challenge: request.challenge, credentialId: credential.credentialId });
+      input.retainSigning?.(signing);
+      const assertion = await signing;
+      signingCurrent();
+      value = { ok: true, credentialId: assertion.credentialId, authenticatorData: assertion.authenticatorData,
+        clientDataJSON: assertion.clientDataJSON, signature: assertion.signature, userHandle: assertion.userHandle, transport: assertion.transport };
+    }
+    signingCurrent();
+    await call("assertContext", [id]); signingCurrent();
+    await call("reply", [id, { ok: true, value }]); signingCurrent();
+  }
+}
+
+async function installBroker(input: Parameters<typeof provisionWorkflowDuo>[0], { call, stopWorker }: ReturnType<typeof brokerCalls>, current: () => void) {
+  let answered = false;
+  try {
+    const installing = call("install", input.tabId === undefined ? [] : [input.tabId]);
+    await abortable(installing, input.signal);
+    answered = true;
+    current();
+  } catch (error) {
+    if (!answered && input.signal?.aborted !== true) throw error;
+    input.retainBroker?.(stopWorker);
+    try { await stopWorker(); }
+    catch (stopError) { throw new BrowserSessionClosureUnprovedError([error, stopError], "Duo broker stop is unproved"); }
+    throw error;
+  }
+}
+
 export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
   context: BrowserContext; config: Config; source: DuoSigningSource; accountName: string;
   tabId?: number;
@@ -114,64 +181,10 @@ export async function provisionWorkflowDuo(input: DuoCeremonyScope & Readonly<{
   current();
   const worker = await workflowWorker(context, config);
   current();
-  const call = (method: "install" | "next" | "assertContext" | "reply" | "stop", args: readonly unknown[] = []) => worker.evaluate(async command => {
-    const owner: unknown = Reflect.get(globalThis, "relayWorkflow");
-    if (typeof owner !== "object" || owner === null) throw new Error("duo-worker-unavailable");
-    const operation: unknown = Reflect.get(owner, command.method);
-    if (typeof operation !== "function") throw new Error("duo-worker-unavailable");
-    const result: unknown = await Reflect.apply(operation, owner, command.args);
-    return result;
-  }, { method, args });
-  let stopping: Promise<void> | undefined;
-  const stopWorker = (): Promise<void> => stopping ??= call("stop").then(() => undefined, async (error: unknown) => {
-    if (await worker.evaluate(() => true).then(() => true, () => false)) { stopping = undefined; throw error; }
-  });
+  const { call, stopWorker } = brokerCalls(worker);
   const halted = Promise.withResolvers<void>();
-  let answered = false;
-  try {
-    const installing = call("install", input.tabId === undefined ? [] : [input.tabId]);
-    await abortable(installing, input.signal);
-    answered = true;
-    current();
-  } catch (error) {
-    if (!answered && input.signal?.aborted !== true) throw error;
-    input.retainBroker?.(stopWorker);
-    try { await stopWorker(); }
-    catch (stopError) { throw new BrowserSessionClosureUnprovedError([error, stopError], "Duo broker stop is unproved"); }
-    throw error;
-  }
-  const pump = (async () => {
-    await Promise.race([input.admitted, halted.promise]);
-    while (!stopped) {
-      current();
-      const raw = await call("next");
-      if (stopped && raw === null) return;
-      current();
-      const { id, request } = RequestSchema.parse(raw);
-      signingCurrent();
-      await call("assertContext", [id]); signingCurrent();
-      const owner = input.accountName.includes("@") ? input.accountName : `${input.accountName}@ucsd.edu`;
-      if (request.accountNames.some(name => !duoAccountMatches(owner, name))
-        || request.allowCredentials.length === 0 && request.accountNames.length === 0) throw new Error("duo-account-mismatch");
-      const credential = source.credentials().find(credential => credential.rpId === request.rpId
-        && (request.allowCredentials.length > 0
-          ? request.allowCredentials.some(allowed => Buffer.from(allowed, "base64").equals(Buffer.from(credential.credentialId, "base64url")))
-          : credential.isResidentCredential && credential.userHandle !== undefined && credential.userHandle.length > 0));
-      let value: unknown = { ok: false };
-      if (credential !== undefined) {
-        const signing = source.sign({ requestId: request.requestId, origin: request.origin, rpId: request.rpId,
-          challenge: request.challenge, credentialId: credential.credentialId });
-        input.retainSigning?.(signing);
-        const assertion = await signing;
-        signingCurrent();
-        value = { ok: true, credentialId: assertion.credentialId, authenticatorData: assertion.authenticatorData,
-          clientDataJSON: assertion.clientDataJSON, signature: assertion.signature, userHandle: assertion.userHandle, transport: assertion.transport };
-      }
-      signingCurrent();
-      await call("assertContext", [id]); signingCurrent();
-      await call("reply", [id, { ok: true, value }]); signingCurrent();
-    }
-  })().catch(async error => {
+  await installBroker(input, { call, stopWorker }, current);
+  const pump = pumpRequests(input, { call, current, signingCurrent, halted: halted.promise, stopped: () => stopped }).catch(async error => {
     if (hasUnprovedSourceClosure(error)) input.retainSourceFailure?.(error);
     if (!stopped || hasUnprovedSourceClosure(error)) failure = error instanceof Error ? error : new Error("duo-signing-unavailable", { cause: error });
     try { await stopWorker(); }

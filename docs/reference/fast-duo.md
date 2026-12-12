@@ -16,7 +16,7 @@ as `manifest.json`:
   extension UI. `workflow-duo-provider.ts` brokers public assertions from the
   backend under the current profile, worker and ceremony scope.
 - `relay-manifest.json` loads the enrollment background, page bridges and native
-  credential observer. `onboarding-duo-provider.ts` opens `fast-duo/src/options.html` for
+  credential observer. The provider uses `onboarding-duo-window.ts` to open `fast-duo/src/options.html` for
   the private profile draft. Its controls request state, open Duo, start, cancel
   or confirm an enrollment through the backend-owned browser broker. Return to Relay
   activates the original app/window captured before the setup browser opens; Close

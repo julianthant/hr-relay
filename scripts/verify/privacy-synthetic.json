@@ -1059,6 +1059,7 @@
       "rule": "internal-host",
       "sha256": "5be2fe577aaba3f39ad6b34ff17b7f83fd376c8118ae7b110d4d985420650472",
       "paths": [
+        "src/backend/runtime/browser/onboarding-duo-portal.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
@@ -1185,6 +1186,7 @@
       "rule": "internal-host",
       "sha256": "d5442863700f488d7d5e732168216b0b674733b1ac49d86ba033975b28fa8532",
       "paths": [
+        "src/backend/runtime/browser/onboarding-duo-portal.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "src/backend/systems/browser-shared/ucsd-sso-guard.ts",
         "src/backend/systems/browser-shared/ucsd-sso.ts",

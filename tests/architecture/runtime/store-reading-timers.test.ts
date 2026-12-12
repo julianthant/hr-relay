@@ -39,10 +39,10 @@ const reviewed = new Map([
   ["src/backend/storage/sqlite/dashboard-read-host.ts#scheduleRetry", "Spaces WAL checkpoint retries until the WAL resets or the read host closes."],
   ["src/backend/processing/providers/nominatim-owner.ts#wait", "Waits for the provider's rate-limit slot."],
   ["src/backend/processing/providers/nominatim-owner.ts#stop", "Waits for the provider queue to drain during shutdown."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#timedOut", "Bounds each Duo screen capture used by the browser observation loop."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#close", "Bounds the memoized Duo session close reached from the browser poll."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#waitForManualUcsdSignIn", "Waits for the Duo sign-in page within its deadline."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#timedOut", "Bounds each Duo screen capture used by the browser observation loop."],
+  ["src/backend/runtime/browser/onboarding-duo-attempt.ts#close", "Bounds the memoized Duo session close reached from the browser poll."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#waitForManualUcsdSignIn", "Waits for the Duo sign-in page within its deadline."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
   ["src/backend/systems/browser-shared/ucsd-sso.ts#observeDuoTerminalRefusal", "Watches browser frames during the admitted Duo wait."],
   ["src/backend/systems/browser-shared/authenticated-application.ts#timer", "Bounds each settle step while a login waits for a proved landing."],
   ["src/backend/systems/kuali/driver/interpreter.ts#lookupActionList", "Waits for the Kuali Action List to render the filtered links."],
@@ -142,7 +142,6 @@ function includeForwardingSites(
   checker: ts.TypeChecker,
 ): void {
   const backingCalls = new Set<ts.CallExpression>();
-  // Map iteration visits the appended registrations, so wrappers can compose.
   for (const [call, callbackIndex] of timeouts) {
     const parameter = forwardingParameter(call, callbackIndex, checker);
     if (parameter === undefined) continue;

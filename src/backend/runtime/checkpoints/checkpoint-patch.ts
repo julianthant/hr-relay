@@ -15,7 +15,6 @@ function isJsonObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Immutable set-at-dotted-path; every intermediate hop must be an object. */
 function withValueAtPath(value: JsonValue, fieldPath: string, next: JsonValue): JsonValue {
   const segments = fieldPath.split(".");
   const rebuild = (current: JsonValue, index: number): JsonValue => {
@@ -43,33 +42,7 @@ export interface AppliedCheckpointPatches {
 }
 
 
-export function applyCheckpointPatches(input: Readonly<{
-  replayed: RunCheckpointRecord;
-  patches: readonly CheckpointPatch[];
-  outputSchema: z.ZodType;
-  attempt: number;
-  // claimGeneration identifies the execution that minted this corrected checkpoint.
-  claimGeneration: number;
-  runId: string;
-  writtenAt: string;
-}>): AppliedCheckpointPatches {
-  const replayed = RunCheckpointRecordSchema.parse(input.replayed);
-  const patches = input.patches.map((patch) => CheckpointPatchSchema.parse(patch));
-  if (patches.length === 0) throw new Error("applyCheckpointPatches called with zero patches");
-
-  let value: JsonValue = replayed.output.value;
-  for (const patch of patches) {
-    if (String(patch.nodeId) !== String(replayed.nodeId)) {
-      throw new Error(
-        `patch for node "${patch.nodeId}" reached the applier for node "${replayed.nodeId}"`,
-      );
-    }
-    value = withValueAtPath(value, patch.fieldPath, patch.value);
-  }
-  // The WHOLE post-patch output through the producing contract's full schema —
-  // a corrupt edit cannot enter the run.
-  const parsed: unknown = input.outputSchema.parse(value);
-
+function correctedFacts(replayed: RunCheckpointRecord, patches: readonly CheckpointPatch[]) {
   const provenance: FactProvenance[] = replayed.provenance.map((fact) => {
     const patch = patches.find((candidate) =>
       String(candidate.fieldPath) === String(fact.path)
@@ -79,7 +52,6 @@ export function applyCheckpointPatches(input: Readonly<{
       path: fact.path,
       source: "operator",
       observedAt: patch.correctedAt,
-      // NEVER refreshed: the correction does not assert current external truth.
       originalObservedAt: fact.originalObservedAt,
       correctedAt: patch.correctedAt,
       supersedes: fact.observedAt,
@@ -97,7 +69,34 @@ export function applyCheckpointPatches(input: Readonly<{
       );
     }
   }
+  return provenance;
+}
 
+export function applyCheckpointPatches(input: Readonly<{
+  replayed: RunCheckpointRecord;
+  patches: readonly CheckpointPatch[];
+  outputSchema: z.ZodType;
+  attempt: number;
+  claimGeneration: number;
+  runId: string;
+  writtenAt: string;
+}>): AppliedCheckpointPatches {
+  const replayed = RunCheckpointRecordSchema.parse(input.replayed);
+  const patches = input.patches.map((patch) => CheckpointPatchSchema.parse(patch));
+  if (patches.length === 0) throw new Error("applyCheckpointPatches called with zero patches");
+
+  let value: JsonValue = replayed.output.value;
+  for (const patch of patches) {
+    if (String(patch.nodeId) !== String(replayed.nodeId)) {
+      throw new Error(
+        `patch for node "${patch.nodeId}" reached the applier for node "${replayed.nodeId}"`,
+      );
+    }
+    value = withValueAtPath(value, patch.fieldPath, patch.value);
+  }
+  const parsed: unknown = input.outputSchema.parse(value);
+
+  const provenance = correctedFacts(replayed, patches);
   const record = RunCheckpointRecordSchema.parse({
     workflowId: replayed.workflowId,
     itemId: replayed.itemId,
