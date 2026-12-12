@@ -36,6 +36,10 @@ function verifyReplay(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "task" 
   return freshness;
 }
 
+function rethrowWorkerLogError(error: unknown): void {
+  if (error instanceof WorkerLogChannelError) throw error;
+}
+
 async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extract<Entry, { mode: "replay" }>) {
   const { deps, claim, envelope, runId, instant, getRun, transitionTo, runningLifecycle, terminalizeAsFailure } = walk.context;
   const { outputs, checkpointRecords, scopeFor, skippedReasons } = walk.state;
@@ -58,7 +62,7 @@ async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extrac
         patched = applyCheckpointPatches({ replayed: entry.record, patches: entry.patches, outputSchema: node.uses.output,
           attempt: envelope.attempt, claimGeneration: claim.claimGeneration, runId, writtenAt: instant() });
       } catch (error) {
-        if (error instanceof WorkerLogChannelError) throw error;
+        rethrowWorkerLogError(error);
         return await terminalizeAsFailure(buildEntryValidationFailureRecord({ run: getRun(), failureId: deps.ids.uuid(),
           problems: [`injected correction for node "${node.id}" was refused: ${error instanceof Error ? error.message : String(error)}`], occurredAt: instant() }));
       }
@@ -116,7 +120,7 @@ async function assertTask(walk: Walk, node: RuntimeFlowNode, entry: Extract<Entr
   try {
     produced = assertion.produce({ facts: assertion.facts, scope, assertedAt });
   } catch (error) {
-    if (error instanceof WorkerLogChannelError) throw error;
+    rethrowWorkerLogError(error);
     return await failNode(node, node.uses.id, error);
   }
   const parsed = node.uses.output.safeParse(produced);

@@ -110,11 +110,10 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
     return RunExecutionOutcomeSchema.parse({ state: "failed", runId, failureId: bound.failureId });
   } catch (error) {
     claimLost = confirmedOwnerLoss(error);
-    if (!disposed && prepared !== undefined && capture !== undefined) {
-      try { capture.discard(prepared); } catch (cleanup) {
-        if (claimLost) throw error;
-        throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup });
-      }
+    if (disposed || prepared === undefined || capture === undefined) throw error;
+    try { capture.discard(prepared); } catch (cleanup) {
+      if (claimLost) throw error;
+      throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup });
     }
     throw error;
   } finally {
@@ -206,17 +205,15 @@ export async function executeClaimedRun(
     const interrupted = await handleInterruption(base, error);
     if (interrupted.state === "handled") return interrupted.outcome;
     const failure = interrupted.failure;
-    if (failure instanceof RunContinuationRefusedError) {
-      try {
-        return await terminalizeAsFailure(buildEntryValidationFailureRecord({
-          run: getRun(), failureId: deps.ids.uuid(), code: failure.code, problems: [failure.message], occurredAt: instant(),
-        }));
-      } catch (terminalFailure) {
-        const terminal = await handleInterruption(base, terminalFailure);
-        if (terminal.state === "handled") return terminal.outcome;
-        throw terminal.failure;
-      }
+    if (!(failure instanceof RunContinuationRefusedError)) throw failure;
+    try {
+      return await terminalizeAsFailure(buildEntryValidationFailureRecord({
+        run: getRun(), failureId: deps.ids.uuid(), code: failure.code, problems: [failure.message], occurredAt: instant(),
+      }));
+    } catch (terminalFailure) {
+      const terminal = await handleInterruption(base, terminalFailure);
+      if (terminal.state === "handled") return terminal.outcome;
+      throw terminal.failure;
     }
-    throw failure;
   }
 }
