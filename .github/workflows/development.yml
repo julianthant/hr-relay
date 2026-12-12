@@ -44,11 +44,12 @@ jobs:
     runs-on: ubuntu-slim
     outputs:
       changed: ${{ steps.filter.outputs.packaging }}
+      windows: ${{ steps.filter.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 20
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
           base: development
@@ -59,6 +60,31 @@ jobs:
               - 'package.json'
               - 'package-lock.json'
               - 'tests/electron/**'
+            windows:
+              - 'relay.cmd'
+              - 'scripts/dev/relay*.ts'
+              - 'scripts/dev/launcher-bind.ts'
+              - 'scripts/build/backend.ts'
+              - 'scripts/build/output-lock.ts'
+              - 'scripts/build/windows-*.ts'
+              - 'src/backend/storage/**/*.ts'
+              - 'src/backend/app/config/runtime-isolation.ts'
+              - 'src/backend/app/composition/startup-person-stores.ts'
+              - 'src/backend/transports/http/native-path-picker.ts'
+              - 'src/models/dashboard/native-path-picker.ts'
+              - 'src/models/config/secrets.ts'
+              - 'tests/**/*.windows-native.*'
+              - 'tests/support/helpers/windows-*.ts'
+              - 'tests/support/helpers/native-path-picker-driver.ts'
+              - 'tests/support/fixtures/native-path-picker/**'
+              - 'tests/support/processes/relay-*.ts'
+              - 'scripts/test/ci-files.ts'
+              - 'scripts/test/ci-run.sh'
+              - '.github/workflows/development.yml'
+              - 'vitest.config.ts'
+              - '.node-version'
+              - 'package.json'
+              - 'package-lock.json'
 
   mac-package:
     name: macOS package proof (${{ matrix.arch }})
@@ -129,9 +155,30 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  windows:
+    needs: package-paths
+    if: needs.package-paths.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELAY_TEST_TIME_SCALE: "2.5"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Run Windows native and serial proofs
+        shell: bash
+        run: scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
+
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
-    needs: [checks, docs, package-paths, mac-package, mac-update-pair]
+    needs: [checks, docs, package-paths, mac-package, mac-update-pair, windows]
     if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
@@ -165,6 +212,15 @@ jobs:
           case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT:$MAC_UPDATE_PAIR_RESULT" in
             true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
+          esac
+      - name: Require the Windows proof
+        env:
+          WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          case "$WINDOWS_CHANGED:$WINDOWS_RESULT" in
+            true:success | false:skipped) ;;
+            *) echo "::error::Windows proof result does not match the path filter"; exit 1 ;;
           esac
 
   past-cap-plan:

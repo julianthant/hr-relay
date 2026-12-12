@@ -266,6 +266,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
+inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
+inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
+registration or a registered proof is missing from Vitest. The gate requires success for matching
+changes and a skipped job otherwise.
+
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
 hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
