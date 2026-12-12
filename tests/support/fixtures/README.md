@@ -47,6 +47,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/fixture-day.ts` | fixture day |
 | `fixtures/dashboard/fixture-detail.ts` | fixture detail |
 | `fixtures/dashboard/fixture-diagnostic.ts` | fixture diagnostic |
+| `fixtures/dashboard/fixture-empty-day.ts` | empty served day wire and its date for day-hook suites |
 | `fixtures/dashboard/fixture-explorer.ts` | fixture explorer |
 | `fixtures/dashboard/fixture-gate.ts` | fixture gate |
 | `fixtures/dashboard/fixture-identity.ts` | fixture identity |
@@ -246,6 +247,10 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/separation-start-fixtures.ts` | separation start fixtures |
 
 | `helpers/dashboard/client-day-fixtures.ts` | client day fixtures |
+| `helpers/dashboard/day-subscription-harness.ts` | day-stream envelopes and a fake transport harness for subscription phase suites |
+| `helpers/dashboard/activity-wiring-fixtures.ts` | Activity population selections, browse results and a scripted Activity client |
+| `helpers/dashboard/inbox-wiring-harness.ts` | notification rows, a scripted inbox command server and the mounted inbox wiring harness |
+| `helpers/dashboard/spreadsheet-wiring-harness.ts` | saved workbook records and a scripted workbook library client |
 | `helpers/dashboard/awaiting-queue-fixtures.ts` | awaiting queue fixtures |
 | `helpers/backend/stream-backpressure-fixtures.ts` | stream backpressure fixtures |
 | `helpers/storage/backup-fixtures.ts` | backup fixtures |
