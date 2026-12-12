@@ -2,22 +2,18 @@ import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settl
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { commitGeneratedCheckpoint, generatedUpdateId, pendingGeneratedUpdateIds } from "../../logs/generated-artifact-projection.js";
-import { shouldRetryTaskFailure } from "../policies/task-retry.js";
 import { CURRENT_DIAGNOSTIC_SAFETY_VERSION } from "../../../models/trust/failure.js";
-import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
-import { TaskError, taskErrorCause, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
 import type { AnyTask } from "../../../workflow-kit/task.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { SessionNeed } from "../../../models/sessions/session.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { deriveArtifactProjectionRows } from "../../../models/workflow/artifact-projection.js";
 import type { RuntimeScope } from "../../../models/workflow/graph.js";
-import type { FailureEvidenceCause } from "./run-failure.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import type { TaskRuntimeNode } from "./run-execution-contract.js";
 import { RunAbandonedError } from "./run-execution-outcome.js";
 import type { TaskEnvironment } from "./task-evidence.js";
-import { invokeTask, waitForBackoff, type ProviderInvocationContext, type TaskCapabilityWiring } from "./run-execution-task.js";
+import { runAttempts, type ProviderInvocationContext, type TaskCapabilityWiring } from "./run-execution-task.js";
 
 function projectionTools(env: TaskEnvironment) {
   const { descriptor } = env.context;
@@ -74,7 +70,7 @@ async function resumePendingProjections(env: TaskEnvironment, node: TaskRuntimeN
   return undefined;
 }
 
-type Attempt = { node: TaskRuntimeNode; scope: RuntimeScope; task: AnyTask; capabilityWiring: TaskCapabilityWiring;
+export type Attempt = { node: TaskRuntimeNode; scope: RuntimeScope; task: AnyTask; capabilityWiring: TaskCapabilityWiring;
   declaredProjections: ReturnType<ReturnType<typeof projectionTools>["projectionsFor"]>;
   refreshedMember: boolean; refreshedRetained: boolean; need: SessionNeed | undefined; attempts: number; backoffMs: number };
 async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
@@ -164,54 +160,10 @@ async function startAttempt(env: TaskEnvironment, attempt: Attempt, taskAttempt:
   return spanPath;
 }
 
-async function handleFailure(env: TaskEnvironment, attempt: Attempt, error: unknown, details: { taskAttempt: number; failureCauses: FailureEvidenceCause[] }) {
-  const { deps, input, runId, taskStepPending, finishTaskStep } = env.context;
-  const { abortReason, failNode } = env;
-  const { node, attempts, backoffMs } = attempt;
-  const { taskAttempt, failureCauses } = details;
-  const contract = attempt.node.uses;
-  if (!taskStepPending()) throw error;
-  if (input.signal.aborted) {
-    throw abortReason(`run ${runId} was aborted during ${contract.id}`);
-  }
-  if (error instanceof WorkerLogChannelError) throw error;
-  if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
-  const loginFailure = browserLoginFailure(error);
-  const nestedTaskError = taskErrorCause(error);
-  const taskError = error instanceof TaskError ? error : nestedTaskError?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED"
-    ? new TaskError(contract.id, nestedTaskError.code, "The browser screenshot could not be captured or saved.", { cause: error })
-    : loginFailure !== undefined
-    ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
-    : wrapUnhandledTaskError(contract.id, error);
-  const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
-  if (!retryable) {
-    return await failNode(node, contract.id, taskError, failureCauses);
-  }
-  if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable", { cause: error });
-  deps.authority.withAuthorityTransaction(() => finishTaskStep("failed"));
-  await waitForBackoff(env, backoffMs);
-}
-
-async function runAttempts(env: TaskEnvironment, attempt: Attempt) {
-  const { deps } = env.context;
-  const { node, task, scope, capabilityWiring, need, attempts } = attempt;
-  const contract = attempt.node.uses;
-  for (let taskAttempt = 1; taskAttempt <= attempts; taskAttempt += 1) {
-    const spanPath = await startAttempt(env, attempt, taskAttempt);
-    const failureCauses: FailureEvidenceCause[] = [];
-    try {
-      const record = await invokeTask(env, { node, task, scope, need, capabilityWiring, spanPath, failureCauses });
-      await commitTask(env, attempt, record);
-    } catch (error) {
-      const outcome = await handleFailure(env, attempt, error, { taskAttempt, failureCauses });
-      if (outcome !== undefined) return outcome;
-      continue;
-    }
-  await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    return undefined;
-  }
-  throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);
-}
+export type AttemptSteps = {
+  startAttempt: typeof startAttempt;
+  commitTask: typeof commitTask;
+};
 
 async function executeTaskNode(env: TaskEnvironment, node: TaskRuntimeNode, scope: RuntimeScope) {
   const { deps, envelope, runId } = env.context;
@@ -287,7 +239,8 @@ function scheduleTask(env: TaskEnvironment, inputTask: Pick<Attempt, "node" | "t
   const attempts = task.impl.retry?.attempts ?? 1;
   const backoffMs = task.impl.retry?.backoffMs ?? 0;
   const need = task.impl.sessions[0];
-  return runAttempts(env, { ...inputTask, declaredProjections, refreshedMember, refreshedRetained, attempts, backoffMs, need });
+  return runAttempts(env, { ...inputTask, declaredProjections, refreshedMember, refreshedRetained, attempts, backoffMs, need },
+    { startAttempt, commitTask });
 }
 
 export function createTaskExecution(env: TaskEnvironment) {

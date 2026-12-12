@@ -1,3 +1,7 @@
+import type { Clock } from "../../../rules/time/clock.js";
+import type { IdFactory } from "../../../rules/identity/identifiers.js";
+import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
+import { RunControlAbortError } from "../execution/run-execution-outcome.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { WorkerPreflightRefusalSchema, WorkerRefusalStandingSchema, type WorkerPreflightRefusal } from "../../../models/preflight/preflight-contract.js";
 import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
@@ -9,8 +13,117 @@ import { withBoundRunConfigFingerprint, type WorkerSessionManager } from "./work
 import { decideIdleClaim } from "../policies/idle-claim.js";
 import { WorkerPoolError } from "./worker-pool.js";
 import { assertNoSignInHold } from "./worker-sign-in-hold.js";
-import { lifecycleCommandId, requireLifecycleApplied, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, type RunMutationOutcome, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 import type { WorkerLoop, WorkerLoopDependencies, WorkerRunResources } from "./worker-loop.js";
+
+function startHeartbeat(input: Readonly<{
+  lifecycle: WorkerRunLifecyclePort;
+  ids: IdFactory;
+  runId: string;
+  claim: Readonly<{ workerId: string; claimGeneration: number }>;
+  clock: Clock;
+  scheduler: MonotonicDeadlineScheduler;
+  intervalMs: number;
+  onLost: () => void;
+  onFailure: (cause: unknown) => void;
+}>): Readonly<{ stop: () => void }> {
+  let stopped = false;
+  let handle = { cancel: (): void => undefined };
+  const stop = (): void => {
+    stopped = true;
+    handle.cancel();
+  };
+  const tick = (): void => {
+    if (stopped) return;
+    try {
+      const outcome = input.lifecycle.renewClaim({
+        commandId: lifecycleCommandId("heartbeat", { runId: input.runId, claim: input.claim, nonce: input.ids.uuid() }),
+        runId: input.runId,
+        claim: input.claim,
+      });
+      if (outcome.state === "refused" && outcome.refusal.reason === "lost") {
+        stopped = true;
+        input.onLost();
+        return;
+      }
+      requireLifecycleApplied(outcome);
+      handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
+    } catch (error) {
+      stop();
+      input.onFailure(error);
+    }
+  };
+  handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
+  return Object.freeze({ stop });
+}
+
+async function boundedWait(deps: WorkerLoopDependencies, ms: number, workAvailable?: AbortSignal): Promise<void> {
+  const { scheduler, clock, stopSignal } = deps;
+  const signal = workAvailable === undefined ? stopSignal : AbortSignal.any([stopSignal, workAvailable]);
+  if (ms <= 0 || signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const handle = scheduler.schedule(clock.monotonicMs() + ms, () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    });
+    const onAbort = (): void => {
+      handle.cancel();
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function monitor(worker: WorkerLoop, run: RunRecord, current: RunRecord) {
+  const { deps, workerId, clock } = worker;
+  const claim = {
+    workerId,
+    claimGeneration: run.claimGeneration,
+  };
+
+  const runController = new AbortController();
+  const onStop = (): void => {
+    runController.abort(new Error(`worker ${workerId} received its stop signal mid-run`));
+  };
+  deps.stopSignal.addEventListener("abort", onStop, { once: true });
+  let workPoll = { cancel: (): void => undefined };
+  let workPolling = true;
+  const observeWork = (observed?: RunRecord): void => {
+    if (!workPolling) return;
+    try {
+      const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
+      if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
+        runController.abort(new RunControlAbortError());
+        return;
+      }
+    } catch (error) { runController.abort(error); return; }
+    workPoll = deps.scheduler.schedule(clock.monotonicMs() + worker.workControlPollMs, observeWork);
+  };
+  observeWork(current);
+  const heartbeat = startHeartbeat({
+    lifecycle: deps.lifecycle,
+    ids: deps.ids,
+    runId: run.envelope.runId,
+    claim,
+    clock,
+    scheduler: deps.scheduler,
+    intervalMs: deps.heartbeatIntervalMs,
+    onLost: (): void => {
+      runController.abort(new Error("claim lost during heartbeat renewal: lost"));
+    },
+    onFailure: (cause): void => {
+      const heartbeatFailure = new Error("worker claim heartbeat renewal failed", { cause });
+      worker.status.heartbeatFailure = heartbeatFailure;
+      runController.abort(heartbeatFailure);
+    },
+  });
+  return { claim, runController, stop() {
+    workPolling = false;
+    workPoll.cancel();
+    heartbeat.stop();
+    deps.stopSignal.removeEventListener("abort", onStop);
+  } };
+}
 
 const PREFLIGHT_RETRY_CAP_MS = 60_000;
 const WORKER_REPORT_OUTCOME_LIMIT = 32;
@@ -67,7 +180,7 @@ function refusals(loop: WorkerLoop) {
   return { finishRefusal, clearRefusal, refuse };
 }
 
-async function execute(loop: WorkerLoop, run: RunRecord, current: RunRecord, observed: ReturnType<WorkerLoop["observe"]>) {
+async function execute(loop: WorkerLoop, run: RunRecord, current: RunRecord, observed: ReturnType<typeof monitor>) {
   const { deps, sessions } = loop;
   const { claim, runController } = observed;
   const execution = deps.resolveExecution === undefined
@@ -87,7 +200,7 @@ async function execute(loop: WorkerLoop, run: RunRecord, current: RunRecord, obs
 }
 
 function runClaim(loop: WorkerLoop, active: {
-  run: RunRecord; claim: ReturnType<WorkerLoop["observe"]>["claim"]; runController: AbortController;
+  run: RunRecord; claim: ReturnType<typeof monitor>["claim"]; runController: AbortController;
   execution: Pick<WorkerLoopDependencies, "descriptor" | "stores">; taskDeadlineMs: number;
   providers: WorkerLoopDependencies["providers"]; writeSequencer: WorkerLoopDependencies["writeSequencer"];
   resources: WorkerRunResources | undefined;
@@ -135,7 +248,7 @@ async function activeTurn(loop: WorkerLoop, run: RunRecord, activity: Activity) 
   const current = readClaimedRun(deps.authority, run.envelope.runId);
   if (activity.idle) recordTransition("worker-active");
   activity.idle = false;
-  const observed = loop.observe(run, current);
+  const observed = monitor(loop, run, current);
   try {
     const outcome = await execute(loop, run, current, observed);
     if (loop.status.heartbeatFailure !== undefined) return true;
@@ -189,7 +302,7 @@ async function claimTurn(loop: WorkerLoop, activity: Activity, turn: Turn) {
     for (const state of undeliveredTransitions.splice(0)) {
       deliverSettlementDiagnostic(() => deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state }), deps.log);
     }
-    if (turn.idleDelayMs !== undefined) await loop.wait(turn.idleDelayMs, turn.idleWake);
+    if (turn.idleDelayMs !== undefined) await boundedWait(deps, turn.idleDelayMs, turn.idleWake);
   }
 }
 
@@ -205,7 +318,7 @@ export async function claimTurns(loop: WorkerLoop) {
       break;
     }
     if (directive === "pause" || deps.claimTurn?.begin() === false) {
-      await loop.wait(deps.idleCadence?.() ?? deps.idleRepollMs, workAvailable);
+      await boundedWait(deps, deps.idleCadence?.() ?? deps.idleRepollMs, workAvailable);
       continue;
     }
     if (await claimTurn(loop, activity, { workAvailable })) break;

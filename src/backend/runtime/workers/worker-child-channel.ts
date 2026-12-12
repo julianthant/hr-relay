@@ -152,12 +152,12 @@ function controlTurn(input: ChannelInput, wake: () => void) {
     void runControl(input, message.request).then(result => settle({ state: "done", result }), error => settle(outcomeOf(error)));
   };
   return { control, removing: () => typeof turn === "object",
-    beginRun(): boolean {
+    beginRun: (): boolean => {
       if (turn !== "free") return false;
       turn = "run";
       return true;
     },
-    endRun(): void { if (turn === "run") turn = "free"; },
+    endRun: (): void => { if (turn === "run") turn = "free"; },
   };
 }
 

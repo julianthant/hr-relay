@@ -95,10 +95,12 @@ function recheckInputs(context: RunExecutionContext, startIndex: number | undefi
     const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
       payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
         && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
+    const parked = (payload: { writeIntentId: string; generation: number }) =>
+      payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation;
     const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
       for (const { eventId, source, payload, occurredAt } of page) {
         if (source.kind !== "native") continue;
-        if (payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation) return true;
+        if (payload.kind === "write-parked" && parked(payload)) return true;
         if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
         const reference = payload.checkpoint;
         if (!matches(payload, reference.writtenAt, occurredAt)
@@ -125,6 +127,13 @@ function recheckInputs(context: RunExecutionContext, startIndex: number | undefi
   });
 }
 
+function delegationSchemaChanged(context: RunExecutionContext, node: ChildRunRuntimeNode,
+  manifest: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>["manifest"]) {
+  const { deps } = context;
+  return (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: manifest.manifestId }, manifest, manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
+      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: manifest.manifestId }, manifest, manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output");
+}
+
 function delegationReader(context: RunExecutionContext) {
   const { deps, envelope, runId } = context;
   const completedOwnDelegation = (node: ChildRunRuntimeNode) => {
@@ -133,8 +142,7 @@ function delegationReader(context: RunExecutionContext) {
     if (evidence === undefined || evidence.parentRunId !== runId || evidence.nodeId !== node.id || evidence.edgeId !== node.edgeId
       || node.await !== "terminal" || evidence.manifest.cardinality !== node.cardinality || evidence.manifest.join !== node.join
       || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
-      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
+      || delegationSchemaChanged(context, node, evidence.manifest)
       || evidence.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== envelope.dryRun)) {
       throw new RunContinuationRefusedError("run-gate-resume-child-authority-unavailable");
     }
@@ -193,6 +201,14 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
   return { startAt, startIndex, payPathRecheckInputs, resolvedResumeGate, ownGateResume, postWriteReview, reviewCheckpoint, reviewSkippedBranches, retainedTransaction, pendingCommits };
 }
 
+function publicationNodes({ nodes, envelope }: RunExecutionContext) {
+  const publicationRegion = new Set<string>();
+  if (envelope.dryRun) for (const node of nodes) {
+    if (node.kind === "task" && node.dryRun === "stop-before-publish" || node.dependsOn.some(id => publicationRegion.has(String(id)))) publicationRegion.add(String(node.id));
+  }
+  return publicationRegion;
+}
+
 export function planning(context: RunExecutionContext, state: RunExecutionState, problems: string[]) {
   const { deps, claim, descriptor, envelope, runId, nodes } = context;
   const { canonicalInput } = state;
@@ -225,10 +241,7 @@ export function planning(context: RunExecutionContext, state: RunExecutionState,
     outputSchemaHash: deriveSchemaHash(node.uses.output, "output"),
   });
   const ancestorRegionOpen = canonicalInput !== undefined;
-  const publicationRegion = new Set<string>();
-  if (envelope.dryRun) for (const node of nodes) {
-    if (node.kind === "task" && node.dryRun === "stop-before-publish" || node.dependsOn.some(id => publicationRegion.has(String(id)))) publicationRegion.add(String(node.id));
-  }
+  const publicationRegion = publicationNodes(context);
   return { context, state, problems, ...resume, injectedByNode, patchedInserts, plan, replayedForFreshness,
     continuationSources, continuationAuthority, memberRetry, boundAt, sourceScopeFor: sourceReader(context, continuationSources),
     reachesChild, completedOwnDelegation: delegationReader(context), checkpointExpectation, ancestorRegionOpen, publicationRegion };

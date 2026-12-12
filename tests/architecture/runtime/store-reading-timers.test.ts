@@ -11,10 +11,10 @@ const reviewed = new Map([
   ["src/backend/app/composition/dashboard/notifications.ts#timer", "Checks notification source revisions and storage health deadlines."],
   ["src/backend/runtime/settings/settings-runtime.ts#timer", "Checks settings and run activity revisions for keep-awake."],
   ["src/backend/app/composition/dashboard/settings.ts#timer", "Checks the clock's fiscal year for the rollover while Settings rows have subscribers."],
-  ["src/backend/runtime/workers/worker-loop.ts#tick", "Renews the active worker claim while its run is in progress."],
-  ["src/backend/runtime/workers/worker-loop.ts#observeWork", "Checks the active run for pause and cancellation requests."],
-  ["src/backend/runtime/workers/worker-loop.ts#handle", "Spaces worker claim attempts while the worker is idle or backing off."],
-  ["src/backend/runtime/workers/worker-loop.ts#startHeartbeat", "Arms the initial claim heartbeat for each claimed run."],
+  ["src/backend/runtime/workers/worker-turn.ts#tick", "Renews the active worker claim while its run is in progress."],
+  ["src/backend/runtime/workers/worker-turn.ts#observeWork", "Checks the active run for pause and cancellation requests."],
+  ["src/backend/runtime/workers/worker-turn.ts#handle", "Spaces worker claim attempts while the worker is idle or backing off."],
+  ["src/backend/runtime/workers/worker-turn.ts#startHeartbeat", "Arms the initial claim heartbeat for each claimed run."],
   ["src/backend/runtime/execution/run-execution-task.ts#handle", "Spaces task retries during workflow execution."],
   ["src/backend/runtime/execution/run-execution-task.ts#deadline", "Enforces the immutable task deadline for each invocation."],
   ["src/backend/runtime/workers/worker-pool.ts#observeExit", "Bounds OS exit observation for each worker during drain."],
@@ -142,7 +142,6 @@ function includeForwardingSites(
   checker: ts.TypeChecker,
 ): void {
   const backingCalls = new Set<ts.CallExpression>();
-  // Map iteration visits the appended registrations, so wrappers can compose.
   for (const [call, callbackIndex] of timeouts) {
     const parameter = forwardingParameter(call, callbackIndex, checker);
     if (parameter === undefined) continue;

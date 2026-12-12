@@ -3,7 +3,7 @@ import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validati
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
 import { REFERENCE_CHECK_ID, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { CheckpointExpectationSchema, loadCheckpoint, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
+import { auditCheckpointFreshness, CheckpointExpectationSchema, loadCheckpoint, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { projectTransactionOutcome, type RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";

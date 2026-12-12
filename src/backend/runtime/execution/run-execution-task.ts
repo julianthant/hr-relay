@@ -1,15 +1,20 @@
+import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
+import { shouldRetryTaskFailure } from "../policies/task-retry.js";
+import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import type { Attempt, AttemptSteps } from "./task-attempts.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
-import { TaskError } from "../../../workflow-kit/errors.js";
+import { TaskError, taskErrorCause, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
 import type { ProviderClient } from "../../../workflow-kit/providers.js";
 import type { AnyTask, TaskLogger } from "../../../workflow-kit/task.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { AnyReadTaskContract } from "../../../models/task/task-contract.js";
 import { withBrowserActionNotes } from "../../systems/browser-shared/action-notes.js";
-import { ProviderCapabilityIdSchema } from "../../../rules/identity/ids.js";
-import type { ProviderCapabilityId } from "../../../rules/identity/ids.js";
+import { ProviderCapabilityIdSchema, type ProviderCapabilityId } from "../../../rules/identity/ids.js";
 import type { SessionNeed } from "../../../models/sessions/session.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeScope } from "../../../models/workflow/graph.js";
@@ -97,7 +102,7 @@ type Invocation = {
   contract: AnyReadTaskContract;
 };
 
-export async function waitForBackoff(env: TaskEnvironment, ms: number) {
+async function waitForBackoff(env: TaskEnvironment, ms: number) {
   const { deps, input, clock, runId } = env.context;
   if (ms <= 0) return;
   await new Promise<void>((resolve, reject) => {
@@ -310,7 +315,7 @@ async function runArmed(env: TaskEnvironment, details: Invocation, prepared: Ret
   }
 }
 
-export async function invokeTask(env: TaskEnvironment, args: Omit<Invocation, "contract">) {
+async function invokeTask(env: TaskEnvironment, args: Omit<Invocation, "contract">) {
   const { deps, input, clock, runId } = env.context;
   const { node, scope, spanPath } = args;
   const contract: AnyReadTaskContract = node.uses;
@@ -344,4 +349,51 @@ export async function invokeTask(env: TaskEnvironment, args: Omit<Invocation, "c
     input.signal.removeEventListener("abort", forwardAbort);
   }
   return taskCheckpoint(env, { node, contract, spanPath, collector }, raw);
+}
+
+async function handleFailure(env: TaskEnvironment, attempt: Attempt, error: unknown, details: { taskAttempt: number; failureCauses: FailureEvidenceCause[] }) {
+  const { deps, input, runId, taskStepPending, finishTaskStep } = env.context;
+  const { abortReason, failNode } = env;
+  const { node, attempts, backoffMs } = attempt;
+  const { taskAttempt, failureCauses } = details;
+  const contract = node.uses;
+  if (!taskStepPending()) throw error;
+  if (input.signal.aborted) {
+    throw abortReason(`run ${runId} was aborted during ${contract.id}`);
+  }
+  if (error instanceof WorkerLogChannelError) throw error;
+  if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
+  const loginFailure = browserLoginFailure(error);
+  const nestedTaskError = taskErrorCause(error);
+  const taskError = error instanceof TaskError ? error : nestedTaskError?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED"
+    ? new TaskError(contract.id, nestedTaskError.code, "The browser screenshot could not be captured or saved.", { cause: error })
+    : loginFailure !== undefined
+    ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
+    : wrapUnhandledTaskError(contract.id, error);
+  if (!shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts)) {
+    return await failNode(node, contract.id, taskError, failureCauses);
+  }
+  if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable", { cause: error });
+  deps.authority.withAuthorityTransaction(() => finishTaskStep("failed"));
+  await waitForBackoff(env, backoffMs);
+}
+
+export async function runAttempts(env: TaskEnvironment, attempt: Attempt, steps: AttemptSteps) {
+  const { deps } = env.context;
+  const { node, task, scope, capabilityWiring, need, attempts } = attempt;
+  for (let taskAttempt = 1; taskAttempt <= attempts; taskAttempt += 1) {
+    const spanPath = await steps.startAttempt(env, attempt, taskAttempt);
+    const failureCauses: FailureEvidenceCause[] = [];
+    try {
+      const record = await invokeTask(env, { node, task, scope, need, capabilityWiring, spanPath, failureCauses });
+      await steps.commitTask(env, attempt, record);
+    } catch (error) {
+      const outcome = await handleFailure(env, attempt, error, { taskAttempt, failureCauses });
+      if (outcome !== undefined) return outcome;
+      continue;
+    }
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+    return undefined;
+  }
+  throw new Error(`task ${node.uses.id} exhausted its retry loop without a terminal decision`);
 }

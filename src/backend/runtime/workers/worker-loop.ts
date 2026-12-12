@@ -18,7 +18,7 @@ import type { NoteTimelineWriter } from "../../storage/events/note-timeline-writ
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import { deliverSettlementDiagnostic } from "../execution/settlement-diagnostics.js";
-import { RunControlAbortError, RunExecutionOutcomeSchema, type RunExecutionOutcome } from "../execution/run-execution-outcome.js";
+import { RunExecutionOutcomeSchema, type RunExecutionOutcome } from "../execution/run-execution-outcome.js";
 import type { ChildRunExecutor, RunArtifactProjector, RunExecutionAuthority } from "../execution/run-execution-contract.js";
 import type { RunProviderWiring } from "../execution/run-execution-task.js";
 import type { WriteSequencer } from "../execution/run-execution-write.js";
@@ -26,7 +26,7 @@ import { browserSessionSpanPath, ExecutorSpanEventSchema, workerSpanPath, type S
 import { WorkerSessionManager, WorkerSessionClosureUnprovedError, type WorkerBrowserSessionFactory, type WorkerSessionEvent } from "./worker-sessions.js";
 import type { DuoCeremonyGateFactory } from "../gates/duo-ceremony-gate.js";
 import type { SignInHoldFailures } from "./worker-sign-in-hold.js";
-import { lifecycleCommandId, requireLifecycleApplied, type WorkerRunLifecyclePort, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+import type { WorkerRunLifecyclePort, RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import { claimTurns } from "./worker-turn.js";
 
 export { WorkerPoolMemberSchema, type WorkerPoolMember } from "../../../models/run/worker-slot.js";
@@ -118,64 +118,6 @@ export const WorkerLoopReportSchema = z.strictObject({
 });
 export type WorkerLoopReport = z.infer<typeof WorkerLoopReportSchema>;
 
-function startHeartbeat(input: Readonly<{
-  lifecycle: WorkerRunLifecyclePort;
-  ids: IdFactory;
-  runId: string;
-  claim: Readonly<{ workerId: string; claimGeneration: number }>;
-  clock: Clock;
-  scheduler: MonotonicDeadlineScheduler;
-  intervalMs: number;
-  onLost: () => void;
-  onFailure: (cause: unknown) => void;
-}>): Readonly<{ stop: () => void }> {
-  let stopped = false;
-  let handle = { cancel: (): void => undefined };
-  const stop = (): void => {
-    stopped = true;
-    handle.cancel();
-  };
-  const tick = (): void => {
-    if (stopped) return;
-    try {
-      const outcome = input.lifecycle.renewClaim({
-        commandId: lifecycleCommandId("heartbeat", { runId: input.runId, claim: input.claim, nonce: input.ids.uuid() }),
-        runId: input.runId,
-        claim: input.claim,
-      });
-      if (outcome.state === "refused" && outcome.refusal.reason === "lost") {
-        stopped = true;
-        input.onLost();
-        return;
-      }
-      requireLifecycleApplied(outcome);
-      handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
-    } catch (error) {
-      stop();
-      input.onFailure(error);
-    }
-  };
-  handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
-  return Object.freeze({ stop });
-}
-
-async function boundedWait(deps: WorkerLoopDependencies, ms: number, workAvailable?: AbortSignal): Promise<void> {
-  const { scheduler, clock, stopSignal } = deps;
-  const signal = workAvailable === undefined ? stopSignal : AbortSignal.any([stopSignal, workAvailable]);
-  if (ms <= 0 || signal.aborted) return;
-  await new Promise<void>((resolve) => {
-    const handle = scheduler.schedule(clock.monotonicMs() + ms, () => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    });
-    const onAbort = (): void => {
-      handle.cancel();
-      resolve();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 function workerIdentity(deps: WorkerLoopDependencies) {
   const workflowId = WorkflowIdSchema.parse(deps.workflowId);
   const workerId = WorkerIdSchema.parse(deps.workerId);
@@ -266,57 +208,6 @@ function openSessions(worker: ReturnType<typeof workerIdentity>) {
   return sessions;
 }
 
-function monitor(worker: ReturnType<typeof workerIdentity>, run: RunRecord, current: RunRecord, onFailure: (error: Error) => void) {
-  const { deps, workerId, clock } = worker;
-  const claim = {
-    workerId,
-    claimGeneration: run.claimGeneration,
-  };
-
-  const runController = new AbortController();
-  const onStop = (): void => {
-    runController.abort(new Error(`worker ${workerId} received its stop signal mid-run`));
-  };
-  deps.stopSignal.addEventListener("abort", onStop, { once: true });
-  let workPoll = { cancel: (): void => undefined };
-  let workPolling = true;
-  const observeWork = (observed?: RunRecord): void => {
-    if (!workPolling) return;
-    try {
-      const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
-      if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
-        runController.abort(new RunControlAbortError());
-        return;
-      }
-    } catch (error) { runController.abort(error); return; }
-    workPoll = deps.scheduler.schedule(clock.monotonicMs() + WORK_CONTROL_POLL_MS, observeWork);
-  };
-  observeWork(current);
-  const heartbeat = startHeartbeat({
-    lifecycle: deps.lifecycle,
-    ids: deps.ids,
-    runId: run.envelope.runId,
-    claim,
-    clock,
-    scheduler: deps.scheduler,
-    intervalMs: deps.heartbeatIntervalMs,
-    onLost: (): void => {
-      runController.abort(new Error("claim lost during heartbeat renewal: lost"));
-    },
-    onFailure: (cause): void => {
-      const heartbeatFailure = new Error("worker claim heartbeat renewal failed", { cause });
-      onFailure(heartbeatFailure);
-        runController.abort(heartbeatFailure);
-    },
-  });
-  return { claim, runController, stop() {
-    workPolling = false;
-    workPoll.cancel();
-    heartbeat.stop();
-    deps.stopSignal.removeEventListener("abort", onStop);
-  } };
-}
-
 function loopState(deps: WorkerLoopDependencies) {
   const worker = workerIdentity(deps);
   const sessions = openSessions(worker);
@@ -330,8 +221,7 @@ function loopState(deps: WorkerLoopDependencies) {
   const stopped: WorkerLoopReport["stopped"] = "stop-signal";
   const status: { stopped: WorkerLoopReport["stopped"]; heartbeatFailure?: Error; preflightRefusal?: WorkerPreflightRefusal } = { stopped };
   return { ...worker, sessions, outcomes, drainFailures, status, retainCallback, debugEvents: deps.debugEvents,
-    wait: (ms: number, wake?: AbortSignal) => boundedWait(deps, ms, wake),
-    observe: (run: RunRecord, current: RunRecord) => monitor(worker, run, current, error => { status.heartbeatFailure = error; }),
+    workControlPollMs: WORK_CONTROL_POLL_MS,
   };
 }
 
