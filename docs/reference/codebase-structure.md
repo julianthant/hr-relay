@@ -35,7 +35,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry `app/main.tsx` evaluates the module graph one stage per task, then `app/boot.tsx` renders the operator app. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
-| `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
+| `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Startup upgrade cases use `startup-upgrade-faults.ts` to inject failures and observe retained resources. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
@@ -384,9 +384,9 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. `control-command-single-path.test.ts` checks the command journal and transaction path. `control-command-audit-reads.test.ts` exercises the allowed audit-read exceptions. |
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
-| `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
+| `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. `module-imports.ts` resolves module imports. `fixture-capabilities.ts` and `child-entrypoint.ts` check shared test resources and child launches. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
-| `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
+| `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. `descriptor-bundle.ts` checks import closures and `descriptor-specimens.ts` builds test descriptors. `boundary-schema-fixtures.ts` gathers run, storage and write fixtures for the strict schema guard. |
 | `tests/backend/profiles/` | `profile-session.integration.test.ts` covers the profile lifecycle and exact file reads. `profile-session.authority.integration.test.ts` covers restart, operation locks and cross-process authority. Both suites use the native logout fixture in `profile-session-fixture.ts`. |
 | `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
