@@ -224,50 +224,64 @@ function delegationAccountingPlan(context: DescriptorState, descriptor: AnyWorkf
     retain: Object.freeze(nodes.filter(node => !affected.has(node.id)).map(node => String(node.id))) });
 }
 
+type DelegationContext = DescriptorState & {
+  authorizations: WeakMap<object, Readonly<{ descriptor: AnyWorkflowDescriptor; run: string; accounting?: DelegationAccountingPlan }>>;
+};
+
+function workflowDelegatedDescriptor(
+  { projectionStateOf }: DescriptorState, descriptor: AnyWorkflowDescriptor, workflow: string,
+): AnyWorkflowDescriptor {
+  const targets = projectionStateOf(descriptor).targets;
+  if (targets === undefined) throw new Error(`${descriptor.id} delegation targets are not bound`);
+  const found = [...targets.values()].find((target) => String(target.id) === workflow);
+  if (found === undefined) throw new Error(`${descriptor.id} does not delegate to ${workflow}`);
+  return found;
+}
+
+function authorizeWorkflowDelegationRefresh(
+  context: DelegationContext, descriptor: AnyWorkflowDescriptor, run: RunRecord,
+): object | undefined {
+  const { projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, authorizations } = context;
+  const state = projectionStateOf(descriptor);
+  if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
+    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("delegation-refresh-definition-mismatch");
+  if (descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run") && state.targets === undefined) throw new Error("delegation-refresh-target-authority-unavailable");
+  const support = workflowDryRunSupport(descriptor);
+  const accounting = delegationAccountingPlan(context, descriptor);
+  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && accounting === undefined) return undefined;
+  const authorization = Object.freeze({});
+  authorizations.set(authorization, { descriptor, run: canonicalJsonStringify(run), ...(accounting === undefined ? {} : { accounting }) });
+  return authorization;
+}
+
+function assertWorkflowDelegationRefreshAuthorization(
+  { authorizations, workflowDryRunSupport }: DelegationContext, authorization: object | undefined, run: RunRecord,
+): AnyWorkflowDescriptor {
+  const bound = authorization === undefined ? undefined : authorizations.get(authorization);
+  if (bound === undefined || bound.run !== canonicalJsonStringify(run)) throw new Error("delegation-refresh-factory-authorization-unavailable");
+  const support = workflowDryRunSupport(bound.descriptor);
+  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && bound.accounting === undefined) throw new Error("delegation-refresh-transactions-unsupported");
+  return bound.descriptor;
+}
+
+function workflowDelegationAccounting(
+  context: DelegationContext, authorization: object, run: RunRecord,
+): DelegationAccountingPlan | undefined {
+  assertWorkflowDelegationRefreshAuthorization(context, authorization, run);
+  return context.authorizations.get(authorization)?.accounting;
+}
+
 export function createWorkflowDelegation(descriptorState: DescriptorState) {
   const { projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, workflowTerminalResultExecution } = descriptorState;
-  const context = { projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, workflowTerminalResultExecution };
-  function workflowDelegatedDescriptor(descriptor: AnyWorkflowDescriptor, workflow: string): AnyWorkflowDescriptor {
-    const targets = projectionStateOf(descriptor).targets;
-    if (targets === undefined) throw new Error(`${descriptor.id} delegation targets are not bound`);
-    const found = [...targets.values()].find((target) => String(target.id) === workflow);
-    if (found === undefined) throw new Error(`${descriptor.id} does not delegate to ${workflow}`);
-    return found;
-  }
-
-  const DELEGATION_REFRESH_AUTHORIZATIONS = new WeakMap<object, Readonly<{ descriptor: AnyWorkflowDescriptor; run: string; accounting?: DelegationAccountingPlan }>>();
-
-  function authorizeWorkflowDelegationRefresh(descriptor: AnyWorkflowDescriptor, run: RunRecord): object | undefined {
-    const state = projectionStateOf(descriptor);
-    if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("delegation-refresh-definition-mismatch");
-    if (descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run") && state.targets === undefined) throw new Error("delegation-refresh-target-authority-unavailable");
-    const support = workflowDryRunSupport(descriptor);
-    const accounting = delegationAccountingPlan(context, descriptor);
-    if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && accounting === undefined) return undefined;
-    const authorization = Object.freeze({});
-    DELEGATION_REFRESH_AUTHORIZATIONS.set(authorization,{ descriptor, run: canonicalJsonStringify(run), ...(accounting === undefined ? {} : { accounting }) });
-    return authorization;
-  }
-
-  function assertWorkflowDelegationRefreshAuthorization(authorization: object | undefined, run: RunRecord): AnyWorkflowDescriptor {
-    const bound = authorization === undefined ? undefined : DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization);
-    if (bound === undefined || bound.run !== canonicalJsonStringify(run)) throw new Error("delegation-refresh-factory-authorization-unavailable");
-    const support = workflowDryRunSupport(bound.descriptor);
-    if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && bound.accounting === undefined) throw new Error("delegation-refresh-transactions-unsupported");
-    return bound.descriptor;
-  }
-
-  function workflowDelegationAccounting(authorization: object, run: RunRecord): DelegationAccountingPlan | undefined {
-    assertWorkflowDelegationRefreshAuthorization(authorization, run);
-    return DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization)?.accounting;
-  }
-
+  const context: DelegationContext = {
+    projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, workflowTerminalResultExecution,
+    authorizations: new WeakMap(),
+  };
   return {
-    bindWorkflowDelegationTargets: (descriptors: readonly AnyWorkflowDescriptor[]) => bindWorkflowDelegationTargets(context, descriptors),
-    workflowDelegatedDescriptor,
-    authorizeWorkflowDelegationRefresh,
-    assertWorkflowDelegationRefreshAuthorization,
-    workflowDelegationAccounting,
+    bindWorkflowDelegationTargets: bindWorkflowDelegationTargets.bind(undefined, context),
+    workflowDelegatedDescriptor: workflowDelegatedDescriptor.bind(undefined, context),
+    authorizeWorkflowDelegationRefresh: authorizeWorkflowDelegationRefresh.bind(undefined, context),
+    assertWorkflowDelegationRefreshAuthorization: assertWorkflowDelegationRefreshAuthorization.bind(undefined, context),
+    workflowDelegationAccounting: workflowDelegationAccounting.bind(undefined, context),
   };
 }

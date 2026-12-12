@@ -15,6 +15,7 @@ import type { WorkflowTimelineGroup, AnyWorkflowEntry, WorkflowTimelineTuple, Wo
 import type { WorkflowDefinition } from "./workflow-definition.js";
 import { parallelMembership, topologicalEntries } from "./workflow-entry-graph.js";
 import { defineStepEntries } from "./workflow-entry-author.js";
+import type { ChildRunIdentityContext } from "../models/workflow/graph.js";
 
 export const REFERENCE_CHECK_STEP = Object.freeze({ key: "reference-check", label: "Reference spreadsheets" });
 
@@ -103,6 +104,20 @@ function referenceGroup(definition: ReferenceCheck, stageIds: string[], finalChe
   };
 }
 
+function bindReferenceLookup(
+  lookupName: NonNullable<ReferenceCheck["lookupName"]>,
+  { input, outputs }: { input: unknown; outputs: Readonly<Record<string, unknown>> },
+) {
+  const check = CompareReferenceFields.output.safeParse(outputs[checkId("start")]);
+  const [name] = referenceFieldsAt({ fullName: lookupName }, input);
+  return check.success && check.data.captured === null && name !== undefined
+    ? [{ name: name.value, crmCheck: false, keepNonHdh: true }] : [];
+}
+
+function referenceLookupItemId(_input: z.output<typeof PersonLookupInput>, context: ChildRunIdentityContext) {
+  return context.canonicalItemId;
+}
+
 function referenceLookup<Input extends z.ZodType>(author: WorkflowAuthor<Input>, lookupName: NonNullable<ReferenceCheck["lookupName"]>, start: AnyWorkflowEntry) {
   return author.delegate({
     id: lookupId, label: "Resolve a reference Employee ID",
@@ -110,13 +125,8 @@ function referenceLookup<Input extends z.ZodType>(author: WorkflowAuthor<Input>,
     edgeId: lookupId, cardinality: "many", await: "terminal", join: "all-settled",
     policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "manual-parent-resume" },
   }, [start], {
-    bind: ({ input, outputs }) => {
-      const check = CompareReferenceFields.output.safeParse(outputs[checkId("start")]);
-      const [name] = referenceFieldsAt({ fullName: lookupName }, input);
-      return check.success && check.data.captured === null && name !== undefined
-        ? [{ name: name.value, crmCheck: false, keepNonHdh: true }] : [];
-    },
-    deriveChildItemId: (_input, context) => context.canonicalItemId,
+    bind: bindReferenceLookup.bind(undefined, lookupName),
+    deriveChildItemId: referenceLookupItemId,
   });
 }
 

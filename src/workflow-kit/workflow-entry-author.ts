@@ -74,6 +74,10 @@ function group(step: WorkflowTimelineGroup, options: WorkflowGroupOptions) {
   return Object.freeze({ ...step, ...options, key: step.key, label: step.label, [GROUP_OWNER]: step });
 }
 
+function invokeEntryBinding<Output>(bind: (scope: never) => Output, scope: unknown): Output {
+  return bind(scope as never);
+}
+
 function branch(
   identity: BranchEntryIdentity,
   references: readonly AnyWorkflowEntry[],
@@ -83,7 +87,7 @@ function branch(
     entryKind: "workflow-entry", kind: "branch", id: identity.id, ...withStep(identity),
     references, contracts: Object.freeze([]), cases: identity.cases,
     ...(identity.label === undefined ? {} : { label: identity.label }),
-    choose: scope => choose(scope as never),
+    choose: invokeEntryBinding<string>.bind(undefined, choose),
   };
   return Object.freeze(entry);
 }
@@ -105,7 +109,7 @@ function task(
     replay: identity.replay,
     ...(identity.when === undefined ? {} : { when: identity.when }),
     ...(identity.dryRun === undefined ? {} : { dryRun: identity.dryRun }),
-    bind: (scope) => bind(scope as never),
+    bind: invokeEntryBinding<unknown>.bind(undefined, bind),
   };
   return Object.freeze(entry);
 }
@@ -127,6 +131,14 @@ function gate(
     ...(identity.when === undefined ? {} : { when: identity.when }),
   };
   return Object.freeze(entry);
+}
+
+function bindPrepare(binds: { prepareBind: (scope: never) => unknown }, scope: unknown): unknown {
+  return binds.prepareBind(scope as never);
+}
+
+function bindCommit(binds: { commitBind: (scope: never) => unknown }, scope: unknown): unknown {
+  return binds.commitBind(scope as never);
 }
 
 function transaction(
@@ -156,9 +168,9 @@ function transaction(
     probePolicy: identity.probePolicy,
     probeToFenceMaxMs: identity.probeToFenceMaxMs,
     ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
-    ...(previewBind === undefined ? {} : { previewBind: (scope: unknown) => previewBind(scope as never) }),
-    prepareBind: (scope) => binds.prepareBind(scope as never),
-    commitBind: (scope) => binds.commitBind(scope as never),
+    ...(previewBind === undefined ? {} : { previewBind: invokeEntryBinding<DryRunBinding | undefined>.bind(undefined, previewBind) }),
+    prepareBind: bindPrepare.bind(undefined, binds),
+    commitBind: bindCommit.bind(undefined, binds),
   };
   return Object.freeze(entry);
 }
@@ -201,6 +213,17 @@ function parallel<const Branches extends readonly ParallelBranchDeclaration[]>(
   return Object.freeze(entry);
 }
 
+function bindDelegate(binds: { bind: (scope: never) => unknown }, scope: unknown): unknown {
+  return binds.bind(scope as never);
+}
+
+function deriveDelegateChildItemId(
+  binds: { deriveChildItemId: (input: never, context: ChildRunIdentityContext) => ItemId },
+  input: unknown, context: ChildRunIdentityContext,
+): ItemId {
+  return binds.deriveChildItemId(input as never, context);
+}
+
 function delegate<const Identity extends DelegateEntryIdentity>(
   delegationDisplay: ChildVisibility,
   identity: Identity,
@@ -241,9 +264,9 @@ function delegate<const Identity extends DelegateEntryIdentity>(
     await: identity.await,
     join: identity.join,
     policy,
-    bind: (scope) => binds.bind(scope as never),
-    ...(sourceRecordIds === undefined ? {} : { sourceRecordIds: (scope: unknown) => sourceRecordIds(scope as never) }),
-    deriveChildItemId: (input, context) => binds.deriveChildItemId(input as never, context),
+    bind: bindDelegate.bind(undefined, binds),
+    ...(sourceRecordIds === undefined ? {} : { sourceRecordIds: invokeEntryBinding<readonly (readonly StableRecordId[])[]>.bind(undefined, sourceRecordIds) }),
+    deriveChildItemId: deriveDelegateChildItemId.bind(undefined, binds),
   };
   return Object.freeze(entry);
 }
@@ -256,7 +279,7 @@ function result(
   return Object.freeze({
     schema,
     references,
-    derive: (scope: unknown) => derive(scope as never),
+    derive: invokeEntryBinding<unknown>.bind(undefined, derive),
   });
 }
 
