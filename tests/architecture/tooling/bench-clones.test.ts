@@ -156,3 +156,27 @@ it("requires a private port even inside the dashboard owner", () => {
   expect(audit("clone-dashboard", source)).toEqual([]);
   expect(audit("clone-dashboard", source.replace("0", "3940"))).toEqual(["backend must request a fresh port"]);
 });
+
+it.each([
+  ["logs-window", "await prepareBenchProfile(workspace)", "await prepareBenchProfile(otherWorkspace)"],
+  ["logs-window", "await prepareBenchProfile(workspace)", "async () => await prepareBenchProfile(workspace)"],
+  ["logs-window", "withBenchBrowser({ workspace,", "withBenchBrowser({ workspace: otherWorkspace,"],
+  ["idle-three-tab", "await prepareBenchProfile(workspace)", "ready && await prepareBenchProfile(workspace)"],
+  ["dashboard-checkpoint-store", "await prepareBenchProfile(workspace)", "await prepareBenchProfile(otherWorkspace)"],
+  ["profile-clone", "await prepareBenchProfile(disposableProfileWorkspace)", "await prepareBenchProfile(otherWorkspace)"],
+  ["seeded-store", "env: seededStoreBuilderEnvironment(),", ""],
+  ["clone-browser", "env: workerBootstrapEnvironment()", "env: other, unused: workerBootstrapEnvironment()"],
+  ["read-lanes", 'encoding: "utf8", env', 'encoding: "utf8", env: other'],
+  ["dashboard-checkpoint-pairs", "cwd: path, env:", "cwd: path, unused:"],
+  ["dashboard-checkpoint-pairs", '["ci"], options', '["ci"], {}'],
+  ["dashboard-checkpoint-pairs", 'execFileSync("npm", ["ci"], options);', 'execFileSync("npm", ["ci"], options); execFileSync("npm", ["ci"], options);'],
+  ["queue-day", "${String(port)}/api", "3940/api"],
+  ["queue-day", "${String(port)}/events", "${String(sharedPort)}/events"],
+  ["queue-day", "await listen(server)", "3940"],
+] as const)("rejects a benchmark bypass in %s replacing %s with %s", (file, before, after) => {
+  const source = readFileSync(`scripts/bench/${file}.ts`, "utf8");
+  const changed = source.replace(before, after);
+  expect(changed).not.toBe(source);
+  expect(audit(file, source)).toEqual([]);
+  expect(audit(file, changed).length).toBeGreaterThan(0);
+});
