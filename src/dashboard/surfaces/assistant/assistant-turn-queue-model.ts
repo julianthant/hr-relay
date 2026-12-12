@@ -95,6 +95,11 @@ function newEnqueue(ctx: ControllerContext, queueRevision: number, history: Assi
   } };
 }
 
+function clearEnqueue(ctx: ControllerContext, id: string): void {
+  ctx.unresolvedEnqueue = undefined;
+  ctx.pendingNavigation.delete(id);
+}
+
 export async function enqueue(ctx: ControllerContext, input: EnqueueInput): Promise<void> {
   const history = ctx.history;
   if (ctx.state.turnQueue === undefined || history === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -105,7 +110,7 @@ export async function enqueue(ctx: ControllerContext, input: EnqueueInput): Prom
   if (operation === undefined) ctx.pendingNavigation.add(id);
   try { await changeQueued(ctx, submitted); ctx.unresolvedEnqueue = undefined; }
   catch (error) {
-    if (!(error instanceof AssistantTurnDeliveryUnknown)) { ctx.unresolvedEnqueue = undefined; ctx.pendingNavigation.delete(id); }
+    if (!(error instanceof AssistantTurnDeliveryUnknown)) clearEnqueue(ctx, id);
     throw error;
   }
 }
