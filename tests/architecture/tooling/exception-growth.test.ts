@@ -74,16 +74,45 @@ describe("exception growth", () => {
     ]);
   });
 
+  it.each([
+    ["workflow-kit/no-workflow-id-branches.test.ts", 'const ALLOWED_SITES = [{ path: "a", workflowIds: ITEMS, reason: "ok" }];'],
+    ["rules/separations-exports.test.ts", 'const FROZEN_UNUSED_EXPORTS = { "a": ITEMS } as const;'],
+    ["tooling/helpers/module-interfaces.json", '{"frozenReexportFiles":[],"modules":[{"folder":"a","privateImporters":ITEMS,"frozenImports":[]}]}'],
+  ])("tracks each owner and member in %s", (file, template) => {
+    const path = "tests/architecture/" + file;
+    const one = template.replace("ITEMS", '["first"]');
+    const both = template.replace("ITEMS", '["first","second"]');
+    assert.equal(auditGrowth(path, one, both, []).length, 1);
+    assert.equal(auditGrowth(path, one, one.replace("first", "second"), []).length, 1);
+    assert.equal(auditGrowth(path, one, one.replace('"a"', '"b"'), []).length, 1);
+    assert.deepEqual(auditGrowth(path, both, one, []), []);
+  });
+
+  it.each([
+    ["opening", "other + ".repeat(30) + "`start\nend`"],
+    ["closing", "`start\nend`" + " + other".repeat(30)],
+  ])("counts code on the %s line of a multiline template", (_, expression) => {
+    assert.equal(auditShapeChanges("src/example.ts", "", "const value = " + expression).length, 1);
+  });
+
+  it("exempts long literal content on both template boundaries", () => {
+    const text = "x".repeat(250);
+    assert.deepEqual(auditShapeChanges("src/example.ts", "", "const value = `" + text + "\n" + text + "`;"), []);
+  });
+
   it("registers itself and executable CI guards but excludes ordinary helpers", () => {
     const files = new Map([
       ["tests/architecture/tooling/exception-growth.test.ts", ""],
       ["scripts/ci/check.ts", "if (!valid) throw new Error();"],
+      ["scripts/ci/freeze.ts", "export const table = {};\nObject.freeze(table);"],
+      ["scripts/ci/validate.ts", "export const size = 1;\nif (size < 1) throw new Error();"],
       ["scripts/ci/helper.ts", "export function read() { return true; }"],
     ]);
     const guards = [...files.keys()].slice(0, 2);
-    assert.deepEqual(auditInventory(files, guards, ""), []);
-    assert.deepEqual(auditInventory(files, [], "").sort(), guards.sort());
-    assert.deepEqual(auditInventory(files, guards, "node scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
+    const command = "node scripts/ci/check.ts";
+    assert.deepEqual(auditInventory(files, guards, command), []);
+    assert.deepEqual(auditInventory(files, [], command).sort(), guards.sort());
+    assert.deepEqual(auditInventory(files, guards, command + "\nnode scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
   });
 
   it.each([
