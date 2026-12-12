@@ -181,7 +181,8 @@ describe("the Run dialog's Checks section", () => {
     await act(async () => { pending.resolve(h.readiness([PASSING])); });
     assert.equal(section?.querySelector('[aria-label="Checking"]') === null, true);
     assert.equal(section?.querySelectorAll('[role="status"]').length, 1);
-    assert.equal(announcement?.textContent, "Ready to start");
+    assert.equal(announcement?.textContent, "All checks passed");
+    assert.equal(section?.textContent?.match(/Ready to start/gu)?.length, 1, "the announcement does not repeat the visible line");
   });
 
   it("draws a failed check's fix as the row's one button, with its whole summary readable", async () => {
