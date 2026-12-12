@@ -1,3 +1,4 @@
+import { rawRouteQuery } from "./request-parameters.js";
 import { wireError } from "./failure-status.js";
 import { z } from "zod";
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, AssistantModelPreferenceViewSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema,
@@ -83,7 +84,7 @@ export function registerAssistantRoutes(app: DashboardApp, service: AssistantSer
   const HISTORY_UNAVAILABLE = ["ASSISTANT_HISTORY_UNAVAILABLE", ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE, false] as const;
   app.get("/api/v1/assistant/activity", c => {
     c.header("Cache-Control", "no-store");
-    const input = z.strictObject({ search: z.string().max(200).optional() }).safeParse(c.req.query());
+    const input = z.strictObject({ search: z.string().max(200).optional() }).safeParse(rawRouteQuery(c.req.url));
     if (!input.success) return c.json(wireError("ASSISTANT_INVALID", ASSISTANT_FAILURES.ASSISTANT_INVALID, false), 400);
     try {
       if (service?.activity === undefined) return c.json(wireError(...HISTORY_UNAVAILABLE), 503);
