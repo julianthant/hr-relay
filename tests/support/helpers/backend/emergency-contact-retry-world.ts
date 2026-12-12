@@ -104,12 +104,12 @@ function seedSecondMember(f: OcrFixture, live: ReturnType<typeof pieces>) {
     displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
 }
 
-async function build({ world, starts }: RetryWorld, options: RetryOptions, startSteps?: OcrFixtureStartSteps, dryRun = false) {
+async function build({ world, starts }: RetryWorld, options: RetryOptions & { onbaseFiling?: "file" | "skip" }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
   const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture());
   live.filing.next.unavailable = options.filingFailures ?? 0;
   const ids = sequentialIdFactory("b");
   const f = await (startSteps === undefined ? world : starts).fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
-    dryRun, rosterSheets: options.rosterSheets,
+    dryRun, rosterSheets: options.rosterSheets, onbaseFiling: options.onbaseFiling,
     ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
     onHarness: ({ authority }) => {
       live.clock.current = authority.clock;
@@ -261,8 +261,8 @@ export function createEmergencyContactRetryWorld() {
     { dryRun = false, failApprovedRecordOnce = false } = {}) {
     const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
     return present(state, started, live, () => started.mintedIds);
-  }, async startAfterMemberFailure() {
-    const { live, ...started } = await build(state, { failures: 1 });
+  }, async startAfterMemberFailure(onbaseFiling: "file" | "skip" = "file") {
+    const { live, ...started } = await build(state, { failures: 1, onbaseFiling });
     return present(state, started, live, () => started.mintedIds);
   }, async releaseSources() {
     releaseTemplates();
