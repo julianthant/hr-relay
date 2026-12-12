@@ -595,7 +595,6 @@
     "src/models/ui/ucpath-smart-hr-termination.ts": 1,
     "src/models/ui/ucpath-ss-smart-hr.ts": 2,
     "src/models/validation/contract-boundary.ts": 1,
-    "src/models/validation/proof-shape.ts": 1,
     "src/models/workflow/checkpoint.ts": 2,
     "src/models/workflow/completion.ts": 14,
     "src/models/workflow/delegation-policy.ts": 3,

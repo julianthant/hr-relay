@@ -947,7 +947,7 @@
         "src/backend/systems/onbase/driver/interpreter.ts",
         "src/backend/systems/onbase/login.ts",
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json",
         "tests/support/helpers/browser/fake-onbase-page.ts"
@@ -963,7 +963,7 @@
         "src/backend/systems/crm/session.ts",
         "src/models/config/schema.ts",
         "src/models/systems/crm/read-hire-data.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "src/workflows/onboarding/steps/crm-data/step.ts",
         "tests/backend/logs/diagnostics/run-diagnostic-capture.integration.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
@@ -997,7 +997,7 @@
       "sha256": "541c9429e2d764aebb9d432b759f18a048407e4df091bd04118eb9c92ceb7857",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
         "tests/backend/workbooks/sharepoint-sync.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
@@ -1010,7 +1010,7 @@
       "paths": [
         "src/backend/systems/new-kronos/session.ts",
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/browser-shared/authenticated-application.integration.test.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/new-kronos/driver/interpreter.test.ts",
@@ -1023,7 +1023,7 @@
       "sha256": "ab7544b3f77dd152a0e6a956d0561260265776eff8a8fc889c76d429b104722a",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
       ]
@@ -1036,7 +1036,7 @@
         "src/backend/systems/kuali/driver/interpreter.ts",
         "src/backend/systems/kuali/session.ts",
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/kuali/driver/interpreter.finalization-safety.integration.test.ts",
         "tests/models/config/instance.test.ts",
@@ -1049,7 +1049,7 @@
       "sha256": "3ddd61713c0487ae2caaf02bee23434236d3cd078f8e477f5b6dcd75fa10121e",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/ucpath/session.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
@@ -1070,7 +1070,7 @@
       "sha256": "5ea45e248495cfce78bfe492a18762dacc0878b22de26e39bece8bd4cc5ad9ad",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
       ]
@@ -1099,7 +1099,7 @@
       "sha256": "936533cb01356d2df955c5603f7f822e2cf952fba1e70692dee774400e8c0342",
       "paths": [
         "src/backend/systems/browser-shared/login-contract.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/ucpath/session.test.ts",
         "tests/models/trust/failure.test.ts"
@@ -1110,7 +1110,7 @@
       "sha256": "95943ebea2e5f3ec219697b504a53d9a240a3a82fe0a4ad144c8c464e6a47aa1",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
       ]
@@ -1129,7 +1129,7 @@
         "src/backend/systems/ucpath/driver/workforce-job-summary-ui-registry.ts",
         "src/backend/systems/ucpath/session.ts",
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
         "tests/backend/runtime/browser/browser-session-factory.screenshot.integration.test.ts",
         "tests/backend/runtime/execution/run-failure.test.ts",
@@ -1152,7 +1152,7 @@
       "paths": [
         "src/backend/systems/crm/session.ts",
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/architecture/logs/redaction-surface-scan.test.ts",
         "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
         "tests/backend/systems/crm/session.test.ts",
@@ -1166,7 +1166,7 @@
       "sha256": "b828a7c6a3d0f0dec0fd6be2724a1642807ce21986ed7adeab2d598e6b1c452c",
       "paths": [
         "src/models/config/schema.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
         "tests/support/fixtures/dashboard/settings-story-document.json"
       ]
@@ -1192,7 +1192,7 @@
         "src/backend/systems/i9/login.ts",
         "src/backend/systems/sharepoint/driver/interpreter.ts",
         "src/backend/systems/ucpath/session.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/runs/explain/explain-run.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.diagnostics.test.ts",
@@ -1216,7 +1216,7 @@
       "sha256": "fa64564669f552e25e131964109d968a08782c85e2c1bf3a32601dc7b55d0eff",
       "paths": [
         "src/backend/systems/ucpath/session.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/ucpath/session.test.ts",
@@ -1228,7 +1228,7 @@
       "sha256": "fcab117a8b2acb94fcddd49874d227b8fc8120a108fcb210ca2a68ef1d6f15b8",
       "paths": [
         "src/backend/systems/i9/login.ts",
-        "src/models/trust/failure.ts",
+        "src/models/trust/sign-in-registry.ts",
         "tests/backend/systems/i9/login.test.ts",
         "tests/models/trust/failure.test.ts"
       ]

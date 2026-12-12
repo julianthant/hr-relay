@@ -16,7 +16,6 @@
   "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the worker card in tests/dashboard/surfaces/sessions/worker-card.pause-state.test.ts.",
   "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
-  "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts.",
   "src/workflow-kit/validation/scenario-execution.ts": "Covered through task scenarios in tests/workflow-kit/task.integration.test.ts.",
   "src/workflow-kit/workflow-projections.ts": "Covered through the workflow kit in tests/workflow-kit/workflow.test.ts.",
   "src/workflows/onboarding/steps/hire-review/step.ts": "Covered through the onboarding workflow in tests/workflows/onboarding/workflow.integration.test.ts.",
