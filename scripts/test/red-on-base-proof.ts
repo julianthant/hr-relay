@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadVitest, modulesOf, observedState, projectFor, type TestCase, type TestRunResult, type TestSpecification } from "./vitest-api.js";
+import { loadVitest, modulesOf, projectFor, type TestCase, type TestRunResult, type TestSpecification } from "./vitest-api.js";
 import { z } from "zod";
 
 export type ProofCase = { title: string; start: number; end: number };
@@ -115,11 +115,11 @@ function firstLine(message: string): string {
   return message.split("\n")[0].trim();
 }
 
-function recordResults(result: TestRunResult, task: Parameters<typeof observedState>[1], byId: Map<string, ProofCase>, { results: states, missing }: ProofOutcome): void {
+function recordResults(result: TestRunResult, stateOf: (test: TestCase) => string, byId: Map<string, ProofCase>, { results: states, missing }: ProofOutcome): void {
   const observed = new Map<string, BaseOutcome>();
   for (const { tests } of modulesOf(result)) {
     for (const test of tests) {
-      observed.set(test.id, observedState(test, task));
+      observed.set(test.id, stateOf(test));
     }
   }
   for (const [id, declaration] of byId) {
@@ -140,7 +140,7 @@ function requireNoUnhandledErrors(result: TestRunResult): void {
 }
 
 async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome): Promise<void> {
-  const { createVitest, experimental_getRunnerTask } = await loadVitest(baseRoot);
+  const { createVitest, stateOf } = await loadVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: [], update: false });
   try {
@@ -167,7 +167,7 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
       const outcome = `collect-failed: ${firstLine(error)}`;
       for (const test of file.cases) proof.results.set(test, [...(proof.results.get(test) ?? []), outcome]);
     }
-    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), experimental_getRunnerTask, byId, proof);
+    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), stateOf, byId, proof);
   } finally {
     await runner.close();
   }

@@ -25,7 +25,8 @@ export async function loadVitest(baseRoot: string) {
     },
   });
   try {
-    return await import("vitest/node");
+    const { createVitest, experimental_getRunnerTask } = await import("vitest/node");
+    return { createVitest, stateOf: (test: TestCase) => observedState(test, experimental_getRunnerTask) };
   } finally {
     hooks.deregister();
   }
@@ -55,7 +56,7 @@ export function modulesOf(result: { testModules: readonly TestModule[] }) {
 
 type RunnerTask = typeof import("vitest/node").experimental_getRunnerTask;
 
-export function observedState(test: TestCase, task: RunnerTask): string {
+function observedState(test: TestCase, task: RunnerTask): string {
   const result = test.result();
   const broken: string[] = [];
   let error: string | undefined;
@@ -178,6 +179,7 @@ export async function writeVitestReport(args: readonly string[], projects: strin
   const runner = await createVitest({ run: true, watch: false, project: projects, maxWorkers: 3,
     passWithNoTests: false, reporters: ["verbose", reporter] });
   try {
+    await runner.standalone();
     const specs = files.map(file => {
       const path = resolve(file);
       const project = projectFor(runner, path);

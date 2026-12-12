@@ -60,6 +60,7 @@ function realVitest(root: string, sources: Readonly<Record<string, string>>): Pc
     if (program !== process.execPath) return 0;
     const child = spawnSync(program, args, { cwd: root, env, encoding: "utf8" });
     if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
+    if (args[3] === "--vitest-report" && !existsSync(args[4])) throw new Error(`Missing Vitest report: ${child.stderr}`);
     return child.status;
   };
 }
@@ -154,7 +155,9 @@ describe("full-suite run command", () => {
       [green + ".extra.test.ts"]: 'it("unselected", () => {});',
     });
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(1);
-    expect(f.read().files).toMatchObject([{ path: green, status: "fail", error: expect.stringContaining("setup stopped") }]);
+    const { files } = f.read();
+    expect(files).toMatchObject([{ path: green, status: "fail" }]);
+    expect(files[0].error).toContain("setup stopped");
   });
 
   it("reports the original error from a real nested Vitest hook failure", async () => {
