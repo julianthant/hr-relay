@@ -49,6 +49,17 @@ export type AssistantAction =
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
 
+function awaitsReply(turn: AssistantTurn, requestId: number): turn is Exclude<AssistantTurn, { state: 'idle' }> {
+  return turn.state === 'waiting' && turn.requestId === requestId;
+}
+
+function retryTurn(state: AssistantState): AssistantState {
+  const turn = state.turn;
+  if (turn.state !== 'failed' || state.draft !== turn.prompt) return state;
+  const requestId = state.sequence + 1;
+  return { ...state, sequence: requestId, turn: { ...turn, state: 'waiting', requestId } };
+}
+
 function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type: 'send' }>): AssistantState {
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
@@ -66,15 +77,14 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
     case 'send':
       return sendTurn(state, action);
     case 'retry':
-      return turn.state === 'failed' && state.draft === turn.prompt
-        ? { ...state, sequence: state.sequence + 1, turn: { ...turn, state: 'waiting', requestId: state.sequence + 1 } } : state;
+      return retryTurn(state);
     case 'settle':
-      if (turn.state !== 'waiting' || turn.requestId !== action.requestId) return state;
+      if (!awaitsReply(turn, action.requestId)) return state;
       return { ...state, messages: [...state.messages, action.message], turn: { state: 'idle' } };
     case 'uncertain':
-      return turn.state === 'waiting' && turn.requestId === action.requestId ? { ...state, turn: { ...turn, state: 'unknown' } } : state;
+      return awaitsReply(turn, action.requestId) ? { ...state, turn: { ...turn, state: 'unknown' } } : state;
     case 'fail':
-      return turn.state === 'waiting' && turn.requestId === action.requestId ? { ...state, turn: { ...turn, state: 'failed' } } : state;
+      return awaitsReply(turn, action.requestId) ? { ...state, turn: { ...turn, state: 'failed' } } : state;
     case 'cancel':
       return turn.state === 'waiting' || turn.state === 'failed' ? { ...state, turn: { ...turn, state: 'cancelled' } } : state;
   }

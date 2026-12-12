@@ -115,7 +115,7 @@ export async function refreshSessions(ctx: ControllerContext, signal?: AbortSign
   if (ctx.retired || history === undefined) return undefined;
   const owner = ctx.binding, id = ctx.conversationId, request = ++ctx.sessionRead;
   let sessions: readonly AssistantSessionView[] | undefined;
-  try { sessions = await readSessions(ctx, history, signal); } catch { return undefined; }
+  try { sessions = await readSessions(ctx, history, signal); } catch { return; }
   if (sessions === undefined) return undefined;
   if (ctx.retired || signal?.aborted || owner !== ctx.binding || id !== ctx.conversationId || request < ctx.acceptedSessionRead) return undefined;
   ctx.acceptedSessionRead = request;

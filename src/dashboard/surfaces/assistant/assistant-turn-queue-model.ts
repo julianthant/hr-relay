@@ -75,7 +75,7 @@ export async function changeQueued(ctx: ControllerContext, operation: AssistantT
   let result;
   try { result = await ctx.client.assistantChangeTurn(operation, signal); }
   catch { return readBackChange(ctx, operation, signal, owner); }
-  await refreshQueue(ctx, signal, owner).catch(() => undefined);
+  await Promise.allSettled([refreshQueue(ctx, signal, owner)]);
   if (result.state === 'refused') throw new Error(ASSISTANT_FAILURES[result.code]);
 }
 

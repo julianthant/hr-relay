@@ -38,8 +38,10 @@ async function settleStored({ ctx, request, requestId, messageId, current }: Tur
 }
 
 async function readBack(turn: TurnScope, fallback: AssistantAction): Promise<void> {
-  const settled = await settleStored(turn).catch(() => false);
-  if (!settled && turn.current()) publish(turn.ctx, assistantReducer({ ...withoutChainPreview(turn.ctx), crossCheck: undefined }, fallback));
+  const showFallback = () => {
+    if (turn.current()) publish(turn.ctx, assistantReducer({ ...withoutChainPreview(turn.ctx), crossCheck: undefined }, fallback));
+  };
+  await settleStored(turn).then(settled => { if (!settled) showFallback(); }, showFallback);
 }
 
 async function storeLocal(history: AssistantControllerHistory | undefined, message: string): Promise<void> {
@@ -48,7 +50,7 @@ async function storeLocal(history: AssistantControllerHistory | undefined, messa
 
 async function complete({ ctx, requestId, current }: TurnScope, message: string): Promise<void> {
   if (!current()) return;
-  await storeLocal(ctx.history, message).catch(() => undefined);
+  await Promise.allSettled([storeLocal(ctx.history, message)]);
   if (!current()) return;
   publish(ctx, assistantReducer(ctx.state, { type: "settle", requestId, message: { id: 'assistant-' + requestId, role: 'assistant', text: message } }));
 }

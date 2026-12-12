@@ -34,11 +34,11 @@ function readSeen(seenKey: string): Set<string> | undefined {
   try {
     const stored = localStorage.getItem(seenKey);
     return stored === null ? undefined : new Set(z.array(z.string()).parse(JSON.parse(stored)));
-  } catch { return undefined; }
+  } catch { return; }
 }
 
-function saveSeen(seenKey: string, seen: ReadonlySet<string>): boolean {
-  try { localStorage.setItem(seenKey, JSON.stringify([...seen])); return true; } catch { return false; }
+function saveSeen(seenKey: string, seen: ReadonlySet<string>): void {
+  try { localStorage.setItem(seenKey, JSON.stringify([...seen])); } catch { return; }
 }
 
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal): HistoryStore {
