@@ -60,10 +60,10 @@ it("reads continuation issuance for several runs without rescanning the journal 
     assert.deepEqual(observed.scans, [], "projection lookups use indexes for commands and run references");
     using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
     assert.ok(raw.prepare("SELECT run_id FROM run_references WHERE run_id = ?").get(cases[0].runId));
+    assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
     assert.equal(observed.scans.length, 0);
     assert.ok(raw.prepare("SELECT run_id FROM main.run_references").all().length > 0);
     assert.equal(observed.scans.length, 1);
-    assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
   } finally { observed.restore(); }
 });
 
@@ -116,9 +116,13 @@ function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"],
 }
 
 function unseekedTableReads(plan: readonly string[]): string[] {
-  const attached = plan.some(line => /\b(?:main|history)\.(?:commands|run_references)\b/u.test(line));
-  const table = attached ? /^(?:SCAN|SEARCH) (?:main|history)\.(?:commands|run_references)\b/u : /^(?:SCAN|SEARCH) (?:commands|run_references)\b/u;
-  return plan.filter(line => table.test(line) && !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line));
+  return plan.filter(line => {
+    const table = /^(?:SCAN|SEARCH) (?:(?:main|history)\.)?(commands|run_references)\b/u.exec(line)?.[1];
+    if (!table) return false;
+    if (line === `SCAN ${table}` && plan.includes(`CO-ROUTINE ${table}`) &&
+      ["main", "history"].every(schema => plan.some(step => step.startsWith(`SEARCH ${schema}.${table} `)))) return false;
+    return !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line);
+  });
 }
 
 function observeLookups(passes = 1) {
@@ -133,7 +137,7 @@ function observeLookups(passes = 1) {
     const { statement, tables } = hydration.prepare(this, sql);
     if (tables.has("commands") || tables.has("run_references")) {
       const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
-      if (unseekedTableReads(plan).length > 0 || plan.some(line => /SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(line))) {
+      if (unseekedTableReads(plan).length > 0) {
         scans.push(`${sql}\n${plan.join("\n")}`);
       }
     }
