@@ -24,11 +24,11 @@ it("counts a delayed first timer from backend ready", () => {
 });
 
 it("records only wake-ups later than the threshold", () => {
-  const sampler = createStallSampler(10, 50, 1000);
+  const sampler = createStallSampler(10, 50, 949);
   sampler.sample(1010, 5010);
   sampler.sample(1070, 5070);
   sampler.sample(1141, 5141);
-  expect(sampler.stalls).toEqual([{ atEpochMs: 5141, ms: 61 }]);
+  expect(sampler.stalls).toEqual([{ atEpochMs: 5010, ms: 51 }, { atEpochMs: 5141, ms: 61 }]);
 });
 
 it.each([["relay-checkpoint-timed-", "timed"], ["relay-checkpoint-profiled-", "profiled"]] as const)(

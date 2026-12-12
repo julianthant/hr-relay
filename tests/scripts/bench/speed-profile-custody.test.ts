@@ -1,23 +1,29 @@
-import { expect, it } from "vitest";
-import { requireSpeedCustody } from "../../../scripts/bench/speed-profile-custody.js";
+import { beforeEach, expect, it, vi } from "vitest";
+import { verifySpeedCustody } from "../../../scripts/bench/speed-profile-custody.js";
 
-const caller = { dispatch: "current", terminal: "caller" };
-const fleet = { resources: [{ resource: "timing-window-mac2", host: "mac2", retired: false, holder: { issue: 123 } }] };
-const leases = [{ issue: 123, role: "coder", session: { ...caller, host: "mac2" } }];
+const fleet = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({ execFileSync: fleet }));
+beforeEach(() => { fleet.mockReset(); });
 
-it("matches the holder to the caller's current session", () => {
-  expect(() => requireSpeedCustody(fleet, leases, caller)).not.toThrow();
+it("checks the calling session through Fleet without taking or releasing custody", () => {
+  fleet.mockReturnValue("timing-window-mac2 measurement started\n");
+  verifySpeedCustody("darwin");
+  expect(fleet).toHaveBeenCalledExactlyOnceWith("fleet", ["custody", "started", "timing-window-mac2"],
+    expect.objectContaining({ timeout: 10_000 }));
 });
 
-it.each([{}, { dispatch: "old", terminal: "caller" }, { terminal: "other", dispatch: "current" }])("refuses a missing or different caller %j", other => {
-  expect(() => requireSpeedCustody(fleet, leases, other)).toThrow("timing-window-mac2");
+it.each(["missing caller", "stale dispatch", "different terminal", "not held", "wrong host", "Fleet unavailable"])(
+  "fails closed when Fleet rejects the session for %s", reason => {
+    fleet.mockImplementation(() => { throw new Error(reason); });
+    expect(() => verifySpeedCustody("darwin")).toThrow("speed-profile-custody-required: timing-window-mac2");
+  });
+
+it.each(["", "timing-window measurement started", "timing-window-mac2 released"])("rejects an unexpected receipt %j", receipt => {
+  fleet.mockReturnValue(receipt);
+  expect(() => verifySpeedCustody("darwin")).toThrow("timing-window-mac2");
 });
 
-it("refuses an unheld resource even with a current lease", () => {
-  expect(() => requireSpeedCustody({ resources: [] }, leases, caller)).toThrow("timing-window-mac2");
-});
-
-it("rejects a held window when the matching lease runs on another machine", () => {
-  const other = [{ issue: 123, role: "coder", session: { ...caller, host: "mac" } }];
-  expect(() => requireSpeedCustody(fleet, other, caller)).toThrow("timing-window-mac2");
+it("refuses other platforms before calling Fleet", () => {
+  expect(() => verifySpeedCustody("linux")).toThrow("timing-window-mac2");
+  expect(fleet).not.toHaveBeenCalled();
 });
