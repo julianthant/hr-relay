@@ -54,11 +54,11 @@ Sessions stays at the bottom across views. Its Settings gear opens the guarded S
 Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
 and the result feed sit above the Queue/Logs region and retain results when a target changes.
 
-The bottom-right corner label names what is running. The build stamps the branch and short commit
-into the page; a preview build takes the branch from its `--ref`. The backend serves
-`GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
-scenario recorded in its store marker. Production and the staging and development copies show
-`<Profile> · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
+The bottom-right label combines the branch and short commit stamped into the build with the
+profile from `GET /api/v1/environment`. A seeded launch includes the scenario recorded in its
+store marker. A build with `--ref` uses the requested ref as the branch label.
+Production and the staging and development copies show `<Profile> · <commit>`.
+A seeded dashboard shows `<branch> · <commit> · Seeded · <scenario>`, so only
 seeded data carries the `Seeded` tag. A missing stamp shows Unknown environment. A failed read
 shows the failure notice in place of the label.
 

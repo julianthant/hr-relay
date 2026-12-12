@@ -154,8 +154,8 @@ npm run web:build
 npm run dashboard:prod
 ```
 
-Open `http://127.0.0.1:3938` after the server starts. To see the dashboard with sample data, run
-`npm run preview -- --scenario everyday` and open the printed URL.
+Open `http://127.0.0.1:3938` after the server starts. To see sample data in a non-production checkout, run
+`npm run dashboard -- --seeded` and open the printed URL.
 [Running Relay locally](docs/guides/running-locally.md) has the other commands.
 
 ## Documentation

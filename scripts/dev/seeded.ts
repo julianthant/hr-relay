@@ -1,11 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { definePreviewRuntime, type PreviewRuntime } from "../../src/models/config/define-runtime-isolation.js";
+import { defineSeededLaunch, type SeededLaunch } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 
 const BUILD = `
@@ -16,12 +16,13 @@ await build({ ...dashboardConfig(process.argv[1], process.argv[2]), configFile: 
 
 const SERVE = `
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { runDevDashboard } from "./scripts/dev/dashboard.ts";
-const [bundle, binding] = process.argv.slice(1);
+const [bundle, binding, profile] = process.argv.slice(1);
 const signals = new EventEmitter();
 const done = runDevDashboard({
-  preview: JSON.parse(binding), signals,
+  seeded: JSON.parse(binding), profile, signals,
   webArgs: [join(process.cwd(), "node_modules/vite/bin/vite.js"), "preview",
     "--config", "vite.dashboard.config.ts", "--outDir", bundle],
 });
@@ -34,10 +35,10 @@ process.exitCode = await done;
 if (process.connected) process.disconnect();
 `;
 
-class PreviewRefNotFoundError extends Error {
+class SeededRefNotFoundError extends Error {
   constructor(ref: string, refs: string) {
-    super(`Unknown preview ref ${JSON.stringify(ref)}. Available refs: HEAD${refs ? `, ${refs.split("\n").join(", ")}` : ""}.`);
-    this.name = "PreviewRefNotFoundError";
+    super(`Unknown seeded ref ${JSON.stringify(ref)}. Available refs: HEAD${refs ? `, ${refs.split("\n").join(", ")}` : ""}.`);
+    this.name = "SeededRefNotFoundError";
   }
 }
 
@@ -49,23 +50,23 @@ function git(cwd: string, args: readonly string[]) {
 
 function gitOutput(cwd: string, args: readonly string[]): string {
   const result = git(cwd, args);
-  if (result.status !== 0) throw new Error(`preview-git-${args[0]}: ${result.stderr.trim() || result.signal || result.status}`);
+  if (result.status !== 0) throw new Error(`seeded-git-${args[0]}: ${result.stderr.trim() || result.signal || result.status}`);
   return result.stdout.trim();
 }
 
 function resolveRef(cwd: string, ref: string): string {
   const result = git(cwd, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
   if (result.status === 0) return result.stdout.trim();
-  if (result.status !== 1) throw new Error(`preview-git-rev-parse: ${result.stderr.trim() || result.signal || result.status}`);
-  throw new PreviewRefNotFoundError(ref, gitOutput(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"]));
+  if (result.status !== 1) throw new Error(`seeded-git-rev-parse: ${result.stderr.trim() || result.signal || result.status}`);
+  throw new SeededRefNotFoundError(ref, gitOutput(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"]));
 }
 
-async function allocate(storeDirectory: string): Promise<PreviewRuntime> {
+async function allocate(storeDirectory: string): Promise<SeededLaunch> {
   const listeners: RuntimeLifetimeLock[] = [];
   try {
     for (let index = 0; index < 3; index++) listeners.push(await RuntimeLifetimeLock.acquire(0));
     const [backendPort, lockPort, frontendPort] = listeners.map(listener => listener.port);
-    return definePreviewRuntime({ storeDirectory, backendPort, lockPort, frontendPort });
+    return defineSeededLaunch({ storeDirectory, backendPort, lockPort, frontendPort });
   } finally { await Promise.all(listeners.map(listener => listener.close())); }
 }
 
@@ -105,7 +106,7 @@ async function runStep(command: string, args: readonly string[], step: Step): Pr
       child.once("close", (code, signal) => resolve({ code, signal }));
     });
     if (code !== 0 && !(step.signal.aborted && signal === "SIGTERM")) {
-      throw new Error(`preview-child-failed: ${String(code ?? signal)}`);
+      throw new Error(`seeded-child-failed: ${String(code ?? signal)}`);
     }
   } finally { step.signal.removeEventListener("abort", stop); }
 }
@@ -119,20 +120,26 @@ function runNode(args: readonly string[], step: Step): Promise<void> {
   return runStep(process.execPath, [...workerExecArgv(["--conditions=development"]), ...args], step);
 }
 
-async function buildAndServe(step: Step, temporary: string, { scenario, ref }: Readonly<{ scenario: string; ref?: string }>): Promise<void> {
+async function buildAndServe(step: Step, temporary: string, { scenario, ref, profile, branch }: SeededRequest): Promise<void> {
   const store = join(temporary, "store"), bundle = join(temporary, "dashboard");
   mkdirSync(store, { mode: 0o700 });
   await runNode(["scripts/seeds/scenarios.ts", scenario, store],
     { ...step, env: { ...step.env, [RUNTIME_PROFILE_ENV]: "development" } });
-  await runNode(["--input-type=module", "--eval", BUILD, "--", bundle, ...(ref === undefined ? [] : [ref])], step);
+  await runNode(["--input-type=module", "--eval", BUILD, "--", bundle, ref ?? branch], step);
   if (step.signal.aborted) return;
   const binding = await allocate(store);
-  await runNode(["--input-type=module", "--eval", SERVE, "--", bundle, JSON.stringify(binding)], { ...step, ipc: true });
+  await runNode(["--input-type=module", "--eval", SERVE, "--", bundle, JSON.stringify(binding), profile], { ...step, ipc: true });
 }
 
-async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { ref: { type: "string" }, scenario: { type: "string", default: "everyday" } } });
-  const source = gitOutput(process.cwd(), ["rev-parse", "--show-toplevel"]);
+export type SeededRequest = Readonly<{
+  branch: string;
+  profile: "development" | "staging";
+  scenario: string;
+  ref?: string;
+}>;
+
+export async function runSeededDashboard(values: SeededRequest): Promise<void> {
+  const source = gitOutput(fileURLToPath(new URL("../..", import.meta.url)), ["rev-parse", "--show-toplevel"]);
   const commit = values.ref === undefined ? undefined : resolveRef(source, values.ref);
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined,
     [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined, LOCALAPPDATA: windowsLocalApplicationData() };
@@ -140,7 +147,7 @@ async function main(): Promise<void> {
   const stop = (): void => controller.abort();
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-"));
+  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-"));
   const checkout = join(temporary, "checkout");
   try {
     const step = { cwd: commit === undefined ? source : checkout, env, signal: controller.signal };
@@ -159,5 +166,3 @@ async function main(): Promise<void> {
     }
   }
 }
-
-await main();

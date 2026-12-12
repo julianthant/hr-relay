@@ -84,4 +84,4 @@ owner of its rules.
 | Path | Contents |
 | --- | --- |
 | [`guard-inventory.json`](guard-inventory.json) | Every registered guard with its owner and reason. A test reads it. |
-| `images/` | The dashboard screenshots from `npm run preview -- --scenario everyday`, and SVG diagrams. |
+| `images/` | The dashboard screenshots from `npm run dashboard -- --seeded`, and SVG diagrams. |

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
-import { PREVIEW_FOLDER_MARKERS, validatePreviewStoreDirectory } from "../../app/config/launch-workspace.js";
+import { SEEDED_FOLDER_MARKERS, validateSeededStoreDirectory } from "../../app/config/launch-workspace.js";
 import type { IsoInstant } from "../../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
@@ -46,12 +46,12 @@ export async function withStagedHistory<T>(admission: RuntimeAdmission,
 }
 
 export async function seedPreviewHistory(admission: RuntimeAdmission, workspace: string, seed: CopyHistorySeed) {
-  validatePreviewStoreDirectory(workspace);
+  validateSeededStoreDirectory(workspace);
   admission.checks.assertExclusive();
   admission.assertProfileRuntime();
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)
-    || lstatSync(join(workspace, PREVIEW_FOLDER_MARKERS.store), { throwIfNoEntry: false })?.isFile() !== true
+    || lstatSync(join(workspace, SEEDED_FOLDER_MARKERS.store), { throwIfNoEntry: false })?.isFile() !== true
     || admission.readInstallationContext()?.workspace !== workspace
     || admission.stateRoot !== join(workspace, rebuildRuntimeIsolation.stateRoot, "profiles", admission.profileBinding.profileId)) {
     throw new Error("preview-seed-destination-refused");

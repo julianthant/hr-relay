@@ -10,7 +10,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";
 
-export function composePreviewPreflight(input: {
+export function composeSeededPreflight(input: {
   database: AuthorityDatabase; clock: Clock; ids: IdFactory; stateRoot: string; artifactRoot: string; setHash: Fingerprint;
 }) {
   const { database, clock, ids, stateRoot, artifactRoot, setHash } = input;
@@ -28,7 +28,7 @@ export function composePreviewPreflight(input: {
     Pick<ReturnType<typeof workflowPreflightScope>, "requestedCapabilities">) => buildPreflightReport({
       ...scope, clock,
       observations: requiredPreflightChecks(scope.requestedCapabilities).map(check => ({
-        check, state: "unhealthy", summary: signIn, impact: "Execution prerequisites are unverified in the preview.",
+        check, state: "unhealthy", summary: signIn, impact: "Execution prerequisites are unverified in the seeded dashboard.",
       })),
     });
   return {

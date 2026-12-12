@@ -164,7 +164,7 @@ affected integration shards (at most eight). Browser-facing Task pushes also sel
 The `development` result verifies the plan and fails for failed or cancelled dependencies.
 `PR metadata` checks names and the workflow allowlist on all development PRs and the closing
 line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
-The preview seeding integration test runs in the ordinary integration job. It seeds each registered
+The seeded dashboard integration test runs in the ordinary integration job. It seeds each registered
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
@@ -508,7 +508,7 @@ names one declaration, its literal set and the reason it must stay independent o
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
-preview scenario in a child process and serve the built dashboard from the real backend over that store
+scenario in a child process and serve the built dashboard from the real backend over that store
 (`scenario-host.ts`). `live-lifecycle` is the hand-built world whose runs the `drive` helpers move; its
 `seed(world)` and synthetic runtime configuration stay while specs need live run rows. A failed spec saves
 its last frame under `tests/smoke/.output/states/`, the folder CI uploads.

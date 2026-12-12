@@ -10,37 +10,37 @@ export const runtimeProfiles = Object.freeze({
   development: Object.freeze({ backendPort: 3940, lockPort: 3943, launcherLockPort: 3946, frontendPort: 5176, namespace: "Relay-development" } as const),
 });
 
-const PreviewPortSchema = z.number().int().min(1).max(65535);
-const PreviewRuntimeSchema = z.strictObject({
-  backendPort: PreviewPortSchema,
-  lockPort: PreviewPortSchema,
-  frontendPort: PreviewPortSchema,
+const SeededPortSchema = z.number().int().min(1).max(65535);
+const SeededLaunchSchema = z.strictObject({
+  backendPort: SeededPortSchema,
+  lockPort: SeededPortSchema,
+  frontendPort: SeededPortSchema,
   storeDirectory: z.string().min(1),
 });
-const previewPortFields = ["backendPort", "lockPort", "frontendPort"] as const;
+const seededPortFields = ["backendPort", "lockPort", "frontendPort"] as const;
 const installedPorts = new Set<number>(Object.values(runtimeProfiles).flatMap(
   ({ backendPort, lockPort, launcherLockPort, frontendPort }) => [backendPort, lockPort, launcherLockPort, frontendPort],
 ));
 
-export type PreviewRuntime = z.infer<typeof PreviewRuntimeSchema>;
+export type SeededLaunch = z.infer<typeof SeededLaunchSchema>;
 
-export class PreviewRuntimeRefusedError extends Error {
-  constructor(readonly field: keyof PreviewRuntime | "launch", reason: string, options?: ErrorOptions) {
-    super(`preview runtime ${field}: ${reason}`, options);
-    this.name = "PreviewRuntimeRefusedError";
+export class SeededLaunchRefusedError extends Error {
+  constructor(readonly field: keyof SeededLaunch | "launch", reason: string, options?: ErrorOptions) {
+    super(`seeded runtime ${field}: ${reason}`, options);
+    this.name = "SeededLaunchRefusedError";
   }
 }
 
-export function definePreviewRuntime(input: unknown): PreviewRuntime {
-  const launch = PreviewRuntimeSchema.safeParse(input);
+export function defineSeededLaunch(input: unknown): SeededLaunch {
+  const launch = SeededLaunchSchema.safeParse(input);
   if (!launch.success) {
-    const field = PreviewRuntimeSchema.keyof().safeParse(launch.error.issues[0]?.path[0]);
-    throw new PreviewRuntimeRefusedError(field.success ? field.data : "launch", "invalid or missing launch value");
+    const field = SeededLaunchSchema.keyof().safeParse(launch.error.issues[0]?.path[0]);
+    throw new SeededLaunchRefusedError(field.success ? field.data : "launch", "invalid or missing launch value");
   }
-  for (const field of previewPortFields) {
+  for (const field of seededPortFields) {
     const port = launch.data[field];
-    if (installedPorts.has(port) || previewPortFields.some(other => other !== field && launch.data[other] === port)) {
-      throw new PreviewRuntimeRefusedError(field, "port must differ from installed and other preview ports");
+    if (installedPorts.has(port) || seededPortFields.some(other => other !== field && launch.data[other] === port)) {
+      throw new SeededLaunchRefusedError(field, "port must differ from installed and other seeded ports");
     }
   }
   return Object.freeze(launch.data);

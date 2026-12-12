@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PREVIEW_FOLDER_MARKERS, validatePreviewStoreDirectory } from "../../src/backend/app/config/launch-workspace.js";
+import { SEEDED_FOLDER_MARKERS, validateSeededStoreDirectory } from "../../src/backend/app/config/launch-workspace.js";
 import { runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { createNotificationInbox } from "../../src/backend/runs/notifications/inbox.js";
 import { createDuoCredentialStore } from "../../src/backend/storage/configuration/duo-credential-store.js";
@@ -81,7 +81,7 @@ function clearSeedCeremonyKeys(admission: RuntimeAdmission): void {
     const key = snapshot.keys[0];
     if (key === undefined) return;
     if (duo.changeKey({ kind: "remove", commandId: randomUUID(), keyId: key.id, expectedRevision: snapshot.revision }) !== "changed") {
-      throw new Error("preview-seed-duo-key-clear-failed");
+      throw new Error("seed-duo-key-clear-failed");
     }
   }
 }
@@ -94,12 +94,12 @@ function seedStorageNotice(database: Parameters<Populate>[0], { now }: { now: Da
 }
 
 export async function seedPreview({ scenario, directory, now }: Readonly<{ scenario: string; directory: string; now: Date }>, content: Content): Promise<void> {
-  if (runtimeProfile !== "development") throw new Error("preview-seed-requires-development-process");
-  validatePreviewStoreDirectory(directory);
-  statDirectory(directory, "preview seed store", 0o700);
-  if (readdirSync(directory).length !== 0) throw new Error("preview-seed-store-not-empty");
+  if (runtimeProfile !== "development") throw new Error("seed-requires-development-process");
+  validateSeededStoreDirectory(directory);
+  statDirectory(directory, "seed store", 0o700);
+  if (readdirSync(directory).length !== 0) throw new Error("seed-store-not-empty");
   useCopySigninFixtureWorkspace(directory);
-  writeFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), scenario, { mode: 0o600, flag: "wx" });
+  writeFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), scenario, { mode: 0o600, flag: "wx" });
   const lifetime = await acquireRuntimeLifetimeLock(0);
   let retain = false;
   try {
@@ -132,7 +132,7 @@ if (isDirectExecution(import.meta.url)) {
   const [name, directory, ...extra] = process.argv.slice(2);
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined || extra.length > 0) {
-    throw new Error(`preview-seed-arguments: expected a scenario (${Object.keys(seedScenarios).join(", ")}) and a store directory`);
+    throw new Error(`seed-arguments: ${JSON.stringify(name)} requires a registered scenario (${Object.keys(seedScenarios).join(", ")}) and a store directory`);
   }
   await seed(name, directory);
 }

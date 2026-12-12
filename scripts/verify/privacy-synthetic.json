@@ -1238,7 +1238,7 @@
       "rule": "institution-tenant",
       "sha256": "7f7750862054905c1987bccdfbb0e86e84c2c9351de54e30fb2ce14ee7a84daa",
       "paths": [
-        "tests/backend/app/composition/dashboard/preview-section-reads.integration.test.ts",
+        "tests/backend/app/composition/dashboard/seeded-section-reads.integration.test.ts",
         "tests/backend/assistant/scenarios/applied-edits.ts",
         "tests/backend/storage/sqlite/migrations.workbook-payloads.integration.test.ts",
         "tests/backend/storage/sqlite/migrations.workbook-sync-status.integration.test.ts",

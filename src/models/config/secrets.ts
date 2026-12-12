@@ -228,9 +228,9 @@ export function readRuntimeProfile(env: NodeJS.ProcessEnv = process.env) {
   return RuntimeProfileSchema.default("production").parse(env[RUNTIME_PROFILE_ENV]);
 }
 
-export const PREVIEW_RUNTIME_ENV = "RELAY_PREVIEW_RUNTIME";
-export function readPreviewRuntime(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env[PREVIEW_RUNTIME_ENV];
+export const SEEDED_LAUNCH_ENV = "RELAY_SEEDED_LAUNCH";
+export function readSeededLaunch(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env[SEEDED_LAUNCH_ENV];
 }
 export const DISPOSABLE_PROFILE_WORKSPACE_ENV = "RELAY_DISPOSABLE_PROFILE_WORKSPACE";
 export function readDisposableProfileWorkspace(env: NodeJS.ProcessEnv = process.env): string | undefined {

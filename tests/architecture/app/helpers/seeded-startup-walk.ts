@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
-import { calledName, MEMBER, moduleScope } from "./preview-startup-scope.js";
+import { calledName, MEMBER, moduleScope } from "./seeded-startup-scope.js";
 
 export const SEEDED_ROOT = "src/backend/app/bootstrap/seeded-dashboard.ts";
 export const NODE_WORKER = "node:worker_threads Worker";

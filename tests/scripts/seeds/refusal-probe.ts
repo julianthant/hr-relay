@@ -16,7 +16,6 @@ import { seedPreviewHistory } from "../../../src/backend/storage/maintenance/iso
 export const refusalProbePath = fileURLToPath(import.meta.url);
 const REFUSAL_CASES = ["unmarked", "symlinked-marker", "installed-workspace", "mismatched-workspace", "shared-admission"] as const;
 type RefusalCase = (typeof REFUSAL_CASES)[number];
-/** The refusal each destination must raise, by message fragment. */
 export const REFUSALS: Readonly<Record<RefusalCase, string>> = {
   unmarked: "seeded-store-holds-unmarked-content",
   "symlinked-marker": "preview-seed-destination-refused",

@@ -13,9 +13,9 @@ import { buildSettingsEditor } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
-import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials } from "../../../storage/configuration/canonical-credential-store.js";
-import { createChatGptCredentialRepository } from "../../../storage/configuration/chatgpt-credential-repository.js";
-import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
+import { initialProtectedStoreRecord } from "../../../../models/config/protected-settings.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { seededCredentialOperationPending } from "../../../storage/configuration/seeded-credential-status.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerAssistantRoutes } from "../../../transports/http/routes/assistant.js";
 import { registerDataRoutes } from "../../../transports/http/routes/data.js";
@@ -26,9 +26,9 @@ import { createWorkbookLibraryService, type WorkbookLibraryRepository } from "..
 import { DESCRIPTORS } from "../../registries/workflow-registry.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
-import type { PreviewStore } from "./preview-store.js";
+import type { SeededStore } from "./seeded-store.js";
 
-const PREVIEW_LIFECYCLE = ApplicationLifecycleSchema.parse({ runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" });
+const SEEDED_LIFECYCLE = ApplicationLifecycleSchema.parse({ runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" });
 const SIGNED_OUT_CHATGPT = ChatGptAccountStatusSchema.parse({ account: { state: "signed-out" },
   connection: { state: "unchecked", checkedAt: null, failureCode: null }, usage: { state: "unavailable", reason: "signed-out" } });
 const WORKBOOK_READS = new Set(["lastUsed", "read", "list", "listWithType", "creation", "types", "metadata", "journal",
@@ -44,15 +44,9 @@ function readOnlyWorkbooks(repository: WorkbookLibraryRepository): WorkbookLibra
   } });
 }
 
-function chatGptStatus(store: PreviewStore) {
-  const record = createChatGptCredentialRepository({ admission: store.admission, stateRoot: store.admission.stateRoot }).read();
-  if (record?.session == null || record.registration === null) return SIGNED_OUT_CHATGPT;
-  throw new Error("preview-chatgpt-account-connected");
-}
-
-function previewAssistant(store: PreviewStore, clock: Clock) {
+function seededAssistant(store: SeededStore, clock: Clock) {
   const { admission, database, profile } = store;
-  if (profile.state !== "active") throw new Error("preview-section-reads-profile-inactive");
+  if (profile.state !== "active") throw new Error("seeded-section-reads-profile-inactive");
   const owner = { profileId: profile.profileId, epoch: profile.epoch };
   const activity = createAssistantActivityQuery({
     database, clock, assertCurrent: () => admission.assertProfileRuntime(),
@@ -85,43 +79,40 @@ function previewAssistant(store: PreviewStore, clock: Clock) {
   };
 }
 
-function settingsEditor(store: PreviewStore, clock: Clock) {
+function settingsEditor(store: SeededStore, clock: Clock) {
   const { database, admission } = store;
   const environment = workerBootstrapEnvironment();
   const hostFacts = hostConfigFacts(environment);
   const pair = { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot };
   const resolve = (settings: Parameters<typeof resolveConfigWithProvenance>[0]) => resolveConfigWithProvenance(settings, hostFacts, clock, pair);
-  const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   return {
     settings: { read: () => database.withAuthorityReadSnapshot(() => {
       const record = readSettings(database.authority);
       const fingerprint = resolve(record.settings).fingerprint;
       return { record, runtimeStatus: settingsRuntimeStatusOf(record, settingsRuntimeIdentity(record, fingerprint), fingerprint) };
     }) },
-    protectedSettings: createProtectedSettingsRuntimeReader(credentials), environment, clock, resolve,
+    protectedSettings: createProtectedSettingsRuntimeReader({ read: initialProtectedStoreRecord }), environment, clock, resolve,
   };
 }
 
-export function mountPreviewSectionReads(app: DashboardApp, store: PreviewStore, input: Readonly<{
+export function mountSeededSectionReads(app: DashboardApp, store: SeededStore, input: Readonly<{
   clock: Clock; setHash: Fingerprint; runDetail: RunDetailQueryDeps;
 }>): void {
   const { database, admission, profile } = store;
-  if (profile.state !== "active") throw new Error("preview-section-reads-profile-inactive");
-  app.get("/api/v1/application-lifecycle", c => c.json(PREVIEW_LIFECYCLE));
-  app.post("/api/v1/debug/errors", c => c.json({ state: "not-recorded", reason: "preview" }, 202));
-  app.get("/api/v1/settings/chatgpt-account", c => c.json(chatGptStatus(store)));
+  if (profile.state !== "active") throw new Error("seeded-section-reads-profile-inactive");
+  app.get("/api/v1/application-lifecycle", c => c.json(SEEDED_LIFECYCLE));
+  app.post("/api/v1/debug/errors", c => c.json({ state: "not-recorded", reason: "seeded" }, 202));
+  app.get("/api/v1/settings/chatgpt-account", c => c.json(SIGNED_OUT_CHATGPT));
   app.get("/api/v1/profile/account/duo-keys", c => {
-    try {
-      const snapshot = createCanonicalCredentials(admission, { clock: input.clock }).readDuoSettings();
-      return c.json(ProfileDuoKeysReadSchema.parse({ profileId: profile.profileId, epoch: profile.epoch, snapshot }));
-    } catch (error) {
-      if (!(error instanceof CanonicalCredentialError && error.cause instanceof CredentialMaintenanceHold)) throw error;
-      return c.json(WireErrorSchema.parse({
-        state: "error", code: error.cause.code, message: error.cause.message, retryable: false,
-      }), 409);
+    if (seededCredentialOperationPending(admission)) {
+      const code = "CREDENTIAL_OPERATION_PENDING";
+      return c.json(WireErrorSchema.parse({ state: "error", code, message: ERROR_CATALOG[code].text, retryable: false }), 409);
     }
+    return c.json(ProfileDuoKeysReadSchema.parse({
+      profileId: profile.profileId, epoch: profile.epoch, snapshot: { revision: 0, keys: [] },
+    }));
   });
-  registerAssistantRoutes(app, previewAssistant(store, input.clock));
+  registerAssistantRoutes(app, seededAssistant(store, input.clock));
   registerExplorerRoutes(app, composeExplorer({ clock: input.clock, descriptorSetHash: input.setHash }));
   registerDataRoutes(app, () => composeDataQueries(input.runDetail));
   const syncRefusal = new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED");

@@ -5,10 +5,6 @@
     "staging": { "namespace": "Relay-staging", "backendPort": 3941, "lockPort": 3942, "launcherLockPort": 3945, "frontendPort": 5175 },
     "development": { "namespace": "Relay-development", "backendPort": 3940, "lockPort": 3943, "launcherLockPort": 3946, "frontendPort": 5176 }
   },
-  "preview": {
-    "launchEnvironment": "RELAY_PREVIEW_RUNTIME",
-    "launchFields": ["backendPort", "lockPort", "frontendPort", "storeDirectory"]
-  },
   "legacy": {
     "sourceRoot": "src",
     "entrypoint": "src/cli.ts",

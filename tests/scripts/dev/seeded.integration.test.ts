@@ -11,14 +11,13 @@ import { searchPartitionDay } from "../../../src/models/dashboard/search-calenda
 import { systemClock } from "../../../src/rules/time/clock.js";
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
-const entry = join(repository, "scripts/dev/dashboard.ts");
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
 
 function seeded(cwd: string, temporary: string, ...args: string[]) {
-  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry, "--seeded", ...args], {
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(cwd, "scripts/dev/dashboard.ts"), "--seeded", ...args], {
     cwd, env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -64,7 +63,7 @@ function makeScenarioBranch(holding: string): string {
   writeFileSync(scenarios, contents.replace("  empty: seedScenario", '  "branch-only": seedScenario'));
   git(source, "add", "scripts/seeds/scenarios.ts");
   git(source, "-c", "user.name=Seeded", "-c", "user.email=seeded@example.test", "commit", "-qm", "Name a scenario for this branch");
-  git(source, "switch", "-c", "staging", "HEAD^");
+  git(source, "switch", "-C", "staging", "HEAD^");
   symlinkSync(join(repository, "node_modules"), join(source, "node_modules"), "junction");
   return source;
 }

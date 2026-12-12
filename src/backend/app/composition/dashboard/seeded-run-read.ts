@@ -2,10 +2,10 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
 import type { DashboardReadLanes, LaneReadContext, ReadPosition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { authoritySourceDatabaseIdentity } from "../../../storage/sqlite/database-identity.js";
-import type { PreviewStore } from "./preview-store.js";
+import type { SeededStore } from "./seeded-store.js";
 import { runDetailLane } from "./run-detail.js";
 
-export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore): void {
+export function bindSeededRunRead(deps: RunDetailQueryDeps, store: SeededStore): void {
   const { database: native, history, logs, lane, presentationTimeline, retain } = store;
   const { start } = lane;
   const source = authoritySourceDatabaseIdentity({ kind: "profile", binding: start.binding });
@@ -16,7 +16,7 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
     close: () => Promise.resolve(),
     read: async (definition, args, options) => {
       options?.signal?.throwIfAborted();
-      if (definition.run === undefined) throw new Error("preview-read-lane-requires-atomic-read");
+      if (definition.run === undefined) throw new Error("seeded-read-lane-requires-atomic-read");
       const run = definition.run;
       return lane.withProvedSource(() => history.withAuthorityReadSnapshot(() => {
         const nowMs = systemClock.nowMs();

@@ -15,25 +15,25 @@ import {
 
 prepareWindowsObserverPolicy(import.meta.dirname);
 
-import { previewRuntimeFromEnvironment, previewViteCacheDirectory } from "./src/backend/app/config/launch-workspace.js";
+import { seededLaunchFromEnvironment, seededViteCacheDirectory } from "./src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
-import { PreviewRuntimeRefusedError } from "./src/models/config/define-runtime-isolation.js";
+import { SeededLaunchRefusedError } from "./src/models/config/define-runtime-isolation.js";
 
-const previewRuntime = previewRuntimeFromEnvironment();
-const { backendPort, frontendPort } = previewRuntime ?? rebuildRuntimeIsolation;
+const seededLaunch = seededLaunchFromEnvironment();
+const { backendPort, frontendPort } = seededLaunch ?? rebuildRuntimeIsolation;
 const BACKEND = `http://127.0.0.1:${backendPort}`;
 const ownerNonceInput = process.env[DASHBOARD_LAUNCH_NONCE_ENV];
 const ownerNonce = ownerNonceInput === undefined
   ? undefined
   : DashboardLaunchNonceSchema.parse(ownerNonceInput);
-if (previewRuntime !== undefined && ownerNonce === undefined) throw new PreviewRuntimeRefusedError("launch", "requires a dashboard launch nonce");
-const previewCache = previewRuntime !== undefined && ownerNonce !== undefined ? previewViteCacheDirectory(ownerNonce) : undefined;
+if (seededLaunch !== undefined && ownerNonce === undefined) throw new SeededLaunchRefusedError("launch", "requires a dashboard launch nonce");
+const seededCache = seededLaunch !== undefined && ownerNonce !== undefined ? seededViteCacheDirectory(ownerNonce) : undefined;
 
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard"), ref?: string) {
 const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref);
 return defineConfig({
   root: "src/dashboard",
-  ...(previewCache === undefined ? {} : { envDir: false, cacheDir: previewCache }),
+  ...(seededCache === undefined ? {} : { envDir: false, cacheDir: seededCache }),
   plugins: [{
     name: "hrauto-dashboard-launch-owner",
     configureServer(server) {
@@ -87,7 +87,7 @@ return defineConfig({
     host: DASHBOARD_FRONTEND_HOST,
     port: frontendPort,
     strictPort: true,
-    ...(previewCache === undefined ? {} : { fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), previewCache] } }),
+    ...(seededCache === undefined ? {} : { fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), seededCache] } }),
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },
       "/artifacts": { target: BACKEND, changeOrigin: false },

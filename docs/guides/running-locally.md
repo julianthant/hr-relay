@@ -19,7 +19,7 @@ serves the production bundle. A second start prints the same address instead of 
 
 In a staging or development checkout, run `npm run dashboard` and open the Vite address it
 serves. Use `npm run backend` and `npm run web` to start the two services in separate terminals
-in that checkout. In a task worktree, run `npm run preview -- --scenario everyday` for sample data.
+in that checkout. In a task worktree, run `npm run dashboard -- --seeded` for sample data.
 On Windows, follow the [Windows guide](windows.md).
 
 ## Commands
