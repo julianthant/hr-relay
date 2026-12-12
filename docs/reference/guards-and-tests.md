@@ -465,7 +465,9 @@ must resolve a nonempty production file set. A literal name, comment, or unused 
 executable enforcement.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) checks which
-scripts create temporary directories, prepare settings and launch isolated children on fresh ports.
+scripts create temporary directories and launch children. It checks the environment passed to each
+launch, requires clone callbacks to prepare the workspace they open and ties Queue requests to
+the port assigned to the benchmark server.
 [Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
 launcher and child with synthetic workspaces. A matching closure receipt releases the working
 copy even when a timing gate fails. A started child without proof of closure keeps its copy
