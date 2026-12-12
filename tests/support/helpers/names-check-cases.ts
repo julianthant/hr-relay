@@ -118,3 +118,48 @@ export function draftResult(root: string, body: string, owned: string[] = []) {
   writeFileSync(join(root, "pr-body.md"), body);
   return runNamesCheck([...draftArgs, ...owned.flatMap(path => ["--owned", path])], root);
 }
+
+const frozen = { importer: "a", target: "one" };
+const retained = { importer: "a", target: "two" };
+const moduleRow = { folder: "stable", frozenImports: [retained] };
+const ruling = { path: "example.test.ts", title: "case", line: "first" };
+
+export const inventoryChanges = [
+  {
+    label: "unknown nested leaves and added, changed and removed rows",
+    before: { rows: [{ name: "old" }, { name: "stable", limit: 1 }], policy: [{ nested: { limit: 1 } }] },
+    after: { rows: [{ name: "new" }, { name: "stable", limit: 2 }], policy: [{ nested: { limit: 2 } }] },
+    changes: ["removed /rows old", "added /rows new", "changed /rows stable", "changed /policy/0/nested/limit"],
+  },
+  {
+    label: "a guard shadowed by a property",
+    before: { guards: [{ name: "first", limit: 1 }], "guards first": true },
+    after: { guards: [{ name: "first", limit: 2 }], "guards first": true },
+    changes: ["changed /guards first"],
+  },
+  {
+    label: "both the guard and its lookalike pointer",
+    before: { guards: [{ name: "first", limit: 1 }], "guards first": true },
+    after: { guards: [{ name: "first", limit: 2 }], "guards first": false },
+    changes: ["changed /guards first", 'changed "/guards first"'],
+  },
+  { label: "a container replacement", before: { rows: [1] }, after: { rows: { "0": 1 } }, changes: ["changed /rows"] },
+  {
+    label: "modules and nested frozen imports before unchanged siblings",
+    before: { modules: [{ folder: "old" }, { ...moduleRow, frozenImports: [frozen, retained] }, { folder: "same" }, { folder: "same", private: [] }] },
+    after: { modules: [moduleRow, { folder: "same" }, { folder: "same", private: [] }] },
+    changes: ["removed /modules old", "removed /modules stable /frozenImports a one"],
+  },
+  {
+    label: "a wire binding",
+    before: { bindings: [{ binding: "old" }, { binding: "stable" }] },
+    after: { bindings: [{ binding: "stable" }] },
+    changes: ["removed /bindings old"],
+  },
+  {
+    label: "an assertion ruling",
+    before: [ruling, { ...ruling, line: "second" }],
+    after: [{ ...ruling, line: "second" }],
+    changes: ["removed example.test.ts case first"],
+  },
+];

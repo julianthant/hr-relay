@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  ceilings, commitFiles, draftArgs, draftResult, explorer, git, initRepo, nameCases, runNamesCheck, withTask,
+  ceilings, commitFiles, draftArgs, draftResult, explorer, git, initRepo, inventoryChanges, nameCases, runNamesCheck, withTask,
 } from "../../support/helpers/names-check-cases.js";
 
 function snapshot(root: string): { branches: string; worktrees: string; status: string } {
@@ -178,18 +178,13 @@ describe("task PR declarations", () => {
 });
 
 describe("pre-review draft boundaries", () => {
-  it("diffs unknown nested leaves and added, changed and removed rows", () => {
+  it.each(inventoryChanges)("isolates $label", ({ before, after, changes }) => {
     withTask(root => {
-      const path = "tests/architecture/inventory.json";
-      const inventory = (name: string, limit: number) => ({
-        rows: [{ name }, { name: "stable", limit }],
-        policy: [{ nested: { limit } }],
-      });
-      commitFiles(root, { [path]: inventory("old", 1) });
+      const path = "docs/guard-inventory.json";
+      commitFiles(root, { [path]: before });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
-      commitFiles(root, { [path]: inventory("new", 2) });
-      const lines = ["removed /rows old", "added /rows new", "changed /rows stable", "changed /policy/0/nested/limit"]
-        .map(change => `${path} ${change}`);
+      commitFiles(root, { [path]: after });
+      const lines = changes.map(change => `${path} ${change}`);
       const missing = draftResult(root, "Closes #2706", [path]);
       expect(missing.status).toBe(1);
       for (const line of lines) expect(missing.stderr).toContain(`missing ${line}\n`);
@@ -302,7 +297,12 @@ describe("pre-review draft boundaries", () => {
       expect(result.stderr).toContain("expected only Closes #2706");
       expect(result.stderr).toContain(`missing ${path}`);
       expect(draftResult(root, "Closes #2706\n- `" + path + "`", [path]).status).toBe(1);
-      expect(draftResult(root, "# Closes #2706\n- **" + path + "**", [path]).status).toBe(0);
+      for (const closing of ["# Closes #2706", "Closes #27`x`06", "Closes #2706`x`", "- Closes #2706"]) {
+        expect(draftResult(root, closing + "\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+      }
+      expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(0);
+      expect(draftResult(root, "Closes #2706\ntests/`x`architecture/example.ts", [path]).status).toBe(1);
+      expect(draftResult(root, "Closes #2706\ntests&#47;architecture&sol;example.ts", [path]).status).toBe(0);
     });
   });
 
