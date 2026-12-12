@@ -121,7 +121,8 @@ it.each(["foreground", "readback"])("publishes only the current request when the
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (url, init) => {
     if (init?.method === "POST") {
       const command = commands[posts.length];
-      assert.deepEqual(JSON.parse(String(init.body)), command);
+      assert.ok(typeof init.body === "string");
+      assert.deepEqual(JSON.parse(init.body), command);
       posts.push(command.commandId);
       return Promise.resolve(Response.json({ state: "applied", commandId: command.commandId,
         affectedTargets: [{ family: "run", runId: command.target.runId }] }));
