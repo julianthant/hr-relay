@@ -80,8 +80,8 @@ type Changes = ReturnType<typeof readModelChanges>;
 type Index = {
   rows: Map<string, Candidate>;
   pending: Set<string>;
-  sources?: NotificationSourceRead;
-  publications?: Publications;
+  sources?: NotificationSourceRead & { publicationSeq: number };
+  publications?: { seq: number; records: Publications };
 };
 const indexes = new WeakMap<ModelEntities, Index>();
 
@@ -110,7 +110,7 @@ function needsCandidate({ run, failures, receipts }: NonNullable<ReturnType<Mode
     || (!run.envelope.dryRun && state.state === "terminal" && state.outcome === "done");
 }
 
-export function notificationCandidates(model: ModelEntities, database: AuthorityDatabase): NotificationSourceRead {
+export function notificationCandidates(model: ModelEntities, database: AuthorityDatabase) {
   const index: Index = indexes.get(model) ?? { rows: new Map(), pending: new Set(model.runs.keys()) };
   indexes.set(model, index);
   if (index.sources !== undefined) return index.sources;
@@ -122,8 +122,9 @@ export function notificationCandidates(model: ModelEntities, database: Authority
     else index.rows.set(id, { run: entity.run, failures: entity.failures, receipt: receipts?.get(id) });
   }
   index.pending.clear();
-  index.publications ??= database.authority.notificationPublications.list();
-  index.sources = projectCandidates([...index.rows.values()].sort(candidateOrder), index.publications, true);
+  index.publications ??= { seq: database.changes.capturedChangeKey().changeLogSeq, records: database.authority.notificationPublications.list() };
+  const candidates = projectCandidates([...index.rows.values()].sort(candidateOrder), index.publications.records, true);
+  index.sources = { ...candidates, publicationSeq: index.publications.seq };
   return index.sources;
 }
 

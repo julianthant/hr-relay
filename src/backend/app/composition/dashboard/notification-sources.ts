@@ -8,10 +8,11 @@ import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js
 import type { NotificationSourceRead } from "../../../runs/notifications/observation.js";
 
 const NotificationSourceReadSchema = z.strictObject({
+  publicationSeq: z.int().nonnegative(),
   observations: z.array(z.strictObject({ event: NotificationTriggerEventSchema,
     source: z.strictObject({ identity: FingerprintSchema, occurredAt: IsoInstantSchema }) })),
   diagnostics: z.array(z.literal("NOTIFICATION_RECEIPT_MISSING")),
-});
+}).transform(({ observations, diagnostics }) => ({ observations, diagnostics }));
 
 function sectionReader<T>(key: "notifications" | "notification-list", schema: z.ZodType<T>) {
   const decoded = new WeakMap<ReadModel, { body: string; view: T }>();
