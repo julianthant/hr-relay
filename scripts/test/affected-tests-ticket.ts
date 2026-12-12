@@ -35,7 +35,7 @@ export async function resolveTaskTicket(branch: string, read = readPage): Promis
 function validateChecks(line: string, number: number, next: string): void {
   const list = line.match(/^\s*Checks:\s*(.*)$/u)?.[1];
   if (!list) return;
-  const testSuffix = /\.test\.[cm]?[jt]sx?\b/u;
+  const testSuffix = /\.test\.[cm]?[jt]sx?(?![a-zA-Z0-9])/u;
   if (!testSuffix.test(list) && !(/[*_`]/u.test(list) && testSuffix.test(list + next))) return;
   const path = /^(?:\.\/)?(?:[\w.-]+\/)*[a-zA-Z0-9][\w.-]*\.test\.[cm]?[jt]sx?(?::\d+(?::\d+)?)?$/u;
   if (!list.trim().split(/\s*,\s*|\s+/u).every(item => path.test(item) && !item.startsWith("_"))) {
