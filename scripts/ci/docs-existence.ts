@@ -19,6 +19,7 @@ interface DocsInput {
 interface Tree {
   has: (path: string) => boolean;
   hasName: (path: string) => boolean;
+  unique: (path: string) => string | undefined;
 }
 
 interface Mention {
@@ -77,14 +78,20 @@ function pattern(path: string): RegExp {
 
 function readTree(tracked: readonly string[]): Tree {
   const entries = new Set(tracked.flatMap((file) => [file, ...folders(posix.dirname(file)).map((folder) => folder.slice(0, -1))]));
-  const names = new Set([...entries].flatMap((entry) => entry.split("/").map((_, index, parts) => parts.slice(index).join("/"))));
-  const match = (set: ReadonlySet<string>, path: string): boolean => {
+  const suffixes = new Map<string, string | undefined>();
+  for (const entry of entries) {
+    for (const name of entry.split("/").map((_, index, parts) => parts.slice(index).join("/"))) {
+      suffixes.set(name, suffixes.has(name) ? undefined : entry);
+    }
+  }
+  const match = (set: ReadonlySet<string> | ReadonlyMap<string, string | undefined>, path: string): boolean => {
     const bare = path.replace(/\/+$/u, "");
     if (!/[<*]/u.test(bare)) return set.has(bare);
     const wanted = pattern(bare);
-    return [...set].some((entry) => wanted.test(entry));
+    return [...set.keys()].some((entry) => wanted.test(entry));
   };
-  return { has: (path) => match(entries, path), hasName: (path) => match(names, path) };
+  const unique = (path: string) => path.endsWith("/") ? suffixes.get(path.slice(0, -1))?.concat("/") : suffixes.get(path);
+  return { has: (path) => match(entries, path), hasName: (path) => match(suffixes, path), unique };
 }
 
 function expand(token: string): string[] {
@@ -150,31 +157,24 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
 
-function draftBase(base: string): string {
-  if (base === "HEAD^1") {
-    return git("rev-parse", "HEAD^1").trim();
-  }
-  return git("merge-base", `origin/${base}`, "HEAD").trim();
-}
-
 function* activeLines(body: string): Generator<string> {
-  let fence = "";
-  let comment = false;
+  let closing: RegExp | undefined;
   for (const line of body.split(/\r?\n/u)) {
-    if (fence) {
-      const marker = line.trim();
-      if (marker.startsWith(fence) && [...marker].every((char) => char === fence[0])) fence = "";
+    if (closing) {
+      if (closing.test(line)) closing = undefined;
       continue;
     }
-    if (!comment) fence = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1] ?? "";
-    if (fence) continue;
-    let visible = "";
-    for (const part of line.split(/(<!--|-->)/u)) {
-      if (part === "<!--") comment = true;
-      else if (part === "-->") comment = false;
-      else if (!comment) visible += part;
+    const fence = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    const tag = /^ {0,3}<(pre|code|script|style|textarea|template)\b/iu.exec(line)?.[1];
+    if (fence) closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`, "u");
+    else if (tag) closing = new RegExp(`</${tag}\\s*>`, "iu");
+    else if (!/^(?: {4}| {0,3}\t)/u.test(line)) {
+      const visible = line.replace(/<!--[\s\S]*?-->/gu, "");
+      if (visible.includes("<!--")) closing = /-->/u;
+      yield visible.split("<!--")[0] ?? "";
+      continue;
     }
-    if (!/^(?: {4}|\t)/u.test(visible)) yield visible;
+    if (tag && closing?.test(line)) closing = undefined;
   }
 }
 
@@ -184,7 +184,9 @@ function exemptions(body: string): Set<string> {
     if (!/^\s*Docs unaffected:/iu.test(line)) continue;
     const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(line.trim()) ?? [];
     const words = reason.replace(/<[^>]+>|`[^`]*`/gu, "").split(/\s+/u).filter((word) => /\p{L}/u.test(word));
-    if (words.length < 3 || /^specific reason of at least three words[.!]?$/iu.test(reason)) {
+    const placeholder = /\b(?:to[ -]?do|tbd|fixme|xxx|placeholder|lorem ipsum|specific reason of at least three words)\b/iu;
+    const prompt = /^(?:add|enter|insert|provide|write|replace|fill in)\b.*\b(?:reason|explanation|here|this)\b/iu;
+    if (words.length < 3 || placeholder.test(reason) || prompt.test(reason)) {
       throw new Error(`Expected Docs unaffected: docs/reference/<page>.md — <specific reason of at least three words> (${line})`);
     }
     pages.add(page);
@@ -200,6 +202,9 @@ function passagePaths(page: string, text: string, folder: string): string[] {
     paths.push(path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(page), path));
   }
   const prose = text.replace(/\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
+  for (const [name] of prose.matchAll(/(?<![\w./-])[\w.-]+\.[a-z0-9]+\b/giu)) {
+    if (FILE_TYPE.test(name)) paths.push(name);
+  }
   for (const [path] of prose.matchAll(/(?<![\w./-])(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]+\b/giu)) paths.push(path);
   return paths.flatMap((path) => [posix.normalize(path), posix.join(folder, path)]);
 }
@@ -230,46 +235,42 @@ function passages(text: string) {
   return result;
 }
 
-function mapChanges(revision: string, rows: ReturnType<typeof passages>, changed: ReadonlySet<string>): Map<string, string> {
-  const tree = readTree(git("ls-tree", "-rz", "--name-only", revision).split("\0").filter(Boolean));
-  const matches = new Map<string, string>();
-  for (const { text, folder } of rows) {
-    if (!text.startsWith("|")) continue;
-    for (const { path, resolved, found } of rowMentions(text, folder, tree)) {
-      if (!found) continue;
-      const match = resolved === undefined
-        ? [...changed].find((file) => file.endsWith(`/${path}`) && tree.has(file))
-        : resolved.find((file) => changed.has(file));
-      if (match) matches.set(text, match);
-    }
-  }
-  return matches;
-}
-
-function impactProblems(page: string, base: string, changed: ReadonlySet<string>): string[] {
-  const current = passages(git("show", `HEAD:${page}`));
-  const previous = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
-  const rows = page === MAP
-    ? new Map([...mapChanges(base, previous, changed), ...mapChanges("HEAD", current, changed)])
-    : new Map<string, string>();
-  const retained = new Set(previous.map(({ text }) => text));
-  const problems: string[] = [];
-  for (const { text, line, folder } of current) {
-    if (!text || !retained.has(text)) continue;
-    const path = rows.get(text) ?? passagePaths(page, text, folder).find((candidate) => changed.has(candidate));
-    if (path) problems.push(`${page}:${line}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
-  }
-  return problems;
+function changedPassages(page: string, input: ReturnType<typeof passages>, tree: Tree, changed: ReadonlySet<string>) {
+  return input.map(({ text, folder, line }) => {
+    const row = page === MAP && text.startsWith("|") ? rowMentions(text, folder, tree) : [];
+    const paths = [...row.flatMap((mention) => mention.resolved ?? []), ...passagePaths(page, text, folder)];
+    const path = paths.map((name) => tree.has(name) ? name : tree.unique(name))
+      .find((name) => name !== undefined && changed.has(name));
+    return { text, line, path };
+  });
 }
 
 function draftProblems(body: string, branch: string): string[] {
   const exempt = exemptions(body);
-  const base = draftBase(branch);
+  const base = (branch === "HEAD^1" ? git("rev-parse", branch) : git("merge-base", `origin/${branch}`, "HEAD")).trim();
   const changed = new Set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split("\0").filter(Boolean));
-  const pages = git("ls-tree", "-rz", "--name-only", base, "--", "docs/reference/").split("\0");
-  const head = new Set(git("ls-tree", "-rz", "--name-only", "HEAD", "--", "docs/reference/").split("\0"));
-  return pages.filter((page) => page.endsWith(".md") && head.has(page) && !exempt.has(page))
-    .flatMap((page) => impactProblems(page, base, changed));
+  const files = (ref: string) => git("ls-tree", "-rz", "--name-only", ref).split("\0").filter(Boolean);
+  const baseFiles = files(base);
+  const headFiles = new Set(files("HEAD"));
+  const before = readTree(baseFiles);
+  const after = readTree([...headFiles]);
+  for (const folder of new Set([...changed].flatMap((file) => folders(posix.dirname(file))))) {
+    if (before.has(folder) !== after.has(folder)) changed.add(folder);
+  }
+  const problems: string[] = [];
+  for (const page of baseFiles) {
+    if (!/^docs\/reference\/.+\.md$/u.test(page) || !headFiles.has(page) || exempt.has(page)) continue;
+    const current = passages(git("show", `HEAD:${page}`));
+    const original = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
+    const previous = changedPassages(page, original, before, changed);
+    const retained = new Map(previous.map(({ text, path }) => [text, path]));
+    for (const row of changedPassages(page, current, after, changed)) {
+      const path = row.path ?? retained.get(row.text);
+      if (!path || !retained.has(row.text)) continue;
+      problems.push(`${page}:${row.line}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${row.text}`);
+    }
+  }
+  return problems;
 }
 
 function existenceProblems(): string[] {
