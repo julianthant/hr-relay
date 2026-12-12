@@ -257,10 +257,10 @@ function restoreCandidateConfig(admission: RuntimeAdmission, facts: ReturnType<t
     ...(savedBrowserRoot === undefined ? {} : { savedBrowserRoot }) });
   return config;
 }
-
 type SelectedFences = { proofs: DisposableStack; sourceFences?: ReturnType<typeof captureSnapshotWriteFences> };
 async function withFenceProofCustody<Result>(work: (proofs: DisposableStack) => Promise<Result>,
-  proofs = new DisposableStack()): Promise<Result> {
+  selected?: SelectedFences): Promise<Result> {
+  const proofs = selected?.proofs ?? new DisposableStack();
   try { return await work(proofs); }
   catch (error) {
     try { proofs.dispose(); }
@@ -372,7 +372,7 @@ export class OfflineAuthorityRestoreService {
       assertMaintenanceCustodyAvailable("restore");
       stopped = this.#runtimeAdmission.stopped.forStoppedMaintenance(operation);
       const admission = stopped;
-      report = await withFenceProofCustody(proofs => this.#restoreHeld(input, operation, admission, selected ?? { proofs }), selected?.proofs);
+      report = await withFenceProofCustody(proofs => this.#restoreHeld(input, operation, admission, selected ?? { proofs }), selected);
     }
     catch (error) {
       primary = error instanceof Error ? error : new OfflineRestoreFailure(report === undefined ? "unchanged" : "replaced",

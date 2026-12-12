@@ -14,7 +14,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 
 vi.mock("../../../../src/backend/storage/admission/stopped-store-witness.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../src/backend/storage/admission/stopped-store-witness.js")>(),
-  storeOwner: vi.fn((_machine, profileId) => ({ profileId })),
+  storeOwner: vi.fn((_machine: unknown, profileId: string) => ({ profileId })),
   inspectStoppedStore: vi.fn(),
 }));
 vi.mock("../../../../src/backend/storage/maintenance/profile-inventory.js", async importOriginal => ({

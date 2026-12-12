@@ -69,7 +69,7 @@ function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined 
 }
 
 function publish(paths: Files, role: Role, value: Head | StoreWitness) {
-  const path = paths[role], stage = join(dirname(path), `.${randomUUID()}.tmp`);
+  const path = paths[role], stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
   writePrivateStage(stage, Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") })));
   replacePrivateFile(stage, path);
   fsyncPath(dirname(path));
