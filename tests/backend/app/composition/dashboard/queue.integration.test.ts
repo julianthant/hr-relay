@@ -31,8 +31,8 @@ it("serves a seeded copy's Queue day and sample Sessions cards from the model wi
     realSlots: () => f.db.authority.workerSlots.list(), changed() {} });
   const projection = createOperatorProjection({ database: f.db, reader, stateRoot: f.root, clock: f.clock, appVersion: "0.1.0",
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)), ledger: createTransactionHistory(f.db.authority),
-    descriptors: { resolve }, readLanes: { ...lanes, read() { throw new Error("unexpected navigation read"); }
-    } }, workerMembers: samples.views, samples });
+    descriptors: { resolve }, readLanes: { ...lanes, read() { throw new Error("unexpected navigation read"); } },
+    workerMembers: samples.views, samples });
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const partial = await projection.requestDashboardDay(day, { omitMonthCounts: true });
   assert.deepEqual(partial.facts.patchBasis?.counts.monthCounts, []);

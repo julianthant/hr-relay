@@ -44,7 +44,7 @@ export function refuseMainReads(database: AuthorityDatabase): () => void {
 export async function composedQueueLane(cleanups: (() => unknown)[]) {
   const f = await foundationFixture();
   cleanups.push(() => f.dispose());
-  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation"], entry: COMPOSED_LANE_ENTRY });
+  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation", "model"], entry: COMPOSED_LANE_ENTRY });
   cleanups.push(() => lanes.close());
   await lanes.ready;
   const reader = new RunRecordService({ database: f.db, clock: f.clock, ids: { uuid: () => id(9901) }, publishQueued: () => {} });

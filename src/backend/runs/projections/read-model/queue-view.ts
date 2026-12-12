@@ -21,9 +21,10 @@ export async function readQueueDay(model: ReadModel, day: string, options: Optio
     if (signal.aborted || ready === undefined || ready.processRevision !== input.revision
       || ready.seq < minimum || (ready.validUntil !== undefined && ready.validUntil <= systemClock.nowMs())) {
       const queue = { revision: input.revision, facts: JSON.stringify(input.facts) };
+      const openDay = model.open.bind(model);
       do {
         if (model.position().seq < minimum) await model.whenAt(minimum, signal);
-        await model.open(key, signal, queue);
+        await openDay(key, signal, queue);
         ready = model.body(key);
       } while (ready === undefined || ready.seq < minimum);
     }
@@ -69,9 +70,10 @@ function dayRuns(model: ModelEntities, reader: Projection["reader"], day: string
   const selected = new Set<string>();
   for (const run of runs) if (partition(run.envelope) === day) selected.add(run.envelope.runId);
   for (const [id, row] of model.archived) if (partition(row) === day) selected.add(id);
-  const rows = runs.filter(({ envelope }) => selected.has(envelope.runId) || selected.has(envelope.parent?.runId ?? ""));
+  const rows = runs.filter(({ envelope }) => selected.has(envelope.runId)
+    || (envelope.parent !== undefined && selected.has(envelope.parent.runId)));
   for (const [id, row] of model.archived) {
-    if (!selected.has(id) && !selected.has(row.parentId ?? "")) continue;
+    if (!selected.has(id) && (row.parentId === undefined || !selected.has(row.parentId))) continue;
     const entry = reader.read(id);
     if (entry.state !== "present" || entry.run.version !== row.version) throw new Error("dashboard-model-history-run-unavailable");
     rows.push(entry.run);
@@ -93,13 +95,15 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
     },
     dayRuns: day => dayRuns(model, reader, day),
   };
-  const storedIntent = authority.writeInFlight;
+  const storedIntent = authority.writeInFlight?.bind(authority);
   const projected: Projection["authority"] = {
     ...authority,
     listWorkerSlots: () => globals.slots,
     listWorkerPools: () => globals.pools,
-    listRunBatches: () => globals.batches,
-    getRunBatch: id => globals.batches.find(batch => batch.sessionId === id),
+    ...(model.archived.size === 0 ? {
+      listRunBatches: () => globals.batches,
+      getRunBatch: (id: string) => globals.batches.find(batch => batch.sessionId === id),
+    } : {}),
     ...(storedIntent === undefined ? {} : {
       writeInFlight: (id: string) => runs.get(id)?.intents.some(intent => intent.status === "attempting") ?? storedIntent(id),
     }),

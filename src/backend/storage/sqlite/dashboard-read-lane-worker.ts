@@ -288,8 +288,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   schedule();
 }
 
-export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {},
-  queue?: () => Promise<import("./read-model/model-lane.js").QueueViewFactory>): void {
+export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {}, queue?: () => Promise<import("./read-model/model-lane.js").QueueViewFactory>): void {
   if (isMainThread || parentPort === null) return;
   const port = parentPort;
   const data: unknown = workerData;
