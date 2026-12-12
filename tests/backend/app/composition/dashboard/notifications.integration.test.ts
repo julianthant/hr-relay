@@ -115,10 +115,12 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
   const allPublished = Promise.withResolvers<void>();
   const order: string[] = [];
   let scans = 0;
-  const open: typeof model.open = async (key, signal) => {
-    expect(key).toBe("notifications");
+  const open: typeof model.open = async (definition, ...args) => {
+    expect(definition).toBe("notifications");
+    expect(args).toEqual([expect.any(AbortSignal)]);
+    expect(args[0].aborted).toBe(false);
     const scan = ++scans;
-    const body = await model.open(key, signal);
+    const body = await model.open(definition, ...args);
     started.resolve();
     await release.promise;
     order.push(`scan ${scan}`);

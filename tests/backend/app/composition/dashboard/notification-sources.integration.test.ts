@@ -21,7 +21,7 @@ import { seedPersonLookupExitRun } from "../../../../support/fixtures/receipt-ru
 import { cleanReceiptOf, failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
-import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { sha256Hex } from "../../../../../src/rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { measureNotificationScan } from "../../../../../scripts/bench/notification-scan.js";
@@ -128,8 +128,7 @@ describe("canonical notification producers", () => {
         f.clock.advanceWall(1000);
         failRun(f, seed, "REPEATED_TEST_FAILURE");
       }
-      const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"],
-        entry: new URL("../../../../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+      const lanes = createComposedDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
       try {
         const model = lanes.model;
         if (model === undefined) throw new Error("missing notification model");
@@ -158,7 +157,7 @@ describe("canonical notification producers", () => {
   });
   it("tracks peer failures, publications, gate resolution and current receipt evidence at the committed sequence", async () => {
     const f = await fixture();
-    const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
+    const lanes = createComposedDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
     try {
       const model = lanes.model;
       if (model === undefined) throw new Error("missing notification model");
@@ -188,7 +187,7 @@ describe("canonical notification producers", () => {
       expect(await current()).toMatchObject({ sources: { observations: [{ event: { kind: "verified-done" } }], diagnostics: [] } });
     } finally { await lanes.close(); await f.close(); }
   });
-  it("measures the G2-4 lane scenario after dashboard startup reads with a queued interactive read", async () => {
+  it("measures model delivery and reuse alongside an interactive navigation read after dashboard startup", async () => {
     const f = await fixture();
     try {
       failRun(f, 1, "REPEATED_TEST_FAILURE");
@@ -202,6 +201,7 @@ describe("canonical notification producers", () => {
       expect(report.counts).toEqual({ runs: 2, failures: 1, receipts: 1, publications: 1 });
       expect(report.samples).toHaveLength(1);
       const [sample] = report.samples;
+      expect(sample.listed).toBe(1);
       expect(sample.observations).toBe(1);
       expect(sample.diagnostics).toBe(0);
       expect(sample.startupMs).toBeGreaterThan(0);
@@ -420,7 +420,7 @@ it("indexes ordered observations and diagnostics across run states and retained 
     const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
     expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
     const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
-    const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
+    const lanes = createComposedDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
     try {
       if (lanes.model === undefined) throw new Error("missing notification model");
       const read = createModelNotificationSourceReader(lanes.model);

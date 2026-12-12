@@ -86,9 +86,10 @@ it("serves notification reads and stream refreshes on a lane with the main read 
     healthDueAt: () => Infinity };
   const lanes = createComposedDashboardReadHost({ admission: profile, database, clock, lanes: ["navigation", "model"] });
   try {
+    const readLanes = { ...lanes, read: vi.fn(() => { throw new Error("unexpected navigation read"); }) };
     const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => personLookupDescriptor },
       assertCurrent: () => undefined, notificationObserver: observer,
-      notificationTarget: createHistoryNotificationTarget(database, lifecycle, { resolve: () => personLookupDescriptor }), readLanes: lanes });
+      notificationTarget: createHistoryNotificationTarget(database, lifecycle, { resolve: () => personLookupDescriptor }), readLanes });
     await inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
     const app: DashboardApp = new Hono();
     app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
@@ -116,6 +117,7 @@ it("serves notification reads and stream refreshes on a lane with the main read 
         assert.equal(changed.mock.calls.length, 0);
       } finally { stop(); }
       assert.equal(snapshot.mock.calls.length, 0);
+      assert.equal(readLanes.read.mock.calls.length, 0);
     } finally { snapshot.mockRestore(); }
   } finally { await lanes.close(); }
 });

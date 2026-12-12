@@ -189,7 +189,7 @@ it.each([
 });
 
 it.each([
-  { shape: "A" as const, modules: 7 },
+  { shape: "A" as const, modules: 5 },
   { shape: "B" as const, modules: 3 },
 ])("times each shape $shape module on its own host as soon as that host is ready", async ({ shape, modules }) => {
   const hosts: string[][] = [];
