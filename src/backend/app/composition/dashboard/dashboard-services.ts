@@ -103,7 +103,7 @@ function dashboardQueries(ctx: CommandDashboard) {
 }
 
 type Queries = CommandDashboard & ReturnType<typeof dashboardQueries>;
-type Links = { workbooks(): ReturnType<typeof createWorkbookLibraryService>; search(): ReturnType<typeof composeShell>["search"] };
+type Links = { workbooks: () => ReturnType<typeof createWorkbookLibraryService>; search: () => ReturnType<typeof composeShell>["search"] };
 
 function serveAssistant(ctx: Queries, links: Links) {
   const { database, clock, lifecycle, runDetailDeps, assertCurrent, assistantFacts, notifications, context, readableDescriptors, commands, projection, readLanes, descriptors, assistantDescriptors, startPlans, dataQueries, ocrSources, debugEvents, assistantAccess, subscriptionAccount, resolved, captureSelectedModel, workerMembers, samples } = ctx;

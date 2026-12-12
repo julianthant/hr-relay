@@ -49,7 +49,7 @@ function initialReads(ctx: Startup) {
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
   const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
   const history = database.history.dashboardHistory();
-  const workerState: { snapshotWorkers(): readonly WorkerMemberView[]; startupPending(workflowId: string): boolean } = {
+  const workerState: { snapshotWorkers(): readonly WorkerMemberView[]; startupPending: (workflowId: string) => boolean } = {
     snapshotWorkers: () => [], startupPending: () => false,
   };
   const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,

@@ -16,7 +16,7 @@ import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
 import { buildVersion, createStartupPersonStores } from "../../storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { createTransactionHistory } from "../../storage/sqlite/transaction-history.js";
-import { READABLE_WORKFLOW_MODULES, descriptorSetHash, SERVER_REGISTRY, workflowQueueCapabilities } from "../registries/workflow-registry.js";
+import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, descriptorSetHash, SERVER_REGISTRY, workflowQueueCapabilities } from "../registries/workflow-registry.js";
 import { attachStorageSlowOperations, createSlowOperationEvents, withStoppedMachineStorage } from "./storage-compose.js";
 import { composeProfileRuntime } from "./profile-runtime.js";
 

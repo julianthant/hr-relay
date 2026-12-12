@@ -63,7 +63,7 @@ function spawn(options: ProcessOptions) {
 
 function workerClient(options: ProcessOptions, connection: {
   child: ReturnType<typeof fork>; ready: ReturnType<typeof Promise.withResolvers<void>>;
-  pending: Map<string, ReturnType<typeof Promise.withResolvers<WorkerReply>>>; failed(): void; exited: Promise<void>; owned: boolean;
+  pending: Map<string, ReturnType<typeof Promise.withResolvers<WorkerReply>>>; failed: () => void; exited: Promise<void>; owned: boolean;
 }) {
   const { lifetime, role, assertCurrent } = options;
   const { child, ready, pending, failed, exited, owned } = connection;

@@ -56,8 +56,8 @@ function streamState(input: StreamInput) {
     }
     settlePoll(rows);
   };
-  return { pollList, listListeners, seed(rows: NotificationWire[]) { streamed ??= rows; return rows; },
-    publish(row: NotificationWire) {
+  return { pollList, listListeners, seed: (rows: NotificationWire[]) => { streamed ??= rows; return rows; },
+    publish: (row: NotificationWire) => {
       if (streamed !== undefined) streamed = [...upsertListedRow(streamed, row)].sort(compareNotificationRows);
     } };
 }
