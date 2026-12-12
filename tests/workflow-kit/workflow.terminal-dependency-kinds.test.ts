@@ -3,13 +3,8 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import { RunRecordSchema } from "../../src/models/run/record.js";
 import {
-  RunDryRunPreviewResultSchema,
-  RunResultRecordSchema,
-  deriveCheckpointOutputDigest,
-  deriveCheckpointProvenanceDigest,
-  deriveRunResultDigest,
-  deriveTerminalDependencyDigest,
-  terminalGateDependencyRecord,
+  RunDryRunPreviewResultSchema, RunResultRecordSchema, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest,
+  deriveRunResultDigest, deriveTerminalDependencyDigest, terminalGateDependencyRecord,
 } from "../../src/models/run/result.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { defineCanonicalInput } from "../../src/models/workflow/canonical-input.js";
@@ -31,7 +26,6 @@ const policy = { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterCh
 const childInput = { eid: input.eid, note: "Fixture" };
 const approvalSchema = z.strictObject({ approved: z.boolean() });
 
-// One result dependency per evidence kind.
 const graph = flow(inputSchema)
   .step("read", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => input })
   .step("typed", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => input })
@@ -56,20 +50,12 @@ const graph = flow(inputSchema)
     }),
   });
 const descriptor = defineWorkflowDescriptor({
-  id: "terminal-dependency-kinds-fixture",
-  version: 1,
+  id: "terminal-dependency-kinds-fixture", version: 1,
   contractFingerprint: FingerprintSchema.parse(HASH_A),
-  code: "tdk",
-  label: "Terminal dependency kinds fixture",
-  icon: "Search",
-  category: "operations",
+  code: "tdk", label: "Terminal dependency kinds fixture", icon: "Search", category: "operations",
   canonicalInput: defineCanonicalInput(inputSchema, inputSchema, [input]),
-  inputSubject: "eid",
-  surface: { shape: "single" },
-  enqueue: "reject-active",
-  actions: STANDARD_WORKFLOW_ACTIONS,
-  surfaces: {},
-  details: [],
+  inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
+  surfaces: {}, details: [],
   identity: { matchKey: ({ eid }) => `eid:${eid}` },
   presentation: { title: () => "Terminal dependency kinds fixture" },
   scenarios: ["terminal-dependency-kinds-fixture/happy"],
