@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundleViolations, stepBundleViolations, withBundleBreach } from "./descriptor-bundle.js";
+import { unsafeHelperImports } from "../../support/fixtures/workflow-layout-fixtures.js";
 import { detailFixture, harnessFixture, noTimelineFixture, pendingTask } from "./descriptor-specimens.js";
 import { describe, it } from "vitest";
 import { z } from "zod";
@@ -256,7 +257,6 @@ describe("descriptor coverage", () => {
     const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts", REPO_ROOT, importsByHash);
     assert.ok(breach.length > 0, "a module reaching outside the bundle-safe roots must be caught");
   });
-
   it("rejects a workflow value closure reaching backend runtime", () => {
     withBundleBreach("backend", root => {
       assert.match(
@@ -265,7 +265,6 @@ describe("descriptor coverage", () => {
       );
     });
   });
-
   it("rejects a workflow value closure reaching a browser-system task", () => {
     withBundleBreach("system", root => {
       assert.match(
@@ -278,6 +277,10 @@ describe("descriptor coverage", () => {
   it("rejects a step that reaches a browser driver through a private helper", () => {
     assert.match(stepBundleViolations('import "../../../../backend/systems/crm/driver.js";'),
       /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u);
+  });
+
+  it.each(unsafeHelperImports)("rejects a private helper loading %s", (source, expected) => {
+    assert.match(stepBundleViolations(source), expected);
   });
 
   it("tracks every unbound contract explicitly, in both directions", () => {

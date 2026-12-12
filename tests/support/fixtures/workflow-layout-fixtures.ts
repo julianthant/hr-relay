@@ -197,12 +197,20 @@ export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
   ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
   ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
+  ["src/backend/other.ts", 'void import(("../workflows/combo/steps/step-one/read-input.js"));'],
   ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
   ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
   ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
 ];
 
 export const localHelperImports = [
+  'void import(("./read-input.js"));',
   'type Input = import("./read-input.js").Input;',
   'void import(`./read-input.js`);',
+];
+
+export const unsafeHelperImports: [string, RegExp][] = [
+  ['void import(`../../../../backend/systems/crm/driver.js`);', /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u],
+  ['void import("playwright");', /read-input\.ts: value-imports "playwright" outside zod/u],
+  ['void import((`playwright`));', /read-input\.ts: value-imports "playwright" outside zod/u],
 ];
