@@ -6,10 +6,11 @@ import { createCredentialStore } from "../../../../src/backend/storage/configura
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { admitReadLane, openReadLane, prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { historyArchivePath, writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { ConfigSnapshotIdSchema, FingerprintSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
@@ -137,6 +138,11 @@ it("keeps a damaged run on the live database and still reads a healthy run added
     try {
       using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
         createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+      const run = damaged.envelope;
+      database.dashboard.registerRunSearchDeclarations([{ workflow: run.workflow, version: run.descriptorVersion,
+        contractFingerprint: run.contractFingerprint, subjectProjection: null }]);
+      expect(database.dashboard.rebuildRunSearchIndex({ restart: true, limit: 10 })).toMatchObject({ state: "published", rowCount: 2 });
+      expect(database.authority.runs.get(healthy.envelope.runId)?.envelope.runId).toBe(healthy.envelope.runId);
       const lane = admitReadLane(prepareReadLaneStart(profile, database, "navigation"));
       try {
         using native = openReadLane(lane, 250).native;
@@ -155,6 +161,52 @@ it("keeps a damaged run on the live database and still reads a healthy run added
       await expect(readRunDetail(deps, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });
       await expect(readRunDetail(deps, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
     } finally { profile.release(); }
+  } finally { await fixture.close(); }
+});
+
+async function archiveRun(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
+  const source = await createBoundProfileFixture();
+  try {
+    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path }, clock, undefined, undefined, undefined,
+      boundProfileCredentials(source.admission));
+    const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
+    writer.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
+    const archived = runRecordOf({ seed: 896, enqueuedAt: NOW });
+    archived.envelope.configSnapshotId = configSnapshotId;
+    writer.authority.runs.enqueue(archived);
+    const path = historyArchivePath(fixture.stateRoot);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    using native = new DatabaseSync(source.path, { readOnly: true });
+    const counts = writeHistoryArchive(native, path, fixture.admission.profileBinding, { at: IsoInstantSchema.parse(NOW) });
+    chmodSync(path, 0o600);
+    expect(counts.run_search).toBe(1);
+    return archived.envelope.runId;
+  } finally { await source.close(); }
+}
+
+it("reads live and archived runs after a peer commit while refusing the damaged run", async () => {
+  const fixture = await createBoundProfileFixture();
+  const { profileId } = fixture.admission.profileBinding;
+  try {
+    const archivedId = await archiveRun(fixture);
+    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, "digest");
+    const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
+    using _machine = { [Symbol.dispose]() { machine.release(); } };
+    const profile = machine.profiles.admitProfile(profileId);
+    using _profile = { [Symbol.dispose]() { profile.release(); } };
+    const credentials = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot });
+    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined, credentials);
+    using owner = open();
+    const history = owner.history.dashboardHistory();
+    expect(history).not.toBe(owner);
+    using peer = open();
+    const added = runRecordOf({ seed: 897, enqueuedAt: NOW });
+    peer.authority.runs.enqueue(added);
+    history.withAuthorityReadSnapshot(() => {
+      for (const id of [healthy.envelope.runId, archivedId, added.envelope.runId])
+        expect(history.authority.runs.get(id)?.envelope.runId).toBe(id);
+      expect(() => history.authority.runs.get(damaged.envelope.runId)).toThrow(/Run unreadable/u);
+    });
   } finally { await fixture.close(); }
 });
 
