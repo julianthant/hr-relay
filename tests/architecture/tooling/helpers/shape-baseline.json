@@ -594,10 +594,7 @@
     "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 1,
     "tests/support/processes/credential-source-retention-worker.ts": 1,
-    "tests/workflows/crm-doc-download/workflow.integration.test.ts": 1,
     "tests/workflows/i9-check-start/workflow.integration.test.ts": 2,
-    "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts": 1,
-    "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts": 1,
     "tests/workflows/separations/workflow.name-search-safety.test.ts": 1
   },
   "eslint/max-depth": {
@@ -847,8 +844,7 @@
     "tests/support/helpers/dashboard/smoke/state-rules.ts": 9,
     "tests/support/helpers/integration/storage-recovery-fixture.ts": 1,
     "tests/support/private-temp.integration.test.ts": 3,
-    "tests/support/processes/browser-root-retention.ts": 3,
-    "tests/workflows/crm-doc-download/workflow.integration.test.ts": 4
+    "tests/support/processes/browser-root-retention.ts": 3
   },
   "eslint/max-lines-per-function": {
     "electron/main.ts": 1,
