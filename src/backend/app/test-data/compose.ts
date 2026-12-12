@@ -171,7 +171,7 @@ export async function composeTestDataCommand(
   _admission: import("../../storage/admission/admission.js").RuntimeAdmission,
   _isolation: RuntimeIsolation,
   args: readonly string[],
-  ...[repoRoot, dependencies]: [repoRoot: string, dependencies: TestDataComposeDependencies]
+  { repoRoot, dependencies }: { repoRoot: string; dependencies: TestDataComposeDependencies },
 ): Promise<TestDataCommandOutcome> {
   let parsed: ParsedCheck;
   try {
