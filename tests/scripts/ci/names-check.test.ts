@@ -179,12 +179,12 @@ describe("names:check draft documentation impact", () => {
     }
   });
 
-  it.each(rolloutSections)("distinguishes rollout headings with shared context %#", ({ base, decorated, renamed, unchanged, corrected }) => {
+  it.each(rolloutSections)("reports a retained rollout line across heading edits %#", ({ base, decorated, renamed, shifted, inserted, unchanged, corrected }) => {
     const root = mkdtempSync(join(tmpdir(), "docs-rollout-"));
     try {
       prepare(root, base, "", "src/plan.ts");
       writeFileSync(join(root, "src/plan.ts"), "export {};");
-      for (const page of [decorated, renamed]) {
+      for (const page of [decorated, renamed, shifted, inserted]) {
         writeFileSync(join(root, MAP_PAGE), page);
         git(root, ["commit", "-qam", "edit only the rollout heading in the map"]);
         const stalePlan = checkDraft(root, "");
@@ -199,6 +199,36 @@ describe("names:check draft documentation impact", () => {
       writeFileSync(join(root, MAP_PAGE), corrected);
       git(root, ["commit", "-qam", "correct current rollout"]);
       expect(checkDraft(root, "").status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { owner: "section", page: "## A\nPaths relative to `src/a/`.\nRun `plan.ts`.\n", line: 3 },
+    { owner: "row", page: "| `src/a/` | Run `plan.ts`. |\n", line: 1 },
+    { owner: "row with plain text", page: "| `src/a/` | Run plan.ts. |\n", line: 1 },
+  ])("prefers the $owner owner over a repository-root namesake", ({ page, line }) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-owner-"));
+    const owned = "src/a/plan.ts";
+    try {
+      prepare(root, page, "", owned);
+      writeFileSync(join(root, "plan.ts"), "export {};\n");
+      git(root, ["add", "plan.ts"]);
+      git(root, ["commit", "-qm", "add root namesake"]);
+      git(root, ["branch", "-f", "origin/development"]);
+      writeFileSync(join(root, "plan.ts"), "export const value = 1;\n");
+      git(root, ["commit", "-qam", "edit the root file"]);
+      expect(checkDraft(root, "").status).toBe(0);
+      writeFileSync(join(root, owned), "export {};\n");
+      git(root, ["commit", "-qam", "edit the owned file"]);
+      expect(checkDraft(root, "").stderr).toContain(`${MAP_PAGE}:${line}: ${owned} changed`);
+      git(root, ["rm", owned]);
+      git(root, ["commit", "-qm", "remove the owned file"]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:${line}: ${owned} changed`);
+      expect(result.stderr).not.toContain(`${MAP_PAGE}:${line}: plan.ts changed`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -244,16 +274,16 @@ describe("names:check draft documentation impact", () => {
   it("rejects #2593 at 49b967df2d until the workbook migration passage changes", () => {
     const root = mkdtempSync(join(tmpdir(), "docs-impact-"));
     try {
-      prepare(root, `${stale} Other files are unchanged.\n`);
+      prepare(root, `${stale}\nOther files are unchanged.\n`);
       writeFileSync(join(root, upgrade), "capture(59)\nstore(61)\n");
-      writeFileSync(join(root, MAP_PAGE), `${stale} Other files moved.\n`);
+      writeFileSync(join(root, MAP_PAGE), `${stale}\nOther files moved.\n`);
       git(root, ["commit", "-qam", "move storage to migration 61"]);
       const rejected = checkDraft(root, "Title: Storage: carry versions");
       expect(rejected.status).toBe(1);
       expect(rejected.stderr).toContain(`${MAP_PAGE}:1`);
       expect(rejected.stderr).toContain(upgrade);
       expect(rejected.stderr).toContain("migration 59");
-      writeFileSync(join(root, MAP_PAGE), `${corrected} Other files moved.\n`);
+      writeFileSync(join(root, MAP_PAGE), `${corrected}\nOther files moved.\n`);
       git(root, ["commit", "-qam", "correct the map"]);
       expect(checkDraft(root, "").status).toBe(0);
     } finally {

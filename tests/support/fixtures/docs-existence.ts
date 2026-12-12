@@ -96,14 +96,17 @@ export const discoveryMap = [
 ].join("\n");
 export const diagnosticsMap = backendRow("`logs/diagnostics/`", "Diagnostic capture and retention.");
 export const rolloutSections = ["", "### Steps\n", "Paths relative to `src/`.\n"].map((context) => {
-  const original = "Run `plan.ts` before import.";
+  const original = "Run `plan.ts` before import.\n";
   const current = `## Current rollout\n${context}`;
   const history = `## Historical rollout\n${context}${original}`;
+  const inserted = "## Preparation\nCheck the import schedule.\n\n";
   return {
     base: current + original,
     decorated: current.replace("Current rollout", "Current rollout ##") + original,
     renamed: current.replace("Current rollout", "Active deployment") + original,
-    unchanged: `${current}${original}\n${history}`,
+    shifted: inserted + current.replace("Current rollout", "Active deployment") + original,
+    inserted: inserted + current + original,
+    unchanged: current + original + history,
     corrected: current + "Run `plan.ts` after import.\n" + history,
   };
 });
