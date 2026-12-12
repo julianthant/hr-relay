@@ -69,7 +69,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, stale, pinned }: { readBack?: boolean; stale?: Stale; pinned?: boolean } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -84,26 +84,31 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
     activity: undefined, browsers: [], exit: undefined, held: undefined };
   const checks: ParkedWriteCheckResult[] = [];
   const live = { evidence: true, attempt, workers: [worker], rows: [run], slot, checks };
+  const source = runViewSource(live.rows);
+  const read = <T>(table: Parameters<typeof source.readTable>[0], value: T) => {
+    if (pinned) source.readTable(table);
+    return value;
+  };
   const deps = {
     runReader: { read: () => ({ state: "present", run }), list: () => [run], withRunTreeSnapshot: <T>(read: () => T) => read() },
     projection: { runFold: () => undefined, runLogSnapshot: () => ({ entries: [] }) },
     authority: { getWriteIntent: () => intent },
     workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
-    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => live.evidence ? [event] : [] },
+    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
     descriptors: { resolve: () => descriptor },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
-      runs: { listByWorker: (id: string) => live.rows.filter(row => runClaim(row)?.workerId === id),
+      runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => stale === "run" ? { ...run, version: run.version + 1 } : run },
       writeIntents: { get: () => stale === "intent" ? { ...intent, version: intent.version + 1 } : intent },
-      writeAttempts: { get: () => live.attempt }, workerSlots: { list: () => [live.slot] },
-      commandAudits: { parkedWriteChecks: () => checks.map(result => ({
+      writeAttempts: { get: () => read("write_attempts", live.attempt) }, workerSlots: { list: () => read("worker_slots", [live.slot]) },
+      commandAudits: { parkedWriteChecks: () => read("command_audits", checks).map(result => ({
         request: { type: "check-parked-write", requestedBy: result.requestedBy, source: "run-detail",
           commandId: result.commandId, target: result.target }, parkedWriteCheck: { result },
       })) },
     } } },
   } as unknown as RunDetailQueryDeps;
-  return { run, runId, deps, live, worker, event, intent };
+  return { run, runId, deps, live, worker, event, intent, source };
 }
 
 function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
@@ -155,9 +160,9 @@ it("binds read-back and confirmed absence to separate actions after a failed rea
 });
 
 function pinnedParkedPanel() {
-  const fixture = parkedFixture();
+  const fixture = parkedFixture({ pinned: true });
   const { run, runId, deps, live } = fixture;
-  const { database, entries } = runViewSource(live.rows);
+  const { database, entries } = fixture.source;
   const host = createReadModel(request => replica.request(request));
   const runView = runDetailView({ deps, update(facts) { live.workers = facts.workers; }, forRun: () => deps },
     () => serveRunProjection(RunDetailWireSchema, { ...detail(selection(runId)), availableSections: ["logs", "parked-write"] }, run));
@@ -204,7 +209,7 @@ it("renders new evidence, worker eligibility and attempt decisions on the same p
   assert.equal(current().decision?.title, "Termination saved, but the read-back failed");
 });
 
-it("publishes a matching check result from a command-only audit on the pinned panel", async () => {
+async function auditCommit() {
   const { live, worker, intent, entries, open, current } = pinnedParkedPanel();
   const before = await open(worker);
   assert.ok(before.check?.state === "available");
@@ -217,9 +222,9 @@ it("publishes a matching check result from a command-only audit on the pinned pa
   live.checks.push(result);
   entries.push({ seq: 1, table: "command_audits", op: "insert", rowKey: [uuidOf(9811)], keys: [`command:${result.commandId}`] });
   assert.deepEqual(current().lastCheck, { ...result, target: before.check.target });
-});
+}
 
-it("withdraws and restores the pinned check as another item claims and releases the worker, then retires the slot", async () => {
+async function workerChange(retire: boolean) {
   const { live, worker, entries, open, current } = pinnedParkedPanel();
   const { workerId, createdAt: at } = live.slot;
   const peer = runRecordOf({ seed: 2, workflow: descriptor.id, descriptor, enqueuedAt: at });
@@ -235,6 +240,12 @@ it("withdraws and restores the pinned check as another item claims and releases 
     assert.deepEqual(panel.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
     assert.equal(checkAction(panel), undefined);
   };
+  if (retire) {
+    live.slot = { ...live.slot, retiredAt: at };
+    entries.push({ seq: 1, table: "worker_slots", op: "update", rowKey: [workerId], keys: [] });
+    unavailable();
+    return;
+  }
   const peerChange = (seq: number) => entries.push({ seq, table: "runs", op: "update",
     rowKey: [peer.envelope.runId], keys: [`run:${peer.envelope.runId}`] });
   live.rows[1] = RunRecordSchema.parse({ ...peer, version: 2, claimGeneration: 1,
@@ -249,4 +260,10 @@ it("withdraws and restores the pinned check as another item claims and releases 
   live.slot = { ...live.slot, retiredAt: at };
   entries.push({ seq: 3, table: "worker_slots", op: "update", rowKey: [workerId], keys: [] });
   unavailable();
-});
+}
+
+it.each([
+  ["a matching command-only audit", auditCommit],
+  ["slot retirement", () => workerChange(true)],
+  ["a competing claim and release", () => workerChange(false)],
+] as const)("refreshes the pinned parked check for %s", async (_name, exercise) => { await exercise(); });

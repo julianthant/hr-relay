@@ -14,7 +14,7 @@ function world(archive = false) {
   const page = runRecordOf({ seed: 43, parentSeed: 42, workflow: "ocr-page" });
   const rows = [root, child, page];
   let through = 0;
-  const { database, gates, checkpoints, entries } = runViewSource(rows);
+  const { database, readTable, gates, checkpoints, entries } = runViewSource(rows);
   let historyReads = 0;
   const native = archive ? Object.assign({}, database, { authority: { ...database.authority,
     runs: { ...database.authority.runs, get: (id: string) => id === root.envelope.runId ? undefined : database.authority.runs.get(id) } } }) : database;
@@ -23,10 +23,13 @@ function world(archive = false) {
   const host = createReadModel(message => replica.request(message));
   const replica = createModelReplica({ database: native, history, emit: host.publish, runView: {
     highWaterMark: () => through,
-    render: ({ entity, entities }) => ({
-      gates: entity?.gates, checkpoints: entity?.checkpoints, through,
-      versions: rows.map(row => entities.runs.get(row.envelope.runId)?.run.version),
-    }),
+    render: ({ entity, entities }) => {
+      readTable("run_evidence");
+      return {
+        gates: entity?.gates, checkpoints: entity?.checkpoints, through,
+        versions: rows.map(row => entities.runs.get(row.envelope.runId)?.run.version),
+      };
+    },
   } });
   const settle = () => {
     for (let i = 0; i < 10; i++) if (!replica.step()) return;

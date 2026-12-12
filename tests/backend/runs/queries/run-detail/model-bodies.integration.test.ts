@@ -81,7 +81,7 @@ async function pinnedPanel(database: AuthorityDatabase, id: string, deps: Return
   };
 }
 
-it("refreshes a failed panel for another tree's matching fingerprint and active item", async () => {
+async function failedPeer(fingerprint: boolean) {
   const f = await trustWorld();
   try {
     const original = f.create(701);
@@ -95,8 +95,11 @@ it("refreshes a failed panel for another tree's matching fingerprint and active 
       return section.payload.value;
     };
     assert.equal(failure().sameFingerprintSeen, 1);
-    f.fail(other, 704);
-    assert.equal(failure("run_failures").sameFingerprintSeen, 2);
+    if (fingerprint) {
+      f.fail(other, 704);
+      assert.equal(failure("run_failures").sameFingerprintSeen, 2);
+      return;
+    }
     assert.equal(failure().retry?.key, "retry-failed-step");
     const runs = f.database.authority.runs;
     runs.enqueue(RunRecordSchema.parse({ ...original, runNumber: runs.nextWorkflowRunNumber(original.envelope.workflow), envelope: {
@@ -104,9 +107,9 @@ it("refreshes a failed panel for another tree's matching fingerprint and active 
     } }));
     assert.equal(failure("runs").retry, undefined);
   } finally { await f.dispose(); }
-});
+}
 
-it("marks the pinned row choice unavailable after a workbook-only edit", async () => {
+async function workbookEdit() {
   const f = await onboarding.fixture();
   const run = f.park(f.start());
   const panel = await pinnedPanel(f.database, run.envelope.runId, detailDeps(f.database, f.stateRoot, f.clock));
@@ -123,7 +126,13 @@ it("marks the pinned row choice unavailable after a workbook-only edit", async (
   assert.deepEqual(choice(), { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
   assert.ok(f.library.read(f.id).version > before.target.workbookVersion);
   assert.equal(f.kernel.execute(command).state, "rejected");
-});
+}
+
+it.each([
+  ["same fingerprint in another tree", () => failedPeer(true)],
+  ["active peer attempt", () => failedPeer(false)],
+  ["workbook-only edit", workbookEdit],
+] as const)("refreshes the pinned panel after a %s", async (_name, exercise) => { await exercise(); });
 
 it("refreshes rendered OCR records from revision and approval keys independently", async () => {
   const f = await ocr.fixture({ record: true, release: true, pageCount: 2 });
@@ -156,4 +165,38 @@ it("refreshes rendered OCR records from revision and approval keys independently
   const approved = review("ocr_approved_snapshots");
   assert.deepEqual(approved.approvedSnapshots[0]?.selectedRecordIds, [selected]);
   assert.deepEqual(approved.editing, { state: "unavailable", reason: "approved" });
+});
+
+it("withdraws and restores Retry and its decision on admission hold and release at fixed log position", async () => {
+  const f = await trustWorld();
+  try {
+    const failed = f.fail(f.create(711), 712);
+    const deps = detailDeps(f.database, f.profile.stateRoot, f.world.clock);
+    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts });
+    const failure = () => {
+      const section = panel("commands").sections.find(row => row.section === "failure");
+      assert.ok(section?.section === "failure" && section.payload.state === "available");
+      return section.payload.value;
+    };
+    const before = failure();
+    assert.equal(before.retry?.key, "retry-failed-step");
+    assert.deepEqual(before.decision?.options.map(option => option.id), ["retry"]);
+    const commandId = uuidOf(713), runtimeGeneration = f.runtimeConfig.generation;
+    const requestedAt = f.world.clock.now().toISOString();
+    const request = { commandId, family: "application", type: "pause-all-and-quit", requestedBy: "local-operator",
+      source: "dashboard", requestedAt, target: { runtimeGeneration }, payload: { confirmed: true, targets: [] } };
+    f.database.withAuthorityTransaction(repositories => {
+      repositories.commands.insert(request);
+      repositories.commandAudits.insert({ auditId: uuidOf(714), request, completedAt: requestedAt,
+        result: { state: "applied", commandId, affectedTargets: [{ family: "application", runtimeGeneration }] },
+        versionChanges: [], affectedDependencyIds: [] });
+    });
+    const held = failure();
+    assert.equal(held.retry, undefined);
+    assert.deepEqual(held.decision?.options, []);
+    f.database.authority.runs.releaseQuitAdmission({ commandId: uuidOf(715), runtimeGeneration, releases: commandId });
+    const released = failure();
+    assert.deepEqual(released.retry, before.retry);
+    assert.deepEqual(released.decision, before.decision);
+  } finally { await f.dispose(); }
 });

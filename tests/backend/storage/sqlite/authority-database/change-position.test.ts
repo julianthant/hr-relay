@@ -23,3 +23,39 @@ it("exposes decoded change entries only in the caller's read snapshot", async ()
     expect(Object.keys(entries[0] ?? {}).sort()).toEqual(["keys", "op", "rowKey", "seq", "table"]);
   } finally { await profile.close(); }
 });
+
+it("observes prepared and memoized reads per render and closes observation on failure", async () => {
+  const profile = await profiles.create();
+  try {
+    using database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "read-observer" });
+    database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const { runs } = database.authority;
+    const id = "a1000000-0000-4000-8000-000000000012";
+    const tables = new Set<string>();
+    const read = () => database.changes.observeReads(table => tables.add(table), () => {
+      expect(runs.get(id)).toBeUndefined();
+      expect(runs.admission()).toEqual({ state: "open" });
+      expect(runs.admission()).toEqual({ state: "open" });
+    });
+    expect(read).toThrow("authority-observation-snapshot-required");
+    database.withAuthorityReadSnapshot(() => {
+      runs.get(id);
+      runs.admission();
+      read();
+      expect(tables.has("runs")).toBe(true);
+      expect(tables.has("commands")).toBe(true);
+      const first = new Set(tables);
+      tables.clear();
+      read();
+      expect(tables).toEqual(first);
+      expect(() => database.changes.observeReads(table => tables.add(table), () => {
+        throw new Error("render failed");
+      })).toThrow("render failed");
+      tables.clear();
+      database.authority.workerSlots.list();
+      expect(tables.size).toBe(0);
+      database.changes.observeReads(table => tables.add(table), () => database.authority.workerSlots.list());
+      expect(tables.has("worker_slots")).toBe(true);
+    });
+  } finally { await profile.close(); }
+});
