@@ -2071,7 +2071,6 @@
     "src/backend/storage/sqlite/authority-inspection.ts": 7,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 3,
     "src/backend/storage/sqlite/authority-upgrades.ts": 2,
-    "src/backend/storage/sqlite/backup-service.ts": 1,
     "src/backend/storage/sqlite/delegation-authority.ts": 8,
     "src/backend/storage/sqlite/index.ts": 18,
     "src/backend/storage/sqlite/migrations.ts": 35,
