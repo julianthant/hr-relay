@@ -77,7 +77,7 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
   let failure: unknown;
   try {
     if (input.entry === "command") {
-      await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--json"], systemClock, f.workspace, f.admission);
+      await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--json"], systemClock, { admission: f.admission });
     } else {
       const restore = f.admission.machine.acquireOfflineMaintenance();
       await upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot, plan: false }, systemClock, restore);

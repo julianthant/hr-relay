@@ -193,17 +193,16 @@ export async function composeStorageCommand(
   isolation: RuntimeIsolation,
   args: readonly string[],
   clock: Clock = systemClock,
-  ...options: [repoRoot?: string, admissionInput?: RuntimeAdmission, credentials?: CredentialStore]
+  options: { admission?: RuntimeAdmission; credentials?: CredentialStore | undefined } = {}
 ): Promise<StorageCommandOutcome> {
-  const [_repoRoot = process.cwd(), admissionInput, credentials] = options;
-  const admission = requireRuntimeAdmission(admissionInput);
+  const admission = requireRuntimeAdmission(options.admission);
   const [subcommand, ...rest] = args;
   if (subcommand === "upgrade") return upgradeCommand(isolation, rest, clock, admission);
   if (subcommand === "repair-span-root") return repairSpanRootCommand(isolation, rest, clock, admission);
   if (subcommand !== "doctor") {
     return { output: STORAGE_USAGE, exitCode: subcommand === undefined ? 1 : 2 };
   }
-  return doctorCommand(admission, clock, credentials, rest.includes("--json"));
+  return doctorCommand(admission, clock, options.credentials, rest.includes("--json"));
 }
 
 async function doctorCommand(admission: RuntimeAdmission, clock: Clock, credentials: CredentialStore | undefined, json: boolean): Promise<StorageCommandOutcome> {

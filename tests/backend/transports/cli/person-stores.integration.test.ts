@@ -131,7 +131,7 @@ async function installation(holders: ReadonlyArray<"first" | "second">, signedOu
     assertMaintenanceReleased() { second.machine.machine.acquireOfflineMaintenance().release(); },
     runId: firstRun ?? secondRun ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     repair(args: readonly string[]) {
-      return composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, first.workspace, second.machine);
+      return composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, { admission: second.machine });
     },
     released: () => ({ reads: released(admitted.reads.splice(0)), repairs: released(admitted.repairs.splice(0)) }),
   };
@@ -258,14 +258,14 @@ describe("signed-in person storage reports", () => {
     it(`reports only the signed-in person's health and exits ${degraded ? "1" : "0"} for their store`, async () => {
       const world = await installation(degraded ? ["first", "second"] : ["first"]);
       const before = world.stores();
-      const result = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, world.workspace, world.machine);
+      const result = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, { admission: world.machine });
       assert.equal(result.exitCode, degraded ? 1 : 0, result.output);
       const report = z.strictObject({ profiles: z.array(z.strictObject({ profileId: z.string(), report: StorageDoctorReportSchema })),
         notChecked: z.array(z.strictObject({ profileId: z.string(), reason: z.literal("signed-out") })) }).parse(JSON.parse(result.output));
       assert.deepEqual(report.profiles.map(({ profileId }) => profileId), [world.second.profileId]);
       assert.deepEqual(report.notChecked, [{ profileId: world.first.profileId, reason: "signed-out" }]);
       assert.equal(report.profiles[0]?.report.spanAuthority.state, degraded ? "degraded" : "reconciled");
-      const text = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor"], clock, world.workspace, world.machine);
+      const text = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor"], clock, { admission: world.machine });
       assert.equal(text.exitCode, result.exitCode, text.output);
       assert.match(text.output, new RegExp(`^person ${world.second.profileId}\\nauthority storage doctor`, "u"));
       assert.ok(text.output.includes(`person ${world.first.profileId}: not checked, signed out`));
@@ -287,7 +287,7 @@ describe("signed-in person storage reports", () => {
       assert.equal(text.trim().split("\n").length, 1);
     } finally { process.exitCode = previousExitCode; }
     for (const args of [["doctor"], ["doctor", "--json"]]) {
-      const result = await composeStorageCommand(rebuildRuntimeIsolation, args, clock, world.workspace, world.machine);
+      const result = await composeStorageCommand(rebuildRuntimeIsolation, args, clock, { admission: world.machine });
       assert.equal(result.exitCode, 1);
       assert.match(result.output, /^storage doctor REFUSED — no ready person is signed in/u);
       assert.equal(result.output.trim().split("\n").length, 1);
@@ -311,8 +311,8 @@ describe("signed-in person storage reports", () => {
         assert.deepEqual(report.profiles.map(({ profileId }) => profileId), [profile.admission.profileBinding.profileId]);
         assert.equal(report.profiles[0]?.output, join(profile.workspace, `single.${profile.admission.profileBinding.profileId}.json`));
       } else assert.equal(exportSchema.parse(exported).output, output);
-      const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, profile.workspace,
-        owner, installationCommand ? undefined : boundProfileCredentials(profile.admission));
+      const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, {
+        admission: owner, credentials: installationCommand ? undefined : boundProfileCredentials(profile.admission) });
       assert.equal(doctor.exitCode, 0, doctor.output);
       if (installationCommand) {
         const report = z.strictObject({ profiles: z.array(z.strictObject({ profileId: z.string(), report: StorageDoctorReportSchema })) })
@@ -336,7 +336,7 @@ describe("signed-in person storage reports", () => {
       assert.equal(process.exitCode, 1);
       assert.match(output, /^storage transactions REFUSED — no ready person is signed in/u);
     } finally { process.exitCode = previousExitCode; }
-    const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor"], clock, profile.workspace, profile.machine);
+    const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor"], clock, { admission: profile.machine });
     assert.equal(doctor.exitCode, 1);
     assert.match(doctor.output, /^storage doctor REFUSED — no ready person is signed in/u);
     assert.deepEqual(readFileSync(profile.path), before);
@@ -347,7 +347,7 @@ describe("storage repair-span-root on a store that is not an installation", () =
   it("repairs that store under the admission it was given and prints the bare report", async () => {
     const world = await installation(["second"]);
     assert.equal(world.person.checks.isInstallation(), false);
-    const run = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, "/unused", world.person);
+    const run = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, ["repair-span-root", ...args], clock, { admission: world.person });
     const outcome = await run(["--run", world.runId, "--json"]);
     assert.equal(outcome.exitCode, 0, outcome.output);
     const report = z.looseObject({ state: z.string(), runId: z.string() }).parse(JSON.parse(outcome.output));
