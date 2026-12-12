@@ -518,10 +518,10 @@
         "tests/dashboard/surfaces/shell/onboarding.test.ts",
         "tests/scripts/profiles/seed-copy.integration.test.ts",
         "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
-        "tests/support/helpers/admission-fixture.ts",
         "tests/support/helpers/backend/dashboard-port-world.ts",
         "tests/support/helpers/backend/public-profile-shell.ts",
         "tests/support/helpers/backend/start-admission-world.ts",
+        "tests/support/helpers/fixture-onboarding.ts",
         "tests/support/processes/logout-retention-cases.ts"
       ]
     },
@@ -1136,6 +1136,7 @@
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
         "tests/backend/systems/ucpath/driver/contact-page.integration.test.ts",
+        "tests/backend/systems/ucpath/session-fixture.ts",
         "tests/backend/systems/ucpath/session.test.ts",
         "tests/models/trust/failure.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
@@ -1219,6 +1220,7 @@
         "src/models/trust/failure.ts",
         "tests/backend/systems/browser-shared/authenticated-application.test.ts",
         "tests/backend/systems/browser-shared/login-contract.test.ts",
+        "tests/backend/systems/ucpath/session-fixture.ts",
         "tests/backend/systems/ucpath/session.test.ts",
         "tests/models/trust/failure.test.ts"
       ]

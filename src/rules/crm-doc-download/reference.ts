@@ -30,7 +30,7 @@ export function crmDocumentReferenceKeys(value: z.input<typeof CrmDocumentRecord
 
 type Matches = Map<string, { candidate: Candidate; values: Reference["snapshot"]["rows"][number]["matches"][number]["values"] }>;
 
-function collectMatches(source: Source, key: string, candidates: Matches) {
+function collectMatches(source: Source & { referenceDigest: CapturedRow["referenceDigest"] }, key: string, candidates: Matches) {
   const { snapshot } = source.reference;
   const retained = snapshot.rows.find(row => row.key === key);
   if (retained === undefined) throw new Error("CRM document reference key is missing");

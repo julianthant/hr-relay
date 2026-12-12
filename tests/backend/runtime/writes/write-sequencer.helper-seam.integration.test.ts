@@ -526,7 +526,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
@@ -554,7 +554,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);

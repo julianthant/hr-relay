@@ -49,7 +49,7 @@ export async function scenarioStorage(scenario: AssistantScenario, profile: Awai
   const memoryStore = activityDb === undefined ? assistantM1HistoryFixture({ now: at, acceptedAt: at, profileId: admission.profileBinding.profileId }) : undefined;
   const store = activityDb === undefined ? memoryStore : { history: activityDb.authority.assistantHistory, proposals: () => activityDb.authority.assistantProposals,
     profileId: () => activityDb.getMeta().profileId, epoch: () => epoch };
-  return { activityDb, memoryStore, store, advanceEpoch() { epoch++; } };
+  return { activityDb, memoryStore, store, advanceEpoch: () => { epoch++; } };
 }
 
 type Storage = Awaited<ReturnType<typeof scenarioStorage>>;

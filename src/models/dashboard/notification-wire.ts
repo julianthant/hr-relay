@@ -14,7 +14,7 @@ export function notificationWireOf(
     sourceEvent?: z.infer<typeof NotificationSourceEventWireSchema>,
     readOnlyHistory?: true,
     standing?: true,
-  ],
+  ]
 ): z.infer<typeof NotificationWireSchema> {
   const publication = notificationPublication(record, readOnlyHistory, sourceEvent);
   if (record.trigger === "backfill-gap") {
