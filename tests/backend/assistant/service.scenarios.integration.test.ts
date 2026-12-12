@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
@@ -109,4 +110,44 @@ it("finishes the session before a stop queued after its final wait", async () =>
   assert.equal(stateAtStop, "done");
   assert.equal(result.modelText, "Chain finished.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
+});
+
+it("finishes an approved save before cancellation queued after its result", async () => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner, at } = fixture;
+  let stateAtStop: string | undefined;
+  const chains = createAssistantChains({
+    store: repository, clock, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    proposals: { ...owner, hasCurrentChainAnswer: () => true, async runChainStep() {
+      queueMicrotask(() => queueMicrotask(() => {
+        controller.abort();
+        stateAtStop = repository.latest(conversationId)?.state;
+      }));
+      return { runIds: [], duplicateParts: [] };
+    } },
+    session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
+    attachment: () => undefined, label: () => "Separations", plugins: () => [owner.plugin],
+  });
+  const context = { signal: controller.signal, conversationId, operatorText: "Prepare separations", actorId: LOCAL_OPERATOR_ACTOR_ID,
+    references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} } as const;
+  const preview = await chains.propose({ steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] },
+    accepted, context, workflow => workflow);
+  assert.ok("drafts" in preview && preview.drafts !== undefined);
+  const renderedMessageId = randomUUID();
+  assert.ok(history.history.settle(accepted, { delivery: "answered",
+    usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    reply: { id: renderedMessageId, kind: "answer", parts: preview.parts, modelText: preview.modelText } }, at));
+  chains.issue(preview.chainId, preview.drafts, { conversationId, renderedMessageId,
+    sourceMessageId: accepted.acceptedTurn.messageId, revision: history.revision(conversationId) });
+  const shown = owner.open(conversationId)?.snapshot;
+  const chain = chains.latest(conversationId);
+  assert.ok(shown && chain);
+  const yes = history.history.accept({ ...history.input(conversationId, "Yes"), proposalAnswer: {
+    proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
+  assert.ok(yes.state === "accepted");
+  const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
+  assert.equal(stateAtStop, "done");
+  assert.equal(result.modelText, "Chain finished.");
+  assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
 });
