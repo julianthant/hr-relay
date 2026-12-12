@@ -114,16 +114,22 @@ function assessCopy(path: string, context: CopyContext) {
   if (!fields.capturedSecretsComplete && !retainedEngine) unknownFormats.push(path);
 }
 
+function inspectAuthorityCopy(path: string, { admission, fields }: Pick<CopyContext, "admission" | "fields">,
+  { backup, suspect }: Pick<ReturnType<typeof scanCopy>, "backup" | "suspect">, containsSecret: boolean) {
+  const digest = backup?.manifest.sha256 ?? suspect?.sha256;
+  if (digest === undefined) throw new Error("profile-inventory-copy-custody-unproved");
+  const copyAdmission = admission.copies.verifiedReadOnlyCopy(path, digest);
+  try {
+    const schemaVersion = backup?.manifest.schemaVersion ?? AuthorityDatabase.stopped.inspectExistingReadOnly(copyAdmission, path).schemaVersion;
+    containsSecret ||= withAuthorityDatabaseReadOnly(copyAdmission, path, scanRows(fields, migrationTableNames(schemaVersion)));
+  } finally { copyAdmission.release(); }
+  return containsSecret;
+}
+
 function inspectDatabaseCopy(path: string, { admission, fields }: CopyContext,
   { backup, reused, suspect, pairedLog, identity }: ReturnType<typeof scanCopy>, containsSecret: boolean) {
   if (backup !== undefined && reused === undefined || suspect !== undefined && !suspect.companion) {
-    const digest = backup?.manifest.sha256 ?? suspect?.sha256;
-    if (digest === undefined) throw new Error("profile-inventory-copy-custody-unproved");
-    const copyAdmission = admission.copies.verifiedReadOnlyCopy(path, digest);
-    try {
-      const schemaVersion = backup?.manifest.schemaVersion ?? AuthorityDatabase.stopped.inspectExistingReadOnly(copyAdmission, path).schemaVersion;
-      containsSecret ||= withAuthorityDatabaseReadOnly(copyAdmission, path, scanRows(fields, migrationTableNames(schemaVersion)));
-    } finally { copyAdmission.release(); }
+    containsSecret = inspectAuthorityCopy(path, { admission, fields }, { backup, suspect }, containsSecret);
   }
   if (pairedLog !== undefined && reused === undefined) {
     containsSecret ||= withReadonlyAuthoritySnapshot(path, scanRows(fields, [pairedLog.table]));

@@ -1,3 +1,7 @@
+import { fileURLToPath } from "node:url";
+import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
+import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
+import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { type ChildProcess } from "node:child_process";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
@@ -11,7 +15,6 @@ import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPo
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
-
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -40,10 +43,22 @@ export interface WorkerPoolCompositionInput {
 function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
-export { realWorkerProcessSpawner, productionWorkerLaunch, type WorkerCliLaunchSpec, type WorkerSpawnRequest, type WorkerProcessSpawner } from "./worker-spawner.js";
+
+export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
+  return Object.freeze({
+    command: process.execPath,
+    environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
+      ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
+    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
+      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
+    cwd: repoRoot,
+  });
+}
+
+export { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerSpawnRequest, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 function poolState(input: WorkerPoolCompositionInput) {
-  const profileId = input.admission.profileBinding.profileId;
+  const { profileId } = input.admission.profileBinding;
   const children = new Map<string, ChildProcess>(), respawned = new Set<string>(), waiting = new Set<string>(), claimedAtExit = new Set<string>();
   const control: NonNullable<WorkerPoolCompositionInput["browserControl"]> = input.browserControl ?? ((_workerId, work) => work());
   const lifecycle = { respawnOpen: true };
@@ -61,7 +76,7 @@ type PoolState = ReturnType<typeof poolState>;
 type Demand = ReturnType<typeof createWorkerDemand>;
 
 function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
-  demand(): Demand; serviceWaiting(): void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"];
+  demand(): Demand; serviceWaiting: () => void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"];
 }) {
   const { profileId, children, claimedAtExit, waiting, respawned, own, assertStartsOpen, lifecycle } = state;
   const { serviceWaiting, settleProfiles } = work;
@@ -123,7 +138,7 @@ function admissionCommand(input: WorkerPoolCompositionInput, starts: AbortContro
 }
 
 function memberCommands(input: WorkerPoolCompositionInput, state: PoolState, pool: WorkerPool, work: {
-  demand(): Demand; serviceWaiting(): void; removeProfiles: ReturnType<typeof profileCleanup>["removeProfiles"];
+  demand(): Demand; serviceWaiting: () => void; removeProfiles: ReturnType<typeof profileCleanup>["removeProfiles"];
 }) {
   const { starts, assertStartsOpen, respawned } = state;
   const { serviceWaiting, removeProfiles } = work;
@@ -200,12 +215,10 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   ensureRunning(workflowId: string): Promise<void>;
   own(work: Promise<void>): void;
 }> {
-  const state = poolState(input);
-  const { starts, owned, ownedFailures, waiting, own, lifecycle } = state;
+  const state = poolState(input), { starts, owned, ownedFailures, waiting, own, lifecycle } = state;
   const cleanup = profileCleanup(input, state);
   const work = { ...cleanup, demand: (): Demand => demand, serviceWaiting };
-  const opened = openPool(input, state, work);
-  const { pool } = opened;
+  const opened = openPool(input, state, work), { pool } = opened;
   const seam: WorkerPoolRuntimeSeam = {
     ...memberCommands(input, state, pool, work),
     ...workerControls(input, state, opened, work.demand),
@@ -231,8 +244,6 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
         return views;
       },
     }),
-    seam: Object.freeze(seam),
-    ...demand,
-    own,
+    seam: Object.freeze(seam), ...demand, own,
   });
 }

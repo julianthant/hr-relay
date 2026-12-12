@@ -15,7 +15,7 @@ function result(check: PreflightRunner["check"], ready: boolean, summary: string
     : { check, state: "unhealthy", summary, impact: "The selected capability cannot run until this prerequisite is verified." });
 }
 
-async function inspectBrowser(input: RuntimePreflightRunnerInput, check: "browser.assets") {
+async function inspectBrowser(input: RuntimePreflightRunnerInput, check: PreflightRunner["check"]) {
   try {
     const executable = input.browserExecutablePath === undefined
       ? (await import("../../runtime/browser/executable-path.js")).bundledChromiumExecutablePath()

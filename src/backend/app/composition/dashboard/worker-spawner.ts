@@ -8,11 +8,7 @@ import { reconcileExitEffects } from "../../../runtime/workers/worker-pool-settl
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ConfigSchema } from "../../../../models/config/schema.js";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
-import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
-import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { createNativeBrowserProbe } from "../../../runtime/browser/native-browser.js";
 import { WorkerPoolError, type WorkerPoolMember, type WorkerProcessPort } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
@@ -33,17 +29,6 @@ export interface WorkerSpawnRequest {
   readonly environment: NodeJS.ProcessEnv;
 }
 export type WorkerProcessSpawner = (request: WorkerSpawnRequest) => WorkerProcessPort & { readonly nativeProcess?: ChildProcess };
-export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
-  return Object.freeze({
-    command: process.execPath,
-    environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
-      ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
-      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
-    cwd: repoRoot,
-  });
-}
-
 export function profileCleanup(input: WorkerPoolCompositionInput, { profileId, children }: { profileId: string; children: Map<string, ChildProcess> }) {
   const settleProfiles = async (member: WorkerPoolMember, mode: "recover" | "remove"): Promise<void> => {
     const roots = createBrowserRoots(input.admission), lifetime = input.admission.lifetime;

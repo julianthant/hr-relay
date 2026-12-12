@@ -52,7 +52,7 @@ async function runOwnedWorker(input: WorkerComposeInput, closeDatabase: NonNulla
   const cleanupErrors: unknown[] = [];
   let runtimeReport: WorkerLoopReport | undefined;
   let bootRefusal: PreflightAdmissionRefusal | undefined;
-  let accountClosureProven = false;
+  let accountClosureProven: boolean;
   try {
     runtimeReport = await executeWorker(context, custody, cleanupErrors, error => { bootRefusal = error; });
     checkWorkerReport(context, custody, runtimeReport);

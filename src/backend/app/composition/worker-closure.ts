@@ -52,14 +52,15 @@ export async function finishWorker(context: WorkerContext, custody: WorkerCustod
 }
 
 function closeAuthority({ database, closeDatabase }: WorkerContext, accountClosureProven: boolean, cleanupErrors: unknown[]) {
+  let closed = false;
   try {
     if (!accountClosureProven) throw new RuntimeCustodyUncertainError(cleanupErrors);
     closeDatabase(database);
-    return true;
+    closed = true;
   } catch (error) {
     cleanupErrors.push(error);
-    return false;
   }
+  return closed;
 }
 
 function releaseWorker(context: WorkerContext, custody: WorkerCustody, cleanupErrors: unknown[],
