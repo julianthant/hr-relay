@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
@@ -91,5 +91,87 @@ describe("names:check", () => {
     const lines = `${bad.stdout}${bad.stderr}`.split("\n").filter((line) => line !== "");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("feat(ci): add names check");
+  });
+});
+
+const ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json";
+const explorer = "src/backend/runs/queries/explorer.ts";
+const draftArgs = ["--issue", "2706", "--draft", "pr-body.md", "--owned", "src/owned.ts"];
+
+function commitFiles(root: string, files: Record<string, unknown>): void {
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), typeof data === "string" ? data : JSON.stringify(data));
+  }
+  git(root, ["add", "."]);
+  git(root, ["commit", "-qm", "fixture"]);
+}
+
+function withTask(check: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "names-check-draft-"));
+  try {
+    initRepo(root);
+    commitFiles(root, { [ceilings]: { files: { [explorer]: 735, "src/other.ts": 410 } } });
+    git(root, ["branch", "task/dashboard-speed/list-page-cost"]);
+    commitFiles(root, { "base-only.ts": "export {};" });
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["checkout", "-q", "task/dashboard-speed/list-page-cost"]);
+    check(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function draftResult(root: string, body: string) {
+  writeFileSync(join(root, "pr-body.md"), body);
+  return runNamesCheck(draftArgs, root);
+}
+
+describe("task PR declarations", () => {
+  it("rejects the missing Explorer reduction from #2706 b17018f518 and accepts its correction", () => {
+    withTask(root => {
+      commitFiles(root, { [ceilings]: { files: { [explorer]: 731 } }, "src/owned.ts": "export {};" });
+      const draft = `Title: Explorer: shorten turns\nCloses #2706\n${ceilings} files src/other.ts 410 -> removed\n`;
+      const missing = `${ceilings} files ${explorer} 735 -> 731`;
+      const rejected = draftResult(root, draft);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr.trim()).toBe(`PR_BODY: missing ${missing}`);
+      expect(draftResult(root, draft + missing.replace("731", "732")).status).toBe(1);
+      expect(draftResult(root, draft + missing).status).toBe(0);
+    });
+  });
+
+  it("requires a draft and the task's own closing line", () => {
+    withTask(root => {
+      expect(runNamesCheck(["--issue", "2706"], root).stderr).toContain("--draft");
+      expect(runNamesCheck(draftArgs, root).stderr).toContain("pr-body.md");
+      expect(draftResult(root, "Closes #2661").stderr).toContain("Closes #2706");
+      expect(draftResult(root, "Closes #2706\nCloses #2661").status).toBe(1);
+      expect(draftResult(root, "Closes #2706\r\n").status).toBe(0);
+    });
+  });
+
+  it("reports each changed registration, kept comment and implied path together", () => {
+    withTask(root => {
+      const kept = "tests/architecture/tooling/helpers/kept-comments.json";
+      const inventory = "docs/guard-inventory.json";
+      const scan = "tests/architecture/logs/redaction-surface-scan.test.ts";
+      commitFiles(root, {
+        [kept]: [{ path: "src/vendor.ts", text: "// Vendor limit" }],
+        [inventory]: { guards: [{ name: "first" }, { name: "second" }] },
+        [scan]: 'const files = ["src/a.ts", "src/b.ts"];',
+        "src/importer.ts": "export {};",
+      });
+      const draft = `Closes #2706\n${kept}\n${inventory}\n${scan}\nsrc/importer.tsx`;
+      const result = draftResult(root, draft);
+      expect(result.status).toBe(1);
+      const declarations = [
+        `${kept} added src/vendor.ts // Vendor limit`,
+        `${inventory} added first`, `${inventory} added second`,
+        `${scan} added src/a.ts`, `${scan} added src/b.ts`, "src/importer.ts",
+      ];
+      for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
+      expect(draftResult(root, [draft, ...declarations].join("\n")).status).toBe(0);
+    });
   });
 });
