@@ -234,20 +234,23 @@ async function review(flow: Flow, steps: readonly Step[]) {
   return answer(drafts);
 }
 
-async function approve(flow: Flow, bound: NonNullable<AssistantM1Attempt["acceptedTurn"]["proposalAnswer"]>) {
-  const { ports, stepById, progress, get, id, attempt, signal, check, draftParts } = flow;
+function approve(flow: Flow, bound: NonNullable<AssistantM1Attempt["acceptedTurn"]["proposalAnswer"]>) {
+  const { ports, stepById, progress, get, id, attempt, signal, check } = flow;
   const record = ports.proposals.readChainProposal(bound.proposalId);
   if (record?.snapshot.conversationId !== flow.chain.conversationId
     || record.snapshot.chainSteps?.every(group => proposalId(stepById(group.stepId)) === record.snapshot.id) !== true) throw refused();
   flow.current = flow.chain.steps.find(step => step.state !== "done");
   flow.chain = progress(get(id), "running");
-  const failure = await ports.proposals.answerChain(attempt, signal, check, stepId => {
+  return ports.proposals.answerChain(attempt, signal, check, stepId => {
     const step = stepById(stepId);
     flow.chain = progress(get(id), "running", step, { next: step.state, event: { phase: "approved", proposalId: bound.proposalId } });
   });
+}
+
+function verifyApproval(flow: Flow, failure: Awaited<ReturnType<typeof approve>>) {
   if (failure !== undefined) {
-    flow.current = stepById(failure.stepId);
-    draftParts.push(...(failure.duplicateParts ?? []), assistantFailurePart(failure.failure.code, failure.failure.text));
+    flow.current = flow.stepById(failure.stepId);
+    flow.draftParts.push(...(failure.duplicateParts ?? []), assistantFailurePart(failure.failure.code, failure.failure.text));
     throw new StepFailure(failure.failure.code, failure.failure.text);
   }
 }
@@ -274,13 +277,18 @@ function verifySave(flow: Flow, result: Awaited<ReturnType<Flow["ports"]["propos
   }
 }
 
-async function lookupStep(flow: Flow, step: Step, operation: Extract<AssistantChainOperation, { kind: "lookup" }>) {
-  const { change, ports, local, check, draftParts } = flow;
+function lookupTool(flow: Flow, step: Step) {
+  const { change, ports } = flow;
   change("running", step, { next: "running", event: { phase: "started" } });
   const tool = ports.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === "find_people");
   if (tool?.kind !== "read") throw refused();
-  const result = LookupOutput.parse(tool.output.parse(await tool.invoke({ query: expand(operation.query, local.references) }, local)));
-  check();
+  return tool;
+}
+
+function lookupPeople(flow: Flow, output: unknown) {
+  const { local, draftParts } = flow;
+  const result = LookupOutput.parse(output);
+  flow.check();
   if (result.morePeople) throw new StepFailure("ASSISTANT_LIMIT", "The lookup found too many people.");
   const people = result.people.map(({ person }) => {
     const entry = local.references.resolve(person, ["P"]);
@@ -333,60 +341,57 @@ function chainFailure(flow: Flow, error: unknown) {
   return answer();
 }
 
-function nextOperation(flow: Flow, step: Step, index: number) {
-  flow.current = step;
+function nextOperation(flow: Flow, index: number) {
   flow.check();
+  const step = flow.chain.steps[index];
+  if (step === undefined || step.state === "done") return;
+  flow.current = step;
   const operation = step.operation;
   if (operation === undefined) throw refused();
   const phase = step.events.at(-1)?.phase;
-  if (phase === "unknown" || phase === "done") return phase;
-  return step.kind === "saving" ? savingStep(flow, step, index, operation) : operation;
-}
-
-async function runSteps(flow: Flow) {
-  const { render, change, signal } = flow;
-  for (let index = 0; index < flow.chain.steps.length; index++) {
-    const step = flow.chain.steps[index];
-    if (step === undefined || step.state === "done") continue;
-    const operation = nextOperation(flow, step, index);
-    if (operation === "done") { change("running", step, { next: "done" }); continue; }
-    if (operation === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
-      assistantFailurePart(unknown, "The step outcome is unknown.") ] };
-    if (operation.kind === "review") {
-      const result = await operation.review;
-      if (result !== undefined) return result;
-      continue;
-    }
-    if (operation.kind === "execute") {
-      verifySave(flow, await operation.execution);
-    } else if (operation.kind === "lookup") {
-      const people = await lookupStep(flow, step, operation);
-      change("running", step, { next: "done", event: { phase: "done", people } });
-      continue;
-    } else if (operation.kind === "session") {
-      const session = sessionRuns(flow, step, operation);
-      const runIds = session.start === undefined ? session.prior : (await session.start).map(record => record.envelope.runId);
-      signal.throwIfAborted();
-      change("running", step, { next: "running", event: { phase: "runs", runIds } });
-      for (const runId of runIds) await flow.wait(runId);
-    } else throw refused();
-    signal.throwIfAborted();
-    change("running", step, { next: "done", event: { phase: "done" } });
-  }
-  flow.chain = flow.get(flow.id);
-  if (flow.chain.steps.some(step => step.state !== "done")) throw refused();
-  flow.chain = flow.progress(flow.chain, "done");
-  return flow.answer();
+  if (phase === "unknown") return phase;
+  if (phase === "done") { flow.change("running", step, { next: "done" }); return; }
+  return { step, operation: step.kind === "saving" ? savingStep(flow, step, index, operation) : operation };
 }
 
 export async function advanceChain(state: ChainState, id: string, attempt: AssistantM1Attempt, input: { context: AssistantToolContext; retry: boolean }) {
   const flow = chainFlow(state, id, attempt, input);
-  const { check, live } = flow;
+  const { check, change, render, live, local } = flow;
   try {
     check();
     const bound = attempt.acceptedTurn.proposalAnswer;
-    if (bound !== null) await approve(flow, bound);
-    return await runSteps(flow);
+    if (bound !== null) verifyApproval(flow, await approve(flow, bound));
+    for (let index = 0; index < flow.chain.steps.length; index++) {
+      const next = nextOperation(flow, index);
+      if (next === undefined) continue;
+      if (next === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
+        assistantFailurePart(unknown, "The step outcome is unknown.") ] };
+      const { step, operation } = next;
+      const pending = operation.kind === "review" ? await operation.review : undefined;
+      if (pending !== undefined) return pending;
+      if (operation.kind === "review") continue;
+      if (operation.kind === "execute") {
+        verifySave(flow, await operation.execution);
+        change("running", step, { next: "done", event: { phase: "done" } });
+        continue;
+      }
+      if (operation.kind === "lookup") {
+        const tool = lookupTool(flow, step);
+        const people = lookupPeople(flow, tool.output.parse(await tool.invoke({ query: expand(operation.query, local.references) }, local)));
+        change("running", step, { next: "done", event: { phase: "done", people } });
+        continue;
+      }
+      if (operation.kind !== "session") throw refused();
+      const session = sessionRuns(flow, step, operation);
+      const runIds = session.start === undefined ? session.prior : (await session.start).map(record => record.envelope.runId);
+      change("running", step, { next: "running", event: { phase: "runs", runIds } });
+      for (const runId of runIds) await flow.wait(runId);
+      change("running", step, { next: "done", event: { phase: "done" } });
+    }
+    flow.chain = flow.get(id);
+    if (flow.chain.steps.some(step => step.state !== "done")) throw refused();
+    flow.chain = flow.progress(flow.chain, "done");
+    return flow.answer();
   } catch (error) {
     return chainFailure(flow, error);
   } finally { live.delete(id); }
