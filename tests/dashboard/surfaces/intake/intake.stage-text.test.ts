@@ -159,7 +159,7 @@ describe("Intake renders each stage through the workspace", () => {
     const show = (pending: string | null) => act(async () => {
       root.render(createElement(MappingGrid, { session, busy: pending !== null, pending, onConfirm: () => undefined }));
     });
-    const suggested = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-label*="Use it"], button[aria-label^="Bind "]')];
+    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
     await show(null);
     assert.equal(suggested().length, 2);
     await act(async () => { suggested()[1].click(); });
