@@ -173,12 +173,17 @@ it.each(["rejected", "thrown"] as const)("surfaces a writer failure alongside a 
       event: { category: "boot", phase: "failed", area, pinned: false } });
     const before = readLocalDebugLog(root);
     const failure = new Error("log-writer-unavailable");
-    await assert.rejects(importAvailableBootDiagnostics(root, record => {
-      if (record.payload.event.area === "first") return Promise.resolve().then(() => { throw failure; });
+    const writer = Promise.withResolvers<never>();
+    const imported = importAvailableBootDiagnostics(root, record => {
+      if (record.payload.event.area === "first") return writer.promise;
       const refusal = new Error("timeline-event-identity-conflict");
       if (mode === "thrown") throw refusal;
       return Promise.reject(refusal);
-    }), error => error === failure);
+    });
+    const failedWrite = assert.rejects(writer.promise, error => error === failure);
+    writer.reject(failure);
+    await failedWrite;
+    await assert.rejects(imported, error => error === failure);
     assert.deepEqual(readLocalDebugLog(root), before);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
