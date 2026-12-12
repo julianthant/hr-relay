@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -19,8 +19,21 @@ const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline",
 const CountSchema = z.strictObject({ count: z.number() });
 
 const tmp = () => realpathSync(tmpdir());
+const workerRoot = tmp();
 const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
 const entry = (name: string) => join(import.meta.dirname, "../../../scripts/bench", name);
+
+it("counts owned stores without including concurrent workers' stores", () => {
+  const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
+  const owned = mkdtempSync(join(tmp(), STORE_PREFIX));
+  try {
+    expect(seededStores()).toEqual([basename(owned)]);
+    expect(existsSync(peer)).toBe(true);
+  } finally {
+    rmSync(owned, { recursive: true, force: true });
+    rmSync(peer, { recursive: true, force: true });
+  }
+});
 
 function bench(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   return run(process.execPath, ["--import", "tsx", entry(script), "--seeded", ...args], {
