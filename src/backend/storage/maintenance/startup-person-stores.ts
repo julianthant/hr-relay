@@ -215,7 +215,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
   assertMaintenanceCustodyAvailable("restore");
   const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
   if (classification.kind === "version-skew") throw classification.error;
-  if (classification.kind === "intact") throw inspection;
+  if (classification.kind === "intact" || classification.kind === "confined-run") throw inspection;
   if (classification.kind === "missing-run-search-projection") {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {

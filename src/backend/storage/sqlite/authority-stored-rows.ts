@@ -13,7 +13,7 @@ import { BulkParentCommandRecordSchema } from "../../../rules/commands/commands.
 import { createAssistantModelPreferenceRepository } from "./assistant-model-preference.js";
 import { convertPredecessorCommandRowState } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
-import { inspectNativeReadinessRows, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { inspectOrdinaryRow, inspectNativeReadinessRows, isNativeOrdinaryTable, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorWorkerSlotFromRow } from "./worker-custody-predecessor.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
@@ -439,7 +439,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
             const { workers: _removed, ...plan } = payload;
             inspected = { ...raw, payload_json: canonicalJsonStringify(plan) };
           }
-          const record = nativeOrdinaryRecordFromRow(table,inspected,expectedSchemaVersion);
+          const record = inspectOrdinaryRow(database, table, inspected, expectedSchemaVersion);
           if (table === "assistant_chats") {
             if (AssistantChatRecordSchema.parse(record).profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-chat-profile-mismatch");
           }

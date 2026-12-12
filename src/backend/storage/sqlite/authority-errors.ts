@@ -55,7 +55,7 @@ export function authorityIntegrityError(message: string): Error {
 }
 
 export type StartupFailureClassification = Readonly<{ kind: "damaged" }> | Readonly<{ kind: "missing-run-search-projection" }>
-  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" }>;
+  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" | "confined-run" }>;
 
 export function isSqliteDamage(error: unknown): boolean {
   for (const value of [error, error instanceof Error ? error.cause : undefined]) {

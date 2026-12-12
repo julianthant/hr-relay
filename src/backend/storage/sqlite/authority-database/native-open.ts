@@ -21,7 +21,7 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 import { readAppSettings } from "../settings-storage.js";
 import { admitExistingSchema, runMigrations } from "./native-schema.js";
-import { liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
+import { inspectServingOpen, liveOpenObservations, observeOpenImages, proveReadLaneChanges, startupPositionOf, validateStartupCheckpoint, type OpenObservations,
   type StartupPosition } from "./startup-checkpoints.js";
 
 export type NativeOpenPurpose =
@@ -193,16 +193,25 @@ function prepareOpenedDatabase(handle: NativeHandle, options: Pick<FinishOpenOpt
   return { dataVersion, fileIdentity };
 }
 
+function servesRuns(handle: NativeHandle) {
+  const { openMode, migrationOwner } = handle.options;
+  return checksStartupCheckpoint(handle) && (openMode === "read-write" || openMode === "dashboard-read-worker-read-only-no-migrate"
+    || (openMode === "storage-doctor-read-only-no-migrate" && migrationOwner === "isolated-dashboard-history"));
+}
+
 function finishOpenedDatabase(handle: NativeHandle, { laneImage }: FinishOpenOptions, prepared: PreparedOpen, observe: OpenObservations) {
   const { database, options } = handle;
   let checkpoint: ReturnType<typeof validateStartupCheckpoint> = undefined;
-  if (options.openMode !== "read-write") validateReadOnlyDatabase(handle, admitOpenedSchema(handle), laneImage, observe);
-  else checkpoint = inspectWritableOpen(handle, prepared.dataVersion, observe);
+  const writable = options.openMode === "read-write";
+  const inspect = () => writable ? inspectWritableOpen(handle, prepared.dataVersion, observe)
+    : validateReadOnlyDatabase(handle, admitOpenedSchema(handle), laneImage, observe);
+  const checked = servesRuns(handle) ? inspectServingOpen(database, inspect, writable) : { result: inspect(), confined: false as const };
+  if (!checked.confined && checked.result) checkpoint = checked.result;
   readAppSettings(database);
   const canTrackChanges = readIntPragma(database, "user_version") >= CHANGE_LOG_SCHEMA_VERSION;
   const reader = checkpoint?.reader ?? (canTrackChanges ? changeLogBaseline(database) : undefined);
   database.exec("COMMIT");
-  const readLanePosition = laneImage?.capture === true && reader !== undefined ? startupPositionOf(reader) : undefined;
+  const readLanePosition = !checked.confined && laneImage?.capture === true && reader !== undefined ? startupPositionOf(reader) : undefined;
   return { fileIdentity: prepared.fileIdentity, readLanePosition, reader, startupOwner: checkpoint?.owner };
 }
 

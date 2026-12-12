@@ -13,7 +13,7 @@ import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.j
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { type PredecessorRunRecord } from "../../../models/run/record.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
-import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { admittedDamage, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorRunRecordFromRow, runRecordFromRow } from "./run-record-row.js";
 import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
 import { commandFromRow, convertPredecessorCommandRowState } from "./command-record-row.js";
@@ -37,7 +37,7 @@ export function deletionArtifactValues(database: DatabaseSync, table: string, ro
   if (snapshot !== undefined && DiagnosticBundleSchema.parse(nativeOrdinaryRecordFromRow("diagnostic_snapshots", snapshot)).availability?.state === "purged") return [];
   return Object.entries(row).flatMap(([column, value]) => column.endsWith("_json") && typeof value === "string" ? [JSON.parse(value) as unknown] : []);
 }
-function containsReference(value: unknown, checkpoints: readonly z.infer<typeof RunCheckpointRecordSchema>[], runId: string, inheritedNodeId?: unknown): boolean {
+export function containsReference(value: unknown, checkpoints: readonly Pick<z.infer<typeof RunCheckpointRecordSchema>, "workflowId" | "itemId" | "nodeId" | "attempt" | "claimGeneration">[], runId: string, inheritedNodeId?: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(item => containsReference(item,checkpoints,runId,inheritedNodeId));
   const record = CheckpointReferenceContainerSchema.parse(value);
@@ -63,13 +63,9 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   captureFile: (ref: ArtifactRef) => Omit<FileEvidence,"disposition">, phase: "execution" | "preflight" = "execution",
   schemaVersion = z.object({ user_version: z.number() }).parse(database.prepare("PRAGMA user_version").get()).user_version) {
   const strictRun = schemaVersion < BUILD_ID_ENVELOPE_SCHEMA_VERSION ? predecessorRunRecordFromRow : runRecordFromRow;
-  // Below the custody schema, worker lifetimes and worker history are read only through the predecessor reader.
   const predecessorCustody = schemaVersion < WORKER_CUSTODY_SCHEMA_VERSION;
   const readRun = predecessorCustody ? (raw: unknown) => strictRun(predecessorCustodyRunRow(raw)) : strictRun;
-  // Below the command-row schema, a command row is read as the image migration 33 gives it.
-  // Migrations before 39 delete runs from stores whose timeline still holds debug rows.
   const readTimeline = schemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow;
-  // Run evidence moved to its own table at the log cutover; a predecessor store still keeps it among its timeline rows.
   const evidenceTable = runEvidenceTable(database);
   const commandRow = (raw: unknown) => schemaVersion < COMMAND_ROW_STATE_SCHEMA_VERSION ? convertPredecessorCommandRowState("commands", raw) : raw;
   const readCommand = (raw: unknown) => (predecessorCustody ? predecessorCommandFromRow : commandFromRow)(commandRow(raw));
@@ -119,7 +115,6 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   const checkRetained = (value: unknown): void => {
     sharedCheckpoint ||= checkpoints.length !== 0 && containsReference(value,checkpoints,runId);
   };
-  // Other runs and commands can retain checkpoints owned by this run.
   if (!history) for (const raw of database.prepare("SELECT * FROM runs").iterate()) {
     if (!currentCascade.has(z.string().parse(raw.id))) checkRetained(readRun(raw));
   }
@@ -149,6 +144,10 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
       if (table === "artifacts") {
         const {kind} = z.object({kind:StoredArtifactKindSchema}).parse(raw);
         checkRetained(kind === "imported" ? importedArtifactFromRow(raw) : kind === "generated" ? generatedArtifactFromRow(raw) : extractedArtifactFromRow(raw));
+        continue;
+      }
+      if (table === "run_checkpoints" && admittedDamage(database)?.owner.runId === raw.run_id) {
+        checkRetained(JSON.parse(z.string().parse(raw.payload_json)));
         continue;
       }
       const record = nativeOrdinaryRecordFromRow(table,raw,schemaVersion);

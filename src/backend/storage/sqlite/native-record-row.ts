@@ -171,7 +171,10 @@ function decodeNativeCheckpoint(row: NativeRow): RunCheckpointRecord {
   assertMappedColumns("run_checkpoints", row, record);
   const digest = FingerprintSchema.parse(row.output_digest);
   assertExtraColumns("run_checkpoints", row, { id: checkpointRecordKey(record), output_digest: digest });
-  if (digest !== deriveCheckpointOutputDigest(record.output)) throw new CheckpointDigestMismatch(record);
+  if (digest !== deriveCheckpointOutputDigest(record.output)) {
+    if (record.output.reusedWrite !== undefined || record.operationSources?.length) throw nativeRecordIntegrityError("run_checkpoints-write-linked-output_digest-mismatch");
+    throw new CheckpointDigestMismatch(record);
+  }
   return record;
 }
 
@@ -217,4 +220,59 @@ function decodeNativeOrdinaryRecord(table: Exclude<NativeOrdinaryTable, "run_che
   }
   assertExtraColumns(table, row, extras);
   return record;
+}
+
+type DamageOwner = CheckpointDigestMismatch["owner"];
+export type CheckpointDamage = {
+  owner: DamageOwner;
+  rows: Map<string, DamageOwner>;
+  recorded: Set<string>;
+};
+const proving = new WeakMap<object, CheckpointDamage>();
+const admitted = new WeakMap<object, CheckpointDamage>();
+
+export function admittedDamage(database: object) {
+  return admitted.get(database);
+}
+
+export function proveCheckpointDamage<T>(database: object, owner: DamageOwner, verify: (damage: CheckpointDamage) => T): T {
+  const damage: CheckpointDamage = { owner, rows: new Map(), recorded: new Set() };
+  proving.set(database, damage);
+  try {
+    const result = verify(damage);
+    if (!damage.rows.size || damage.rows.size !== damage.recorded.size || [...damage.rows.keys()].some(key => !damage.recorded.has(key)))
+      throw new Error("checkpoint-damage-recording-unproved");
+    admitted.set(database, damage);
+    return result;
+  } finally { proving.delete(database); }
+}
+
+function matchesOwner(damage: CheckpointDamage, owner: DamageOwner) {
+  return damage.owner.runId === owner.runId && damage.owner.workflowId === owner.workflowId && damage.owner.itemId === owner.itemId;
+}
+
+export function inspectOrdinaryRow(database: object, table: NativeOrdinaryTable, row: unknown, version: number): unknown {
+  try { return nativeOrdinaryRecordFromRow(table, row, version); }
+  catch (error) {
+    const damage = proving.get(database);
+    if (table !== "run_checkpoints" || !(error instanceof CheckpointDigestMismatch) || !damage || !matchesOwner(damage, error.owner)) throw error;
+    damage.rows.set(canonicalJsonStringify(error.owner), error.owner);
+    return undefined;
+  }
+}
+
+type CheckpointReference = DamageOwner & { outputDigest: string };
+
+export function storedCheckpointReference(
+  database: object, reference: CheckpointReference, recordedOwner: string | undefined, read: () => CheckpointReference | undefined,
+) {
+  try { return read(); }
+  catch (error) {
+    const proof = proving.get(database), damage = proof ?? admitted.get(database);
+    if (!(error instanceof CheckpointDigestMismatch) || !damage || recordedOwner !== error.owner.runId || !matchesOwner(damage, error.owner)) throw error;
+    const key = canonicalJsonStringify(error.owner);
+    if (!proof && !damage.rows.has(key)) throw error;
+    proof?.recorded.add(key);
+    return { ...error.owner, outputDigest: reference.outputDigest };
+  }
 }

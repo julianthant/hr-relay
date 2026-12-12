@@ -11,10 +11,10 @@ import { WriteIntentRecordSchema } from "../../../../rules/write-safety/write-sa
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { readIntPragma } from "../authority-connection.js";
-import { inspectNativeAuthority } from "../authority-inspection.js";
+import { inspectServingImage } from "../authority-run-damage.js";
 import { verifiedEvidenceSchemaRecords } from "../authority-upgrades.js";
 import { collectEvidenceSchemaAdmissions } from "../evidence-schema-upgrade.js";
-import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
+import { admittedDamage, CheckpointDigestMismatch, nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { runRecordFromRow } from "../run-record-row.js";
 
@@ -46,12 +46,23 @@ export function evidencePlanInputs(database: ReadDatabase): string {
   return digest.digest("hex");
 }
 
+function planCheckpoints(database: ReadDatabase) {
+  const damage = admittedDamage(database);
+  return database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().flatMap(row => {
+    try { return [RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))]; }
+    catch (error) {
+      if (error instanceof CheckpointDigestMismatch && damage?.rows.has(canonicalJsonStringify(error.owner))) return [];
+      throw error;
+    }
+  });
+}
+
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   return withAuthorityDatabaseReadOnly(admission, join(admission.stateRoot, "state.db"), database => {
-    const inspection = inspectNativeAuthority(database);
+    const inspection = inspectServingImage(database), damage = admittedDamage(database);
     const descriptorSet = sha256Hex(canonicalJsonStringify(descriptors.map(descriptor => [descriptor.id, descriptor.contractFingerprint]).toSorted()));
-    if (plans?.proved(database, descriptorSet) === true) {
+    if (!damage && plans?.proved(database, descriptorSet) === true) {
       const proved = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
       const none: EvidenceSchemaConversion[] = [];
       return { inspection, records: [...proved.values()], pending: none };
@@ -62,7 +73,7 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       results: database.prepare("SELECT * FROM run_results ORDER BY run_id").all().map(row => RunResultRecordSchema.parse(nativeOrdinaryRecordFromRow("run_results", row))),
       gates: database.prepare("SELECT * FROM gate_results ORDER BY run_id,node_id").all().map(row => GateResultRecordSchema.parse(nativeOrdinaryRecordFromRow("gate_results", row))),
       delegations: database.prepare("SELECT * FROM run_delegations ORDER BY id").all().map(row => DelegationManifestSchema.parse(nativeOrdinaryRecordFromRow("run_delegations", row))),
-      checkpoints: database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().map(row => RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))) });
+      checkpoints: planCheckpoints(database) });
     const records = verifiedEvidenceSchemaRecords(database, admission, { installationId: inspection.installationId, profileId: inspection.profileId });
     const pending: EvidenceSchemaConversion[] = [];
     const recorded = (id: EvidenceSchemaConversion["id"], fresh: readonly unknown[], entries: (conversion: EvidenceSchemaConversion) => readonly unknown[]) => {
@@ -77,7 +88,8 @@ export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
       pending.push({ id: "profile-name-domain", ...binding, admissions: [...plan.admissions] });
     if (!recorded("retired-input-generation", plan.retirements, conversion => conversion.id === "retired-input-generation" ? conversion.retirements : []))
       pending.push({ id: "retired-input-generation", ...binding, retirements: [...plan.retirements] });
-    if (pending.length === 0) plans?.note(database, descriptorSet);
+    if (damage && pending.length) throw new Error("checkpoint-damage-conversion-pending");
+    if (!damage && pending.length === 0) plans?.note(database, descriptorSet);
     return { inspection, records: [...records.values()], pending };
   });
 }

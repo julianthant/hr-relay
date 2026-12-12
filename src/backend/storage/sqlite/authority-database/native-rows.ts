@@ -17,6 +17,7 @@ import { extractedArtifactFromRow } from "../extracted-artifact-row.js";
 import { generatedArtifactFromRow } from "../generated-artifacts.js";
 import { importedArtifactFromRow } from "../imported-artifacts.js";
 import { isNativeOrdinaryTable, nativeOrdinaryRecordFromRow, type NativeOrdinaryTable } from "../native-record-row.js";
+import { assertRunReadable } from "../authority-run-damage.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { readRunSettlementRow } from "../run-settlement-row.js";
 import { StoredArtifactKindSchema } from "../../../../models/storage/storage-vocabulary.js";
@@ -65,6 +66,7 @@ function parseNativeRecord<Schema extends z.ZodType>(
   database: DatabaseSync, row: unknown, input: { table: NativeOrdinaryTable; schema: Schema; recordKey?: string },
 ): z.output<Schema> {
   const { table, schema, recordKey } = input;
+  if (table === "run_checkpoints") assertRunReadable(database, z.object({ run_id: z.string() }).parse(row).run_id);
   const record = nativeOrdinaryRecordFromRow(table, row);
   if (table === "run_receipts") assertRefreshedReceiptSettlement(database, RunEvidenceReceiptSchema.parse(record), row);
   if (table === "write_intents") {
@@ -89,6 +91,7 @@ function readRecord<Schema extends z.ZodType>(
     return row === undefined ? undefined : schema.parse(commandFromRow(row));
   }
   if (table === "runs") {
+    assertRunReadable(context.database, recordKey);
     const row = context.statements.get`SELECT * FROM runs WHERE id = ${recordKey}`;
     if (row === undefined) return undefined;
     const record = runRecordFromRow(row);

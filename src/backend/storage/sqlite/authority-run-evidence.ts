@@ -15,7 +15,7 @@ import { DelegationManifestSchema } from "../../../rules/workflow/dependencies.j
 import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
 import { NativeCommandAuditSchema, commandFromRow, nativeAuditInspection, settledRunDeletionIds } from "./command-record-row.js";
 import { deletedRunFromRow } from "./deleted-run-row.js";
-import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { nativeOrdinaryRecordFromRow, storedCheckpointReference } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
 import { predecessorRunRecordFromRow, requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
 import { runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
@@ -32,7 +32,6 @@ import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, RUN
 import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchema } from "./run-terminal-contracts.js";
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
-
 export function authenticateStoredParkedWriteRecheck(
   repositories: Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
@@ -45,10 +44,8 @@ export function authenticateStoredParkedWriteRecheck(
     repositories.commandAudits.get(recheck.auditId),
   );
 }
-
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
-
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
   lifecycleRequest: (operation: string, request: unknown) => unknown }>;
 export const CURRENT_READERS: StoredReaders = { run: runRecordFromRow, command: raw => commandFromRow(raw), lifecycleRequest: (_operation, request) => request };
@@ -219,14 +216,17 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
     }
     if (record.payload.kind === "checkpoint-replayed" || record.payload.kind === "checkpoint-recorded") {
       const reference = record.payload.checkpoint;
-      const checkpoint = timelineEvidenceRepositories(database, read).runCheckpoints.get(reference.workflowId, reference.itemId,
-        reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
+      const checkpoint = storedCheckpointReference(database, reference, !appending && record.payload.kind === "checkpoint-recorded" ? run.envelope.runId : undefined, () => {
+        const stored = timelineEvidenceRepositories(database, read).runCheckpoints.get(reference.workflowId, reference.itemId,
+          reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
+        return stored === undefined ? undefined : timelineCheckpointReference(stored);
+      });
       if ((record.payload.kind === "checkpoint-recorded" && record.eventId !== deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference.workflowId, reference.itemId, reference.nodeId, reference.attempt, reference.claimGeneration)))
         || (appending ? record.payload.attempt !== run.envelope.attempt : record.payload.attempt > run.envelope.attempt)
         || (appending && record.payload.kind === "checkpoint-replayed" && Number(record.payload.claimGeneration) !== Number(run.claimGeneration))
         || reference.itemId !== run.envelope.itemId
         || checkpoint === undefined
-        || canonicalJsonStringify(timelineCheckpointReference(checkpoint)) !== canonicalJsonStringify(reference)) {
+        || canonicalJsonStringify(checkpoint) !== canonicalJsonStringify(reference)) {
         throw refuse("timeline-checkpoint-reference-mismatch");
       }
     }

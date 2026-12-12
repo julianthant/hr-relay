@@ -5,6 +5,7 @@ import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
   validateAuthorityChanges, readSingletonImage, type ChangeLogReader } from "../authority-change-admission.js";
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
 import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
+import { inspectRunDamage } from "../authority-run-damage.js";
 import { inspectStoredData } from "../authority-errors.js";
 import { assertNativeSchema, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
   startupImageDigest } from "../authority-inspection.js";
@@ -91,6 +92,11 @@ export type StartupOwner = {
   inspection?: AuthorityCopyInspection;
   readinessRows?: ReadinessRows;
 };
+
+export function inspectServingOpen<T>(db: DatabaseSync, inspect: () => T, writable = false) {
+  try { return { result: inspect(), confined: false as const }; }
+  catch (error) { return { result: inspectRunDamage(db, error, writable), confined: true as const }; }
+}
 
 export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {
   const operations = { baseline: changeLogBaseline, changes: readAuthorityChanges, validate: validateAuthorityChanges };

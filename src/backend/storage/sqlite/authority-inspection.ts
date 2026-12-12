@@ -101,7 +101,6 @@ export function assertPublishedAssistantNumbering(database: DatabaseSync): void 
   if (version < ASSISTANT_HISTORY_MIGRATION.version || !hasTable("workflow_workbook_selections")) throw new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED",
     { cause: new Error("assistant-unpublished-schema-numbering") });
 }
-
 export function assertNativeSchema(database: DatabaseSync, version = CURRENT_AUTHORITY_SCHEMA_VERSION, withoutRunSearch = false): void {
   assertPublishedAssistantNumbering(database);
   if (normalizedNativeSchema(database) !== expectedNativeSchema(version, withoutRunSearch)) throw authorityIntegrityError("authority-native-schema-shape-mismatch");
@@ -127,7 +126,8 @@ export function inspectNativeBackupCopy(database: DatabaseSync, expectedSchemaVe
   return withoutNativeRecordReadMemo(() => inspectNativeAuthorityImage(database, expectedSchemaVersion, false, false, true, true));
 }
 
-export function checkSqliteIntegrity(database: DatabaseSync): void {
+export function checkSqliteIntegrity(database: DatabaseSync, full = false): void {
+  if (full && database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check !== "ok") throw authorityIntegrityError("profile-startup-database-corrupt");
   const quickCheck = database.prepare("PRAGMA quick_check(1)").get();
   inspectStoredData(() => QuickCheckRowSchema.parse(quickCheck));
   const foreignKeyFailures = database.prepare("PRAGMA foreign_key_check").all();

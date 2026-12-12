@@ -4,6 +4,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
 import type { LogMutation } from "../../events/log-mutations.js";
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
+import { damageCursor, reproveDamage } from "../authority-run-damage.js";
 import { AuthorityWriterBusyError } from "../authority-errors.js";
 import type { SlowOperationHook } from "../authority-repositories.js";
 import { withNativeRecordReadScope } from "../run-record-row.js";
@@ -136,6 +137,8 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   const search = createRunSearchIndex(database);
   const priorSearch = search.publication();
   const insideDataVersion = readIntPragma(database, "data_version");
+  const cursor = damageCursor(database);
+  if (cursor !== undefined && insideDataVersion !== readState.validatedExternalDataVersion) reproveDamage(database);
   connection.guardLogoutPreimage();
   const result = withNativeRecordReadScope(work);
   if (state.dirty) {
@@ -148,6 +151,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   connection.assertOpen();
   connection.publishLogoutPostimage();
   const settleChangeLog = connection.prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
+  if (cursor !== undefined) reproveDamage(database, cursor);
   database.exec("COMMIT");
   if (searchValidation === "none" && !connection.hasChangeReader()) readState.validatedExternalDataVersion = readState.snapshotExternalDataVersion;
   settleChangeLog?.();
