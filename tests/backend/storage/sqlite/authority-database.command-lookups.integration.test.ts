@@ -65,6 +65,17 @@ it("reads continuation issuance for several runs without rescanning the journal 
     assert.ok(raw.prepare("SELECT run_id FROM main.run_references").all().length > 0);
     assert.equal(observed.scans.length, 1);
   } finally { observed.restore(); }
+  const [first] = cases;
+  for (const column of ["request_json", "unlisted_json"] as const) {
+    const control = observeLookups(1, column);
+    try {
+      h.database.withAuthorityReadSnapshot(() => {
+        h.database.dashboard.summaryWorkflows();
+        assert.throws(() => control.read(() => h.database.authority.lifecycleJournal.findContinuationIssue(first.runId, first.version),
+          { commands: [first.commandId], audits: [first.commandId] }), new RegExp(column, "u"));
+      });
+    } finally { control.restore(); }
+  }
 });
 
 async function settledRetriedDelegation() {
