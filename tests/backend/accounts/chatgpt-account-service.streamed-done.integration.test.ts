@@ -38,7 +38,7 @@ function wire(input: readonly StreamEvent[]): string { return input.map(event =>
 let providerSigningKeys: ReturnType<typeof createChatGptFixtureSigningKeys> | undefined;
 
 for (const operation of ["ocr", "assistant"] as const) {
-  for (const contentType of [undefined, "text/event-stream"]) it(`${operation} assembles fragmented done items (${contentType ?? "missing MIME"}) and checks a repeated completed output`, async () => {
+  for (const contentType of [undefined, "text/event-stream"]) it(`${operation} assembles fragmented done items (${contentType ?? "missing MIME"}) and accepts repeated output with trailing [DONE]`, async () => {
     const profileStart = performance.now();
     let profileMs = 0, rsaMs = 0;
     const f = await chatGptFixture(undefined, async () => {
