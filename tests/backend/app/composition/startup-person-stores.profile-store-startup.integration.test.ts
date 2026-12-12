@@ -49,6 +49,10 @@ it("seeds a private startup profile and retains it through shell boot and resume
     assert.equal(ids.length, 1);
     const root = join(profiles, ...ids);
     assertRetainedProfile(root);
+    {
+      using dashboard = new DatabaseSync(join(root, "dashboard.db"), { readOnly: true });
+      assert.equal(dashboard.prepare("SELECT count(*) AS n FROM debug_events WHERE json_extract(payload_json, '$.payload.event.reason') = 'synthetic-startup-profile'").get()?.n, 52_042);
+    }
     assert.ok(readdirSync(join(workspace, ".tracker", "fixture-keychain")).length > 0);
 
     const boot = probe(workspace, "--boot-only");

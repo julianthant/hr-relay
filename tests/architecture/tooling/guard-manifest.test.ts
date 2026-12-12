@@ -710,7 +710,7 @@ describe("reviewed architecture guard manifest", () => {
   it("pins the layering exceptions, including the approved parent-to-child workflow delegations", () => {
     assert.deepEqual(LAYERING_RATCHET, [
       ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
-      ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
+      ["models/dashboard/explorer-workflow.ts", "workflow-kit/validation/module-role.ts"],
       ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
       ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
       ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
