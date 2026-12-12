@@ -32,13 +32,13 @@ export function registerRunDetailRoutes(app: DashboardApp, deps: RunDetailRouteD
     const request = AttemptHistoryQuerySchema.parse(rawRouteQuery(c.req.url));
     if (deps.runDetail.itemAttemptHistory === undefined) throw new SectionUnavailableError("same-item attempt history is not composed");
     return c.body(await readRunAttemptHistoryBody(
-      deps.runDetail, runId, request, c.req.raw.signal, c.req.header("x-relay-tab"),
+      deps.runDetail, runId, request, { signal: c.req.raw.signal, tab: c.req.header("x-relay-tab") },
     ), 200, { "Content-Type": "application/json" });
   });
   app.get("/api/v1/runs/:runId/log-search", async (c) => {
     const { runId } = RunPathSchema.parse(c.req.param());
     const { q } = z.strictObject({ q: RunLogSearchQuerySchema }).parse(rawRouteQuery(c.req.url));
-    return c.body(await readRunLogSearchBody(deps.runDetail, runId, q, c.req.raw.signal, c.req.header("x-relay-tab")),
+    return c.body(await readRunLogSearchBody(deps.runDetail, runId, q, { signal: c.req.raw.signal, tab: c.req.header("x-relay-tab") }),
       200, { "Content-Type": "application/json" });
   });
 

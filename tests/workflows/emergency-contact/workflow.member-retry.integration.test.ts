@@ -138,7 +138,7 @@ async function retrySettledParent(parentFailure: boolean) {
   const notes = logs.timeline().filter(row => row.scope.kind === "run" && row.scope.runId === original.envelope.runId
     && row.payload.kind === "note" && row.payload.note.message === "Member retry updated this outcome. The earlier receipt is retained.");
   assert.equal(notes.length, 2);
-  const members = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, f.current(),
+  const members = readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, f.current(),
     f.database.authority.runs.listChildren(original.envelope.runId), f.resolve); assert.ok(members);
   assert.deepEqual(members.members.map(member => member.statusLabel), ["Saved", "Saved"]);
   assert.deepEqual(members.members.map(member => member.target.runId), [successful.envelope.runId, second.envelope.runId]);
@@ -484,7 +484,7 @@ for (const unknown of [false, true]) it(`refuses another member Retry after a ${
       listByRun: () => [], listByBusinessKey: () => [] } };
     assert.throws(() => assertDelegationRetryUnwritten(missingIntent, target, contactSaveMember.descriptor), /delegation-accounting-write-checkpoint-present/);
   }
-  const rows = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, f.current(),
+  const rows = readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, f.current(),
     f.database.authority.runs.listChildren(f.parentRun.envelope.runId), f.resolve); assert.ok(rows);
   assert.equal(rows.members[0]?.statusLabel, "Saved");
 });

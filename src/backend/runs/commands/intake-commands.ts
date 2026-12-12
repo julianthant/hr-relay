@@ -84,7 +84,6 @@ export function executeIntake(
     return parse;
   };
 
-  // Commands use the settled session header selection; never rediscover an unrecorded header row.
   const currentLayout = (): IntakeLayout => {
     const headerRowIndex = current.headerRowIndex;
     if (headerRowIndex === null) {
@@ -126,8 +125,6 @@ export function executeIntake(
       }
       const selection = resolveInspectSelection(current, request.payload);
       const parse = parseAt(selection.sheet, selection.headerRowIndex);
-      // Discovery settles the header row when the operator has not chosen one,
-      // so the settled index is the parse's, never the request's.
       const settled = parse.layout === null ? null : parse.layout.headerRowIndex;
       if (selection.sheet === current.sheet && settled === current.headerRowIndex) {
         if (comparisonManifestId === current.comparisonManifestId) return noOp();
@@ -178,8 +175,6 @@ export function executeIntake(
       }
       const held = current.bindings.find((entry) => entry.targetFieldId === request.payload.targetFieldId);
       if (held !== undefined && held.sourceColumnId === request.payload.sourceColumnId) return noOp();
-      // THE one mint (ref data-intake-and-edit-data ). It re-proves both checks above against the
-      // projection and the detected columns; a suggestion cannot reach it.
       const binding = confirmBinding({
         projection,
         detected: layout.columns,
@@ -272,7 +267,6 @@ export function executeIntake(
       const descriptor = resolveDescriptorOrReject(dependencies, request, current.workflow);
       const layout = currentLayout();
       const planning = workflowPlanning(descriptor);
-      // Re-derive dispositions from retained inputs and `readAt`; never store the result of this pass.
       validateIntakeRows({
         workflow: current.workflow,
         sourceSha256: current.artifact.sha256,
@@ -347,8 +341,6 @@ export function executeIntake(
       const layout = currentLayout();
       const planning = workflowPlanning(descriptor);
       const canonicalInputSchemaHash = deriveSchemaHash(descriptor.canonicalInput, "output");
-      // Re-derived against the RETAINED `readAt`, so the manifest this writes is
-      // the plan the operator reviewed — never one the clock moved underneath.
       const plan = deriveIntakeEnqueuePlan({
         session: {
           workflow: current.workflow,
@@ -390,7 +382,6 @@ export function executeIntake(
         reject(request, "policy-refused", "the exact current Intake review must be confirmed; reload and review before running");
       }
 
-      // Every enqueued config identity must resolve to its retained snapshot.
       const { configFingerprint, configSnapshotId } = selectNewRunIdentity(repositories, dependencies.configIdentity);
       const snapshot = repositories.configSnapshots.get(configSnapshotId);
       if (snapshot === undefined) {
@@ -417,61 +408,58 @@ export function executeIntake(
         repositories,
         dependencies.lifecycle,
         (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
-        descriptor,
         {
-          commandId: request.commandId, actorId: request.requestedBy,
-          workflow: current.workflow,
-          descriptorVersion: descriptor.version,
-          contractFingerprint: descriptor.contractFingerprint,
-          resolvedInstance: resolveInstances(descriptor, undefined),
-          configFingerprint,
-          configSnapshotId,
+          descriptor,
+          envelope: {
+            commandId: request.commandId, actorId: request.requestedBy,
+            workflow: current.workflow,
+            descriptorVersion: descriptor.version,
+            contractFingerprint: descriptor.contractFingerprint,
+            resolvedInstance: resolveInstances(descriptor, undefined),
+            configFingerprint,
+            configSnapshotId,
 
-          shape: "single",
-          // A spreadsheet fan-out is the definition of bulk, and this is a
-          // server stamp rather than a caller claim (ref dashboard-surfaces ).
-          priority: "bulk",
-          dryRun: request.payload.dryRun,
-          ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
-          appVersion: dependencies.appVersion,
+            shape: "single",
+            priority: "bulk",
+            dryRun: request.payload.dryRun,
+            ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
+            appVersion: dependencies.appVersion,
 
-          session: {
-            sessionId: dependencies.ids.uuid(),
-            origin: {
-              kind: "intake-manifest",
-              intakeManifestId: plan.manifest.manifestId,
-              actorId: request.requestedBy,
+            session: {
+              sessionId: dependencies.ids.uuid(),
+              origin: {
+                kind: "intake-manifest",
+                intakeManifestId: plan.manifest.manifestId,
+                actorId: request.requestedBy,
+              },
             },
           },
+          planned: plan.manifest.validRows.map((row) => {
+            let admitted: ReturnType<typeof admitProtectedInput>;
+            try { admitted = admitProtectedInput(descriptor, [row.parsedInput]); }
+            catch (error) { reject(request, "invalid-state", error instanceof Error ? error.message : String(error)); }
+            if (admitted.length !== 1) throw new Error("intake protected-input admission count mismatch");
+            let canonicalInput: unknown;
+            try {
+              canonicalInput = planning.parseCanonicalInput(row.parsedInput);
+            } catch (error) {
+              throw new Error(
+                `intake manifest ${plan.manifest.manifestId} source row ${String(row.sourceRow)} does not satisfy `
+                + `${current.workflow}'s canonical input schema; nothing was enqueued`,
+                { cause: error },
+              );
+            }
+            return {
+              itemId: row.itemId,
+              title: planning.title(row.parsedInput), subtitle: planning.subtitle(row.parsedInput),
+              matchKey: planning.matchKey(row.parsedInput),
+              rawInput: row.parsedInput,
+              parsedInput: { schemaHash: canonicalInputSchemaHash, value: canonicalInput, protectedBindings: admitted[0].bindings },
+            };
+          }),
+          now,
+          origin: `intake manifest ${plan.manifest.manifestId}`,
         },
-        plan.manifest.validRows.map((row) => {
-          let admitted: ReturnType<typeof admitProtectedInput>;
-          try { admitted = admitProtectedInput(descriptor, [row.parsedInput]); }
-          catch (error) { reject(request, "invalid-state", error instanceof Error ? error.message : String(error)); }
-          if (admitted.length !== 1) throw new Error("intake protected-input admission count mismatch");
-          let canonicalInput: unknown;
-          try {
-            // Parse stored manifests through the current canonical schema, never ingress defaults.
-            canonicalInput = planning.parseCanonicalInput(row.parsedInput);
-          } catch (error) {
-            throw new Error(
-              `intake manifest ${plan.manifest.manifestId} source row ${String(row.sourceRow)} does not satisfy `
-              + `${current.workflow}'s canonical input schema; nothing was enqueued`,
-              { cause: error },
-            );
-          }
-          return {
-            itemId: row.itemId,
-            title: planning.title(row.parsedInput), subtitle: planning.subtitle(row.parsedInput),
-            matchKey: planning.matchKey(row.parsedInput),
-            // The manifest's own stored value IS this run's ingress: it is what
-            // intake submitted, and `validRows[].inputHash` pins its bytes.
-            rawInput: row.parsedInput,
-            parsedInput: { schemaHash: canonicalInputSchemaHash, value: canonicalInput, protectedBindings: admitted[0].bindings },
-          };
-        }),
-        now,
-        `intake manifest ${plan.manifest.manifestId}`,
       );
 
       const updated = repositories.intakeSessions.update({
