@@ -4,17 +4,18 @@ Run the profile command from a Relay checkout other than the copy you are updati
 
 | Command | Worktree | Source | Backend / frontend |
 | --- | --- | --- | --- |
-| `npm run profile:staging` | `~/Projects/hr-relay-staging` | `origin/staging` | 3941 / 5175 |
-| `npm run profile:development` | `~/Projects/hr-relay-dev` | `origin/development` | 3940 / 5176 |
+| `npm run profile -- staging` | `~/Projects/hr-relay-staging` | `origin/staging` | 3941 / 5175 |
+| `npm run profile -- development` | `~/Projects/hr-relay-dev` | `origin/development` | 3940 / 5176 |
 
 1. Run the command for the desired profile. It fetches the branch, checks out its exact commit in
-   a detached worktree, installs dependencies, and prints the profile, ref, SHA, ports, and start
-   command. The branch must contain its isolated dashboard launcher.
+   a detached worktree, installs dependencies, records the branch in that worktree, and prints the
+   profile, ref, SHA, ports, and the start command. The branch must contain the branch-reading launcher.
+   Run `npm run dashboard` in the refreshed staging or development copy.
 2. [Sign in to the copy](#sign-in), then quit the dashboard without signing out.
-3. Run the same profile command with `-- --source-person <production profile UUID>` to import the
+3. Run the same profile command with `--source-person <production profile UUID>` to import the
    workbook library and run history into the selected isolated person. Use that same argument on subsequent
    refreshes. For example, the staging command is
-   `npm run profile:staging -- --source-person <production profile UUID>`.
+   `npm run profile -- staging --source-person <production profile UUID>`.
 
 The isolated dashboard must be stopped for setup or refresh. The command holds its lifetime lock
 through checkout, dependency installation, and import and refuses dirty or unrelated worktrees.
@@ -49,8 +50,9 @@ refuses keychain changes and Duo signing.
 
 ## Sign in
 
-From the copy checkout, run `npx tsx scripts/profiles/copy-signin.ts development` or use
-`staging` for the staging copy. Stop any running copy dashboard before using this launcher.
+From the copy checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout branch
+selects the profile. A positional that names the other profile is refused. Stop any running copy
+dashboard before using this launcher.
 The command opens a dashboard window and keeps the copy running until you close the window
 or press Ctrl+C. Use the same command to resume that window's session when you haven't
 signed out.
@@ -67,7 +69,8 @@ and the resume proof never appear in the output.
 
 For an approved dry run on a prepared disposable Development clone, set
 `RELAY_RUNTIME_PROFILE=development` and `RELAY_DISPOSABLE_PROFILE_WORKSPACE` to the clone's
-absolute workspace path. Then run `npx tsx scripts/profiles/copy-signin.ts development --skip-queued-restore`.
+absolute workspace path. From the development copy checkout, run
+`npx tsx scripts/profiles/copy-signin.ts --skip-queued-restore`.
 The launcher pauses copied queued jobs and keeps shutdown-paused runs parked before startup completes. Use **Start dry run**
 to queue the approved run. If sign-in requires Duo, disable Fast Duo in the clone's settings and
 have the operator approve the prompt.
