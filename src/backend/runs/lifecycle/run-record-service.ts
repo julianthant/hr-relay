@@ -148,7 +148,7 @@ export class RunRecordService extends RunDelegation {
       if (!this.runtimeMatches(runtimeConfig)) return refused({ reason: "runtime-stale" });
       const slot = repositories.workerSlots.get(workerId);
       if (slot === undefined || slot.retiredAt !== null || slot.workflow !== workflow || slot.paused) return refused({ reason: "none-eligible" });
-      if (journal.state === "replay") return this.replayClaim(journal, workerId);
+      if (journal.state === "replay") return this.#replayClaim(journal, workerId);
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
@@ -162,7 +162,7 @@ export class RunRecordService extends RunDelegation {
     });
   }
 
-  private replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
+  #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
     const replayed = this.replayRun(journal.result);
     if (replayed.state !== "refused" && "run" in replayed && "workerId" in replayed.run.lifecycle
       && replayed.run.lifecycle.workerId !== workerId) return refused({ reason: "none-eligible" });
@@ -183,11 +183,11 @@ export class RunRecordService extends RunDelegation {
       if (current.run.version !== request.expectedVersion) {
         return refused({ reason: "conflict", currentVersion: current.run.version });
       }
-      return this.applyTransition({ repositories, current, journal }, request);
+      return this.#applyTransition({ repositories, current, journal }, request);
     });
   }
 
-  private applyTransition(context: Context, request: Transition): RunMutationOutcome {
+  #applyTransition(context: Context, request: Transition): RunMutationOutcome {
     const { repositories, current, journal } = context;
     if ("ocrReviewRevision" in request) {
       const authorizeRevision = () => {
@@ -211,11 +211,11 @@ export class RunRecordService extends RunDelegation {
       this.recordJournal(repositories, journal.command, journalRun(result.run), current.run.lifecycle);
       return { state: "applied" as const, run: result.run };
     }
-    if (!("lifecycle" in request)) return this.updatePresentation(context, request);
-    return this.changeState(context, request);
+    if (!("lifecycle" in request)) return this.#updatePresentation(context, request);
+    return this.#changeState(context, request);
   }
 
-  private updatePresentation({ repositories, current, journal }: Context,
+  #updatePresentation({ repositories, current, journal }: Context,
     request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
     if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
     if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
@@ -240,7 +240,7 @@ export class RunRecordService extends RunDelegation {
     return { state: "applied" as const, run: result.run };
   }
 
-  private changeState(context: Context, request: StateChange): RunMutationOutcome {
+  #changeState(context: Context, request: StateChange): RunMutationOutcome {
     const { repositories, current, journal } = context;
     const cancellationSource = cancellationOrigin(repositories, request, current.run);
     if (cancellationSource !== undefined && current.run.lifecycle.state === "queued"
@@ -254,7 +254,7 @@ export class RunRecordService extends RunDelegation {
         return { state: "applied" as const, run: requested.run };
       }
     }
-    const pending = this.cancelTree(context, request);
+    const pending = this.#cancelTree(context, request);
     if (pending !== undefined) return pending;
     if (runClaim(current.run) !== undefined) {
       if (request.lifecycle.state !== "terminal" || request.lifecycle.outcome !== "cancelled") {
@@ -268,10 +268,10 @@ export class RunRecordService extends RunDelegation {
       this.recordJournal(repositories, journal.command, journalRun(requested.run), current.run.lifecycle);
       return { state: "applied" as const, run: requested.run };
     }
-    return this.settleTransition(context, request);
+    return this.#settleTransition(context, request);
   }
 
-  private cancelTree({ repositories, current, journal }: Context, request: StateChange) {
+  #cancelTree({ repositories, current, journal }: Context, request: StateChange) {
     if (request.lifecycle.state === "terminal"
       && request.lifecycle.outcome === "cancelled"
       && current.run.envelope.parent === undefined
@@ -305,11 +305,11 @@ export class RunRecordService extends RunDelegation {
         }
       };
       for (const member of members) cancelMember(member);
-      return this.pendingCancellation({ repositories, current, journal }, members, summary);
+      return this.#pendingCancellation({ repositories, current, journal }, members, summary);
     }
   }
 
-  private pendingCancellation({ repositories, current, journal }: Context, members: RunRecord[],
+  #pendingCancellation({ repositories, current, journal }: Context, members: RunRecord[],
     summary: { errorSummary?: string }) {
     const stillActive = members
       .map((member) => repositories.runs.get(member.envelope.runId))
@@ -327,7 +327,7 @@ export class RunRecordService extends RunDelegation {
     }
   }
 
-  private settleTransition({ repositories, current, journal }: Context, request: StateChange): RunMutationOutcome {
+  #settleTransition({ repositories, current, journal }: Context, request: StateChange): RunMutationOutcome {
     const isWriteResolution = "writeResolution" in request;
     if (isWriteResolution && current.run.lifecycle.state !== "parked-write") {
       return refused({ reason: "illegal-transition", from: current.run.lifecycle.state,

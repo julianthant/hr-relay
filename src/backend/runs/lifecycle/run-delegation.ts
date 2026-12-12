@@ -92,14 +92,14 @@ export abstract class RunDelegation extends RunAdmission {
             title: workflowPlanning(descriptor).title(child.input.parsed.value),
             subtitle: workflowPlanning(descriptor).subtitle(child.input.parsed.value),
           })), actorId: "local-operator" });
-          this.appendReplacements({ outcome, replacements, relatedRunChanges, sourceCommandId });
+          this.#appendReplacements({ outcome, replacements, relatedRunChanges, sourceCommandId });
         }
       }
       return replacements;
     });
   }
 
-  private appendReplacements({ outcome, replacements, relatedRunChanges, sourceCommandId }: {
+  #appendReplacements({ outcome, replacements, relatedRunChanges, sourceCommandId }: {
     outcome: ReturnType<RunDelegation["recover"]>; replacements: RunRecord[]; relatedRunChanges: RelatedRunChange[]; sourceCommandId: string;
   }) {
     if (outcome.state === "refused") throw new RunContinuationRefusedError(`run-continuation-child-${outcome.refusal.reason}`);

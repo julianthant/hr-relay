@@ -62,7 +62,7 @@ export abstract class RunAdmission extends RunInterrupts {
       const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
       if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
       if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
-      const identity = this.creationIdentity(repositories, request);
+      const identity = this.#creationIdentity(repositories, request);
       if ("state" in identity) return identity;
       const { itemId, buildId } = identity;
       const now = this.dependencies.clock.now().toISOString();
@@ -93,7 +93,7 @@ export abstract class RunAdmission extends RunInterrupts {
     return outcome;
   }
 
-  private creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
+  #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
     const itemId = deriveItemId(request.workflow, request.matchKey);
     let buildId = approvalBuildId(repositories, request.parent);
     if (request.retryOf !== undefined) {

@@ -126,18 +126,18 @@ export abstract class RunInterrupts extends RunHistory {
         this.recordJournal(repositories, journal.command, journalRun(current));
         return { state: "applied" as const, run: current };
       }
-      return this.applyInterrupt(repositories, request, current, { operation, withdrawn, admission, next, journal });
+      return this.#applyInterrupt(repositories, request, current, { operation, withdrawn, admission, next, journal });
     });
   }
 
-  private applyInterrupt(repositories: AuthorityRepositories, request: PauseRequest, current: RunRecord,
+  #applyInterrupt(repositories: AuthorityRepositories, request: PauseRequest, current: RunRecord,
     context: { operation: "pause" | "resume"; withdrawn: boolean; admission: Admission;
       next: Extract<ReturnType<typeof interruptTransition>, { state: "applied" }>; journal: NewJournal }) {
     const { operation, withdrawn, admission, next, journal } = context;
     const evidence = resumeEvidence(repositories, request, operation, withdrawn);
     if (evidence === undefined) return refused({ reason: "policy-refused" });
     const now = this.dependencies.clock.now().toISOString();
-    const { accountingResume, resumeAuthorization } = this.resumeAccounting(repositories, current, request, operation === "resume" && evidence.length > 0);
+    const { accountingResume, resumeAuthorization } = this.#resumeAccounting(repositories, current, request, operation === "resume" && evidence.length > 0);
     if (operation === "resume" && admission.state !== "open") {
       const runtime = repositories.runtimeConfig.get();
       if (runtime === undefined) throw new ApplicationAdmissionRefusedError("application-runtime-unavailable");
@@ -154,7 +154,7 @@ export abstract class RunInterrupts extends RunHistory {
     return { state: "applied" as const, run: result.run };
   }
 
-  private resumeAccounting(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest, resumed: boolean) {
+  #resumeAccounting(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest, resumed: boolean) {
     const resumeDescriptor = resumed
       ? this.dependencies.resolveDescriptor?.(current.envelope.workflow) : undefined;
     if (resumed && resumeDescriptor === undefined)

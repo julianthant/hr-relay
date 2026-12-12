@@ -148,11 +148,11 @@ export class RunJournal {
 
   private recordLifecycleEvent(repositories: AuthorityRepositories, operation: LifecycleOperation,
     commandId: string, run: RunRecord): void {
-    this.recordRefresh(repositories, operation, run);
+    this.#recordRefresh(repositories, operation, run);
     if (["claim-next", "transition", "worker-transition", "terminalize", "requeue", "recover-crash"].includes(operation)) {
       const lifecycle = run.lifecycle;
       if (lifecycle.state === "parked-write") {
-        return this.recordParked(repositories, commandId, run, lifecycle);
+        return this.#recordParked(repositories, commandId, run, lifecycle);
       }
       const event = operation === "claim-next" && lifecycle.state === "claimed"
         ? { t: "run.claimed", workerId: lifecycle.workerId, claimGeneration: run.claimGeneration }
@@ -182,7 +182,7 @@ export class RunJournal {
     }
   }
 
-  private recordRefresh(repositories: AuthorityRepositories, operation: LifecycleOperation, run: RunRecord) {
+  #recordRefresh(repositories: AuthorityRepositories, operation: LifecycleOperation, run: RunRecord) {
     if (operation === "terminalize" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
       && run.delegationRefresh !== undefined) {
       const initial = repositories.runResults.getInitialSettlement(run.envelope.runId);
@@ -199,7 +199,7 @@ export class RunJournal {
     }
   }
 
-  private recordParked(repositories: AuthorityRepositories, commandId: string, run: RunRecord,
+  #recordParked(repositories: AuthorityRepositories, commandId: string, run: RunRecord,
     lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>) {
     const intent = repositories.writeIntents.get(lifecycle.writeIntentId);
     if (intent === undefined || (intent.status !== "parked" && intent.status !== "attempting")
