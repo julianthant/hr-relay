@@ -39,6 +39,14 @@ function diagnosticBytes(now: Date, event: ProfileOnboardingDuoEvent) {
   return Buffer.from(`${JSON.stringify(record)}\n`);
 }
 
+function rotateLogs(paths: readonly string[]) {
+  const last = paths[FILE_COUNT - 1];
+  if (lstatSync(last, { throwIfNoEntry: false }) !== undefined) unlinkSync(last);
+  for (let index = FILE_COUNT - 2; index >= 0; index--) {
+    if (lstatSync(paths[index], { throwIfNoEntry: false }) !== undefined) renameSync(paths[index], paths[index + 1]);
+  }
+}
+
 export function appendDuoDiagnostic(machineRoot: string, now: Date, event: ProfileOnboardingDuoEvent): void {
   try {
     const bytes = diagnosticBytes(now, event);
@@ -54,13 +62,7 @@ export function appendDuoDiagnostic(machineRoot: string, now: Date, event: Profi
       return Number(stat.size);
     });
     const path = paths[0];
-    if (sizes[0] + bytes.length > MAX_FILE_BYTES) {
-      const last = paths[FILE_COUNT - 1];
-      if (lstatSync(last, { throwIfNoEntry: false }) !== undefined) unlinkSync(last);
-      for (let index = FILE_COUNT - 2; index >= 0; index--) {
-        if (lstatSync(paths[index], { throwIfNoEntry: false }) !== undefined) renameSync(paths[index], paths[index + 1]);
-      }
-    }
+    if (sizes[0] + bytes.length > MAX_FILE_BYTES) rotateLogs(paths);
     appendRecord(path, bytes);
   } catch {
     throw new DuoDiagnosticLogError();

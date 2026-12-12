@@ -3,7 +3,9 @@ import type { SharePointBrowserTransferInput, SharePointBrowserTransferResult } 
 export async function sharePointBrowserTransport(input: SharePointBrowserTransferInput): Promise<SharePointBrowserTransferResult> {
   const chunks: string[] = [];
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let failed = false, tooLarge = false, cleanupFailed = false;
+  let refusal: Readonly<{ state: "transfer-refused" }> | undefined;
+  const cleanupFailures: ("reader-cancel" | "reader-release")[] = [];
+  let tooLarge = false;
   const checks = { validate(response: Response) {
     if (response.status !== 200 || response.redirected || new URL(response.url).origin !== input.origin || new URL(response.url).href !== new URL(input.url).href) throw new Error("response");
     const length = response.headers.get("content-length");
@@ -31,9 +33,7 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
         }
       },
     };
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
       total += part.value.byteLength;
       if (total > input.limit) { tooLarge = true; throw new Error("limit"); }
       if (prefix.length < 512) prefix += new TextDecoder().decode(part.value.subarray(0, 512 - prefix.length));
@@ -41,11 +41,11 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
     }
     if (total === 0 || /^\s*<(?:!doctype\s+html|html|form)(?:\s|>)/iu.test(prefix)) throw new Error("body");
     if (pending.length > 0) chunks.push(btoa(pending));
-  } catch { failed = true; chunks.length = 0; } finally {
+  } catch { refusal = { state: "transfer-refused" }; } finally {
     if (reader !== undefined) {
-      try { await reader.cancel(); } catch { cleanupFailed = true; }
-      try { reader.releaseLock(); } catch { cleanupFailed = true; }
+      try { await reader.cancel(); } catch { cleanupFailures.push("reader-cancel"); }
+      try { reader.releaseLock(); } catch { cleanupFailures.push("reader-release"); }
     }
   }
-  return { chunks, failed, tooLarge, cleanupFailed };
+  return { chunks: refusal === undefined ? chunks : [], failed: refusal !== undefined, tooLarge, cleanupFailed: cleanupFailures.length !== 0 };
 }
