@@ -1,0 +1,180 @@
+import type { StateRuleContext } from "./state-rules.js";
+import { expect, type Page } from "@playwright/test";
+
+const CONTROL_SELECTOR = 'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="checkbox"], '
+  + '[role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="combobox"], [tabindex]';
+
+interface FocusProbeControl {
+  readonly index: string;
+  readonly label: string;
+  readonly composite: boolean;
+  readonly radios: string | null;
+}
+type FocusStop = { readonly index: string | null; readonly nowhere: boolean; readonly ring: boolean; readonly element: string };
+
+function focusTools() {
+  const stoodInFor = (element: Element): readonly Element[] => {
+    const box = element.getBoundingClientRect();
+    const overlay = element instanceof HTMLInputElement && getComputedStyle(element).opacity === "0";
+    const field = element.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea") ? element.closest('[data-slot="search-field-group"], .ds-secret-input') : null;
+    if (field !== null) return [element, field];
+    if (!(element instanceof HTMLInputElement) || box.width > 1 && box.height > 1 && !overlay) return [element];
+    return [...element.labels ?? []].flatMap(label => [label, ...label.querySelectorAll("*")]).filter(part => part !== element);
+  };
+  const look = (element: Element): string => JSON.stringify(stoodInFor(element).map(part => {
+    const style = getComputedStyle(part);
+    const outline = style.outlineStyle === "none" || Number.parseFloat(style.outlineWidth) === 0 ? "none" : `${style.outlineWidth} ${style.outlineColor}`;
+    return [outline, style.boxShadow, style.borderColor, style.backgroundColor];
+  }));
+  const delegatesFocus = (element: HTMLElement) => {
+    if (element.getAttribute("role") === "tablist" && element.querySelector('[role="tab"][aria-selected="true"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
+    if (element.getAttribute("role") === "menu" && element.querySelector('[role^="menuitem"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
+    if (element.getAttribute("tabindex") === "-1") {
+      const settingsPath = element.getAttribute("data-settings-path");
+      if (settingsPath !== null && element.matches('div[role="group"]')
+        && element.closest("[data-settings-target]")?.getAttribute("data-settings-target") === settingsPath) return true;
+      if (!element.matches('a[href], button, input, select, textarea, [role]:not([role="dialog"], [role="alertdialog"])')) return true;
+    }
+    return false;
+  };
+  return { stoodInFor, look, delegatesFocus };
+}
+
+function tagControls({ stoodInFor, look, delegatesFocus }: ReturnType<typeof focusTools>, selector: string) {
+  const controls: FocusProbeControl[] = [];
+  const still = document.createElement("style");
+  still.setAttribute("data-state-rule-still", "");
+  still.textContent = "* { transition: none !important; }";
+  document.head.append(still);
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  const composite = '[role="radiogroup"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="toolbar"], [role="grid"], [role="tree"]';
+  for (const element of document.querySelectorAll<HTMLElement>(`body :is(${selector})`)) {
+    const visibleParts = () => {
+      const box = element.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0 || getComputedStyle(element).visibility === "hidden") return [];
+      const shown = stoodInFor(element).filter(part => { const partBox = part.getBoundingClientRect(); return partBox.width > 1 && partBox.height > 1; });
+      if (shown.length === 0) return [];
+      if (element.matches(':disabled, [aria-disabled="true"]') || element.closest('[inert], [aria-hidden="true"]') !== null) return [];
+      return shown;
+    };
+    const shown = visibleParts();
+    if (shown.length === 0 || delegatesFocus(element)) continue;
+    const index = String(controls.length);
+    element.setAttribute("data-state-rule-control", index);
+    element.setAttribute("data-state-rule-look", look(element));
+    const stoodIn = shown[0] instanceof HTMLElement && shown[0] !== element ? shown[0].innerText : element.innerText;
+    const text = (element.getAttribute("aria-label") ?? stoodIn).trim().slice(0, 40);
+    const radio = element instanceof HTMLInputElement && element.type === "radio";
+    controls.push({ index, label: text === "" ? `<${element.tagName.toLowerCase()} class="${element.className.slice(0, 60)}">` : `"${text}"`,
+      composite: !radio && element.closest(composite) !== null, radios: radio ? `${element.form?.id ?? ""}/${element.name}` : null });
+  }
+  return controls;
+}
+
+function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: string): FocusStop {
+  if (indexToFocus !== undefined) document.querySelector<HTMLElement>(`[data-state-rule-control="${indexToFocus}"]`)?.focus();
+  const active = document.activeElement;
+  if (active === null) return { index: null, nowhere: true, ring: false, element: "(none)" };
+  const index = active.getAttribute("data-state-rule-control");
+  const attributes = ["id", "role", "tabindex", "aria-label"].flatMap(name => {
+    const value = active.getAttribute(name);
+    return value === null ? [] : [` ${name}=${JSON.stringify(value)}`];
+  });
+  return { index, nowhere: active === document.body, ring: index !== null && look(active) !== active.getAttribute("data-state-rule-look"),
+    element: `<${active.localName}${attributes.join("")}>` };
+}
+
+type ReadFocus = (index?: string) => Promise<FocusStop>;
+
+async function walkWidget(page: Page, read: ReadFocus, members: number, rings: Map<string, boolean>) {
+  for (const key of ["ArrowRight", "ArrowDown"]) {
+    for (let moves = 0; moves < members; moves += 1) {
+      const before = (await read()).index;
+      await page.keyboard.press(key);
+      let moved = await read();
+      for (let waited = 0; waited < 10 && moved.index === before; waited += 1) {
+        await page.waitForTimeout(20);
+        moved = await read();
+      }
+      if (moved.index === null || rings.has(moved.index)) break;
+      rings.set(moved.index, moved.ring);
+    }
+  }
+}
+
+async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: readonly FocusProbeControl[], read: ReadFocus) {
+  const rings = new Map<string, boolean>();
+  const tabStops = new Set<string>();
+  const byIndex = new Map(controls.map(control => [control.index, control]));
+  const members = controls.filter(control => control.composite).length;
+  let wrapped = false;
+  let lastTabIndex: number | undefined;
+  const droppedFocus = (tabIndex: number) => wrapped && tabStops.size === 0 && lastTabIndex !== undefined && tabIndex > lastTabIndex;
+  const record = (stop: FocusStop) => {
+    const control = stop.index === null ? undefined : byIndex.get(stop.index);
+    recordTabStop?.(control === undefined ? stop.element : `${stop.element} ${control.label.replace(/\s+/gu, " ")}`);
+    return control;
+  };
+  for (let presses = 0; presses < controls.length * 2 + 20 && rings.size < controls.length; presses += 1) {
+    await page.keyboard.press("Tab");
+    const stop = await read();
+    const control = record(stop);
+    if (stop.nowhere) {
+      if (wrapped) break;
+      wrapped = true;
+      tabStops.clear();
+      continue;
+    }
+    if (stop.index === null) continue;
+    const tabIndex = Number(stop.index);
+    if (droppedFocus(tabIndex)) break;
+    if (tabStops.has(stop.index)) break;
+    tabStops.add(stop.index);
+    lastTabIndex = tabIndex;
+    if (rings.has(stop.index)) continue;
+    rings.set(stop.index, stop.ring);
+    if (control?.composite !== true) continue;
+    await walkWidget(page, read, members, rings);
+  }
+  return rings;
+}
+
+function clearControls() {
+  document.querySelector("[data-state-rule-still]")?.remove();
+  for (const element of document.querySelectorAll("[data-state-rule-control]")) {
+    element.removeAttribute("data-state-rule-control");
+    element.removeAttribute("data-state-rule-look");
+  }
+}
+
+export async function namedAndFocusable(context: StateRuleContext): Promise<readonly string[]> {
+  const { page } = context;
+  const found: string[] = [];
+  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+  const tools = await page.evaluateHandle(focusTools);
+  try {
+    const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+    const read: ReadFocus = index => tools.evaluate(readFocus, index);
+    for (const { index, label } of controls) {
+      const named = await expect(page.locator(`[data-state-rule-control="${index}"]`)).toHaveAccessibleName(/\S/u, { timeout: 250 })
+        .then(() => true, () => false);
+      if (!named) found.push(`${label} has no name`);
+    }
+    const rings = await walkTabs(context, controls, read);
+    const reachedGroups = new Set(controls.filter(control => control.radios !== null && rings.has(control.index)).map(control => control.radios));
+    for (const { index, radios } of controls) {
+      if (radios === null || rings.has(index) || !reachedGroups.has(radios)) continue;
+      const stop = await read(index);
+      if (stop.index === index) rings.set(index, stop.ring);
+    }
+    for (const { index, label } of controls) {
+      const ring = rings.get(index);
+      if (ring === undefined) found.push(`${label} cannot be reached with the keyboard`);
+      else if (!ring) found.push(`${label} shows no focus ring`);
+    }
+  } finally {
+    try { await page.evaluate(clearControls); }
+    finally { await tools.dispose(); }
+  }
+  return found;
+}

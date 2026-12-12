@@ -146,14 +146,14 @@ export function createOnboardingRunWorld() {
           ...(candidate.referenceDigest === undefined || candidate.workbookVersion === undefined ? {}
             : { referenceDigest: candidate.referenceDigest, workbookVersion: candidate.workbookVersion }) } });
     };
-    /** Saves one extra library spreadsheet and returns its pick as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
+
     const checkSheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | Date)[])[]) => {
       const extra = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `check-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
       return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: library.read(extra.libraryId).version };
     };
-    /** The start request with the required roster pick and these extra spreadsheets as the second check. */
+
     const withChecks = (picks: readonly ReturnType<typeof checkSheet>[]) => ({ ...request, workbookReferences: [...request.workbookReferences, ...picks] });
     return { ...h, profile, profilePath, key, library, repository, id: saved.libraryId, secondId: second?.libraryId, selection, request, plan, start, edit, park, section, choice,
       checkSheet, withChecks, snapshots: () => snapshots };
@@ -166,7 +166,7 @@ export function createOnboardingRunWorld() {
     rosterEmail?: string; crmEmail?: string;
     protectedSubmissionBindings?: readonly ProtectedInputBinding[];
     personMatch?: z.output<typeof SearchPersonMatchOutputSchema>; ssn?: string;
-    /** The operator cancels when the library patch starts after filing, so the run ends cancelled with its receipts committed. */
+
     cancelAfterFiling?: boolean;
     hire?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">;
     newHireReceiptEid?: Eid;
@@ -205,7 +205,7 @@ export function createOnboardingRunWorld() {
         calls.push({ system: "i9", input }); return i9.readSection2Signer(input);
       } }),
     });
-    const manager = await sessionManagerFor(sessions, f.clock, undefined, undefined, duoCeremonyGatesOver(f.database, f.clock));
+    const manager = await sessionManagerFor(sessions, f.clock, undefined, { duoCeremony: duoCeremonyGatesOver(f.database, f.clock) });
     managers.push(manager);
     const lifecycle = testRunLifecycle(f.database, f.clock), emitter = recordingTimelineEmitter(f.database, f.clock).emitter;
     const scheduler = new ManualScheduler(f.clock), ids = { uuid: randomUUID }, log = recordingLogger().log;

@@ -987,7 +987,7 @@
         "tests/support/helpers/browser/crm-hire-page.ts",
         "tests/support/helpers/browser/crm-idocs-page.ts",
         "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts",
-        "tests/support/helpers/phase1f-executor-harness.ts",
+        "tests/support/helpers/executor-sessions.ts",
         "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts",
         "tests/workflows/person-lookup/workflow.screenshots.test.ts"
       ]
@@ -1636,7 +1636,7 @@
       "paths": [
         "tests/backend/systems/ucpath/driver/person-org-operation.integration.test.ts",
         "tests/rules/separations/separation-dates.integration.test.ts",
-        "tests/support/helpers/kuali-finalization-fixtures.ts",
+        "tests/support/helpers/kuali-finalization-data.ts",
         "tests/workflows/separations/tasks/read-separation-dates.test.ts",
         "tests/workflows/separations/workflow.integration.test.ts"
       ]
@@ -1684,7 +1684,7 @@
       "rule": "subject-name",
       "sha256": "c4d2686a9253c099f80c1ed1b9bd2a3507e9ad0b0e4442c3115ddcb0f2d966c2",
       "paths": [
-        "tests/support/helpers/phase1f-executor-harness.ts"
+        "tests/support/helpers/executor-sessions.ts"
       ]
     },
     {

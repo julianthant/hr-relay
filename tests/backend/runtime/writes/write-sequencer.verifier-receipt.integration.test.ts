@@ -45,7 +45,7 @@ it("publishes the verifier's later observation of the same cleared pending set",
       }
       return now();
     };
-    const context = compositionContext(run, claim, SWEEP_NODE, false, rows);
+    const context = compositionContext(run, claim, SWEEP_NODE, { pendingRows: rows });
     const result = await h.bound(() => h.sequencer.executeTransaction(context));
     const outcome = z.object({ disposition: z.literal("committed"), proof: UcpathPendingSweepSettlementProofSchema,
       output: z.object({ cleared: UcpathPendingSweepSettlementProofSchema }) }).parse(result);

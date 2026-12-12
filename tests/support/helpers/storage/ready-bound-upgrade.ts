@@ -42,20 +42,109 @@ import { boundProfileCredentials, createBoundProfileFixture } from "../../helper
 import { update as artifactUpdate } from "../../helpers/database-foundation/fixtures.js";
 import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
 
-// node:sqlite loads on first use so importing this helper stays pure.
 const sqlite = () => createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: typeof DatabaseSyncType };
 
-
 export const hostFacts = { primaryDisplay: null };
-// Tables the schema-22 hook changes while it settles and tombstones pre-build runs.
 export const PRE_BUILD_RUN_TABLES = new Set(["runs", "deleted_runs", "commands", "command_audits", "timeline_events", "run_search"]);
-export const workbookReferenceValue = RunWorkbookReferenceSchema.parse({
+const workbookReferenceValue = RunWorkbookReferenceSchema.parse({
   request: { typeId: "upgrade-roster", libraryId: "upgrade-workbook", keys: ["retained-key"], fields: ["eid"] },
   snapshot: { libraryId: "upgrade-workbook", version: 1, worksheets: [{ sheetId: "people", name: "People" }],
     type: { id: "upgrade-roster", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
     rows: [{ key: "retained-key", state: "matched", matches: [{ sheetId: "people", rowId: "person", values: { eid: "retained-key" } }] }] },
 });
 export const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+type UpgradeProfile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+type WorkbookEvidence = Parameters<typeof readyBoundEight>[3];
+
+function applySettings(database: AuthorityDatabase, profile: UpgradeProfile, credentials: ReturnType<typeof boundProfileCredentials>) {
+  const patch = { "actor.label": { set: "ready-upgrade-proof" } };
+  const resolveSettings = (value: unknown) => resolveConfigWithProvenance(value, hostFacts, systemClock,
+    { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
+  database.withAuthorityTransaction(repositories => {
+    const initial = readBootSettings(repositories);
+    assert.equal(repositories.runtimeConfig.get(), undefined);
+    const resolved = resolveSettings(initial.settings);
+    repositories.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: initial.revision,
+      fingerprint: resolved.fingerprint, capturedAt: systemClock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID,
+      config: resolved.config, provenance: resolved.provenance });
+  });
+  const command = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: systemClock.now().toISOString(),
+  requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "settings-surface", target: { expectedRevision: readSettings(database.authority).revision },
+  payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
+  const settings = createSettingsApplicationExecutor(resolveSettings, credentials);
+  const saved = executeSettingsCommand({ authority: database, clock: systemClock, ids: { uuid: randomUUID }, settings }, command);
+  assert.equal(saved.state, "applied");
+  const nextPatch = { "actor.label": { set: "ready-upgrade-proof-next" } };
+  const nextCommand = { ...command, commandId: randomUUID(), target: { expectedRevision: readSettings(database.authority).revision },
+    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(nextPatch), patch: nextPatch } };
+  assert.equal(executeSettingsCommand({ authority: database, clock: systemClock, ids: { uuid: randomUUID }, settings }, nextCommand).state, "applied");
+  return { command, saved };
+}
+
+async function queueUpgradeRun(database: AuthorityDatabase, profile: UpgradeProfile, workbookEvidence: WorkbookEvidence) {
+  const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock });
+  const service = new RunRecordService({ database, clock: systemClock, ids: { uuid: randomUUID },
+    publishQueued: run => { emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Upgrade custody proof" })); } });
+  const snapshot = selectActiveRunSettings(database.authority);
+  const resolvedInstance = InstanceSelectionSchema.parse(QUEUED_RUN.envelope.resolvedInstance);
+  assert.ok(resolvedInstance);
+  const run = requireLifecycleApplied(service.create({ commandId: randomUUID(), code: "pl", matchKey: "ready-upgrade-custody",
+    workflow: "person-lookup", descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
+    configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint,
+    resolvedInstance, input: { ...QUEUED_RUN.input,
+      ...(workbookEvidence?.owner === "run" || workbookEvidence?.owner === "terminal-run"
+        ? { workbookReferences: [{ schemaHash: FingerprintSchema.parse(workbookEvidence.schemaHash), value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: true,
+    runtimeConfig: selectRunRuntime(database.authority) }));
+  assert.equal(run.lifecycle.state, "queued");
+  if (workbookEvidence?.owner === "terminal-run") {
+    const terminal = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: run.envelope.runId,
+      expectedVersion: run.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: systemClock.now().toISOString() } }));
+    assert.equal(terminal.lifecycle.state, "terminal");
+  }
+  if (workbookEvidence === undefined) {
+    const ref = await createContentAddressedArtifactWriter({ admission: profile.admission }).put(Buffer.from("retained upgrade artifact"), { mediaType: "application/octet-stream" });
+    database.authority.artifactOutbox.insert({ ...artifactUpdate(), sourceRunId: run.envelope.runId,
+      payload: { schemaHash: "a".repeat(64), value: { artifact: ref } } });
+    mkdirSync(join(profile.stateRoot, "files"), { mode: 0o700 });
+    writeFileSync(join(profile.stateRoot, "files", "upgrade-proof.txt"), "ordinary person output", { mode: 0o600 });
+  } else assert.deepEqual(database.authority.artifactOutbox.listPending(), []);
+}
+
+function restoreRunSchema(raw: DatabaseSync, sourceVersion: number) {
+  if (sourceVersion === 28) restoreSchema28AssistantGrants(raw);
+  else if (sourceVersion >= 24) removeEmptySchema26AssistantHistory(raw);
+  if (sourceVersion <= 24) raw.exec("DROP TABLE IF EXISTS workflow_workbook_selections");
+  if (sourceVersion < 24) restoreSchema22WorkerCustodyFixture(raw);
+  if (sourceVersion === 23) {
+    const claimIndex = SQLITE_MIGRATIONS.find(migration => migration.version === 23);
+    if (claimIndex === undefined) throw new Error("schema 23 migration missing");
+    for (const statement of claimIndex.statements) raw.exec(statement);
+  }
+  if (sourceVersion >= 21) raw.exec(`UPDATE database_states SET schema_version=${String(sourceVersion)}; PRAGMA user_version=${String(sourceVersion)}`);
+  else if (sourceVersion === 20) restoreSchema20CompletionFixture(raw);
+  else if (sourceVersion === 19) restoreSchema19RunSettlementFixture(raw);
+  else restoreSchema18WorkbookReferenceFixture(raw);
+}
+
+function restoreEarlierTables(raw: DatabaseSync, sourceVersion: number, extractionEvidence: boolean) {
+  if (sourceVersion < 18) removeEmptySchema18WorkbookCatalog(raw);
+  if (sourceVersion < 17) removeEmptySchema17OcrReview(raw);
+  if (sourceVersion < 16) removeSchema16PersonPreferences(raw);
+  if (sourceVersion < 15) removeSchema15RunPause(raw);
+  if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(raw);
+  if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(raw);
+  if (sourceVersion < 10) {
+    const editorDdl = SQLITE_MIGRATIONS[0].statements.join("\n").match(/CREATE TABLE explorer_overrides \([\s\S]*?\n\) STRICT;/u)?.[0];
+    assert.ok(editorDdl);
+    raw.exec(editorDdl);
+  }
+  if (sourceVersion < 9) raw.exec("DROP TABLE assistant_model_preference");
+  if (extractionEvidence) {
+    for (const extraction of historicalOcrExtractions()) insertUnboundOcrExtraction(raw, extraction, sourceVersion < 12);
+  }
+  if (sourceVersion < 12) restorePreReadingArtifactRetention(raw);
+}
 
 export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVersion: 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 28 = 8, extractionEvidence = false,
   workbookEvidence?: { owner: "run" | "terminal-run" | "plan" | "consumed-plan"; schemaHash: string; value?: JsonValue }) {
@@ -64,58 +153,11 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
   const credentials = boundProfileCredentials(profile.admission);
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
     undefined, undefined, undefined, credentials);
-  const patch = { "actor.label": { set: "ready-upgrade-proof" } };
   let command: ReturnType<typeof SettingsCommandRequestSchema.parse>;
   let saved: ReturnType<typeof executeSettingsCommand>;
   try {
-    const resolveSettings = (value: unknown) => resolveConfigWithProvenance(value, hostFacts, systemClock,
-      { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
-    database.withAuthorityTransaction(repositories => {
-      const initial = readBootSettings(repositories);
-      assert.equal(repositories.runtimeConfig.get(), undefined);
-      const resolved = resolveSettings(initial.settings);
-      repositories.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: initial.revision,
-        fingerprint: resolved.fingerprint, capturedAt: systemClock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID,
-        config: resolved.config, provenance: resolved.provenance });
-    });
-    command = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: systemClock.now().toISOString(),
-    requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "settings-surface", target: { expectedRevision: readSettings(database.authority).revision },
-    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
-    const settings = createSettingsApplicationExecutor(resolveSettings, credentials);
-    saved = executeSettingsCommand({ authority: database, clock: systemClock, ids: { uuid: randomUUID }, settings }, command);
-    assert.equal(saved.state, "applied");
-    const nextPatch = { "actor.label": { set: "ready-upgrade-proof-next" } };
-    const nextCommand = { ...command, commandId: randomUUID(), target: { expectedRevision: readSettings(database.authority).revision },
-      payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(nextPatch), patch: nextPatch } };
-    assert.equal(executeSettingsCommand({ authority: database, clock: systemClock, ids: { uuid: randomUUID }, settings }, nextCommand).state, "applied");
-    if (work === "queued") {
-      const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock });
-      const service = new RunRecordService({ database, clock: systemClock, ids: { uuid: randomUUID },
-        publishQueued: run => { emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Upgrade custody proof" })); } });
-      const snapshot = selectActiveRunSettings(database.authority);
-      const resolvedInstance = InstanceSelectionSchema.parse(QUEUED_RUN.envelope.resolvedInstance);
-      assert.ok(resolvedInstance);
-      const run = requireLifecycleApplied(service.create({ commandId: randomUUID(), code: "pl", matchKey: "ready-upgrade-custody",
-        workflow: "person-lookup", descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
-        configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint,
-        resolvedInstance, input: { ...QUEUED_RUN.input,
-          ...(workbookEvidence?.owner === "run" || workbookEvidence?.owner === "terminal-run"
-            ? { workbookReferences: [{ schemaHash: FingerprintSchema.parse(workbookEvidence.schemaHash), value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: true,
-        runtimeConfig: selectRunRuntime(database.authority) }));
-      assert.equal(run.lifecycle.state, "queued");
-      if (workbookEvidence?.owner === "terminal-run") {
-        const terminal = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: run.envelope.runId,
-          expectedVersion: run.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: systemClock.now().toISOString() } }));
-        assert.equal(terminal.lifecycle.state, "terminal");
-      }
-      if (workbookEvidence === undefined) {
-        const ref = await createContentAddressedArtifactWriter({ admission: profile.admission }).put(Buffer.from("retained upgrade artifact"), { mediaType: "application/octet-stream" });
-        database.authority.artifactOutbox.insert({ ...artifactUpdate(), sourceRunId: run.envelope.runId,
-          payload: { schemaHash: "a".repeat(64), value: { artifact: ref } } });
-        mkdirSync(join(profile.stateRoot, "files"), { mode: 0o700 });
-        writeFileSync(join(profile.stateRoot, "files", "upgrade-proof.txt"), "ordinary person output", { mode: 0o600 });
-      } else assert.deepEqual(database.authority.artifactOutbox.listPending(), []);
-    }
+    ({ command, saved } = applySettings(database, profile, credentials));
+    if (work === "queued") await queueUpgradeRun(database, profile, workbookEvidence);
   } finally { database.close(); }
   const row = profile.machine.readProfileRegistry().profiles.find(value => value.profileId === binding.profileId);
   assert.ok(row);
@@ -129,35 +171,8 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
     raw.exec("PRAGMA foreign_keys=ON");
     for (const table of ["assistant_actions", "assistant_chats"]) assert.equal(raw.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0);
     raw.exec("BEGIN EXCLUSIVE");
-    if (sourceVersion === 28) restoreSchema28AssistantGrants(raw);
-    else if (sourceVersion >= 24) removeEmptySchema26AssistantHistory(raw);
-    if (sourceVersion <= 24) raw.exec("DROP TABLE IF EXISTS workflow_workbook_selections");
-    if (sourceVersion < 24) restoreSchema22WorkerCustodyFixture(raw);
-    if (sourceVersion === 23) {
-      const claimIndex = SQLITE_MIGRATIONS.find(migration => migration.version === 23);
-      if (claimIndex === undefined) throw new Error("schema 23 migration missing");
-      for (const statement of claimIndex.statements) raw.exec(statement);
-    }
-    if (sourceVersion >= 21) raw.exec(`UPDATE database_states SET schema_version=${String(sourceVersion)}; PRAGMA user_version=${String(sourceVersion)}`);
-    else if (sourceVersion === 20) restoreSchema20CompletionFixture(raw);
-    else if (sourceVersion === 19) restoreSchema19RunSettlementFixture(raw);
-    else restoreSchema18WorkbookReferenceFixture(raw);
-    if (sourceVersion < 18) removeEmptySchema18WorkbookCatalog(raw);
-    if (sourceVersion < 17) removeEmptySchema17OcrReview(raw);
-    if (sourceVersion < 16) removeSchema16PersonPreferences(raw);
-    if (sourceVersion < 15) removeSchema15RunPause(raw);
-    if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(raw);
-    if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(raw);
-    if (sourceVersion < 10) {
-      const editorDdl = SQLITE_MIGRATIONS[0].statements.join("\n").match(/CREATE TABLE explorer_overrides \([\s\S]*?\n\) STRICT;/u)?.[0];
-      assert.ok(editorDdl);
-      raw.exec(editorDdl);
-    }
-    if (sourceVersion < 9) raw.exec("DROP TABLE assistant_model_preference");
-    if (extractionEvidence) {
-      for (const extraction of historicalOcrExtractions()) insertUnboundOcrExtraction(raw, extraction, sourceVersion < 12);
-    }
-    if (sourceVersion < 12) restorePreReadingArtifactRetention(raw);
+    restoreRunSchema(raw, sourceVersion);
+    restoreEarlierTables(raw, sourceVersion, extractionEvidence);
     raw.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
     raw.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
     if (workbookEvidence?.owner === "plan" || workbookEvidence?.owner === "consumed-plan") {
@@ -211,12 +226,10 @@ export function assertUpgradedWorkbookRows(database: DatabaseSync, predecessor: 
 export function rawEight(path: string, version = 8) {
   const raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
   try {
-    // The empty grant table is dropped by schema 29; `assertGrantTableRetired` checks that separately.
     const present = new Set(raw.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)));
     return Object.fromEntries(migrationTableNames(version).filter(table => table !== "explorer_overrides" && table !== "assistant_grants" && !isWorkerCustodyDroppedTable(table) && present.has(table)).map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
   } finally { raw.close(); }
 }
-
 
 export function assertRelocatedFixtureLogRows(path: string, table: "timeline_events" | "debug_events", rows: ReadonlyArray<Readonly<Record<string, unknown>>>): void {
   using state = new (sqlite().DatabaseSync)(path, { readOnly: true });
@@ -238,8 +251,8 @@ export function assertRelocatedFixtureLogRows(path: string, table: "timeline_eve
   }
 }
 
-export const namedWorkbookSnapshot = { ...workbookReferenceValue.snapshot, versionId: "selected", versionName: "Selected" };
-export const allWorkbookRequest = { mode: "all", typeId: "upgrade-roster", libraryId: "upgrade-workbook", expectedVersion: 1, fields: ["eid"] };
+const namedWorkbookSnapshot = { ...workbookReferenceValue.snapshot, versionId: "selected", versionName: "Selected" };
+const allWorkbookRequest = { mode: "all", typeId: "upgrade-roster", libraryId: "upgrade-workbook", expectedVersion: 1, fields: ["eid"] };
 export const workbookFormats = [
   { format: "master-keyed", schema: RunWorkbookReferenceSchema, value: workbookReferenceValue },
   { format: "master-all", schema: RunWorkbookAllRowsReferenceSchema, value: { request: allWorkbookRequest, snapshot: workbookReferenceValue.snapshot } },
@@ -248,7 +261,6 @@ export const workbookFormats = [
   { format: "selected-row", schema: RunWorkbookSelectedRowReferenceSchema, value: { request: { ...workbookReferenceValue.request, versionId: "selected", selectedRow: { sheetId: "people", rowId: "person" } }, snapshot: namedWorkbookSnapshot } },
 ];
 
-/** Expected `run_search` rows after upgrading to current: no OCR terms, and migration 54 turns queued-event actor sources into admission sources. */
 export function upgradedRunSearch(rows: readonly Record<string, unknown>[]) {
   return rows.map(row => {
     if (typeof row.actor_source_json !== "string") return { ...row, ocr_subject_terms: null };

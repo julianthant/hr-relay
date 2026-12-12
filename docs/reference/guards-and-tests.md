@@ -733,10 +733,9 @@ not silent passes.
 
 Workflow execution uses the signed-in dashboard Run surface and its canonical start-plan,
 command and worker composition. `src/models/trust/dry-run-scenario.ts` owns rehearsal
-declarations; `tests/support/helpers/dry-run-scenario-fixtures.ts` owns verification-only evidence
-assertions and orchestration. Its injected operations use current canonical owners; it grants no
-runtime authority. `src/backend/app/dry-run/manifests.ts` retains manifests used to validate
-committed test-target inputs.
+declarations. Under `tests/support/helpers/`, `dry-run-evidence.ts` checks the evidence and
+`dry-run-runner.ts` coordinates the injected operations. The runner grants no runtime authority.
+`src/backend/app/dry-run/manifests.ts` retains manifests used to validate committed test-target inputs.
 
 The `dry-run-preview` arm requires a transaction graph with preparation-only support for every transaction.
 Full preview evidence accounts for every declared node and retains the ordered previewed transaction IDs.

@@ -15,10 +15,6 @@ import { personLookupDescriptor } from "./registered-workflows.js";
 import type { AuthorityTerminalizationHooks } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import { AuthorityDatabase } from "./synthetic-storage-admission.js";
 
-
-
-
-
 export const PERSON_LOOKUP_ACTIVE = ReadActiveStatus.output.parse({
   state: "active", ucpathSelection: "resolved", reason: "UCPath reports an active HDH appointment", code: null, datesEid: null, hdh: true, candidateEids: ["10873698"],
   details: { search: "10873698", name: "Fixture, Person", eid: "10873698", department: "Housing", hrStatus: "Active",
@@ -49,6 +45,141 @@ export function personLookupTerminalIdentityEvidence(run: import("../../../src/m
   ];
 }
 
+const WORKER_ID = "person-lookup-worker-1";
+
+const ACTIVE = PERSON_LOOKUP_ACTIVE;
+type FixtureClaim = { workerId: string; claimGeneration: number };
+
+function beginRun(database: AuthorityDatabase, CLAIM: FixtureClaim, nodeId = "crm-dates") {
+  database.authority.runs.enqueue({
+    ...QUEUED_RUN,
+    envelope: {
+      ...QUEUED_RUN.envelope,
+      descriptorVersion: personLookupDescriptor.version,
+      contractFingerprint: personLookupDescriptor.contractFingerprint,
+    },
+    input: {
+      ...QUEUED_RUN.input,
+      parsed: {
+        ...QUEUED_RUN.input.parsed,
+        schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
+        value: { mode: "search", emplId: "10873698", crmCheck: true, keepNonHdh: false, includeCrmDates: false },
+      },
+    },
+  });
+  const claimMember1 = database.authority.workerSlots.get(WORKER_ID);
+  if (claimMember1 === undefined) throw new Error("fixture-claim-member-required");
+  const claimed = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId: WORKER_ID, now: NOW });
+  if (claimed.state !== "claimed") throw new Error("run was not claimed");
+  const validating = database.authority.runs.transition({
+    runId: RUN_ID,
+    expectedVersion: claimed.run.version,
+    claim: CLAIM,
+    lifecycle: { state: "validating", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW },
+    now: NOW,
+  });
+  if (validating.state !== "applied") throw new Error("run did not enter validating");
+  const running = database.authority.runs.transition({
+    runId: RUN_ID,
+    expectedVersion: validating.run.version,
+    claim: CLAIM,
+    lifecycle: {
+      state: "running",
+      workerId: WORKER_ID,
+      claimedAt: NOW,
+      heartbeatAt: NOW,
+      currentNodeId: nodeId,
+    },
+    now: NOW,
+  });
+  if (running.state !== "applied") throw new Error("run did not enter running");
+  return running.run;
+}
+
+function buildResult(CLOCK: ReturnType<typeof manualClock>, CLAIM: FixtureClaim, database: AuthorityDatabase, run: ReturnType<typeof beginRun>) {
+  const activeCheckpoint = RunCheckpointRecordSchema.parse({
+    workflowId: run.envelope.workflow,
+    itemId: run.envelope.itemId,
+    nodeId: "active-status",
+    attempt: run.envelope.attempt,
+    claimGeneration: 1,
+    runId: run.envelope.runId,
+    output: { schemaHash: deriveSchemaHash(ReadActiveStatus.output, "output"), value: ACTIVE },
+    descriptorVersion: run.envelope.descriptorVersion,
+    contractFingerprint: personLookupDescriptor.contractFingerprint,
+    implFingerprint: HASH_B,
+    provenance: [{ path: "state", source: "derived", observedAt: NOW, originalObservedAt: NOW }],
+    writtenAt: NOW,
+  });
+  database.authority.runCheckpoints.insert(activeCheckpoint);
+  const identityEvidence = personLookupTerminalIdentityEvidence(run);
+  for (const evidence of identityEvidence) if ("checkpoint" in evidence) database.authority.runCheckpoints.insert(evidence.checkpoint);
+  const built = buildRunResult(
+    personLookupDescriptor,
+    run,
+    [
+      ...identityEvidence,
+      { state: "resolved", nodeId: "active-status", checkpoint: activeCheckpoint },
+      { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
+    ],
+    CLOCK,
+  );
+  const result = built.record;
+  const authorization = {
+    kind: "done" as const,
+    runId: result.runId,
+    workflowId: result.workflowId,
+    attempt: result.attempt,
+    descriptorVersion: result.descriptorVersion,
+    contractFingerprint: result.contractFingerprint,
+    expectedVersion: run.version,
+    claim: CLAIM,
+    authorizedAt: LATER,
+    resultDigest: result.resultDigest,
+  };
+  return { result, authorization, factoryAuthorization: built.authorization };
+}
+
+function failure(run: ReturnType<typeof beginRun>) {
+  return {
+    failureId: UUID_6,
+    fingerprint: HASH_C,
+    runId: run.envelope.runId,
+    traceId: run.envelope.traceId,
+    attempt: run.envelope.attempt,
+    workflowId: run.envelope.workflow,
+    nodeId: "crm-dates",
+    taskId: "crm/read-onboarding-dates",
+    code: "CRM_UNAVAILABLE",
+    summary: "CRM onboarding dates were unavailable",
+    transient: true,
+    writeState: "not-attempted",
+    causeChain: [{
+      code: "CRM_UNAVAILABLE",
+      summary: "CRM returned an unavailable response",
+      role: "primary",
+      transient: true,
+    }],
+    remediation: [{ kind: "retry-when-served", message: "Retry after CRM is available" }],
+    occurredAt: LATER,
+  } as const;
+}
+
+function authorizeFailure(CLAIM: FixtureClaim, run: ReturnType<typeof beginRun>) {
+  return {
+    kind: "failed" as const,
+    runId: run.envelope.runId,
+    workflowId: run.envelope.workflow,
+    attempt: run.envelope.attempt,
+    descriptorVersion: run.envelope.descriptorVersion,
+    contractFingerprint: run.envelope.contractFingerprint,
+    expectedVersion: run.version,
+    claim: CLAIM,
+    authorizedAt: LATER,
+    failureId: UUID_6,
+  };
+}
+
 export function createRunIntegrationTestWorld(CLOCK = manualClock(new Date(LATER)), profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
 
   const roots: string[] = [];
@@ -56,11 +187,7 @@ export function createRunIntegrationTestWorld(CLOCK = manualClock(new Date(LATER
 
   const databases: AuthorityDatabase[] = [];
 
-  const WORKER_ID = "person-lookup-worker-1";
-
   const CLAIM = { workerId: WORKER_ID, claimGeneration: 1 };
-
-  const ACTIVE = PERSON_LOOKUP_ACTIVE;
 
   async function openDatabase(hooks?: AuthorityTerminalizationHooks): Promise<AuthorityDatabase> {
     const profile = await profileFixture(); profiles.push(profile);
@@ -76,134 +203,9 @@ export function createRunIntegrationTestWorld(CLOCK = manualClock(new Date(LATER
     return database;
   }
 
-  function startRunning(database: AuthorityDatabase, nodeId = "crm-dates") {
-    database.authority.runs.enqueue({
-      ...QUEUED_RUN,
-      envelope: {
-        ...QUEUED_RUN.envelope,
-        descriptorVersion: personLookupDescriptor.version,
-        contractFingerprint: personLookupDescriptor.contractFingerprint,
-      },
-      input: {
-        ...QUEUED_RUN.input,
-        parsed: {
-          ...QUEUED_RUN.input.parsed,
-          schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
-          value: { mode: "search", emplId: "10873698", crmCheck: true, keepNonHdh: false, includeCrmDates: false },
-        },
-      },
-    });
-    const claimMember1 = database.authority.workerSlots.get(WORKER_ID);
-    if (claimMember1 === undefined) throw new Error("fixture-claim-member-required");
-    const claimed = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId: WORKER_ID, now: NOW });
-    if (claimed.state !== "claimed") throw new Error("run was not claimed");
-    const validating = database.authority.runs.transition({
-      runId: RUN_ID,
-      expectedVersion: claimed.run.version,
-      claim: CLAIM,
-      lifecycle: { state: "validating", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW },
-      now: NOW,
-    });
-    if (validating.state !== "applied") throw new Error("run did not enter validating");
-    const running = database.authority.runs.transition({
-      runId: RUN_ID,
-      expectedVersion: validating.run.version,
-      claim: CLAIM,
-      lifecycle: {
-        state: "running",
-        workerId: WORKER_ID,
-        claimedAt: NOW,
-        heartbeatAt: NOW,
-        currentNodeId: nodeId,
-      },
-      now: NOW,
-    });
-    if (running.state !== "applied") throw new Error("run did not enter running");
-    return running.run;
-  }
-
-  function resultRequest(database: AuthorityDatabase, run: ReturnType<typeof startRunning>) {
-    const activeCheckpoint = RunCheckpointRecordSchema.parse({
-      workflowId: run.envelope.workflow,
-      itemId: run.envelope.itemId,
-      nodeId: "active-status",
-      attempt: run.envelope.attempt,
-      claimGeneration: 1,
-      runId: run.envelope.runId,
-      output: { schemaHash: deriveSchemaHash(ReadActiveStatus.output, "output"), value: ACTIVE },
-      descriptorVersion: run.envelope.descriptorVersion,
-      contractFingerprint: personLookupDescriptor.contractFingerprint,
-      implFingerprint: HASH_B,
-      provenance: [{ path: "state", source: "derived", observedAt: NOW, originalObservedAt: NOW }],
-      writtenAt: NOW,
-    });
-    database.authority.runCheckpoints.insert(activeCheckpoint);
-    const identityEvidence = personLookupTerminalIdentityEvidence(run);
-    for (const evidence of identityEvidence) if ("checkpoint" in evidence) database.authority.runCheckpoints.insert(evidence.checkpoint);
-    const built = buildRunResult(
-      personLookupDescriptor,
-      run,
-      [
-        ...identityEvidence,
-        { state: "resolved", nodeId: "active-status", checkpoint: activeCheckpoint },
-        { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
-      ],
-      CLOCK,
-    );
-    const result = built.record;
-    const authorization = {
-      kind: "done" as const,
-      runId: result.runId,
-      workflowId: result.workflowId,
-      attempt: result.attempt,
-      descriptorVersion: result.descriptorVersion,
-      contractFingerprint: result.contractFingerprint,
-      expectedVersion: run.version,
-      claim: CLAIM,
-      authorizedAt: LATER,
-      resultDigest: result.resultDigest,
-    };
-    return { result, authorization, factoryAuthorization: built.authorization };
-  }
-  function failure(run: ReturnType<typeof startRunning>) {
-    return {
-      failureId: UUID_6,
-      fingerprint: HASH_C,
-      runId: run.envelope.runId,
-      traceId: run.envelope.traceId,
-      attempt: run.envelope.attempt,
-      workflowId: run.envelope.workflow,
-      nodeId: "crm-dates",
-      taskId: "crm/read-onboarding-dates",
-      code: "CRM_UNAVAILABLE",
-      summary: "CRM onboarding dates were unavailable",
-      transient: true,
-      writeState: "not-attempted",
-      causeChain: [{
-        code: "CRM_UNAVAILABLE",
-        summary: "CRM returned an unavailable response",
-        role: "primary",
-        transient: true,
-      }],
-      remediation: [{ kind: "retry-when-served", message: "Retry after CRM is available" }],
-      occurredAt: LATER,
-    } as const;
-  }
-
-  function failureAuthorization(run: ReturnType<typeof startRunning>) {
-    return {
-      kind: "failed" as const,
-      runId: run.envelope.runId,
-      workflowId: run.envelope.workflow,
-      attempt: run.envelope.attempt,
-      descriptorVersion: run.envelope.descriptorVersion,
-      contractFingerprint: run.envelope.contractFingerprint,
-      expectedVersion: run.version,
-      claim: CLAIM,
-      authorizedAt: LATER,
-      failureId: UUID_6,
-    };
-  }
+  const startRunning = (database: AuthorityDatabase, nodeId?: string) => beginRun(database, CLAIM, nodeId);
+  const resultRequest = (database: AuthorityDatabase, run: ReturnType<typeof startRunning>) => buildResult(CLOCK, CLAIM, database, run);
+  const failureAuthorization = (run: ReturnType<typeof startRunning>) => authorizeFailure(CLAIM, run);
   const cleanup = async () => {
     for (const database of databases.splice(0)) { releaseSeededWriteOwners(database, CLOCK.now().toISOString()); database.close(); }
     for (const profile of profiles.splice(0)) await profile.close();

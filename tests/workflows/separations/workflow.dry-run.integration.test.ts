@@ -14,7 +14,7 @@ it("stages the later Kuali form with a labelled sample without inventing any fil
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun({ dryRun: true }));
   const transactions: DryRunScope["transactions"][number][] = [];
   for (const nodeId of [SWEEP_NODE, TERMINATION_NODE, FINALIZE_NODE]) {
-    const context = compositionContext(run, claim, nodeId, true);
+    const context = compositionContext(run, claim, nodeId, { dryRun: true });
     const scope = { ...context.scope, dryRun: { transactions }, outputs: Object.fromEntries(Object.entries(context.scope.outputs)
       .filter(([id]) => ![SWEEP_NODE, TERMINATION_NODE, "receipt", "filing-presence"].includes(id))) };
     const previewBinding = context.node.previewBind?.(scope);
@@ -55,7 +55,7 @@ it("refuses a sample in a real run before staging, probing or fencing", async ()
 it("refuses an unlabelled preview sample before the browser opens", async () => {
   const h = await compositionHarness(); worlds.push(h);
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun({ dryRun: true }), FINALIZE_NODE);
-  const context = compositionContext(run, claim, FINALIZE_NODE, true);
+  const context = compositionContext(run, claim, FINALIZE_NODE, { dryRun: true });
   await assert.rejects(h.bound(() => h.sequencer.executeDryRun({ ...context,
     scope: { ...context.scope, outputs: { ...context.scope.outputs,
       "filing-presence": { ...UcpathVerifyTerminationFilingPresent.output.parse(context.scope.outputs["filing-presence"]), transactionId: DRY_RUN_TRANSACTION_NUMBER },

@@ -6,84 +6,85 @@ import {
 } from "../../../src/rules/separations/index.js";
 import { uuidOf } from "./backend/dashboard-harness.js";
 
+const EID = "10873698";
 
+const GATE_NOW = "2026-08-14T18:00:00.000Z";
 
+function writePlan() {
+  return SeparationWritePlanSchema.parse({
+    state: "planned",
+    termination: {
+      terminationType: "Graduated/No longer a Student",
+      classification: "involuntary",
+      template: "UC_INVOL_TERM",
+      reasonCode: "No Longer Student",
+      emplRecord: "0",
+      effectiveDate: "06/20/2026",
+      lastDateWorked: "06/12/2026",
+      initiatorComments: "Termination eff 06/20/2026. Last Day Worked 06/12/2026. "
+        + "Holiday Pay on 06/19/2026. Kuali form #4510.",
+    },
+    document: {
+      documentNumber: "4510",
+      department: "000412 - Housing/Dining/Hospitality",
+      departmentCode: "000412",
+      ucpathDepartment: "HOUSING/DINING/HOSPITALITY",
+      payrollTitleCode: "004921",
+      payrollTitle: "STDT 2",
+      terminationEffectiveDate: "06/20/2026",
+      timekeeperName: { kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId: uuidOf(91) },
+    },
+    dates: {
+      kualiLastDayWorked: "06/12/2026",
+      lastDayWorked: "06/12/2026",
+      lastDayWorkedChanged: false,
+      kualiSeparationDate: "06/12/2026",
+      separationDate: "06/19/2026",
+      separationDateChanged: true,
+      separationDeterminingLeave: "holiday",
+      unclassifiedPayCodes: ["Independence Day Observed", "Juneteenth Observed"],
+      source: "kronos-timesheet",
+    },
+  });
+}
 
+function packetWithPlan(): IdentityEvidencePacket {
+  const rows = [jobRowFromCells([
+    "0", "07/01/2025", "Active", "SDCMP", "40012345", "000412",
+    "HOUSING/DINING/HOSPITALITY", "004921", "STDT 2", "", "0.500000", "Student",
+  ], 0)];
+  return buildIdentityEvidencePacket({
+    documentNumber: "4510",
+    documentName: "Sampleworker, Casefixture",
+    documentEidText: "blank (the document supplied no EID)",
+    emplIdSource: "name-resolved",
+    documentEidConflicts: false,
+    jobSummary: {
+      pageStateId: "ucpath.workforce-job-summary.detail-ready",
+      emplId: EID as never,
+      displayedName: "Sampleworker, Casefixture",
+      jobRows: rows,
+      rowCount: rows.length,
+      renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
+      observedAt: GATE_NOW as never,
+    },
+    nameSelection: {
+      status: "resolved",
+      selected: {
+        emplId: EID as never,
+        name: "Sampleworker, Casefixture",
+        department: "Housing Dining Hospitality",
+        jobTitle: "STDT 2",
+        employeeStatus: "active",
+        hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
+        hdh: true,
+      },
+      candidateEids: [EID as never],
+    },
+    plan: writePlan(),
+  });
+}
 
 export function createSeparationIdentityPacketFixture() {
-  const EID = "10873698";
-
-  const GATE_NOW = "2026-08-14T18:00:00.000Z";
-
-  function packetWithPlan(): IdentityEvidencePacket {
-    const rows = [jobRowFromCells([
-      "0", "07/01/2025", "Active", "SDCMP", "40012345", "000412",
-      "HOUSING/DINING/HOSPITALITY", "004921", "STDT 2", "", "0.500000", "Student",
-    ], 0)];
-    return buildIdentityEvidencePacket({
-      documentNumber: "4510",
-      documentName: "Sampleworker, Casefixture",
-      documentEidText: "blank (the document supplied no EID)",
-      emplIdSource: "name-resolved",
-      documentEidConflicts: false,
-      jobSummary: {
-        pageStateId: "ucpath.workforce-job-summary.detail-ready",
-        emplId: EID as never,
-        displayedName: "Sampleworker, Casefixture",
-        jobRows: rows,
-        rowCount: rows.length,
-        renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
-        observedAt: GATE_NOW as never,
-      },
-      nameSelection: {
-        status: "resolved",
-        selected: {
-          emplId: EID as never,
-          name: "Sampleworker, Casefixture",
-          department: "Housing Dining Hospitality",
-          jobTitle: "STDT 2",
-          employeeStatus: "active",
-          hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
-hdh: true,
-        },
-        candidateEids: [EID as never],
-      },
-      plan: SeparationWritePlanSchema.parse({
-        state: "planned",
-        termination: {
-          terminationType: "Graduated/No longer a Student",
-          classification: "involuntary",
-          template: "UC_INVOL_TERM",
-          reasonCode: "No Longer Student",
-          emplRecord: "0",
-          effectiveDate: "06/20/2026",
-          lastDateWorked: "06/12/2026",
-          initiatorComments: "Termination eff 06/20/2026. Last Day Worked 06/12/2026. "
-            + "Holiday Pay on 06/19/2026. Kuali form #4510.",
-        },
-        document: {
-          documentNumber: "4510",
-          department: "000412 - Housing/Dining/Hospitality",
-          departmentCode: "000412",
-          ucpathDepartment: "HOUSING/DINING/HOSPITALITY",
-          payrollTitleCode: "004921",
-          payrollTitle: "STDT 2",
-          terminationEffectiveDate: "06/20/2026",
-          timekeeperName: { kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId: uuidOf(91) },
-        },
-        dates: {
-          kualiLastDayWorked: "06/12/2026",
-          lastDayWorked: "06/12/2026",
-          lastDayWorkedChanged: false,
-          kualiSeparationDate: "06/12/2026",
-          separationDate: "06/19/2026",
-          separationDateChanged: true,
-          separationDeterminingLeave: "holiday",
-          unclassifiedPayCodes: ["Independence Day Observed", "Juneteenth Observed"],
-          source: "kronos-timesheet",
-        },
-      }),
-    });
-  }
   return { packetWithPlan, GATE_NOW };
 }

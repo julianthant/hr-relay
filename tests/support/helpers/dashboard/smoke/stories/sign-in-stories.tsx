@@ -1,5 +1,3 @@
-/** Sign-in surface stories: the Log in, Sign up, Duo and ready steps, what the session says, each Duo method and
- * setup-window state, every press in flight, and the Duo setup window. The real components run on a port whose actions never answer. */
 import type { Page } from "@playwright/test";
 import type { ProfileOnboardingBrowser, ProfileOnboardingMethodState, PublicProfileState } from "../../../../../../src/models/profiles/public-profile.js";
 import { ErrorCodeSchema } from "../../../../../../src/rules/identity/ids.js";
@@ -27,8 +25,7 @@ function SignInPage({ scene }: { scene: SignInScene }) {
   </div>;
 }
 
-/** What each scene must show, so a scene that stopped short fails at its ready point and names what it looked for. */
-async function play(page: Page, scene: SignInScene): Promise<void> {
+async function fillDetails(page: Page, scene: SignInScene): Promise<void> {
   const fill = async () => { for (const [label, value] of SIGN_IN_DETAILS) {
     const input = page.getByLabel(label, { exact: true });
     if (await input.count() > 0) await input.fill(value);
@@ -38,6 +35,10 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     if (scene.fill === true) await fill();
   }
+}
+
+async function play(page: Page, scene: SignInScene): Promise<void> {
+  await fillDetails(page, scene);
   let pressedInDialog = false;
   for (const name of scene.press ?? []) {
     if (await page.locator('[role="dialog"]').count() > 0) pressedInDialog = true;
@@ -46,11 +47,8 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
   if (scene.submit === true) await page.getByRole("button", { name: scene.step === "signup" ? scene.ucpath === true ? "Create profile" : "Continue" : "Log in" }).click();
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
-  // The keyboard walk starts at the top of the page, as it does for a person who has just arrived.
-  // A story that ends on an open dialog keeps its focus trap; any other waits for the dialog to finish closing.
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel sign-up") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
-  // Radix restores focus from a dialog a task after the dialog leaves the page; a reset before then is undone.
   if (pressedInDialog) await page.waitForFunction(() => document.activeElement !== null && document.activeElement !== document.body);
   await page.evaluate(() => {
     const { body } = document;
@@ -58,7 +56,6 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   });
 }
 
-/** `shows` is the text the finished story must show; without it the story's own first control is the ready point. */
 function scene(title: string, input: SignInScene, shows?: string): Story {
   const waits = input.wait !== undefined;
   const ready = shows !== undefined ? `text="${shows}"` : input.confirm === true ? '[role="dialog"]'
@@ -83,7 +80,6 @@ const SESSION = {
   refused: scene("A sign-in the session refused", { step: "login", session: { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" } }),
 } satisfies Record<SessionState, Story>;
 
-/** Problems a person meets on Log in that no single session state names. */
 type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved" | "resuming" | "wrong-password" | "field-errors" | "sign-up-field-errors";
 const PROBLEM = {
   "authority-unavailable": scene("Relay could not reach the profile", { step: "login", authorityUnavailable: true }),
@@ -120,7 +116,6 @@ const BROWSER = {
   failed: scene("Setup window failed to open", withBrowser({ state: "failed", generation: 1, code: "DUO_SETUP_OPEN_FAILED" })),
 } satisfies Record<BrowserState, Story>;
 
-/** A press that has been sent and has not been answered, or a wait that has run long. */
 type InFlight = "logging-in" | "creating-profile" | "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
   | "finishing" | "finish-no-reply" | "opening-dashboard";
 const ACTION = {
@@ -138,7 +133,6 @@ const ACTION = {
   "opening-dashboard": scene("Go to dashboard sent, waiting for an answer", { step: "ready", draft: duoDraft("complete"), press: ["Go to dashboard"] }, "Opening dashboard…"),
 } satisfies Record<InFlight, Story>;
 
-/** The Duo setup window the browser opens, and setting Duo up again over a signed-in profile. */
 type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
   | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling";
 const busySwitch = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";

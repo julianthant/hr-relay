@@ -412,14 +412,8 @@
     "tests/support/helpers/dashboard/served-fixtures/fixture-bff.ts": 3,
     "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts": 1,
     "tests/support/helpers/dashboard/served-fixtures/seeded-bff.ts": 3,
-    "tests/support/helpers/dashboard/smoke/state-rules.ts": 11,
     "tests/support/helpers/dashboard/smoke/stories/settings-story-host.tsx": 3,
-    "tests/support/helpers/dry-run-scenario-fixtures.ts": 1,
-    "tests/support/helpers/kuali-finalization-fixtures.ts": 8,
-    "tests/support/helpers/phase1f-executor-harness.ts": 1,
     "tests/support/helpers/registered-workflows.ts": 4,
-    "tests/support/helpers/separations-composition-fixtures.ts": 16,
-    "tests/support/helpers/storage/ready-bound-upgrade.ts": 3,
     "tests/support/helpers/synthetic-storage-admission.ts": 5,
     "tests/support/helpers/test-data/test-data-source.ts": 1,
     "tests/types/flow-graph.typecheck.ts": 2,
@@ -661,8 +655,6 @@
     "tests/support/helpers/dashboard/served-fixtures/bundle.ts": 3,
     "tests/support/helpers/dashboard/served-fixtures/fixture-bff.ts": 3,
     "tests/support/helpers/dashboard/served-fixtures/seeded-scripted-executor.ts": 4,
-    "tests/support/helpers/dry-run-scenario-fixtures.ts": 4,
-    "tests/support/helpers/phase1f-executor-harness.ts": 1,
     "tests/types/task-contracts.typecheck.ts": 1
   }
 }
