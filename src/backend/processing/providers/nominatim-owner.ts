@@ -16,7 +16,6 @@ class NominatimReplySendError extends Error {
   }
 }
 
-/** Today's geocode-owner lifecycle. Pacing stays on the machine clock; closure follows the service clock. */
 const NOMINATIM_OWNER_STATES = deepFreeze(["running", "stopping", "stopped", "stop-failed"] as const);
 export type NominatimOwnerState = (typeof NOMINATIM_OWNER_STATES)[number];
 export type NominatimOwnerEvent =
@@ -56,79 +55,88 @@ function unavailable(clock: Clock, code: "aborted" | "timeout" | "adapter-unavai
   return ProviderAdapterOutcomeSchema.parse({ response: { state: "unavailable", reason: { code, message: messages[code] } }, evidence: { summary: messages[code], capturedAt: clock.now().toISOString() } });
 }
 
-/** The pipe router's registration port; the router itself lives in the worker runtime. */
 type IpcFamilyRegistry = Readonly<{ register(family: string, handler: (message: Readonly<{ kind: string }>, handle: unknown) => void): void }>;
 
-export function createNominatimService(input: Readonly<{
+type OwnerInput = Readonly<{
   adapter: (fetchFn: typeof fetch) => ProviderAdapter<"geocode.nominatim">;
   fetchFn?: typeof fetch;
   clock?: Clock;
-}>) {
-  const clock = input.clock ?? systemClock;
-  const waiting = new Map<AbortController, () => Promise<void>>();
-  const detachments = new Set<() => void>();
-  let nextStart: number | undefined;
-  let active: { controller: AbortController; done: Promise<void> } | undefined;
-  let state: OwnerState = { phase: "running" };
-  let adapter: ProviderAdapter<"geocode.nominatim"> | undefined;
-  const requestQueued = (): boolean => {
-    const cell = transitionNominatimOwner(state.phase, { type: "request" });
-    return "state" in cell && cell.state === "running";
-  };
-  function startNext(): void {
-    if (active || !requestQueued()) return;
-    const next = waiting.entries().next();
-    if (next.done) return;
-    const [controller, run] = next.value;
-    waiting.delete(controller);
-    // Shutdown must still wait for an active fetch after its caller has left.
-    active = { controller, done: Promise.resolve().then(run) };
+}>;
+
+class NominatimOwner {
+  private readonly clock: Clock;
+  private readonly waiting = new Map<AbortController, () => Promise<void>>();
+  private readonly detachments = new Set<() => void>();
+  private nextStart: number | undefined;
+  private active: { controller: AbortController; done: Promise<void> } | undefined;
+  private state: OwnerState = { phase: "running" };
+  private adapter: ProviderAdapter<"geocode.nominatim"> | undefined;
+
+  constructor(private readonly input: OwnerInput) {
+    this.clock = input.clock ?? systemClock;
   }
 
-  async function invoke(requestInput: unknown, options: ProviderCallOptions): Promise<ProviderAdapterOutcome> {
+  private requestQueued(): boolean {
+    const cell = transitionNominatimOwner(this.state.phase, { type: "request" });
+    return "state" in cell && cell.state === "running";
+  }
+  private startNext(): void {
+    if (this.active || !this.requestQueued()) return;
+    const next = this.waiting.entries().next();
+    if (next.done) return;
+    const [controller, run] = next.value;
+    this.waiting.delete(controller);
+    this.active = { controller, done: Promise.resolve().then(run) };
+  }
+
+
+  private async work(request: z.infer<typeof ProviderRequestEnvelopeSchema>, options: ProviderCallOptions,
+    controller: AbortController, cancelled: () => ProviderAdapterOutcome): Promise<ProviderAdapterOutcome> {
+    for (;;) {
+      if (controller.signal.aborted || !this.requestQueued() || this.clock.monotonicMs() >= options.deadlineMonotonicMs) return cancelled();
+      this.nextStart ??= machineMonotonicMs() + 1000;
+      const waitMs = this.nextStart - machineMonotonicMs();
+      if (waitMs <= 0) break;
+      await new Promise<void>(done => {
+        const wake = () => { clearTimeout(wait); done(); };
+        const wait = setTimeout(() => { controller.signal.removeEventListener("abort", wake); done(); }, Math.ceil(waitMs));
+        controller.signal.addEventListener("abort", wake, { once: true });
+      });
+    }
+    try {
+      this.adapter ??= this.input.adapter((...args) => {
+        try { return (this.input.fetchFn ?? fetch)(...args); }
+        finally { this.nextStart = machineMonotonicMs() + 1000; }
+      });
+      return ProviderAdapterOutcomeSchema.parse(await this.adapter.invoke(request, { ...options, signal: controller.signal }));
+    } catch { return unavailable(this.clock, controller.signal.aborted ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable"); }
+  }
+
+  async invoke(requestInput: unknown, options: ProviderCallOptions): Promise<ProviderAdapterOutcome> {
     const request = ProviderRequestEnvelopeSchema.parse(requestInput);
     if (request.capability !== "geocode.nominatim") throw new Error("nominatim-capability-mismatch");
-    if (!requestQueued() || options.signal.aborted) return unavailable(clock, requestQueued() ? "aborted" : "adapter-unavailable");
-    const remaining = options.deadlineMonotonicMs - clock.monotonicMs();
-    if (remaining <= 0 || remaining > 2_147_483_647) return unavailable(clock, "timeout");
+    if (!this.requestQueued() || options.signal.aborted) return unavailable(this.clock, this.requestQueued() ? "aborted" : "adapter-unavailable");
+    const remaining = options.deadlineMonotonicMs - this.clock.monotonicMs();
+    if (remaining <= 0 || remaining > 2_147_483_647) return unavailable(this.clock, "timeout");
     const controller = new AbortController();
     const abort = () => controller.abort();
     options.signal.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, remaining);
-    const cancelled = () => unavailable(clock, requestQueued() ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable");
-    const work = async (): Promise<ProviderAdapterOutcome> => {
-      for (;;) {
-        if (controller.signal.aborted || !requestQueued() || clock.monotonicMs() >= options.deadlineMonotonicMs) return cancelled();
-        nextStart ??= machineMonotonicMs() + 1000;
-        const waitMs = nextStart - machineMonotonicMs();
-        if (waitMs <= 0) break;
-        await new Promise<void>(done => {
-          const wake = () => { clearTimeout(wait); done(); };
-          const wait = setTimeout(() => { controller.signal.removeEventListener("abort", wake); done(); }, Math.ceil(waitMs));
-          controller.signal.addEventListener("abort", wake, { once: true });
-        });
-      }
-      try {
-        adapter ??= input.adapter((...args) => {
-          try { return (input.fetchFn ?? fetch)(...args); }
-          finally { nextStart = machineMonotonicMs() + 1000; }
-        });
-        return ProviderAdapterOutcomeSchema.parse(await adapter.invoke(request, { ...options, signal: controller.signal }));
-      } catch { return unavailable(clock, controller.signal.aborted ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable"); }
-    };
+    const cancelled = () => unavailable(this.clock, this.requestQueued() ? (options.signal.aborted ? "aborted" : "timeout") : "adapter-unavailable");
+    const work = () => this.work(request, options, controller, cancelled);
     const { promise, resolve, reject } = Promise.withResolvers<ProviderAdapterOutcome>();
     const cancel = () => {
-      waiting.delete(controller);
+      this.waiting.delete(controller);
       resolve(cancelled());
     };
     controller.signal.addEventListener("abort", cancel, { once: true });
-    waiting.set(controller, () => work().finally(() => {
-      active = undefined;
-      startNext();
+    this.waiting.set(controller, () => work().finally(() => {
+      this.active = undefined;
+      this.startNext();
     }).then(resolve, reject));
     try {
       if (options.signal.aborted) abort();
-      startNext();
+      this.startNext();
       return await promise;
     } finally {
       controller.signal.removeEventListener("abort", cancel);
@@ -137,9 +145,8 @@ export function createNominatimService(input: Readonly<{
     }
   }
 
-  /** The child pipe's router owns the `message` listener; this family answers `nominatim-request` and `nominatim-cancel`. */
-  function attach(child: ChildProcess, router: IpcFamilyRegistry): void {
-    const attached = transitionNominatimOwner(state.phase, { type: "attach" });
+  attach(child: ChildProcess, router: IpcFamilyRegistry): void {
+    const attached = transitionNominatimOwner(this.state.phase, { type: "attach" });
     if (!("state" in attached) || attached.state !== "running" || !child.connected) throw new Error("nominatim-parent-channel-unavailable");
     const requests = new Map<string, AbortController>();
     const failChannel = (error: Error): void => {
@@ -155,8 +162,8 @@ export function createNominatimService(input: Readonly<{
       const message = parsed.data;
       const controller = new AbortController();
       requests.set(message.requestId, controller);
-      void invoke(message.request, { requestId: message.requestId, signal: controller.signal,
-        deadlineMonotonicMs: clock.monotonicMs() + message.deadlineMs - machineMonotonicMs() }).then(outcome => {
+      void this.invoke(message.request, { requestId: message.requestId, signal: controller.signal,
+        deadlineMonotonicMs: this.clock.monotonicMs() + message.deadlineMs - machineMonotonicMs() }).then(outcome => {
         if (!child.connected || controller.signal.aborted) return;
         try {
           child.send({ kind: "nominatim-reply", requestId: message.requestId, outcome }, error => {
@@ -172,58 +179,65 @@ export function createNominatimService(input: Readonly<{
       child.removeListener("exit", disconnect);
       for (const controller of requests.values()) controller.abort();
       requests.clear();
-      detachments.delete(disconnect);
+      this.detachments.delete(disconnect);
     };
     router.register("nominatim-", receive);
     child.once("disconnect", disconnect);
     child.once("exit", disconnect);
-    detachments.add(disconnect);
+    this.detachments.add(disconnect);
   }
 
-  return Object.freeze({ invoke, attach,
-    stop(): Promise<void> {
-      const cell = transitionNominatimOwner(state.phase, { type: "stop" });
-      if ("refused" in cell) throw new Error(`nominatim-owner-${cell.refused}`);
-      if (cell.state === state.phase && state.phase !== "running") return state.done;
-      if (cell.state !== "stopping" || state.phase !== "running") throw new Error("nominatim-owner-not-stopping");
-      let resolveDone: () => void = () => {};
-      let rejectDone: (error: Error) => void = () => {};
-      const done = new Promise<void>((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
-      state = { phase: "stopping", done };
-      const fail = (error: Error) => {
-        const failure = state.phase === "stop-failed" ? state.error : error;
-        state = { phase: "stop-failed", done, error: failure };
-        rejectDone(failure);
-      };
-      void (async () => {
-        try {
-          active?.controller.abort();
-          for (const controller of waiting.keys()) controller.abort();
-          const deadline = clock.monotonicMs() + 5000;
-          let drained = false;
-          void (active?.done ?? Promise.resolve()).then(() => { drained = true; });
-          while (!drained) {
-            if (clock.monotonicMs() >= deadline) {
-              const timeout = transitionNominatimOwner(state.phase, { type: "drain-timeout" });
-              if (!("state" in timeout) || timeout.state !== "stop-failed") throw new Error("nominatim-owner-not-stopping");
-              const error = new Error("nominatim-owner-closure-unproven");
-              state = { phase: "stop-failed", done, error };
-              throw error;
-            }
-            await new Promise<void>(wake => setTimeout(wake, 1));
+  stop(): Promise<void> {
+    const cell = transitionNominatimOwner(this.state.phase, { type: "stop" });
+    if ("refused" in cell) throw new Error(`nominatim-owner-${cell.refused}`);
+    if (cell.state === this.state.phase && this.state.phase !== "running") return this.state.done;
+    if (cell.state !== "stopping" || this.state.phase !== "running") throw new Error("nominatim-owner-not-stopping");
+    let resolveDone: () => void = () => {};
+    let rejectDone: (error: Error) => void = () => {};
+    const done = new Promise<void>((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
+    this.state = { phase: "stopping", done };
+    const fail = (error: Error) => {
+      const failure = this.state.phase === "stop-failed" ? this.state.error : error;
+      this.state = { phase: "stop-failed", done, error: failure };
+      rejectDone(failure);
+    };
+    void (async () => {
+      try {
+        this.active?.controller.abort();
+        for (const controller of this.waiting.keys()) controller.abort();
+        const deadline = this.clock.monotonicMs() + 5000;
+        let drained = false;
+        void (this.active?.done ?? Promise.resolve()).then(() => { drained = true; });
+        while (!drained) {
+          if (this.clock.monotonicMs() >= deadline) {
+            const timeout = transitionNominatimOwner(this.state.phase, { type: "drain-timeout" });
+            this.assertTimeout(timeout);
+            const error = new Error("nominatim-owner-closure-unproven");
+            this.state = { phase: "stop-failed", done, error };
+            throw error;
           }
-          const drainedCell = transitionNominatimOwner(state.phase, { type: "drained" });
-          if (!("state" in drainedCell) || drainedCell.state !== "stopped") throw new Error("nominatim-owner-not-stopping");
-          state = { phase: "stopped", done };
-          for (const detach of detachments) detach();
-          resolveDone();
-        } catch (caught) {
-          fail(caught instanceof Error ? caught : new Error("nominatim-owner-closure-unproven"));
+          await new Promise<void>(wake => setTimeout(wake, 1));
         }
-      })();
-      return done;
-    },
-  });
+        const drainedCell = transitionNominatimOwner(this.state.phase, { type: "drained" });
+        if (!("state" in drainedCell) || drainedCell.state !== "stopped") throw new Error("nominatim-owner-not-stopping");
+        this.state = { phase: "stopped", done };
+        for (const detach of this.detachments) detach();
+        resolveDone();
+      } catch (caught) {
+        fail(caught instanceof Error ? caught : new Error("nominatim-owner-closure-unproven"));
+      }
+    })();
+    return done;
+  }
+
+  private assertTimeout(timeout: NominatimOwnerTransition) {
+    if (!("state" in timeout) || timeout.state !== "stop-failed") throw new Error("nominatim-owner-not-stopping");
+  }
+}
+
+export function createNominatimService(input: OwnerInput) {
+  const owner = new NominatimOwner(input);
+  return Object.freeze({ invoke: owner.invoke.bind(owner), attach: owner.attach.bind(owner), stop: owner.stop.bind(owner) });
 }
 
 export function createNominatimWorkerAdapter(clock: Clock = systemClock) {
@@ -237,7 +251,6 @@ export function createNominatimWorkerAdapter(clock: Clock = systemClock) {
   };
   let listening = false;
   return Object.freeze({ capability: "geocode.nominatim" as const,
-    /** Registers the reply family on the child's router; without it every request is unavailable. */
     attach(router: IpcFamilyRegistry): void { router.register("nominatim-", receive); routed = true; },
     async invoke(requestInput: unknown, options: ProviderCallOptions): Promise<ProviderAdapterOutcome> {
       const request = ProviderRequestEnvelopeSchema.parse(requestInput);
