@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "vitest";
+import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
+import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { auditGrowth, auditInventory, auditShapeChanges } from "./helpers/exception-growth.js";
+import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+
+const helpers = "tests/architecture/tooling/helpers/";
+const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.ts";
+const shape = helpers + "shape-baseline.json";
+const ruling = "https://github.com/julianthant/hr-relay/issues/123#issuecomment-456";
+const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
+
+function sqlSource(tables: string) {
+  return [
+    'const SQLITE = "src/backend/storage/sqlite/";',
+    "export const EXTRA_SQL = {",
+    '  [`${SQLITE}authority-inspection.ts`]: { reason: "Inspection", tables: {',
+    tables,
+    "  } },",
+    "};",
+  ].join("\n");
+}
+
+describe("exception growth", () => {
+  it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
+    const before = sqlSource("commands: 1, run_search: 1");
+    const grown = sqlSource("commands: 1, run_search: 1, run_references: 1");
+    assert.deepEqual(auditGrowth(sql, before, grown, []), [
+      sql + ': ["EXTRA_SQL","src/backend/storage/sqlite/authority-inspection.ts","tables","run_references"] 0 -> 1 requires a ruling',
+    ]);
+    assert.deepEqual(auditGrowth(sql, before, sqlSource("run_search: 1, commands: 1"), []), []);
+  });
+
+  it("compares counts even when the total decreases", () => {
+    assert.equal(auditGrowth(sql, sqlSource("a: 3, b: 1"), sqlSource("b: 2"), []).length, 1);
+    assert.deepEqual(auditGrowth(sql, sqlSource("a: 3, b: 1"), sqlSource("a: 2"), []), []);
+  });
+
+  it("requires an exact new entry ruling and never permits raising a baseline", () => {
+    const before = '{"rule":{"old":3}}';
+    const after = '{"rule":{"new":1}}';
+    const permit = { path: shape, key: ["rule", "new"], count: 1, ruling };
+    assert.equal(auditGrowth(shape, before, after, []).length, 1);
+    assert.deepEqual(auditGrowth(shape, before, after, [permit]), []);
+    assert.ok(auditGrowth(shape, before, after, [{ ...permit, count: 2 }]).length);
+    assert.ok(auditGrowth(shape, after, '{"rule":{"new":2}}', [{ ...permit, count: 2 }]).length);
+    assert.throws(() => auditGrowth(shape, before, after, [{ ...permit, ruling: ruling + "/fake" }]));
+  });
+
+  it.each([
+    ["kept-comments.json", '[{"path":"a.ts","text":"old"}]', '[{"path":"a.ts","text":"new"}]'],
+    ["source-size-ceilings.json", '{"files":{"a":401}}', '{"files":{"b":401}}'],
+    ["duplication-baseline.json", '{"lines":{"a":2}}', '{"lines":{"b":1}}'],
+    ["dead-code-baseline.json", '{"exports":{"a":2}}', '{"types":{"a":1}}'],
+  ])("prevents substitutions in %s", (file, before, after) => {
+    assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
+  });
+
+  it("registers itself and executable CI guards but excludes ordinary helpers", () => {
+    const files = new Map([
+      ["tests/architecture/tooling/exception-growth.test.ts", ""],
+      ["scripts/ci/check.ts", "if (!valid) throw new Error();"],
+      ["scripts/ci/helper.ts", "export function read() { return true; }"],
+    ]);
+    const guards = [...files.keys()].slice(0, 2);
+    assert.deepEqual(auditInventory(files, guards, ""), []);
+    assert.deepEqual(auditInventory(files, [], "").sort(), guards.sort());
+    assert.deepEqual(auditInventory(files, guards, "node scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
+  });
+
+  it.each([
+    "const a = 1; const b = 2;",
+    "function f() { first(); second(); }",
+    'export * from "./fixture.js";',
+    'export type { A } from "./fixture.js";',
+    'import { a as b } from "./fixture.js";\nexport { b as c };',
+  ])("rejects a new fixture workaround %s", source => {
+    assert.ok(auditShapeChanges("tests/support/fixtures/demo.ts", "", source).length);
+  });
+
+  it("permits local exports, long literals, and unchanged existing debt", () => {
+    const file = "tests/support/fixtures/demo.ts";
+    const source = 'export * from "./fixture.js";';
+    assert.deepEqual(auditShapeChanges(file, source, source), []);
+    assert.deepEqual(auditShapeChanges(file, "", `const value = "${"x; ".repeat(150)}";\nexport { value };`), []);
+  });
+
+  it("reconciles architecture and CI entry points with the guard inventory", () => {
+    const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
+    const entries = [...inventory.guards, ...inventory.repositoryChecks];
+    const registered = entries.flatMap(entry => "ciFile" in entry ? [entry.ciFile] : []);
+    const commands = ["package.json", ...gitVisibleFiles([".github/workflows"])].map(read).join("\n");
+    const sources = new Map(files.map(path => [path, path.startsWith("scripts/ci/") ? read(path) : ""]));
+    assert.deepEqual(auditInventory(sources, [...inventory.guards.map(row => row.file), ...registered], commands), []);
+  });
+
+  it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
+    const base = developmentRatchetBase(git);
+    const changes = changedTypeScriptFiles(git, base);
+    const violations: string[] = [];
+    const before = (path: string) => git(["show", `${base}:${path}`]).toString();
+    const ledger = helpers + "exception-rulings.json";
+    const permits: unknown = JSON.parse(read(ledger));
+    for (const { path, status } of changes) {
+      const old = status === "A" ? "" : before(path);
+      const source = read(path);
+      violations.push(...auditShapeChanges(path, old, source));
+      if (path.startsWith("tests/architecture/")) violations.push(...auditGrowth(path, old, source, permits));
+    }
+    const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
+      .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
+    for (const path of json) {
+      const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
+      violations.push(...auditGrowth(path, old, read(path), permits));
+    }
+    assert.deepEqual(violations, []);
+  });
+});
