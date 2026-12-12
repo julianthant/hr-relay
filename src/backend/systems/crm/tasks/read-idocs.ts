@@ -6,6 +6,12 @@ import { crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { crmDriver } from "../driver-declaration.js";
 
+function validatePdf(names: Set<string>, document: { fileName: string; bytes: Uint8Array }) {
+  const name = document.fileName.normalize("NFC").toLowerCase();
+  if (names.has(name) || Buffer.from(document.bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new Error("CRM PDF bytes or filenames are invalid");
+  names.add(name);
+}
+
 export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
   sessions: [{ system: "crm", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
@@ -25,9 +31,7 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
         const documents = [], names = new Set<string>();
         for (const document of read.documents) {
           ctx.signal.throwIfAborted();
-          const name = document.fileName.normalize("NFC").toLowerCase();
-          if (names.has(name) || Buffer.from(document.bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new Error("CRM PDF bytes or filenames are invalid");
-          names.add(name);
+          validatePdf(names, document);
           documents.push({ index: document.index, fileName: document.fileName, artifact: await ctx.artifacts.put(document.bytes, { mediaType: "application/pdf" }) });
         }
         people.push({ ...record, totalDocuments: read.totalDocuments, documents });
@@ -36,7 +40,6 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
       output = CrmDownloadedPeopleSchema.parse({ people });
     } catch (cause) {
       if (ctx.signal.aborted) throw cause;
-      // Browser request errors can contain the private document token.
       return ctx.fail("CRM_DOCUMENT_DOWNLOAD_FAILED", ERROR_CATALOG.CRM_DOCUMENT_DOWNLOAD_FAILED.text);
     }
     ctx.recordData({ direction: "read", field: "people", value: output.people });

@@ -59,25 +59,7 @@ export async function findCrmDocumentRecordOnPage(assertCurrent: () => void, pag
   return current;
 }
 
-export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
-  raw: z.input<typeof CrmIdocsReadInputSchema>): Promise<z.infer<typeof CrmIdocsBytesSchema>> {
-  const input = CrmIdocsReadInputSchema.parse(raw);
-  const recordUrl = new URL("/hr/ONB_ViewOnboarding", "https://act-crm.my.site.com");
-  recordUrl.searchParams.set("id", input.recordId);
-  assertCurrent(); await page.goto(recordUrl.href, { waitUntil: "domcontentloaded", timeout: BOUND_MS });
-  const assertRecord = () => assertDocumentRecord(assertCurrent, page, input.recordId);
-  const identity = await readIdentity(assertCurrent, page, input.recordId);
-  if (!matchesCrmDocumentSubject(input.subject, identity)) throw new Error("CRM document identity mismatch");
-  assertRecord();
-  let frames = page.frames().filter(viewer);
-  if (frames.length === 0) {
-    await page.waitForEvent("framenavigated", { predicate: viewer, timeout: BOUND_MS }); assertRecord();
-    frames = page.frames().filter(viewer);
-  }
-  const frame = frames[0];
-  if (frames.length !== 1 || frame === undefined) throw new Error("CRM iDocs viewer is missing or ambiguous");
-  const url = new URL(frame.url()), hash = url.searchParams.get("h"), count = url.searchParams.get("c");
-  if (hash === null || hash.trim() === "") throw new Error("CRM iDocs viewer has no document token");
+async function documentCount(frame: Frame, url: URL, count: string | null, assertRecord: () => void) {
   let total: number;
   if (count === null) {
     const counter = frame.locator("#numDocs");
@@ -102,6 +84,34 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
     if (!/^\d+$/u.test(count)) throw new Error("CRM iDocs count is invalid");
     total = Number(count);
   }
+  return total;
+}
+
+async function findViewer(page: Page, assertRecord: () => void) {
+  let frames = page.frames().filter(viewer);
+  if (frames.length === 0) {
+    await page.waitForEvent("framenavigated", { predicate: viewer, timeout: BOUND_MS }); assertRecord();
+    frames = page.frames().filter(viewer);
+  }
+  const frame = frames[0];
+  if (frames.length !== 1 || frame === undefined) throw new Error("CRM iDocs viewer is missing or ambiguous");
+  const url = new URL(frame.url()), hash = url.searchParams.get("h"), count = url.searchParams.get("c");
+  if (hash === null || hash.trim() === "") throw new Error("CRM iDocs viewer has no document token");
+  return { frame, url, hash, count };
+}
+
+export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
+  raw: z.input<typeof CrmIdocsReadInputSchema>): Promise<z.infer<typeof CrmIdocsBytesSchema>> {
+  const input = CrmIdocsReadInputSchema.parse(raw);
+  const recordUrl = new URL("/hr/ONB_ViewOnboarding", "https://act-crm.my.site.com");
+  recordUrl.searchParams.set("id", input.recordId);
+  assertCurrent(); await page.goto(recordUrl.href, { waitUntil: "domcontentloaded", timeout: BOUND_MS });
+  const assertRecord = () => assertDocumentRecord(assertCurrent, page, input.recordId);
+  const identity = await readIdentity(assertCurrent, page, input.recordId);
+  if (!matchesCrmDocumentSubject(input.subject, identity)) throw new Error("CRM document identity mismatch");
+  assertRecord();
+  const { frame, url, hash, count } = await findViewer(page, assertRecord);
+  const total = await documentCount(frame, url, count, assertRecord);
   const indices = crmDocumentIndices(total, input.docIndices), documents = [];
   const names = new Set<string>();
   for (const index of indices) {

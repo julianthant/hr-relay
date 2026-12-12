@@ -185,7 +185,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     reason: "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title and Duo screen accompany LANDING_PROBE_UNAVAILABLE; a Duo screen read only adds a masked DuoLandingScreen cause and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. A Duo terminal refusal found by that diagnosis is still thrown, as the Fast Duo or manual Duo refusal. Probe uncertainty stays explicit; initiated clicks, including the Duo device trust click and the manual-Duo push choice, drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
     statements: [
       statement("promise", "768fb96d69e3a31face89c887d84043269b187d977b8a0afbef2aefbecbd8dfe", 1),
-      statement("try", "97d9f45c2def88f011c2a6ea732bf99f18b2473b4a3512f1145a4b95e44d3d98", 1)
+      statement("try", "9398cccbc14eaab05da7bc3befd90a49255a80d7903078331851a1c1929db9b9", 1)
     ]
   },
   {
