@@ -48,10 +48,10 @@ export function createSettingsRead<Value>() {
     return reading;
   };
   return {
-    snapshot: () => snapshot, stale: () => stale,
+    snapshot: () => snapshot, stale: () => stale, supersede,
     idle: () => listeners.size === 0 && pending === undefined,
     subscribe(this: void, listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    supersede, read: startRead,
+    read(reader: (signal: AbortSignal) => Promise<Value>, code: ErrorCatalogCode, milliseconds?: number, signal?: AbortSignal): Promise<Value> { return startRead(reader, code, milliseconds, signal); },
     reset() { sequence += 1; pending = undefined; snapshot = { state: "idle" }; },
     accept(value: Value) { sequence += 1; pending = undefined; publish({ state: "loaded", value }); },
     invalidate() {
