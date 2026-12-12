@@ -450,7 +450,9 @@ A directory includes its descendants.
 Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
-one standalone `Closes #<issue>` line. Copy each missing declaration on its own line.
+one standalone `Closes #<issue>` line starting in column one, without Markdown formatting.
+Copy each missing declaration on its own line. Character references in filenames and row
+declarations count as their displayed characters.
 Use visible text in a paragraph, heading or list item. The check ignores inline and block
 code, HTML, reference definitions, and the destinations and titles of links and images.
 Each declaration includes its file path, so listing the path again is unnecessary.
@@ -467,7 +469,12 @@ Each declaration includes its file path, so listing the path again is unnecessar
 - For named rows and string lists, follow the array pointer with the unique name or string,
   as in `docs/guard-inventory.json changed /guards names-check` or
   `docs/guard-inventory.json added /rebuildRatchetActivation/requiredGuardNames import-cycles`.
-  Kept comments use the source path and exact comment text as the row identity.
+  Quote pointers containing spaces as JSON strings, such as `"/guards first"`. A change
+  from an array to an object or the reverse uses the pointer to the container.
+  Modules use the folder. Frozen imports append `/frozenImports`, importer and target
+  after the folder. Repeated identities number the unmatched rows starting at `[1]`.
+  Wire bindings use the binding, selector entries use system and legacy key, and assertion
+  rulings use path, title and assertion line. Kept comments use the source path and exact text.
   Include the verification source in the surrounding prose.
 - Name every changed file under `tests/architecture/`, including owned helpers and fixtures.
   A JSON row declaration names its file. For TypeScript, list the filename alone. The reviewer
