@@ -11,7 +11,7 @@ import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 
 import {
-  auditPathRuleSingleSource, auditWorkflowLayout, collectWorkflowLayoutTree, PATH_RULE_CONSUMERS, type WorkflowLayoutModule,
+  auditPathRuleSingleSource, auditWorkflowLayout, childrenOf, collectWorkflowLayoutTree, PATH_RULE_CONSUMERS, type WorkflowLayoutModule,
 } from "./workflow-layout-audit.js";
 
 function fixtureDescriptor(id: string): string {

@@ -59,7 +59,7 @@ function depth(path: string): number {
   return path.split("/").length - WORKFLOWS_ROOT.split("/").length;
 }
 
-function childrenOf(paths: readonly string[], parent: string): readonly string[] {
+export function childrenOf(paths: readonly string[], parent: string): readonly string[] {
   return paths.filter((path) => dirname(path) === parent).map((path) => path.slice(parent.length + 1));
 }
 
