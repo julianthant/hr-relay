@@ -45,7 +45,6 @@ const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
-// Both the historical and the current OCR definitions are compiled here; only the registered current one authorizes.
 const currentRegistry = (id: string) => id === "ocr" ? ocrModule.descriptor : undefined;
 const historicalParent = composeWorkflowModule(compileWorkflow(defineWorkflow({ ...emergencyContactWorkflow,
   steps: author => {
@@ -90,7 +89,7 @@ it("opens Records during a retained lookup bound to the pre-manual compact check
   const lookup = repositories.runs.listChildren(f.run.envelope.runId).find(child => child.envelope.workflow === "person-lookup");
   assert.ok(lookup);
 
-  const records = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories, f.canonical.lifecycle,
+  const records = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: repositories, reader: f.canonical.lifecycle },
     f.run, [], id => id === "ocr" ? ocrModule.descriptor : f.resolve(id)));
   assert.ok(records);
   assert.equal(records.members.length, 1);
@@ -169,14 +168,14 @@ for (const dryRun of [false, true]) {
     assert.deepEqual(record.childRunIds.filter(id => member.history.includes(id)), member.history);
     assert.ok(record.childRunIds.some(id => f.database.authority.runs.get(id)?.envelope.workflow === "ocr-page"));
     assert.ok(!["Verified", "Saved"].includes(record.statusLabel));
-    const exactRows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(f.database.authority, f.canonical.lifecycle,
+    const exactRows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle },
       settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), f.resolve));
     assert.deepEqual(exactRows?.members.map(member => member.statusLabel), [dryRun ? "Previewed" : "Saved"]);
     assert.deepEqual(exactRows?.members.map(member => member.childRunIds), records.members.map(member => member.childRunIds));
     assert.deepEqual(projection.buildDashboardDayWire(f.clock.todayLocal()), wire);
     assert.throws(() => f.database.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
-    const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories,
-      f.canonical.lifecycle, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
+    const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: repositories,
+      reader: f.canonical.lifecycle }, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
     const readWith = (groups: typeof authorityBefore.groups) => readQuery({ ...f.database.authority,
       dependencies: { ...f.database.authority.dependencies, groups: (...args) => args[0] === f.parentRun.envelope.runId ? groups : f.database.authority.dependencies.groups(...args) } });
     const foreignRecordId = StableRecordIdSchema.parse(`${"f".repeat(64)}#emergency-contact#1`);
