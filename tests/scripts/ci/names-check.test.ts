@@ -96,7 +96,7 @@ describe("names:check", () => {
 
 const ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json";
 const explorer = "src/backend/runs/queries/explorer.ts";
-const draftArgs = ["--issue", "2706", "--draft", "pr-body.md", "--owned", "src/owned.ts"];
+const draftArgs = ["--issue", "2706", "--draft", "pr-body.md", "--owned", "src/owned.ts", "--owned", ceilings];
 
 function commitFiles(root: string, files: Record<string, unknown>): void {
   for (const [path, data] of Object.entries(files)) {
@@ -167,11 +167,14 @@ describe("task PR declarations", () => {
         [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "no-surface" }];',
       });
       const body = `Closes #2706\n- ${shape} complexity ${explorer} 2 -> 1`;
-      const missing = [`${shape} depth ${explorer} 1 -> removed`, `${scan} changed SURFACE_MODULE_DISPOSITIONS src/a.ts`, "src/old.ts", "src/new.ts"];
-      const result = draftResult(root, body);
+      const missing = [`${shape} depth ${explorer} 1 -> removed`, scan, "src/old.ts", "src/new.ts"];
+      const result = draftResult(root, body, [shape]);
       expect(result.status).toBe(1);
       for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
-      expect(draftResult(root, [body, ...missing.slice(0, 2), "src/old.ts", "Move the old module.", "src/new.ts", "Keep its callers working."].join("\n")).status).toBe(0);
+      const move = ["src/old.ts", "Move the old module.", "src/new.ts", "Keep its callers working."];
+      const complete = [body, missing[0], scan, "Register the moved module.", ...move].join("\n");
+      expect(draftResult(root, complete.replace("Register the moved module.", ""), [shape]).stderr).toContain(`missing reason for ${scan}`);
+      expect(draftResult(root, complete, [shape]).status).toBe(0);
     });
   });
 
@@ -179,89 +182,76 @@ describe("task PR declarations", () => {
     withTask(root => {
       const kept = "tests/architecture/tooling/helpers/kept-comments.json";
       const inventory = "docs/guard-inventory.json";
-      const scan = "tests/architecture/workflow-kit/task-contract-sealing.test.ts";
       commitFiles(root, {
         [kept]: [{ path: "src/vendor.ts", text: "// Vendor limit" }],
         [inventory]: { guards: [{ name: "first" }, { name: "second" }] },
-        [scan]: 'assert.deepEqual(census, ["src/a.ts", "src/b.ts"]);',
         "src/importer.ts": "export {};",
       });
-      const draft = `Closes #2706\n${kept}\n${inventory}\n${scan}\nsrc/importer.tsx`;
+      const draft = `Closes #2706\n${kept}\n${inventory}\nsrc/importer.tsx`;
       const result = draftResult(root, draft);
       expect(result.status).toBe(1);
       const declarations = [
         `${kept} added src/vendor.ts // Vendor limit`,
         `${inventory} added first`, `${inventory} added second`,
-        `${scan} added census src/a.ts`, `${scan} added census src/b.ts`, "src/importer.ts",
+        "src/importer.ts",
       ];
       for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
-      expect(draftResult(root, [draft, ...declarations, "Update the moved import."].join("\n")).status).toBe(0);
+      const body = [draft, ...declarations, "Update the moved import."].join("\n");
+      const unexplained = draftResult(root, body);
+      expect(unexplained.status).toBe(1);
+      for (const path of [kept, inventory]) expect(unexplained.stderr).toContain(`missing reason for ${path}`);
+      const explained = body.replace("Vendor limit", "Vendor limit\nDocument the vendor constraint.")
+        .replace("added second", "added second\nRegister the new guards.");
+      expect(draftResult(root, explained).status).toBe(0);
     });
   });
 });
 
 describe("pre-review draft boundaries", () => {
-  it("distinguishes scan roots, scanned modules and dispositions while ignoring planted violations", () => {
+  it("requires owned architecture helpers, tests and fixtures by filename alone", () => {
     withTask(root => {
-      const inventory = "tests/architecture/logs/helpers/redaction-surface-audit/surface-module-inventory.ts";
-      const fixture = "tests/architecture/tooling/dashboard-presentation-inventory.test.ts";
-      const service = "src/backend/assistant/service.ts";
-      const disposition = `const SURFACE_MODULE_DISPOSITIONS = Object.freeze(schema.parse([{ module: "${service}", state: "audited" }]));`;
-      commitFiles(root, {
-        [inventory]: `const SURFACE_MODULE_ROOTS = Object.freeze(["src/models/dashboard"]);
-          const EXTRA_SURFACE_MODULES = Object.freeze(["${service}"]);
-          ${disposition}`,
-        [fixture]: 'const additions = ["src/dashboard/old-probe.tsx"];',
-      });
-      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
-      commitFiles(root, {
-        [inventory]: `const SURFACE_MODULE_ROOTS = Object.freeze(["src/models"]);
-          const EXTRA_SURFACE_MODULES = Object.freeze([]);
-          ${disposition}`,
-        [fixture]: 'const additions = ["src/dashboard/new-probe.tsx"];',
-      });
-      const expected = [
-        `${inventory} removed SURFACE_MODULE_ROOTS src/models/dashboard`,
-        `${inventory} added SURFACE_MODULE_ROOTS src/models`,
-        `${inventory} removed EXTRA_SURFACE_MODULES ${service}`,
+      const paths = [
+        "tests/architecture/logs/helpers/redaction-surface-audit/notification-surfaces.ts",
+        "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",
+        "tests/architecture/workflow-kit/task-contract-sealing.test.ts",
+        "tests/architecture/dashboard/fixtures/violation.tsx",
       ];
-      const result = draftResult(root, "Closes #2706", [inventory, fixture]);
+      commitFiles(root, Object.fromEntries(paths.map(path => [path, 'const target = ["request.reason"];'])));
+      const owned = ["tests/architecture/"];
+      const result = draftResult(root, "Closes #2706", owned);
       expect(result.status).toBe(1);
-      for (const line of expected) expect(result.stderr).toContain(`missing ${line}\n`);
-      expect(draftResult(root, ["Closes #2706", ...expected].join("\n"), [inventory, fixture]).status).toBe(0);
+      for (const path of paths) expect(result.stderr).toContain(`missing ${path}\n`);
+      expect(draftResult(root, ["Closes #2706", ...paths].join("\n"), owned).status).toBe(0);
     });
   });
 
-  it("distinguishes flat and grouped origins by surface and path and tracks leaf tuples", () => {
+  it("checks required guard names independently of unchanged guard rows", () => {
     withTask(root => {
-      const audit = "tests/architecture/logs/helpers/redaction-surface-audit";
-      const flat = `${audit}/assistant-surfaces.ts`;
-      const grouped = `${audit}/run-detail-surfaces.ts`;
-      const catalogs = (origin: string) => ({
-        [flat]: `const ASSISTANT_INLINE_LEAF_ORIGINS = [["label", "${origin}"]];
-          export const ASSISTANT_PART_LEAF_ORIGINS = [["label", "${origin}"]];
-          export const assistantCatalog = { surfaces: [], origins: [
-            { surface: "wire/assistant-history", path: "chats[].title", origin: "${origin}" },
-            { surface: "request/assistant-history", path: "chats[].title", origin: "${origin}" }
-          ] };`,
-        [grouped]: `export const runDetailCatalog = { surfaces: {}, origins: { decisionsAndAnswers: [
-          { surface: "wire/run-detail", path: "decision.label", origin: "${origin}" }
-        ] } };`,
+      const path = "docs/guard-inventory.json";
+      const inventory = (name: string) => ({
+        guards: [{ name: "first" }, { name: "second" }],
+        rebuildRatchetActivation: { requiredGuardNames: [name] },
       });
-      commitFiles(root, catalogs("operator-authored"));
+      commitFiles(root, { [path]: inventory("first") });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
-      commitFiles(root, catalogs("external-text"));
-      const expected = [
-        `${flat} changed ASSISTANT_INLINE_LEAF_ORIGINS label`,
-        `${flat} changed ASSISTANT_PART_LEAF_ORIGINS label`,
-        `${flat} changed origins wire/assistant-history chats[].title`,
-        `${flat} changed origins request/assistant-history chats[].title`,
-        `${grouped} changed origins.decisionsAndAnswers wire/run-detail decision.label`,
-      ];
-      const result = draftResult(root, `Closes #2706\n${grouped}`, [flat]);
+      commitFiles(root, { [path]: inventory("second") });
+      const draft = `Closes #2706\n${path} removed rebuildRatchetActivation.requiredGuardNames first`;
+      const added = `${path} added rebuildRatchetActivation.requiredGuardNames second`;
+      const result = draftResult(root, draft, [path]);
       expect(result.status).toBe(1);
-      for (const line of expected) expect(result.stderr).toContain(`missing ${line}\n`);
-      expect(draftResult(root, ["Closes #2706", ...expected].join("\n"), [flat, grouped]).status).toBe(0);
+      expect(result.stderr.trim()).toBe(`PR_BODY: missing ${added}`);
+      expect(draftResult(root, `${draft}\n${added}`, [path]).status).toBe(0);
+    });
+  });
+
+  it("ignores ordered-list fences and keeps declarations after inline comment examples", () => {
+    withTask(root => {
+      const path = "tests/architecture/logs/helpers/assistant-tool-egress.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const hidden = `Closes #2706\n\n1. ~~~text\n   ${path}\n   ~~~`;
+      expect(draftResult(root, hidden, [path]).stderr.trim()).toBe(`PR_BODY: missing ${path}`);
+      const visible = "Use `<!--` for a comment.\n\nCloses #2706\n" + path;
+      expect(draftResult(root, visible, [path]).status).toBe(0);
     });
   });
 
