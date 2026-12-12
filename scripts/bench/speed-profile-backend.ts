@@ -14,6 +14,7 @@ export const SpeedProbeSchema = z.strictObject({
 type DayFrame = { type: string; monthCountsPending?: boolean; monthCountResult?: { state: string } };
 
 export function firstDayProbe() {
+  const completed = Promise.withResolvers<void>();
   let requested = false, snapshot: number | undefined;
   const request = (at: number) => {
     if (requested) return undefined;
@@ -28,9 +29,10 @@ export function firstDayProbe() {
       if (envelope.monthCountResult === undefined) return;
       if (framed === undefined || envelope.monthCountResult.state !== "available") throw new Error("speed-profile-month-counts-order");
       snapshot = framed;
+      completed.resolve();
     };
   };
-  return { request, sample: () => snapshot };
+  return { request, completed: completed.promise, sample: () => snapshot };
 }
 
 export function startSpeedProbe(directory: string) {
@@ -58,16 +60,18 @@ export function startSpeedProbe(directory: string) {
     },
     request: day.request,
   } });
-  receiveLogRequests(log, histogram);
+  receiveProbeRequests(log, histogram, day.completed);
   process.on("exit", () => {
     writeFileSync(join(directory, "speed.json"), JSON.stringify({ listening, authority, turns, snapshot: day.sample() }), { mode: 0o600, flag: "wx" });
   });
   return () => { ready = true; };
 }
 
-function receiveLogRequests(log: ReturnType<typeof createG4LogProbe>, histogram: ReturnType<typeof monitorEventLoopDelay>) {
+function receiveProbeRequests(log: ReturnType<typeof createG4LogProbe>, histogram: ReturnType<typeof monitorEventLoopDelay>, day: Promise<void>) {
   process.on("message", (message: unknown) => {
-    if (message === "g4-start") {
+    if (message === "speed-day") {
+      void day.then(() => { process.send?.({ type: "speed-day-ready" }); });
+    } else if (message === "g4-start") {
       histogram.enable();
       process.send?.({ type: "g4-started" });
     } else if (message === "g4-finish") {

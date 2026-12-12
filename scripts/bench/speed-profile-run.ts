@@ -54,7 +54,7 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, 
   const launch = async (input: LaunchInput) => (await walkLaunch(input)).finish();
   const idle = wants("idle-cpu") || wants("idle-stall");
   const first: Samples = {};
-  const warmup = new SpeedSession(first, { idle, entry: false });
+  const warmup = new SpeedSession(first, { idle, day: false, entry: false });
   let previous = await launch({ ...base, kind: "first-use", speed: warmup });
   if (idle) {
     samples["idle-cpu"] = first["idle-cpu"];
@@ -62,7 +62,7 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, 
   }
   const launches: CheckpointLaunch[] = [];
   for (let index = 0; index < runs; index++) {
-    const speed = new SpeedSession(samples, { idle: false, entry: wants("entry-evaluation"), run });
+    const speed = new SpeedSession(samples, { idle: false, day: wants("day-snapshot"), entry: wants("entry-evaluation"), run });
     const next = await launch({ ...base, kind: "timed", speed });
     (samples.restart ??= []).push(next.probe.readyEpochMs - previous.probe.quitEpochMs);
     launches.push(next);

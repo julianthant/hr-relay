@@ -99,7 +99,7 @@ async function closeAssistant(page: Page): Promise<void> {
 }
 
 export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
-  warmReads: number; traceDirectory?: string;
+  warmReads: number; traceDirectory?: string; afterQueue?: () => Promise<void>;
 }) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);
@@ -131,6 +131,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
     else page.on("response", response => { listener(response.url()); });
   }, () => systemClock.nowMs());
   await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
+  if (options.afterQueue) await options.afterQueue();
   for (let pass = 0; pass <= options.warmReads; pass++) {
     for (const { screen, step } of steps) {
       session.signal.throwIfAborted();

@@ -107,7 +107,7 @@ warm passes. The limits come from `speed-profile-report.ts`.
 | `click` | Warm Assistant launcher click to painted conversation | p95 ≤ 100 ms |
 | `first-read` | First visible read per checkpoint screen, including Queue | p95 ≤ 1,000 ms |
 | `warm-read` | Later visible reads per screen | p95 ≤ 150 ms |
-| `day-snapshot` | First day request to serialized snapshot, with deferred month counts confirmed afterward | p95 ≤ 300 ms |
+| `day-snapshot` | First day request to serialized snapshot, with deferred month counts confirmed after Queue timing ends and before navigation | p95 ≤ 300 ms |
 | `entry-evaluation` | Start to end of the built dashboard entry module body in the browser | Under 50 ms |
 | `authority-open` | Selected authority open on the backend main thread, counting thread CPU across the asynchronous open | Under 50 ms |
 | `list-turn` | Synchronous canonical run-list page reads after ready | Under 50 ms |

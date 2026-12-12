@@ -38,6 +38,7 @@ export function trackLoad(): () => HostLoad {
 async function walkScreens(input: LaunchInput, session: import("./clone-browser.js").BenchBrowserSession) {
   await input.speed?.beforeWalk(session);
   const result = await walkCheckpointScreens(session, input.targets, {
+    afterQueue: input.speed?.afterQueue.bind(input.speed),
     warmReads: input.warmReads, traceDirectory: input.kind === "profiled" ? input.output : undefined,
   });
   await input.speed?.afterWalk(session);

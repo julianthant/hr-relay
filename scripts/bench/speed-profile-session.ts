@@ -11,6 +11,8 @@ import { SpeedProbeSchema } from "./speed-profile-backend.js";
 import type { Metric } from "./speed-profile-report.js";
 
 export type Samples = Partial<Record<Metric, number[]>>;
+type LogReceive = Parameters<typeof finishG4Probe>[0];
+type ProbeReceive = (type: string, send?: Parameters<LogReceive>[1] | "speed-day") => Promise<unknown>;
 type LogRun = z.infer<typeof G4LogRunSchema>;
 
 async function idleWindow(directory: string, signal: AbortSignal, samples: Samples) {
@@ -23,14 +25,14 @@ async function idleWindow(directory: string, signal: AbortSignal, samples: Sampl
   samples["idle-stall"] = [result.stalls.longestMs];
 }
 
-function logReceive(child: ChildProcess, signal: AbortSignal): Parameters<typeof finishG4Probe>[0] {
+function probeReceive(child: ChildProcess, signal: AbortSignal): ProbeReceive {
   return (type, send) => new Promise((resolve, reject) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
     const cleanup = () => {
       child.off("message", reply);
       deadline.removeEventListener("abort", abort);
     };
-    const abort = () => { cleanup(); reject(new Error("speed-profile-log-timeout")); };
+    const abort = () => { cleanup(); reject(new Error(send === "speed-day" ? "speed-profile-day-timeout" : "speed-profile-log-timeout")); };
     const reply = (message: unknown) => {
       if (typeof message !== "object" || message === null || !("type" in message) || message.type !== type) return;
       cleanup();
@@ -46,8 +48,8 @@ function logReceive(child: ChildProcess, signal: AbortSignal): Parameters<typeof
 export class SpeedSession {
   private directory = "";
   private appReady?: number;
-  private receive?: Parameters<typeof finishG4Probe>[0];
-  constructor(private readonly samples: Samples, private readonly input: { idle: boolean; entry: boolean; run?: LogRun }) {}
+  private receive?: ProbeReceive;
+  constructor(private readonly samples: Samples, private readonly input: { idle: boolean; day: boolean; entry: boolean; run?: LogRun }) {}
 
   prepare(directory: string) {
     this.directory = directory;
@@ -56,10 +58,10 @@ export class SpeedSession {
   }
 
   async connected(child: ChildProcess, signal: AbortSignal) {
-    await this.connectedToProbe(logReceive(child, signal), signal);
+    await this.connectedToProbe(probeReceive(child, signal), signal);
   }
 
-  async connectedToProbe(receive: Parameters<typeof finishG4Probe>[0], signal: AbortSignal) {
+  async connectedToProbe(receive: ProbeReceive, signal: AbortSignal) {
     this.receive = receive;
     if (this.input.idle) await idleWindow(this.directory, signal, this.samples);
   }
@@ -75,6 +77,12 @@ export class SpeedSession {
       const body = `performance.mark("relay-entry-start");\n${await response.text()}\nperformance.measure("relay-entry","relay-entry-start");`;
       await route.fulfill({ response, body });
     });
+  }
+
+  async afterQueue() {
+    if (!this.input.day) return;
+    if (!this.receive) throw new Error("speed-profile-day-session-missing");
+    await this.receive("speed-day-ready", "speed-day");
   }
 
   async afterWalk({ page, sessionToken }: BenchBrowserSession) {
