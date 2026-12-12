@@ -89,34 +89,39 @@ function dashboardProcesses(checkout: string, parent?: AbortSignal) {
   const nonce = randomBytes(32).toString("hex");
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
-  let stopping = false;
-  const halt = () => {
-    stopping = true;
-    for (const { process: child } of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  };
-  const stopped = () => new CopySigninError("copy-signin-headless-dashboard-stopped");
-  function launch(args: readonly string[], ipc = false) {
-    const child = spawn(process.execPath, args, { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
-    const closed = new Promise<boolean>(resolve => {
-      child.once("close", (code, childSignal) => {
-        if (!stopping) stop.abort(stopped());
-        resolve(code === 0 || childSignal === "SIGTERM");
-      });
-    });
-    child.once("error", () => { stop.abort(stopped()); });
-    children.push({ process: child, closed });
-    return { child, closed };
-  }
-  return { signal, stop, halt, launch, stopped, children, nonce };
+  return { checkout, env, children, signal, stop, nonce, stopping: false };
 }
 
 type Processes = ReturnType<typeof dashboardProcesses>;
 
+function haltDashboard(processes: Processes) {
+  processes.stopping = true;
+  for (const { process: child } of processes.children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+}
+
+function stopped() {
+  return new CopySigninError("copy-signin-headless-dashboard-stopped");
+}
+
+function launch(processes: Processes, args: readonly string[], ipc = false) {
+  const { checkout, env, stop, children } = processes;
+  const child = spawn(process.execPath, args, { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
+  const closed = new Promise<boolean>(resolve => {
+    child.once("close", (code, childSignal) => {
+      if (!processes.stopping) stop.abort(stopped());
+      resolve(code === 0 || childSignal === "SIGTERM");
+    });
+  });
+  child.once("error", () => { stop.abort(stopped()); });
+  children.push({ process: child, closed });
+  return { child, closed };
+}
+
 async function startDashboard(processes: Processes, backendEntry: string, viteEntry: string, backendPreload?: URL) {
-  const { signal, launch, stop, stopped, nonce } = processes;
+  const { signal, stop, nonce } = processes;
   signal.throwIfAborted();
   const preload = backendPreload === undefined ? [] : ["--import", backendPreload.href];
-  const backend = launch(["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
+  const backend = launch(processes, ["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
   const ready = Promise.withResolvers<void>();
   backend.child.on("message", (message: unknown) => {
     if (message === null || typeof message !== "object" || !("type" in message)) return;
@@ -125,7 +130,7 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   });
   await Promise.race([ready.promise, backend.closed.then(() => { signal.throwIfAborted(); throw stopped(); })]);
   signal.throwIfAborted();
-  launch([viteEntry, "--config", "vite.dashboard.config.ts"]);
+  launch(processes, [viteEntry, "--config", "vite.dashboard.config.ts"]);
   await waitForFrontend(ports.frontendPort, nonce, signal);
 }
 
@@ -169,19 +174,20 @@ async function signInPage(context: BrowserContext, origin: string, selected: Cop
   return page;
 }
 
+function requireHead(checkout: string, head: string, expected: string) {
+  if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
+    throw new CopySigninError("copy-signin-headless-sha-changed");
+  }
+}
+
 function checkedCheckout(expectedSha?: string) {
   const checkout = developmentCopyCheckout();
   const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
-  const requireHead = (expected: string) => {
-    if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
-      throw new CopySigninError("copy-signin-headless-sha-changed");
-    }
-  };
-  requireHead(expectedSha ?? head);
+  requireHead(checkout, head, expectedSha ?? head);
   const backendEntry = join(checkout, "scripts", "profiles", "copy-signin.ts");
   const viteEntry = join(checkout, "node_modules", "vite", "bin", "vite.js");
   if (realpathSync(backendEntry) !== backendEntry || realpathSync(viteEntry) !== viteEntry) throw new CopySigninError("copy-signin-headless-worktree-refused");
-  return { checkout, backendEntry, viteEntry, requireHead, head };
+  return { checkout, backendEntry, viteEntry, head };
 }
 
 export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: {
@@ -193,9 +199,10 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   options.signal?.throwIfAborted();
   const workspace = applicationDataWorkspace(undefined, profile);
   const selected = await enrolledProfile(workspace, options.beforeStart);
-  const { checkout, backendEntry, viteEntry, requireHead, head } = checkedCheckout(options.expectedSha);
+  const { checkout, backendEntry, viteEntry, head } = checkedCheckout(options.expectedSha);
   const processes = dashboardProcesses(checkout, options.signal);
-  const { signal, halt, stop, children, stopped } = processes;
+  const { signal, stop, children } = processes;
+  const halt = () => haltDashboard(processes);
   signal.addEventListener("abort", halt, { once: true });
   let browser: OwnedBrowserProcess | undefined;
   let context: BrowserContext | undefined;
@@ -203,7 +210,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   let dashboardClosed: boolean;
   try {
     await startDashboard(processes, backendEntry, viteEntry, options.backendPreload);
-    requireHead(head);
+    requireHead(checkout, head, head);
     const origin = `http://127.0.0.1:${String(ports.frontendPort)}`;
     const browserDirectory = join(workspace, "copy-signin-browser");
     mkdirSync(browserDirectory, { mode: 0o700, recursive: true });
