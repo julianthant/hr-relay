@@ -166,7 +166,7 @@ function dashboardSession() {
     const body: unknown = await response.json();
     return ApplicationLifecycleSchema.parse(body);
   };
-  return { query, signIn, snapshot, reset() { token = undefined; } };
+  return { query, signIn, snapshot, reset: () => { token = undefined; } };
 }
 
 type Control = ReturnType<typeof checkoutControl>;

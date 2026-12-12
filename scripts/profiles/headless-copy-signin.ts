@@ -15,6 +15,7 @@ import { createDashboardClient } from "../../src/dashboard/client/index.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
+import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { assertCopySigninTarget, CopySigninError, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
 
@@ -38,17 +39,22 @@ function developmentCopyCheckout(): string {
   return checkout;
 }
 
+function enrolledRow(registry: ProfileRegistryDocument) {
+  const { profiles, activeProfileId, installationId } = registry;
+  const row = profiles.length === 1 && (activeProfileId === null || profiles[0].profileId === activeProfileId) ? profiles[0] : undefined;
+  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready" || row.registration.onboardingCompletion === undefined) {
+    throw new CopySigninError("copy-signin-headless-enrollment-required");
+  }
+  return { row, installationId };
+}
+
 async function enrolledProfile(workspace: string, beforeStart?: (profile: CopyProfile) => void) {
   assertCopySigninTarget(profile, workspace, ports);
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const admission = acquireEntrypointAdmission(workspace, "shared", lock);
     try {
-      const { profiles, activeProfileId, installationId } = admission.readProfileRegistry();
-      const row = profiles.length === 1 && (activeProfileId === null || profiles[0].profileId === activeProfileId) ? profiles[0] : undefined;
-      if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready" || row.registration.onboardingCompletion === undefined) {
-        throw new CopySigninError("copy-signin-headless-enrollment-required");
-      }
+      const { row, installationId } = enrolledRow(admission.readProfileRegistry());
       const machineRoot = join(workspace, rebuildRuntimeIsolation.stateRoot);
       const stateRoot = join(machineRoot, "profiles", row.profileId);
       if (admission.stateRoot !== machineRoot || !noSymlinkAncestry(stateRoot, new Map())) {

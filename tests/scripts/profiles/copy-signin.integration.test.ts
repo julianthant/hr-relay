@@ -105,7 +105,7 @@ function leaks(text: string, root: string, envFile: string, operationPath: strin
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && path !== envFile) {
         const bytes = path === operationPath ? operationBytes : readFileSync(path);
-        for (const value of sentinels.filter(value => bytes.includes(value))) found.push(path);
+        found.push(...sentinels.filter(value => bytes.includes(value)).map(() => path));
       }
     }
   };
