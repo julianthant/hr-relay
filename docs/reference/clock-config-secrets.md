@@ -611,6 +611,9 @@ metadata. `profile-registry-proof.ts` holds dashboard and operation-local read p
 invalidates them around installation mutations. Stopped control receipts, their retained file
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
+`control-upgrade-inventory.ts` uses one registry document for profile membership and source evidence.
+Each browser plan or credential publication check reads one receipt. Browser plan writes read back
+the new receipt before returning.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
 issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout

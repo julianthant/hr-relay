@@ -189,6 +189,8 @@ and compares every attachment-index row with the manifest. It verifies byte coun
 `src/backend/storage/artifacts/server-verified-artifact-reader.ts` before returning the wire or
 canonical manifest.
 
+The server and worker open retained artifacts in nonblocking mode and check that the open
+descriptor refers to a regular file. A named pipe causes an operational refusal.
 The reader rechecks run membership and unchanged bundle authority after byte verification.
 Attachment downloads bind the exact artifact to the verified bundle and use a verified byte lease.
 A loose artifact id does not establish access. Missing targets, purged captures, missing bytes,
