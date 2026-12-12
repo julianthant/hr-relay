@@ -1,6 +1,6 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
-import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
+import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -19,7 +19,7 @@ import { importIsolatedProfileData } from "../../../../src/backend/storage/maint
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { cleanReceiptOf, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -255,9 +255,15 @@ it("loads no candidates for a missing run and one origin per requested run acros
 function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelegation>>["f"]) {
   const runId = f.run.envelope.runId;
   const { runResults, evidenceReceipts } = f.database.authority;
-  assert.ok(runResults.refreshedSettlementVersion(runId) !== undefined);
-  const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle,
-    descriptors: childSettledObservationModules.modules.map(module => module.descriptor) }).ensureReceipt(runId);
+  const version = runResults.refreshedSettlementVersion(runId);
+  assert.ok(version !== undefined);
+  const run = runResults.getSettlement(runId, version)?.run;
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const { attempt, workflow, traceId, contractFingerprint, configFingerprint } = run.envelope;
+  const { record: receipt } = evidenceReceipts.insert({
+    ...cleanReceiptOf({ seed: 1, workflow }), runId, traceId, attempt, generatedAt: run.lifecycle.endedAt,
+    receiptId: deriveEvidenceReceiptId(runId, attempt, version), descriptorFingerprint: contractFingerprint, configFingerprint,
+  });
   const batch = () => evidenceReceipts.findByRuns([runId]).get(runId);
   assert.deepEqual(batch(), receipt);
   const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
