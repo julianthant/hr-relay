@@ -191,9 +191,9 @@ function prepareTarget() {
   if (bestFrame && mode === "iframe") overlays.hide(bestFrame.contentDocument!.querySelectorAll<HTMLElement>("*"));
 }
 
-export async function prepareScrollCapture(page: Page): Promise<void> {
-  await page.evaluate(selectTarget);
-  await page.evaluate(installMeasurement);
-  await page.evaluate(installRestoration);
-  await page.evaluate(prepareTarget);
+export async function prepareScrollCapture(page: Page, assertCurrent: () => void): Promise<void> {
+  for (const prepare of [selectTarget, installMeasurement, installRestoration, prepareTarget]) {
+    assertCurrent();
+    await page.evaluate(prepare);
+  }
 }

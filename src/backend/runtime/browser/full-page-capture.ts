@@ -122,8 +122,7 @@ export async function captureFullPage(page: Page, options: Readonly<{
     await assertSafe();
     if (originalViewport === null) state.nativeViewport = await overrideNativeViewport(page);
     await sizeCaptureViewport(page, assertCurrent, state.nativeViewport);
-    assertCurrent();
-    await prepareScrollCapture(page);
+    await prepareScrollCapture(page, assertCurrent);
     const bands = await captureBands(session, CAPTURE.maxSlices, true);
     const image = stitchCaptureBands(bands);
     if ((options.sampleLabels?.length ?? 0) === 0) return image;
