@@ -307,7 +307,7 @@ describe("red-on-base workflow proof", () => {
     ["aroundEach(fail)", false, false],
     ["aroundEach(async run => { await run(); fail(); })", true, false],
   ] as const)("refuses %s (ran=%s, throws=%s)", checkHook);
-  it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", checkHook);
+  it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", phase => checkHook(phase));
   it("rejects a nested afterAll failure alongside a red callback", () => checkHook("afterAll"));
   it("counts a file that cannot import on the base as red with collect-failed", () => {
     const result = proveFile(`import { expect, it } from "vitest";
