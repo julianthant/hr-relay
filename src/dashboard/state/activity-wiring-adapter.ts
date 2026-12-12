@@ -28,10 +28,14 @@ type SettledBrowse = { request: BrowseRequest; result?: ActivityDrilldownData; e
 type LoadedBrowse = Extract<ActivityDrilldownData, { state: "loaded" }>;
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: LoadedBrowse };
 
+function useActivityRead<Value>(client: ActivityClient | undefined, name: string) {
+  const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name);
+  return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot) };
+}
+
 function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean) {
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
-  const resource = useSettingsRead<ActivityPopulationSelection>(client ?? unavailableActivityClient, `activity:${range.from}:${range.to}`);
-  const base = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
+  const { resource, read: base } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`);
   const selection = enabled ? base.value : undefined;
   const authority = useDashboardCommandBinding()?.authority.epoch ?? client;
   const rangeKey = `${range.from}:${range.to}`;
@@ -46,13 +50,6 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   const settledReport = useRef<{ authority: object | undefined; selection: ActivityPopulationSelection } | undefined>(undefined);
   if (selection !== undefined) settledReport.current = { authority, selection };
   const held = enabled && client !== undefined && selection === undefined && base.state !== "failed" && settledReport.current !== undefined && settledReport.current.authority === authority ? settledReport.current.selection : undefined;
-  return { request, resource, base, selection, authority, rangeKey, revision, version, held };
-}
-
-type ActivityRange = ReturnType<typeof useActivityRange>;
-
-function useActivityRangeRead({ request, resource, revision, version, authority, rangeKey }: ActivityRange) {
-  const { client, enabled } = request;
   useEffect(() => {
     if (!enabled || client === undefined) return;
     const owner = [authority];
@@ -70,7 +67,10 @@ function useActivityRangeRead({ request, resource, revision, version, authority,
     });
     return () => controller.abort();
   }, [client, enabled, request, resource, revision, version, authority, rangeKey]);
+  return { request, resource, base, selection, authority, rangeKey, held };
 }
+
+type ActivityRange = ReturnType<typeof useActivityRange>;
 
 function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy) {
   const { request, selection, authority, rangeKey } = range;
@@ -78,8 +78,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
   const browseInput = useMemo(() => enabled && browseKey !== "null" ? ActivityPopulationBrowseSchema.safeParse(JSON.parse(browseKey)) : undefined, [enabled, browseKey]);
   const browseRequest = useMemo<BrowseRequest>(() => ({ request, selection, browse: browseKey, sources }), [request, selection, browseKey, sources]);
-  const browseResource = useSettingsRead<ActivityDrilldownData>(client ?? unavailableActivityClient, `activity-browse:${selection?.snapshot.token ?? "none"}:${browseKey}:${canonicalJsonStringify(sources)}`);
-  const cachedBrowse = useSyncExternalStore(browseResource.subscribe, browseResource.snapshot, browseResource.snapshot);
+  const { resource: browseResource, read: cachedBrowse } = useActivityRead<ActivityDrilldownData>(client, `activity-browse:${selection?.snapshot.token ?? "none"}:${browseKey}:${canonicalJsonStringify(sources)}`);
   const [observedBrowse, setSettled] = useState<SettledBrowse>();
   const settled = observedBrowse?.request === browseRequest ? observedBrowse : cachedBrowse.value === undefined ? observedBrowse : { request: browseRequest, result: cachedBrowse.value };
   useEffect(() => {
@@ -108,10 +107,6 @@ function retainedBrowse(settled: SettledBrowse | undefined, selection: ActivityP
   return previous !== null && browse.run === undefined && previous.run === undefined && browse.metric === previous.metric && browse.workflow === previous.workflow;
 }
 
-function browseBlocked(range: ActivityRange, view: ActivityBrowseState, flags: { pending: boolean; invalidBrowse: boolean; failed: boolean }): boolean {
-  return range.base.state !== "loaded" || flags.pending || flags.invalidBrowse || view.cachedBrowse.state === "failed" || flags.failed;
-}
-
 function browsePending(range: ActivityRange, view: ActivityBrowseState, current: boolean, browse: ActivityBrowse | null): boolean {
   if (browse === null || view.browseInput?.success === false) return false;
   return range.base.state === "loading" || view.cachedBrowse.state === "loading" || !current && view.cachedBrowse.state !== "failed";
@@ -127,14 +122,13 @@ function useBrowseView(range: ActivityRange, view: ActivityBrowseState, browse: 
   const completed = useMemo<Completed | undefined>(() => current && cachedBrowse.state === "loaded" && base.state === "loaded" && settled?.result?.state === "loaded" && selection !== undefined
     ? { resource, selection, browse: settled.result } : undefined, [current, cachedBrowse.state, base.state, settled?.result, selection, resource]);
   const failed = current && settled !== undefined && "error" in settled;
-  return { current, retain, invalidBrowse, pending, completed, failed, blocked: browseBlocked(range, view, { pending, invalidBrowse, failed }) };
+  return { current, retain, invalidBrowse, pending, completed, failed, blocked: base.state !== "loaded" || pending || invalidBrowse || cachedBrowse.state === "failed" || failed };
 }
 
 function usePairHistory(range: ActivityRange, completed: Completed | undefined, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy) {
   const { request: { client }, resource } = range;
   const pairScope = canonicalJsonStringify([browse?.metric ?? null, browse?.workflow ?? null, browse?.run ?? null, sources]);
-  const pairResource = useSettingsRead<Completed>(client ?? unavailableActivityClient, `activity-pair:${range.request.from}:${range.request.to}:${pairScope}`);
-  const pair = useSyncExternalStore(pairResource.subscribe, pairResource.snapshot, pairResource.snapshot);
+  const { resource: pairResource, read: pair } = useActivityRead<Completed>(client, `activity-pair:${range.request.from}:${range.request.to}:${pairScope}`);
   useEffect(() => {
     const held = pairResource.snapshot().value;
     if (completed !== undefined && (held?.selection !== completed.selection || held.browse !== completed.browse)) pairResource.accept(completed);
@@ -142,22 +136,17 @@ function usePairHistory(range: ActivityRange, completed: Completed | undefined, 
   return pair.value?.resource === resource ? pair.value : undefined;
 }
 
-type ExportScope = { request: ActivityRequest; resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection | undefined; blocked: boolean };
-
-function exportStale(latest: ExportScope, mounted: boolean, scope: Omit<ExportScope, "blocked">): boolean {
-  return !mounted || latest.request !== scope.request || latest.resource !== scope.resource || latest.selection !== scope.selection || latest.blocked;
-}
-
 function useActivityExport(range: ActivityRange, blocked: boolean) {
   const { request, resource, selection } = range;
   const { client } = request;
-  const latest = useRef<ExportScope>({ request, resource, selection, blocked }); latest.current = { request, resource, selection, blocked };
+  const latest = useRef({ request, resource, selection, blocked }); latest.current = { request, resource, selection, blocked };
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return useCallback(async (signal?: AbortSignal) => {
-    if (selection === undefined || client === undefined || exportStale(latest.current, mounted.current, { request, resource, selection })) throw refused();
+    const stale = () => !mounted.current || latest.current.request !== request || latest.current.resource !== resource || latest.current.selection !== selection || latest.current.blocked;
+    if (selection === undefined || client === undefined || stale()) throw refused();
     const download = await client.exportActivityPopulationCsv(selection, signal);
-    if (exportStale(latest.current, mounted.current, { request, resource, selection }) || signal?.aborted) throw refused();
+    if (stale() || signal?.aborted) throw refused();
     return download;
   }, [client, request, resource, selection]);
 }
@@ -184,7 +173,6 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
 
 export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, enabled: boolean) {
   const activityRange = useActivityRange(client, range, enabled);
-  useActivityRangeRead(activityRange);
   const view = useActivityBrowse(activityRange, browse, sources);
   const state = useBrowseView(activityRange, view, browse);
   const pairHistory = usePairHistory(activityRange, state.completed, browse, sources);
