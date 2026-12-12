@@ -22,7 +22,6 @@ export {
   isWorkflowDryRunCanary,
   PERSON_LOOKUP_WORKFLOW,
   SEPARATIONS_WORKFLOW,
-  SeparationsKualiFinalizationPendingSchema,
   TestTargetRegistryDefectError,
   TestTargetRegistrySchema,
   TestTargetWorkflowArmsSchema,
@@ -32,6 +31,7 @@ export {
 } from "./test-target-schema.js";
 export {
   FINALIZATION_PERSON_FACTS_DERIVED_REASON,
+  SeparationsKualiFinalizationTestTargetResolutionSchema,
   resolvePersonLookupTestTarget,
   resolveSeparationsKualiFinalizationTestTarget,
   resolveSeparationsTestTarget,

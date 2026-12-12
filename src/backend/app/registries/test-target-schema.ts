@@ -51,7 +51,7 @@ const FinalizationPendingShape = {
   terminationEffectiveDate: z.string().min(1).optional(),
 };
 
-export const SeparationsKualiFinalizationPendingSchema = z
+const SeparationsKualiFinalizationPendingSchema = z
   .strictObject(FinalizationPendingShape)
   .refine(
     (pending) => Object.values(pending).some((reason) => reason !== undefined),
@@ -75,7 +75,7 @@ function isFinalizationPendingField(
   return Object.hasOwn(FINALIZATION_PENDING_ORDER, key);
 }
 
-export const FINALIZATION_PENDING_FIELDS: readonly FinalizationPendingField[] =
+export const FINALIZATION_PENDING_FIELDS = Object.freeze(
   Object.keys(FinalizationPendingShape)
     .map((key) => {
       if (!isFinalizationPendingField(key)) {
@@ -88,7 +88,8 @@ export const FINALIZATION_PENDING_FIELDS: readonly FinalizationPendingField[] =
     .sort(
       (left, right) =>
         FINALIZATION_PENDING_ORDER[left] - FINALIZATION_PENDING_ORDER[right],
-    );
+    ),
+);
 
 const SeparationsKualiFinalizationArmSchema = z.strictObject({
   kind: SeparationsKualiFinalizationSubjectKindSchema,
@@ -138,7 +139,7 @@ function inputReference<Name extends TestDataInputName>(name: Name) {
   return z.strictObject({ name: z.literal(name) });
 }
 
-export const workflowCanaryArms = {
+const workflowCanaryArms = {
   [String(emergencyContactWorkflow.id)]: startInputArm("scanned-form", {
     documentPath: inputReference("emergencyContactCanaryPdf"),
   }),
@@ -195,18 +196,24 @@ export class TestTargetRegistryDefectError extends Error {
   }
 }
 
+export function parseCanaryArm(target: TestTargetRegistryEntry, workflow: string) {
+  return isWorkflowDryRunCanary(workflow)
+    ? workflowCanaryArms[workflow].parse(workflowArm(target, workflow))
+    : undefined;
+}
+
 export function declaredWorkflows(target: TestTargetRegistryEntry): readonly string[] {
   return MODELLED_WORKFLOWS.filter(
     (workflow) => workflowArm(target, workflow) !== undefined,
   );
 }
 
-export const MODELLED_WORKFLOWS = [
+export const MODELLED_WORKFLOWS = Object.freeze([
   SEPARATIONS_WORKFLOW,
   FINALIZATION_WORKFLOW,
   PERSON_LOOKUP_WORKFLOW,
   ...Object.keys(workflowCanaryArms),
-];
+]);
 
 export function workflowArm(
   target: TestTargetRegistryEntry,

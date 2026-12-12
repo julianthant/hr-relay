@@ -27,13 +27,11 @@ import {
 import {
   FINALIZATION_PENDING_FIELDS,
   FINALIZATION_WORKFLOW,
-  isWorkflowDryRunCanary,
+  parseCanaryArm,
   missingArmMessage,
   PERSON_LOOKUP_WORKFLOW,
   SEPARATIONS_WORKFLOW,
   TestTargetRegistryDefectError,
-  workflowArm,
-  workflowCanaryArms,
   type TestTargetRegistry,
   type TestTargetRegistryEntry,
 } from "./test-target-schema.js";
@@ -121,9 +119,7 @@ export function resolveWorkflowDryRunCanary(
 ) {
   const target = registry.targets.find((candidate) => candidate.label === label);
   if (target === undefined) return blocked(label, `blocked: needs ${label}`);
-  const arm = isWorkflowDryRunCanary(workflow)
-    ? workflowCanaryArms[workflow].parse(workflowArm(target, workflow))
-    : undefined;
+  const arm = parseCanaryArm(target, workflow);
   if (arm === undefined) throw new TestTargetRegistryDefectError(missingArmMessage(target, workflow));
   if (target.availability.state !== "available") {
     return blocked(label, unavailableReason(target));
@@ -142,7 +138,7 @@ export function resolveWorkflowDryRunCanary(
   return readyCanary(target, workflow, arm, source);
 }
 
-type CanaryArm = NonNullable<z.output<(typeof workflowCanaryArms)[string]>>;
+type CanaryArm = NonNullable<ReturnType<typeof parseCanaryArm>>;
 
 function readyCanary(
   target: TestTargetRegistryEntry,
