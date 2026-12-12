@@ -73,6 +73,10 @@ function isPrivateMember(member: ts.ClassElement): boolean {
   return hashPrivate || keywordPrivate;
 }
 
+function isDatabaseSync(type: ts.Type): boolean {
+  return type.getSymbol()?.name === "DatabaseSync" || type.aliasSymbol?.name === "DatabaseSync";
+}
+
 function publicSqliteLeaks(file: string): readonly string[] {
   const program = createGuardProgram([file], { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, skipLibCheck: true });
   const checker = program.getTypeChecker();
@@ -82,8 +86,7 @@ function publicSqliteLeaks(file: string): readonly string[] {
   function rawType(type: ts.Type, location: ts.Node, seen = new Set<ts.Type>(), activeSymbols = new Set<ts.Symbol>()): boolean {
     if (seen.has(type)) return false;
     seen.add(type);
-    const symbol = type.getSymbol();
-    if (symbol?.name === "DatabaseSync" || type.aliasSymbol?.name === "DatabaseSync") return true;
+    if (isDatabaseSync(type)) return true;
     if (type.isUnionOrIntersection()) return type.types.some(member => rawType(member, location, seen, activeSymbols));
     if (type.aliasTypeArguments?.some(argument => rawType(argument, location, seen, activeSymbols))) return true;
     if ((type.flags & ts.TypeFlags.TypeParameter) !== 0) {
