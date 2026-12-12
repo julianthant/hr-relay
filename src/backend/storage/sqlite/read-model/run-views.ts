@@ -1,3 +1,4 @@
+import { runClaim } from "../../../../models/run/record.js";
 import type { LaneReadContext } from "../dashboard-read-host.js";
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
 
@@ -40,7 +41,23 @@ function ancestors(id: string, model: ModelEntities, affected: Set<string>) {
 
 type Changes = ReturnType<typeof readModelChanges>;
 
+function parkedCheckDependencies(model: ModelEntities, changes: Changes) {
+  if (changes.tables.has("command_audits") || changes.tables.has("worker_slots")) return () => true;
+  const workflows = new Set<string>();
+  for (const [id, next] of changes.changed) {
+    const previous = model.runs.get(id)?.run;
+    if (previous === next?.run) continue;
+    const before = previous && runClaim(previous)?.workerId;
+    const after = next && runClaim(next.run)?.workerId;
+    if (before === after) continue;
+    if (previous && before) workflows.add(previous.envelope.workflow);
+    if (next && after) workflows.add(next.run.envelope.workflow);
+  }
+  return (workflow: string) => workflows.has(workflow);
+}
+
 function panelDependencies(model: ModelEntities, changes: Changes) {
+  const checkChanged = parkedCheckDependencies(model, changes);
   const items = new Set<string>(), fingerprints = new Set<string>();
   const attemptsChanged = changes.tables.has("runs") || changes.tables.has("deleted_runs");
   const failuresChanged = changes.tables.has("run_failures");
@@ -59,8 +76,9 @@ function panelDependencies(model: ModelEntities, changes: Changes) {
       return archived !== undefined && (changes.workbook || failuresChanged || items.has(archived.item));
     }
     if (changes.workbook && row.run.input.workbookReferences !== undefined) return true;
-    if (row.failures.length === 0) return false;
     const { workflow, itemId } = row.run.envelope;
+    if (row.run.lifecycle.state === "parked-write" && checkChanged(workflow)) return true;
+    if (row.failures.length === 0) return false;
     return items.has(JSON.stringify([workflow, itemId])) || row.failures.some(failure => fingerprints.has(failure.fingerprint));
   };
 }
