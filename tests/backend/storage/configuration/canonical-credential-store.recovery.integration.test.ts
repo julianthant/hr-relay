@@ -214,12 +214,13 @@ it("burns a real inherited process allocation when that process exits before rel
     const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, new URL("../../../support/processes/duo-credential-worker.ts", import.meta.url),
       [w.f.workspace, w.profileId, w.input.credentialId, request, mode, w.clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env) });
     const [first, peer] = await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
-    assert.equal(peer.status, 0); assert.equal(peer.signal, null); assert.equal(peer.stderr, "");
+    assert.equal(peer.stderr, ""); assert.equal(peer.status, 0); assert.equal(peer.signal, null);
+    assert.equal(first.stderr, "");
     const concurrent = JSON.parse(peer.stdout) as { pid: number; count: number };
     const crashed = await run("dead process reservation", "crash"), next = await run("fresh process after death", "close");
     assert.equal(first.status, 0); assert.equal(crashed.status, 23); assert.equal(next.status, 0);
     assert.equal(first.signal, null); assert.equal(crashed.signal, null); assert.equal(next.signal, null);
-    assert.equal(first.stderr, ""); assert.equal(crashed.stderr, ""); assert.equal(next.stderr, "");
+    assert.equal(crashed.stderr, ""); assert.equal(next.stderr, "");
     const a = JSON.parse(first.stdout) as { pid: number; count: number }, b = JSON.parse(crashed.stdout) as { pid: number; count: number }, c = JSON.parse(next.stdout) as { pid: number; count: number };
     assert.notEqual(a.pid, process.pid); assert.notEqual(b.pid, a.pid); assert.notEqual(c.pid, b.pid);
     assert.notEqual(concurrent.pid, a.pid); assert.notEqual(concurrent.pid, process.pid);
@@ -405,6 +406,34 @@ it("rejects divergent or duplicate stopped predecessor reservation lineage rathe
     assert.equal(StoppedDuoCredentialDocumentSchema.safeParse(changed).success, false);
     assert.throws(() => stoppedDuoConversionRecord(binding, row, changed));
   }
+});
+
+it.each(["before open", "after open", "after read"])("reports a peer writer release %s as busy without consuming the request", async boundary => {
+  const w = await fixture(), before = readFileSync(w.headPath);
+  const path = join(w.f.machine.stateRoot, "machine", "credential-keys", `.${w.profileId}.writer.lock`);
+  const open = fs.openSync, read = fs.readFileSync, request = randomUUID();
+  let descriptor: number | undefined;
+  try {
+    writeFileSync(path, JSON.stringify({ nonce: randomUUID() }), { flag: "wx", mode: 0o600 });
+    vi.spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof open>) => {
+      if (String(args[0]) !== path) return open(...args);
+      if (boundary === "before open") unlinkSync(path);
+      descriptor = open(...args);
+      if (boundary === "after open") unlinkSync(path);
+      return descriptor;
+    });
+    vi.spyOn(fs, "readFileSync").mockImplementation((...args: Parameters<typeof read>) => {
+      const bytes = read(...args);
+      if (boundary === "after read" && args[0] === descriptor) unlinkSync(path);
+      return bytes;
+    });
+    syncBuiltinESMExports();
+    try { assert.throws(() => w.owner.reserveDuoCounter(w.input.credentialId, request), { code: "CREDENTIAL_BUSY" }); }
+    finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+    assert.equal(existsSync(path), false);
+    assert.deepEqual(readFileSync(w.headPath), before);
+    assert.equal(w.owner.reserveDuoCounter(w.input.credentialId, request).count, w.clock.nowMs() / 1000);
+  } finally { await w.f.close(); }
 });
 
 it("refuses a competing actual writer lock and reserves only after its observed release", async () => {

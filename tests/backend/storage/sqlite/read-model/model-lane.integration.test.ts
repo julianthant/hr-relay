@@ -29,6 +29,7 @@ async function start() {
   const model = lanes.model;
   if (model === undefined) throw new Error("fixture missing model lane");
   await model.whenAt(0, AbortSignal.timeout(5_000));
+  expect(model.position().state).toBe("live");
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
