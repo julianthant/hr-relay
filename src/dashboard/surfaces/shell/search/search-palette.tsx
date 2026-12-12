@@ -6,8 +6,8 @@ import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/utils.js";
-import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, type PaletteFilter, type PaletteRow, type PaletteSheet, type PaletteWorkflow } from "./search-palette-model.js";
-import type { NavbarSearchResult } from "./navbar-view-model.js";
+import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, type PaletteFilter, type PaletteRow, type PaletteWorkflow } from "./search-palette-model.js";
+import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import "./search-palette.css";
 
 const TONE_CLASS = { danger: "text-ui-danger", warning: "text-ui-warning", positive: "text-ui-positive", info: "text-ui-info", neutral: "" } as const;
@@ -21,14 +21,24 @@ function RowIcon({ row }: { row: PaletteRow }) {
   return <FileSpreadsheet aria-hidden />;
 }
 
-export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMatched, onMoreRuns, loading = false, workflows, sheets, startKey, onAction, onWorkflow, onRun, notice, onCloseAutoFocus }: {
+function searchState(data: NavbarData, filter: PaletteFilter, refusal: string) {
+  const runs = filter === "all" || filter === "runs";
+  const sheets = filter === "all" || filter === "spreadsheets";
+  const notice = [runs && refusal, runs && data.unavailable, sheets && data.sheetsUnavailable].filter(Boolean).join(" ");
+  return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined };
+}
+
+export function SearchPalette({ open, onOpenChange, query, onQuery, data, workflows, startKey, onAction, onWorkflow, onRun, notice: refusal, onCloseAutoFocus }: {
   open: boolean; onOpenChange: (open: boolean) => void; query: string; onQuery: (query: string) => void;
-  runs: readonly NavbarSearchResult[]; runsMatched?: boolean; onMoreRuns?: () => void; loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string;
+  data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string;
   onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void; notice: string;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [filter, setFilter] = useState<PaletteFilter>("all");
-  const sections = useMemo(() => paletteSections({ query, filter, runs, runsMatched, workflows, sheets }), [query, filter, runs, runsMatched, workflows, sheets]);
+  const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
+  const sections = useMemo(() => paletteSections({
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, runsMatched: data.totalMatches !== undefined, sheets: data.sheets ?? [],
+  }), [query, filter, workflows, data]);
   useEffect(() => { if (!open) setFilter("all"); }, [open]);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -59,7 +69,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMa
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-            {sections.length === 0 && !loading && <p role="status" className="search-palette-empty">No matches</p>}
+            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty">No matches</p>}
             {sections.map(section => <Command.Group key={section.id} aria-label={section.label}>
               <div aria-hidden className="search-palette-label">{section.label}</div>
               {section.rows.map(row => <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)} disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => choose(row)}>
