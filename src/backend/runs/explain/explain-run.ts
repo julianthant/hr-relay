@@ -36,11 +36,9 @@ export const ExplainRunViewSchema = z.strictObject({
   dryRun: z.boolean(),
   writeSafetyCounts: DryRunWriteSafetyCountsSchema.optional(),
   resolvedInstance: z.record(z.string(), z.string()),
-
   omittedSteps: z.array(TimelineCategoryKeySchema),
   timeline: z.array(z.strictObject({
     nodeId: z.string().min(1),
-
     disposition: z.enum([
       "observed-this-attempt",
       "replayed-from-checkpoint",
@@ -348,15 +346,20 @@ function explainBlockers(evidence: ExplainRunEvidence, lifecycle: RunRecord["lif
   };
 }
 
-export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: string) => RunRecord | undefined): ExplainRunView {
-  const { run } = evidence;
-  const { envelope, lifecycle } = run;
-  const debugEvents = evidence.debugEvents === undefined ? undefined
-    : { ...evidence.debugEvents, records: evidence.debugEvents.records.map(debugRecordForOperator) };
-  for (const record of debugEvents?.records ?? []) {
+function explainDebugEvents({ debugEvents, run: { envelope } }: ExplainRunEvidence) {
+  if (debugEvents === undefined) return undefined;
+  const records = debugEvents.records.map(debugRecordForOperator);
+  for (const record of records) {
     if (record.payload.kind !== "debug" || record.scope.kind !== "run" || record.scope.runId !== envelope.runId
       || record.workflow !== envelope.workflow) throw new Error("explain-debug-scope-mismatch");
   }
+  return { ...debugEvents, records };
+}
+
+export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: string) => RunRecord | undefined): ExplainRunView {
+  const { run } = evidence;
+  const { envelope, lifecycle } = run;
+  const debugEvents = explainDebugEvents(evidence);
   const timeline = explainTimeline(evidence);
   const outcomes = explainOutcomes(evidence);
   const { receipt, failure } = outcomes;
@@ -377,7 +380,6 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
     timeline,
     ...(debugEvents === undefined ? {} : { debugEvents }),
     reuse: (receipt?.reuse ?? []).map((entry) => ({
-
       nodeId: receipt?.verification
         .find((row) => `observation:${row.id}` === entry.source)
         ?.obligation.replace(/^node\./, "") ?? "unknown",

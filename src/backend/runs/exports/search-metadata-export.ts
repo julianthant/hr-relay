@@ -62,13 +62,13 @@ export function* buildSearchMetadataChunks(document: ReturnType<typeof collectSe
 }
 
 function searchCsvRow(row: ReturnType<typeof collectSearchDocument>["results"][number]) {
+  const { registration } = row;
   return spreadsheetCsvRow([
     row.runNumber.state === "present" ? row.runNumber.value : "",
-    row.workflowId,row.registration.state,
-    row.registration.state === "registered" ? row.registration.label : "",
-    row.registration.state === "registered" ? row.registration.code : "",
-    row.registration.state === "registered" ? row.registration.categoryId : "",
-    row.registration.state === "unregistered" ? row.registration.reason : "",
+    row.workflowId,registration.state,
+    ...(registration.state === "registered"
+      ? [registration.label, registration.code, registration.categoryId, ""]
+      : ["", "", "", registration.reason]),
     row.partitionDay,row.state,row.shape,row.dryRun,row.priority,row.metadata.version,
     row.enqueuedAt,row.endedAt.state === "present" ? row.endedAt.value : "",row.systems.join(", "),row.metadata.failureCode === null ? "" : row.metadata.failureCode,
     row.runNumber.state,row.runNumber.state === "absent" ? row.runNumber.reason : "",

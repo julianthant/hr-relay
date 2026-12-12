@@ -86,18 +86,23 @@ function retryParentAvailable(repositories: AuthorityRepositories, parent: RunRe
   return true;
 }
 
+function retryRefreshAvailable(repositories: AuthorityRepositories, parent: RunRecord,
+  resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
+  if (parent.lifecycle.state === "queued" && parent.delegationRefresh === undefined) return true;
+  const descriptor = resolveDescriptor(parent.envelope.workflow);
+  if (descriptor === undefined || descriptor.contractFingerprint !== parent.envelope.contractFingerprint) return false;
+  const authorization = authorizeWorkflowDelegationRefresh(descriptor, parent);
+  if (authorization === undefined) return false;
+  assertDelegationRefreshEligible(repositories, parent, authorization);
+  return true;
+}
+
 export function ocrChildRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, child: RunRecord,
   resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
   if (child.envelope.parent === undefined || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return false;
   const parent = repositories.runs.get(child.envelope.parent.runId);
   if (parent?.envelope.workflow !== "ocr" || !retryParentAvailable(repositories, parent, child)) return false;
-  if (parent.lifecycle.state !== "queued" || parent.delegationRefresh !== undefined) {
-    const descriptor = resolveDescriptor(parent.envelope.workflow);
-    if (descriptor === undefined || descriptor.contractFingerprint !== parent.envelope.contractFingerprint) return false;
-    const authorization = authorizeWorkflowDelegationRefresh(descriptor, parent);
-    if (authorization === undefined) return false;
-    assertDelegationRefreshEligible(repositories, parent, authorization);
-  }
+  if (!retryRefreshAvailable(repositories, parent, resolveDescriptor)) return false;
   const member = repositories.dependencies.groups(parent.envelope.runId).flatMap(({ group }) => group.children)
     .find(member => member.child.envelope.runId === child.envelope.runId);
   if (member === undefined) return false;
@@ -204,16 +209,13 @@ export function readOcrSnapshotsAuthority(repositories: AuthorityRepositories, r
   };
   const snapshotApproval = (snapshot: Snapshot) => {
     const revision = repositories.ocrReviews.revision(snapshot.sourceRunId, snapshot.revision);
-    const command = repositories.commands.get(snapshot.snapshotId);
-    const audit = repositories.commandAudits.findByCommand(snapshot.snapshotId);
+    const command = repositories.commands.get(snapshot.snapshotId), audit = repositories.commandAudits.findByCommand(snapshot.snapshotId);
     const gate = repositories.gateResults.listByRun(snapshot.sourceRunId).find(result => "commandId" in result && result.commandId === snapshot.snapshotId);
-    const reference = { snapshotId: snapshot.snapshotId, sourceRunId: snapshot.sourceRunId,
-      revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) };
+    const reference = { snapshotId: snapshot.snapshotId, sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) };
     assertSnapshotSelection(snapshot, revision);
     if (command?.family !== "gate" || command.commandId !== snapshot.snapshotId || command.target.runId !== snapshot.sourceRunId || String(command.target.gateId) !== "approve-records"
       || command.requestedBy !== "local-operator" || command.source !== "dashboard"
-      || audit?.result.state !== "applied" || audit.result.commandId !== command.commandId || !same(audit.request, command)
-    ) throw new OcrReviewRefusedError();
+      || audit?.result.state !== "applied" || audit.result.commandId !== command.commandId || !same(audit.request, command)) throw new OcrReviewRefusedError();
     const verifyApproval = () => {
       if (command.payload.ocrApproval?.expectedRevision !== snapshot.revision
         || command.payload.ocrApproval.reviewDigest !== snapshot.reviewDigest
@@ -231,14 +233,18 @@ export function readOcrSnapshotsAuthority(repositories: AuthorityRepositories, r
       || !same(gate.result.value, reference)) throw new OcrReviewRefusedError();
     return command;
   };
-  return repositories.ocrReviews.snapshots(review.run.envelope.runId).map(snapshot => {
-    const command = snapshotCommand(snapshot);
+  const snapshotTransition = (snapshot: Snapshot, command: ReturnType<typeof snapshotCommand>) => {
     const journalId = lifecycleCommandId("operator-gate", snapshot.snapshotId);
     const mutation = repositories.lifecycleJournal.getCommand(journalId), settled = repositories.lifecycleJournal.findAuditByCommand(journalId);
     if (mutation === undefined || !("kind" in mutation) || mutation.kind !== "run-lifecycle" || mutation.operation !== "transition"
       || settled === undefined || !("kind" in settled) || settled.kind !== "run-lifecycle" || !same(settled.request, mutation)
       || settled.result.kind !== "run" || settled.result.runId !== snapshot.sourceRunId
       || settled.result.appliedVersion !== command.target.expectedVersion + 1) throw new OcrReviewRefusedError();
+    return mutation;
+  };
+  return repositories.ocrReviews.snapshots(review.run.envelope.runId).map(snapshot => {
+    const command = snapshotCommand(snapshot);
+    const mutation = snapshotTransition(snapshot, command);
     const queued = CanonicalTransitionRequestSchema.parse(mutation.request);
     if (!("lifecycle" in queued) || queued.lifecycle.state !== "queued" || queued.runId !== snapshot.sourceRunId
       || queued.expectedVersion !== command.target.expectedVersion) throw new OcrReviewRefusedError();

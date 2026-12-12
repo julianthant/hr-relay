@@ -72,7 +72,7 @@ function retainedPageResultsMatch(repositories: AuthorityRepositories, runId: st
 
 type CheckpointOrigin = Extract<OcrReviewRevision["origin"], { kind: "checkpoint" }>;
 
-export function checkpointOrigin(checkpoint: RunCheckpointRecord): CheckpointOrigin {
+export function checkpointOrigin(checkpoint: RunCheckpointRecord) {
   return { kind: "checkpoint", key: checkpointRecordKey(checkpoint), digest: sha256Hex(canonicalJsonStringify(checkpoint)), checkpoint: timelineCheckpointReference(checkpoint) };
 }
 

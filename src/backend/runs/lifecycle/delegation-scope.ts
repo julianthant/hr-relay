@@ -38,7 +38,8 @@ function childReceipt(repositories: AuthorityRepositories, source: Source<"child
   return { nodeId, delegation: delegationDependencyRecord(evidence) };
 }
 
-function gateApproval({ repositories, parent, schemaReader, verifyGate }: Scope, source: Source<"gate">, { nodeId, value }: Dependency) {
+function gateApproval(scope: Scope, source: Source<"gate">, { nodeId, value }: Dependency) {
+  const { repositories, parent, schemaReader } = scope;
   const gate = repositories.gateResults.get(`${parent.envelope.runId}:${nodeId}`);
   if (gate === undefined || value === undefined || gate.runId !== parent.envelope.runId || gate.nodeId !== nodeId || String(gate.gateId) !== String(nodeId)
     || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(source.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(source.result, "output")
@@ -46,7 +47,7 @@ function gateApproval({ repositories, parent, schemaReader, verifyGate }: Scope,
     || canonicalJsonStringify(source.result.parse(gate.result.value)) !== canonicalJsonStringify(value)) throw new Error("delegation-approval-mismatch");
   if ("source" in gate) {
     if (source.resolvedBy === "operator" || gate.source.attempt !== parent.envelope.attempt) throw new Error("delegation-approval-source-mismatch");
-  } else verifyGate(parent, source, nodeId, gate);
+  } else scope.verifyGate(parent, source, nodeId, gate);
   return { nodeId, gate };
 }
 

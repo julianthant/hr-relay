@@ -38,13 +38,15 @@ function lifecycleFacts(database: AuthorityDatabase, cached: CachedFacts | undef
   return { key, position: database.changes.capturedChangeKey(), facts };
 }
 
-export function createApplicationLifecycle(input: Readonly<{
+type LifecycleInput = Readonly<{
   database: AuthorityDatabase;
   workflowRegistered?: (workflowId: string) => boolean;
   requestQuit(): void;
   updateHost?: ApplicationUpdateHost;
   onFailure(error: unknown): void;
-}>) {
+}>;
+
+export function createApplicationLifecycle(input: LifecycleInput) {
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   let cached: CachedFacts | undefined;
