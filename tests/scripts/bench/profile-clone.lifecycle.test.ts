@@ -8,12 +8,13 @@ import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../
 
 const bench = vi.hoisted(() => ({
   workspace: undefined as string | undefined,
+  fork: vi.fn(),
   spawn: vi.fn(),
   rebase: vi.fn(),
 }));
 
 vi.mock("node:child_process", async original => ({
-  ...await original<typeof import("node:child_process")>(), spawn: bench.spawn,
+  ...await original<typeof import("node:child_process")>(), spawn: bench.spawn, fork: bench.fork,
 }));
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", () => ({
   get disposableProfileWorkspace() { return bench.workspace; },
@@ -34,7 +35,7 @@ vi.mock("../../../src/models/config/host-display.js", () => ({
 vi.mock("../../../src/backend/storage/admission/bootstrap-admission.js", () => ({
   acquireEntrypointAdmission: () => ({
     readProfileRegistry: () => ({ activeProfileId: "synthetic" }),
-    profiles: { admitProfile: () => ({ stateRoot: bench.workspace, release: vi.fn() }) },
+    profiles: { admitProfile: () => ({ stateRoot: bench.workspace ?? tmpdir(), release: vi.fn() }) },
     release: vi.fn(),
   }),
 }));
@@ -132,4 +133,43 @@ it.each(existingOutcomes)("checks read clone custody through launcher and child 
 
 it("retains the private copy when a started child errors without confirming shutdown", async () => {
   await checkReadClone("child error");
+});
+
+it("prepares the private workspace before launch and delivers the port reported by that child", async () => {
+  using root = syntheticRoot();
+  const child = new EventEmitter();
+  bench.fork.mockReturnValueOnce(child);
+  await withBenchProfileClone("development", async workspace => {
+    expect(bench.rebase).toHaveBeenCalledWith(expect.objectContaining({ workspace }));
+    const { launchBenchBackend } = await import("../../../scripts/bench/profile-launch.js");
+    const input = { entry: "synthetic", workspace, profile: "development", args: [workspace], env: { BENCH_PARENT_ONLY: "override" } };
+    const { ready } = launchBenchBackend(input);
+    expect(bench.fork).toHaveBeenCalledWith("synthetic", [workspace], expect.objectContaining({
+      env: expect.objectContaining({ [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace, [RUNTIME_PROFILE_ENV]: "development" }),
+    }));
+    expect(bench.fork.mock.calls[0]?.[2].env).not.toHaveProperty("BENCH_PARENT_ONLY");
+    child.emit("message", { type: "unrelated", port: 3940 });
+    child.emit("message", { type: "hrauto-dashboard-ready", port: 52813 });
+    await expect(ready).resolves.toEqual({ workspace, port: 52813 });
+  });
+  requireReleased(root.path);
+});
+
+it("refuses the clone callback and releases the copy on failed settings preparation", async () => {
+  using root = syntheticRoot();
+  const use = vi.fn();
+  bench.rebase.mockImplementationOnce(() => { throw new Error("synthetic settings refusal"); });
+  await expect(withBenchProfileClone("development", use)).rejects.toThrow("synthetic settings refusal");
+  expect(use).not.toHaveBeenCalled();
+  expect(bench.fork).not.toHaveBeenCalled();
+  requireReleased(root.path);
+});
+
+it("returns the ephemeral port assigned to the benchmark listener", async () => {
+  const { createServer } = await import("node:net");
+  const { listenBench } = await import("../../../scripts/bench/profile-launch.js");
+  await using server = createServer();
+  const port = await listenBench(server);
+  expect(port).toBeGreaterThan(0);
+  expect(server.address()).toMatchObject({ address: "127.0.0.1", port });
 });
