@@ -99,15 +99,8 @@ export interface Harness {
   close(): void;
 }
 
-export function subscribe(withPublications = false): Harness {
-  const streams: FakeStream[] = [];
-  const days: DashboardDayWire[] = [];
-  const states: SubscriptionState[] = [];
-  const publications: NotificationArrival[] = [];
-  const scheduled: number[] = [];
-  let pending: (() => void) | undefined;
-
-  const transport: DashboardTransport = {
+function fakeTransport(streams: FakeStream[]): DashboardTransport {
+  return {
     requestJson: () => unsupported("requestJson"),
     requestJsonResponse: () => unsupported("requestJsonResponse"),
     requestBinary: () => unsupported("requestBinary"),
@@ -133,6 +126,17 @@ export function subscribe(withPublications = false): Harness {
       return Object.freeze({ done, close: (): void => settle() });
     },
   };
+}
+
+export function subscribe(withPublications = false): Harness {
+  const streams: FakeStream[] = [];
+  const days: DashboardDayWire[] = [];
+  const states: SubscriptionState[] = [];
+  const publications: NotificationArrival[] = [];
+  const scheduled: number[] = [];
+  let pending: (() => void) | undefined;
+
+  const transport = fakeTransport(streams);
 
   const subscription = subscribeDashboardDay({
     transport,
