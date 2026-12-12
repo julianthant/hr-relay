@@ -115,10 +115,10 @@ it("advances the model generation after the authority generation resets", async 
   await vi.waitFor(() => expect(model.position()).toMatchObject({ generation: before.generation + 1, state: "live", seq: before.seq }));
 });
 
-function lane(database: Database, options: { history?: Database; limit?: number } = {}) {
+function lane(database: Database, options: { history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
   const frames: ModelFrame[] = [];
   const host = createReadModel(request => { replica.request(request); }, options.limit);
-  const replica = createModelReplica({ database, history: options.history ?? database, limit: options.limit,
+  const replica = createModelReplica({ database, history: options.history ?? database, limit: options.limit, clock: options.clock,
     emit: frame => { frames.push(frame); host.publish(frame); } });
   const settle = () => {
     for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
@@ -233,6 +233,29 @@ it("reports degraded when the rebuild's first publication cannot hold its pinned
   expect(frames.at(-1)).toEqual({ state: "degraded" });
   expect(frames.filter(({ state }) => state === "rebuilding")).toHaveLength(0);
   await expect(opened).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+});
+
+it("degrades a rebuild whose source stays more than a page ahead past the deadline", async () => {
+  const f = await fixture("read-model-catch-up-deadline");
+  let now = 0;
+  const { frames, host, replica } = lane(f.database, { clock: { monotonicMs: () => now } });
+  expect(replica.step()).toBe(true);
+  using writer = new DatabaseSync(f.path);
+  const entry = writer.prepare(`INSERT INTO authority_changes(table_name,row_key,op,keys_json) VALUES('auth_leases','["seed"]','delete','[]')`);
+  const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
+  for (const elapsed of [0, 60_000]) {
+    const before = f.database.changes.capturedChangeKey().changeLogSeq;
+    writer.exec("BEGIN IMMEDIATE");
+    for (let index = 0; index < 1_501; index += 1) entry.run();
+    writer.exec("COMMIT");
+    expect(f.database.changes.capturedChangeKey().changeLogSeq - before).toBe(1_501);
+    now = elapsed;
+    expect(replica.step()).toBe(true);
+  }
+  now = 120_000;
+  expect(replica.step()).toBe(false);
+  expect(frames).toEqual([{ state: "degraded" }]);
+  await expect(opened).rejects.toMatchObject({ name: "DashboardReadModelError", code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
 });
 
 it("retries a history snapshot that moved during the rebuild instead of degrading", async () => {

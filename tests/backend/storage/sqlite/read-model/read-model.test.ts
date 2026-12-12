@@ -61,6 +61,19 @@ describe("ReadModel", () => {
     expect(readModel.body(key)).toBeUndefined();
   });
 
+  it.each([[60, 40], [40, 60]].flatMap(sizes => [["a", "b"], ["b", "a"]].map(order => ({ sizes, order }))))(
+    "replaces two pinned bodies with $sizes in the order $order when the final set fits", ({ sizes: [a = 0, b = 0], order }) => {
+      const { readModel, publish } = host(100);
+      const view = (id: string, size: number) => ({ key: `run-detail:${id}` as const, body: "x".repeat(size), pinned: true });
+      publish({ state: "live", seq: 1, views: [view("a", 50), view("b", 50)], removed: [], acknowledged: 0 });
+      publish({ state: "live", seq: 2, views: order.map(id => view(id, id === "a" ? a : b)), removed: [], acknowledged: 0 });
+      expect(readModel.body("run-detail:a")).toMatchObject({ seq: 2, body: "x".repeat(a) });
+      expect(readModel.body("run-detail:b")).toMatchObject({ seq: 2, body: "x".repeat(b) });
+      expect(() => { publish({ state: "live", seq: 3, views: [view("b", 40), view("a", 61)], removed: [], acknowledged: 0 }); })
+        .toThrow("dashboard-read-model-pinned-body-limit");
+      expect(readModel.body("run-detail:a")).toMatchObject({ seq: 2, body: "x".repeat(a) });
+    });
+
   it("accounts for UTF-8 bytes and evicts the least recent unpinned body", () => {
     const { readModel, publish } = host(12);
     const active = { key, body: '"é"', pinned: true } as const;
