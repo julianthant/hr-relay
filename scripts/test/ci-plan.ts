@@ -166,6 +166,23 @@ export function hasTimingArtifact(input: unknown): boolean {
     .some(artifact => artifact.name === "ci-timings" && !artifact.expired);
 }
 
+async function fileRunBugCommand(input: unknown) {
+  const { reportsDir, repo, deadlineMs, ...rest } = z.object({ reportsDir: z.string(), repo: z.string(), deadlineMs: z.number() }).passthrough().parse(input);
+  const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
+  if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
+  let sent = false;
+  try {
+    sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
+      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
+  } finally {
+    if (!sent) {
+      process.exitCode = 1;
+      process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
+    }
+  }
+  return { files, filed: sent };
+}
+
 if (isDirectExecution(import.meta.url)) {
   const [command, payload, outcomes] = process.argv.slice(2);
   const input: unknown = JSON.parse(payload ?? "");
@@ -174,22 +191,8 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "workflows") result = registeredTimingWorkflows(input);
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
-  else if (command === "file-run-bug") {
-    const { reportsDir, repo, deadlineMs, ...rest } = z.object({ reportsDir: z.string(), repo: z.string(), deadlineMs: z.number() }).passthrough().parse(input);
-    const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
-    if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
-    let sent = false;
-    try {
-      sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
-        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
-    } finally {
-      if (!sent) {
-        process.exitCode = 1;
-        process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
-      }
-    }
-    result = { files, filed: sent };
-  } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
+  else if (command === "file-run-bug") result = await fileRunBugCommand(input);
+  else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;
     const results: unknown = JSON.parse(outcomes ?? "");
