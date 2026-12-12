@@ -44,6 +44,19 @@ describe("canonical run-record service", () => {
     const { service } = await fixture();
     assert.equal("operationPort" in service, false);
     assert.equal("historyWrites" in service, false);
+    const baseKeys = new Set<string | symbol>([
+      "constructor", "dependencies", "hooks", "read", "withRunTreeSnapshot", "list", "create", "assertCurrentExecution",
+      "delegationRetryExecution", "admitDelegation", "createCanonical", "claimNext", "transition", "renewClaim", "pause",
+      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "terminalize", "requeue",
+      "retry", "recover", "continueDelegations", "delete", "clearHistory", "clearHistoryResult", "replayHistoryDeletion",
+      "purge", "deleteTree", "runtimeMatches", "inspectJournal", "recordLifecycleEvent", "recordJournal", "replayRun",
+      "replayDeletion", "replayPurge",
+    ]);
+    const unexpected = [];
+    for (let layer: object | null = service; layer !== null && layer !== Object.prototype; layer = Reflect.getPrototypeOf(layer)) {
+      unexpected.push(...Reflect.ownKeys(layer).filter(key => !baseKeys.has(key)));
+    }
+    assert.deepEqual(unexpected, []);
   });
 
   it("refuses a new claim without an admitted slot before journal or publication", async () => {
@@ -283,7 +296,7 @@ describe("canonical run-record service", () => {
       const base = serviceClass.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
       assert.equal(base?.types[0].expression.getText(sourceFile), lifecycleClasses[index + 1]?.[1]);
       return serviceClass.members
-        .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member)
+        .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member) && !ts.isPrivateIdentifier(member.name)
           && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword
             || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword))
         .map((method) => {
