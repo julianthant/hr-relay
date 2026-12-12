@@ -183,54 +183,55 @@ it("holds live publications for the model and replays folded occurrences in comm
   const admission = findProfileFixtureAdmission(stateRoot);
   assert.ok(admission);
   const lanes = createComposedDashboardReadHost({ admission, database, clock, lanes: ["navigation", "model"] });
-  const model = lanes.model;
-  assert.ok(model);
-  const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const open = vi.fn<typeof model.open>(async (key, signal) => {
-    held.resolve();
-    await release.promise;
-    return model.open(key, signal);
-  });
-  const inbox = createNotificationInbox({ authority: database, clock, ids: { uuid: () => uuidOf(110) }, actorId: "local-operator" });
-  const publications = composeModelPublications({ notificationInbox: inbox, clock, readLanes: { model: { ...model, open } } });
-  const hub = createDashboardStreamHub({ projection, notificationPublications: publications,
-    backfillGaps: { detected: () => Promise.reject(new Error("unexpected gap")) } });
   try {
-    const connection = await hub.connect({ day: DAY });
-    const cursor = projection.cursor();
-    const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot");
-    const sources: string[] = [];
-    const unsubscribe = inbox.onPublication(event => sources.push(event.sourceId));
-    const event = { kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) };
-    await inbox.publish(event);
-    await held.promise;
-    await inbox.publish(event, { identity: "b".repeat(64), occurredAt: clock.now().toISOString() });
-    unsubscribe();
-    assert.equal(connection.pending, 0);
-    assert.equal(projection.cursor(), cursor);
-    assert.equal(snapshot.mock.calls.length, 0);
-    release.resolve();
-    const arrivals = [await connection.next(), await connection.next()];
-    for (const [index, arrival] of arrivals.entries()) {
-      assert.ok(arrival?.type === "notification-publication");
-      assert.equal(arrival.publication.sourceId, sources[index]);
-      assert.equal(arrival.publication.notification.count, index + 1);
-      assert.equal(arrival.listed.count, 2);
-      assert.deepEqual(arrival.target, { kind: "storage" });
+    const model = lanes.model;
+    assert.ok(model);
+    const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const open = vi.fn<typeof model.open>(async (key, signal) => {
+      held.resolve();
+      await release.promise;
+      return model.open(key, signal);
+    });
+    const inbox = createNotificationInbox({ authority: database, clock, ids: { uuid: () => uuidOf(110) }, actorId: "local-operator" });
+    const publications = composeModelPublications({ notificationInbox: inbox, clock, readLanes: { model: { ...model, open } } });
+    const hub = createDashboardStreamHub({ projection, notificationPublications: publications,
+      backfillGaps: { detected: () => Promise.reject(new Error("unexpected gap")) } });
+    try {
+      const connection = await hub.connect({ day: DAY });
+      const cursor = projection.cursor();
+      const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot");
+      const sources: string[] = [];
+      const unsubscribe = inbox.onPublication(event => sources.push(event.sourceId));
+      const event = { kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) };
+      await inbox.publish(event);
+      await held.promise;
+      await inbox.publish(event, { identity: "b".repeat(64), occurredAt: clock.now().toISOString() });
+      unsubscribe();
+      assert.equal(connection.pending, 0);
+      assert.equal(projection.cursor(), cursor);
+      assert.equal(snapshot.mock.calls.length, 0);
+      release.resolve();
+      const arrivals = [await connection.next(), await connection.next()];
+      for (const [index, arrival] of arrivals.entries()) {
+        assert.ok(arrival?.type === "notification-publication");
+        assert.equal(arrival.publication.sourceId, sources[index]);
+        assert.equal(arrival.publication.notification.count, index + 1);
+        assert.equal(arrival.listed.count, 2);
+        assert.deepEqual(arrival.target, { kind: "storage" });
+      }
+      assert.equal(snapshot.mock.calls.length, 0);
+      snapshot.mockRestore();
+      connection.close();
+      const resume = await hub.connect({ day: DAY, lastEventId: cursor, lastProjectionGeneration: projection.generation() });
+      assert.deepEqual(resume.initial.filter(row => row.type === "notification-publication"), arrivals);
+      open.mockRejectedValueOnce(new Error("model read unavailable"));
+      await inbox.publish(event, { identity: "c".repeat(64), occurredAt: clock.now().toISOString() });
+      assert.deepEqual(await resume.next(), { type: "reset-required", reason: "cursor-expired", cursor: projection.cursor() });
+      resume.close();
+    } finally {
+      release.resolve();
+      hub.close();
+      vi.restoreAllMocks();
     }
-    assert.equal(snapshot.mock.calls.length, 0);
-    snapshot.mockRestore();
-    connection.close();
-    const resume = await hub.connect({ day: DAY, lastEventId: cursor, lastProjectionGeneration: projection.generation() });
-    assert.deepEqual(resume.initial.filter(row => row.type === "notification-publication"), arrivals);
-    open.mockRejectedValueOnce(new Error("model read unavailable"));
-    await inbox.publish(event, { identity: "c".repeat(64), occurredAt: clock.now().toISOString() });
-    assert.deepEqual(await resume.next(), { type: "reset-required", reason: "cursor-expired", cursor: projection.cursor() });
-    resume.close();
-  } finally {
-    release.resolve();
-    hub.close();
-    vi.restoreAllMocks();
-    await lanes.close();
-  }
+  } finally { await lanes.close(); }
 });
