@@ -138,7 +138,10 @@ it("retains the private copy when a started child errors without confirming shut
 it("prepares the private workspace before launch and delivers the port reported by that child", async () => {
   using root = syntheticRoot();
   const child = new EventEmitter();
-  bench.fork.mockReturnValueOnce(child);
+  bench.fork.mockImplementationOnce((_entry: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    expect(options.env).not.toHaveProperty("BENCH_PARENT_ONLY");
+    return child;
+  });
   await withBenchProfileClone("development", async workspace => {
     expect(bench.rebase).toHaveBeenCalledWith(expect.objectContaining({ workspace }));
     const { launchBenchBackend } = await import("../../../scripts/bench/profile-launch.js");
@@ -147,10 +150,12 @@ it("prepares the private workspace before launch and delivers the port reported 
     expect(bench.fork).toHaveBeenCalledWith("synthetic", [workspace], expect.objectContaining({
       env: expect.objectContaining({ [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace, [RUNTIME_PROFILE_ENV]: "development" }),
     }));
-    expect(bench.fork.mock.calls[0]?.[2].env).not.toHaveProperty("BENCH_PARENT_ONLY");
+    const use = vi.fn();
+    const started = ready.then(use);
     child.emit("message", { type: "unrelated", port: 3940 });
     child.emit("message", { type: "hrauto-dashboard-ready", port: 52813 });
-    await expect(ready).resolves.toEqual({ workspace, port: 52813 });
+    await started;
+    expect(use).toHaveBeenCalledExactlyOnceWith({ workspace, port: 52813 });
   });
   requireReleased(root.path);
 });

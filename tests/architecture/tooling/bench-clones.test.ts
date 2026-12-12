@@ -1,21 +1,28 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { gitVisibleFiles } from "../support/helpers/guard-files.js";
 
 const lifecycle = "scripts/bench/profile-clone.ts";
 const launcher = "scripts/bench/profile-launch.ts";
+const installedPorts = new Set<number>(Object.values(runtimeProfiles).flatMap(
+  profile => [profile.backendPort, profile.frontendPort, profile.lockPort, profile.launcherLockPort],
+));
 const restricted = new Set([
   "listen", "createSocket", "startDashboardHttpServer", "composeDashboardApplication", "composeDashboardRuntime",
   "copyDisposableProfile", "rebindControlWorkspace", "rebaseCloneSettings", "mkdtemp", "mkdtempSync",
   "mkdtempDisposable", "mkdtempDisposableSync", "cpSync",
 ]);
 
+const localAddress = /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+/iu;
+
 function fixedPort(node: ts.Node): boolean {
-  if (ts.isStringLiteralLike(node) && /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+/iu.test(node.text)) return true;
+  if (ts.isTemplateExpression(node)) return localAddress.test(node.head.text);
+  if (ts.isStringLiteralLike(node) && localAddress.test(node.text)) return true;
   if (!ts.isNumericLiteral(node) && !ts.isStringLiteralLike(node)) return false;
   if (!/^\d+$/u.test(node.text) || Number(node.text) === 0) return false;
-  if (/^(?:393[89]|394[0-6]|517[3-6])$/u.test(node.text)) return true;
+  if (installedPorts.has(Number(node.text))) return true;
   const parent = node.parent;
   if (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isParameter(parent)) {
     return /port(?:override)?$/iu.test(parent.name.getText().replaceAll(/['"]/gu, ""));
@@ -66,6 +73,7 @@ it.each([
   ["clone-dashboard", "port = application.port", "port = 3940"],
   ["probe", "const port = server.port", "const port = 48123"],
   ["probe", "const origin = session.origin", 'const origin = "http://localhost:48123"'],
+  ["probe", "const origin = session.origin", 'const url = `http://127.0.0.1:48123/${path}`'],
   ["probe", "benchDirectory(kind)", "const temp = mkdtempSync; temp(prefix)"],
   ["probe", "listenBench(server)", 'server["listen"](0)'],
   ["probe", "benchDirectory(kind)", 'import { mkdtempSync as temp } from "node:fs"'],

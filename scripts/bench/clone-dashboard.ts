@@ -1,17 +1,14 @@
+import { CloneDashboardReadySchema, startBenchApplication } from "./profile-launch.js";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
-import { z } from "zod";
 import type { SecureEnvironmentBootstrapDependencies } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import type { ShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { refuseBenchKeychainWrites } from "./profile-clone.js";
 import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
-export const CloneDashboardReadySchema = z.object({
-  type: z.literal("hrauto-dashboard-ready"),
-  port: z.int().min(1).max(65535),
-});
+export { CloneDashboardReadySchema };
 
 export async function serveCloneDashboard(workspace: string, options: { shutdownBackup?: ShutdownBackup; lockPort?: number } = {}): Promise<void> {
   const send = process.send?.bind(process);
@@ -39,17 +36,17 @@ export async function serveCloneDashboard(workspace: string, options: { shutdown
 function cloneDashboardCli(send: NonNullable<typeof process.send>, shutdownBackup: ShutdownBackup | undefined): NonNullable<SecureEnvironmentBootstrapDependencies["runCli"]> {
   return async (admission, accept, { lock, parentSignal }) => {
     if (!(lock instanceof RuntimeLifetimeLock) || accept === undefined) throw new Error("bench-dashboard-admission-unproved");
-    const [{ rebuildRuntimeIsolation }, { startRebuildRuntime }, { composeDashboardApplication }, { createProfileSettingsProcesses }] = await Promise.all([
+    const [{ rebuildRuntimeIsolation }, { startRebuildRuntime }, { createProfileSettingsProcesses }] = await Promise.all([
       import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/composition/runtime-composition.js"),
-      import("../../src/backend/app/composition/dashboard/compose.js"), import("../../src/backend/app/composition/dashboard/profile-settings-processes.js"),
+      import("../../src/backend/app/composition/dashboard/profile-settings-processes.js"),
     ]);
     const unexpectedWorker = new AbortController();
     let port: number | undefined;
     await startRebuildRuntime({
       isolation: rebuildRuntimeIsolation, stopSignal: AbortSignal.any([parentSignal, unexpectedWorker.signal]),
       async dashboard(isolation, options) {
-        const application = await composeDashboardApplication({
-          admission, isolation, backendPortOverride: 0, frontend: options.frontend,
+        const application = await startBenchApplication({
+          admission, isolation, frontend: options.frontend,
           lifetimeLock: lock, profileSettingsProcesses: createProfileSettingsProcesses, ...(shutdownBackup === undefined ? {} : { shutdownBackup }),
           workerProcess: { spawn() {
             const error = new Error("bench-dashboard-workflow-start-refused");

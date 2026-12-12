@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { benchGit } from "./profile-launch.js";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -80,7 +80,7 @@ const writePrivate = (path: string, text: string) => { writeFileSync(path, text,
 async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions): Promise<void> {
   const { shape, runs, warmReads, output } = options;
   const result = await runCheckpoint(mode, options);
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dataMode = checkpointDataMode(mode);
+  const commit = benchGit(), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint on ${commit}, ${dataMode}, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
     hostLoadLine(result.load), runDetailLine(mode),
     `First use after the ${mode.kind === "copy" ? "clone" : "seeding"} reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
