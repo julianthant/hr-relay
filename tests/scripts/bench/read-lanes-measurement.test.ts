@@ -3,16 +3,20 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
-
 const sound = "preferences.notifications.sound";
 const events: string[] = [];
 const patches: unknown[] = [];
-const restore = vi.fn(() => { events.push("restore"); return { state: "applied" }; });
+let changed = false;
+const restore = vi.fn(() => {
+  events.push("restore");
+  changed = false;
+  return { state: "applied" };
+});
 let reads = 0;
 const client = {
   readProfileSession: () => ({ state: "signed-out" }),
   editableSettings() {
-    const changed = ++reads === 2;
+    reads++;
     return { revision: changed ? 2 : 1, sections: [{ leaves: [{ path: sound, source: changed ? "user" : "default",
       effectiveValue: changed ? "none" : "default", settingsValue: changed ? "none" : undefined }] }] };
   },
@@ -63,8 +67,9 @@ function browserFetch(path: string, init: RequestInit) {
   }
   if (url.pathname === "/api/v1/search") return new Response("", { status: 503 });
   if (url.pathname === "/api/v1/calendar") return Response.json({ day: url.searchParams.get("day") });
-  const command = z.object({ commandId: z.string(), payload: z.object({ patch: z.unknown() }) }).parse(JSON.parse(String(init.body)));
+  const command = z.object({ commandId: z.string(), payload: z.object({ patch: z.unknown() }) }).parse(JSON.parse(z.string().parse(init.body)));
   patches.push(command.payload.patch);
+  changed = true;
   return Response.json({ state: "applied", commandId: command.commandId, settingsRevision: 2 });
 }
 
@@ -81,7 +86,7 @@ const page = {
 };
 vi.mock("playwright", () => ({ chromium: { launch: () => ({
   newContext: () => ({ setDefaultTimeout: vi.fn(), route: vi.fn(), newPage: () => page, addInitScript: vi.fn(), pages: () => [page] }),
-  close: async () => { events.push("browser"); },
+  close: () => { events.push("browser"); return Promise.resolve(); },
 }) } }));
 
 it("runs browser reads and restores the original sound after a failed contended sample", async () => {
@@ -90,12 +95,15 @@ it("runs browser reads and restores the original sound after a failed contended 
   try {
     await expect(measureG4("A", "development", "copy", { entry: "fixture", days: ["2026-08-03", "2026-08-04"],
       workflow: "fixture", query: "fixture", profileId: "fixture", workerArgs: [], retainClone: vi.fn() }))
-      .rejects.toThrow("read-lanes-g4-contention-workload-failed");
+      .rejects.toMatchObject({ message: "read-lanes-g4-work-failed", cause: { cause: { cause: {
+        message: "read-lanes-g4-contention-workload-failed", errors: [{ message: "companions", cause: { message: "read-lanes-g4-http-503" } }],
+      } } } });
     expect(events.filter(event => event === "/events/v1")).toHaveLength(21);
     expect(events.slice(20, 24).sort()).toEqual(["/api/v1/calendar", "/api/v1/commands", "/api/v1/search", "/events/v1"]);
     expect(patches).toEqual([{ [sound]: { set: "none" } }]);
     expect(restore.mock.calls).toMatchObject([[{ target: { expectedRevision: 2 }, payload: { patch: { [sound]: { clear: true } } } }]]);
     expect(reads).toBe(3);
+    expect(changed).toBe(false);
     expect(events.slice(-3)).toEqual(["restore", "browser", "stop"]);
   } finally { vi.unstubAllGlobals(); }
 });
