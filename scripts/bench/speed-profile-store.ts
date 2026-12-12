@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { readLocalDebugLog } from "../../src/backend/storage/events/local-debug-log.js";
+import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { benchServeEnvironment } from "./clone-browser.js";
 import type { CheckpointStore } from "./dashboard-checkpoint-store.js";
-import { prepareBenchProfile, withBenchRun, type UpgradeObserver } from "./profile-clone.js";
+import { prepareBenchProfile, refuseBenchKeychainWrites, withBenchRun, type UpgradeObserver } from "./profile-clone.js";
 import { isSeededStoreWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 import { G4LogRunSchema } from "./read-lanes-log-push.js";
 
@@ -71,12 +72,15 @@ export function observeUpgrade(record: (stages: Stage[], pending: boolean) => vo
 
 export async function withLogCopy(source: string, run: (workspace: string, retain: () => void) => Promise<void>) {
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
+  const prepareAndRun = async (workspace: string, retain: () => void) => {
+    rebindControlWorkspace(workspace, workspace);
+    await prepareBenchProfile(workspace);
+    await run(workspace, retain);
+  };
   if (!isSeededStoreWorkspace(source)) {
     return withBenchRun(async (workspace, retain) => {
       copyDisposableProfile(source, workspace, "tracker");
-      rebindControlWorkspace(workspace, workspace);
-      await prepareBenchProfile(workspace);
-      await run(workspace, retain);
+      await prepareAndRun(workspace, retain);
     });
   }
   const { PREVIEW_FOLDER_MARKERS } = await import("../../src/backend/app/config/launch-workspace.js");
@@ -92,8 +96,11 @@ export async function withLogCopy(source: string, run: (workspace: string, retai
         return true;
       },
     });
-    rebindControlWorkspace(workspace, workspace);
-    await run(workspace, () => { retained = true; });
+    await refuseBenchKeychainWrites();
+    await prepareAndRun(workspace, () => { retained = true; });
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) retained = true;
+    throw error;
   } finally {
     if (retained) process.stderr.write(`Speed log copy retained for closure verification at ${workspace}\n`);
     else rmSync(workspace, { recursive: true, force: true });
