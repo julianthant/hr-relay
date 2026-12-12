@@ -65,7 +65,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export type QueueView = (input: { entities: ModelEntities; key: string; seq: number; queue?: QueueInput }) => {
-  value: unknown; validUntil?: number;
+  value: unknown; builtAt?: number; validUntil?: number; partial?: boolean;
 };
 
 const QUEUE_FAILED = Symbol("queue-render-failed");
@@ -76,8 +76,8 @@ function queueBody(replica: Replica, entities: ModelEntities, key: ViewKey, pinn
   if (queueView === undefined || cursor === undefined) throw new Error("dashboard-queue-view-unregistered");
   const result = currentHistoryView<RenderedView>(replica, () => {
     try {
-      const view = queueView({ entities, key, seq: cursor.seq, ...(queue === undefined ? {} : { queue }) });
-      return { key, pinned, body: JSON.stringify(view.value), processRevision: queue?.revision ?? 0, validUntil: view.validUntil };
+      const { value, builtAt, validUntil, partial } = queueView({ entities, key, seq: cursor.seq, ...(queue === undefined ? {} : { queue }) });
+      return { key, pinned, body: JSON.stringify(value), bodySeq: cursor.seq, processRevision: queue?.revision ?? 0, builtAt, validUntil, partial };
     } catch (error) {
       if (error instanceof AuthoritySnapshotChangedError || error instanceof ModelSourceMovedError || isAuthorityInspectionIntegrityFailure(error)) throw error;
       return QUEUE_FAILED;

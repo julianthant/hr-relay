@@ -1,19 +1,13 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { createModelBodyCache } from "./body-cache.js";
-import type { ModelFrame, ModelRequest, QueueInput, ViewKey } from "./model-protocol.js";
+import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 
 interface ModelPosition {
   readonly generation: number;
   readonly seq: number;
   readonly state: ModelFrame["state"];
 }
-interface ReadyBody {
-  readonly generation: number;
-  readonly seq: number;
-  readonly body: string;
-  readonly processRevision?: number | undefined;
-  readonly validUntil?: number | undefined;
-}
+type ReadyBody = Readonly<Omit<ViewBody, "key" | "pinned" | "bodySeq"> & { generation: number; seq: number }>;
 export interface ReadModel {
   position(): ModelPosition;
   body(view: ViewKey): ReadyBody | undefined;
@@ -99,9 +93,8 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueIn
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
   if (frame.state === "live") {
-    host.bodies.apply(frame.removed, frame.views.map(({ key, body, pinned, processRevision, validUntil }) => ({
-      key, pinned, value: Object.freeze({ generation, seq: frame.seq, body, ...(processRevision === undefined ? {} : { processRevision }),
-        ...(validUntil === undefined ? {} : { validUntil }) }),
+    host.bodies.apply(frame.removed, frame.views.map(({ key, pinned, bodySeq, ...view }) => ({
+      key, pinned, value: Object.freeze({ generation, seq: bodySeq ?? frame.seq, ...view }),
     })));
     host.acknowledged = frame.acknowledged;
     host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });

@@ -12,7 +12,8 @@ const QueueInputSchema = z.strictObject({ revision: z.int().nonnegative(), facts
 export type QueueInput = z.infer<typeof QueueInputSchema>;
 
 const ViewBodySchema = z.strictObject({ key: ViewKeySchema, body: z.string(), pinned: z.boolean(),
-  processRevision: z.int().nonnegative().optional(), validUntil: z.number().optional() });
+  bodySeq: z.int().nonnegative().optional(), processRevision: z.int().nonnegative().optional(),
+  builtAt: z.number().optional(), validUntil: z.number().optional(), partial: z.boolean().optional() });
 export type ViewBody = z.infer<typeof ViewBodySchema>;
 
 export const ModelFrameSchema = z.discriminatedUnion("state", [

@@ -160,10 +160,12 @@ export const createQueueView: QueueViewFactory = (history, stateRoot) => ({ key,
   const day = LocalDateSchema.parse(key.slice("queue-day:".length).replace(/:rows$/u, ""));
   const facts = queue === undefined ? { workers: [], startupPending: [] } : admitProcessFacts(JSON.parse(queue.facts));
   const projection = replicaProjection(history, stateRoot, { facts }, { clock: systemClock, model: entities });
-  const validUntil = history.custody.nextDuoLeaseExpiry(systemClock.nowMs());
+  const builtAt = systemClock.nowMs();
+  const validUntil = history.custody.nextDuoLeaseExpiry(builtAt);
   const value = history.dashboard.withDashboardQueueRead(() => projection.buildLaneDay(day, key.endsWith(":rows") ? true : undefined));
   value.f.position = seq;
-  return { value, ...(Number.isFinite(validUntil) ? { validUntil } : {}) };
+  const partial = value.d.workerAuthority.state === "unavailable" || value.d.unavailableWorkerCards !== undefined;
+  return { value, builtAt, partial, ...(Number.isFinite(validUntil) ? { validUntil } : {}) };
 };
 
 export const assistantSessionRead = defineLaneRead(import.meta.url, "assistant-session", {
