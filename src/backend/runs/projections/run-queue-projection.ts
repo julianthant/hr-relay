@@ -49,11 +49,25 @@ interface RunQueueProjectionDeps extends QueueActivityDeps {
   readonly workerBaseline?: Exclude<WorkerBaseline, "eager">;
 }
 
+interface QueueState {
+  deps: RunQueueProjectionDeps;
+  fold: QueueAuthorityFold;
+  logs: QueueLogs;
+  workers: QueueWorkerAuthority;
+  publications: QueuePublications;
+  dayCache: QueueDayCache;
+  dayReads: QueueDayReads;
+  publish(change: RunQueueProjectionChange): void;
+}
+
+let projectionOf: (queue: QueueAuthority) => QueueState;
+
 class QueueAuthority {
-  readonly #projection: {
-    deps: RunQueueProjectionDeps; fold: QueueAuthorityFold; logs: QueueLogs; workers: QueueWorkerAuthority;
-    publications: QueuePublications; dayCache: QueueDayCache; dayReads: QueueDayReads;
-  };
+  readonly #projection: QueueState;
+  static {
+    projectionOf = queue => queue.#projection;
+  }
+
   readonly #listeners = new Set<(change: RunQueueProjectionChange) => void>();
   readonly #fold: QueueAuthorityFold;
   readonly #dayCache: QueueDayCache;
@@ -61,10 +75,13 @@ class QueueAuthority {
   readonly #publications: QueuePublications;
 
   constructor(deps: RunQueueProjectionDeps) {
+    const publish = (change: RunQueueProjectionChange) => {
+      for (const listener of this.#listeners) listener(change);
+    };
     this.#fold = new QueueAuthorityFold(deps, {
       changed: (runIds, evidenceRunIds) => {
         this.#dayCache.invalidate(runIds);
-        for (const change of this.#publications.foldChanges(runIds, evidenceRunIds)) this.publish(change);
+        for (const change of this.#publications.foldChanges(runIds, evidenceRunIds)) publish(change);
       },
       rebaseline: runs => this.#workers.rebaseline(deps.replica === true ? undefined : this.#publications.rebaseline(runs)),
       reset: () => {
@@ -73,7 +90,7 @@ class QueueAuthority {
       },
       clearForeground: () => this.#workers.clearForeground(),
       restamp: (previous, next) => this.#dayCache.restamp(previous, next),
-      emit: change => this.publish(change),
+      emit: publish,
     });
     this.#dayCache = new QueueDayCache(deps, { cursor: () => this.#fold.cursor(), generation: () => this.#fold.generation() });
     const dayReads = new QueueDayReads(deps, {
@@ -85,16 +102,12 @@ class QueueAuthority {
       whenFolded: (position, signal) => this.#fold.whenFolded(position, signal),
       recordPublishedDay: (day, surfaces) => this.#publications.recordDay(day, surfaces),
     });
-    const logs = new QueueLogs(deps, runIds => this.publish({ kind: "runs", runIds, position: this.#fold.position() }));
+    const logs = new QueueLogs(deps, runIds => publish({ kind: "runs", runIds, position: this.#fold.position() }));
     this.#workers = new QueueWorkerAuthority(deps, deps.workerBaseline);
     this.#publications = new QueuePublications(deps, this.#workers,
       { takeCursor: () => this.#fold.takeCursor(), position: () => this.#fold.position() });
     this.#projection = { deps, fold: this.#fold, logs, workers: this.#workers,
-      publications: this.#publications, dayCache: this.#dayCache, dayReads };
-  }
-
-  protected get projection() {
-    return this.#projection;
+      publications: this.#publications, dayCache: this.#dayCache, dayReads, publish };
   }
 
   onChange(listener: (change: RunQueueProjectionChange) => void): () => void {
@@ -111,7 +124,7 @@ class QueueAuthority {
   }
 
   descriptorSetHash(): Fingerprint {
-    return this.projection.deps.descriptorSetHash;
+    return this.#projection.deps.descriptorSetHash;
   }
 
   cursor(): ProjectionCursor {
@@ -138,10 +151,6 @@ class QueueAuthority {
     return undefined;
   }
 
-  protected publish(change: RunQueueProjectionChange): void {
-    for (const listener of this.#listeners) listener(change);
-  }
-
   buildDashboardDayWire(day: string, omitMonthCounts?: true): DashboardDayWire {
     const health = this.#fold.health();
     if (health.state === "degraded") {
@@ -154,59 +163,62 @@ class QueueAuthority {
 
 class QueueUpdates extends QueueAuthority {
   logHealth(): RunQueueProjectionHealth {
-    return this.projection.logs.health();
+    return projectionOf(this).logs.health();
   }
 
   logPosition(): number {
-    return this.projection.logs.position();
+    return projectionOf(this).logs.position();
   }
 
   runFold(runId: string): RunFoldRecord | undefined {
-    return this.projection.logs.read(runId);
+    return projectionOf(this).logs.read(runId);
   }
 
   runLogSnapshot(runId: string): ProjectedRunLogSnapshot {
-    return this.projection.logs.snapshot(runId);
+    return projectionOf(this).logs.snapshot(runId);
   }
 
   apply(event: SpanEventWire, line?: TimelineLine): void {
-    this.projection.logs.apply(event, line);
+    projectionOf(this).logs.apply(event, line);
   }
 
   ingestFromTimeline(): void {
-    this.projection.logs.ingest();
+    projectionOf(this).logs.ingest();
   }
 
   pollBackground(read: (request: DashboardBackgroundReadRequest) => Promise<DashboardBackgroundReadResult>, nowMs: number,
     workerRevisionState?: () => { readUnchanged: boolean; startupUnchanged: boolean }): Promise<number | undefined> {
-    return pollQueueBackground({ read, nowMs, workerRevisionState, logs: this.projection.logs, workers: this.projection.workers,
-      currentRunFacts: () => this.projection.fold.health().state === "live" ? this.projection.publications.currentFacts() : undefined,
+    const { logs, workers, fold, publications } = projectionOf(this);
+    return pollQueueBackground({ read, nowMs, workerRevisionState, logs, workers,
+      currentRunFacts: () => fold.health().state === "live" ? publications.currentFacts() : undefined,
       reconcile: () => this.reconcileWorkerAuthority() });
   }
 
   backgroundReadFailed(error: unknown): void {
-    this.projection.logs.fail(error);
-    this.projection.workers.dropBackground();
+    const { logs, workers } = projectionOf(this);
+    logs.fail(error);
+    workers.dropBackground();
     this.reconcileWorkerAuthority();
   }
 
   reconcileWorkerAuthority(): void {
-    if (this.projection.fold.health().state === "degraded") return;
+    const { fold, workers, dayCache, publish } = projectionOf(this);
+    if (fold.health().state === "degraded") return;
     try {
-      if (!this.projection.workers.changed()) return;
-      if (!this.projection.workers.hasBackground()) {
+      if (!workers.changed()) return;
+      if (!workers.hasBackground()) {
         this.#notify({ runIds: [], workerChanged: true });
         return;
       }
-      this.projection.dayCache.clear();
-      this.publish({ kind: "snapshot", cursor: this.projection.fold.takeCursor(), position: this.projection.fold.position() });
+      dayCache.clear();
+      publish({ kind: "snapshot", cursor: fold.takeCursor(), position: fold.position() });
     } catch (error) {
-      this.projection.fold.degrade(`worker authority reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
+      fold.degrade(`worker authority reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   rebuildFromTimeline(): void {
-    this.projection.logs.rebuild();
+    projectionOf(this).logs.rebuild();
   }
 
   refreshRun(runId: string): void {
@@ -214,30 +226,31 @@ class QueueUpdates extends QueueAuthority {
   }
 
   #notify(affected: { runIds: readonly string[]; workerChanged: boolean }): void {
-    if (affected.workerChanged) this.projection.dayCache.clear();
-    else this.projection.dayCache.invalidate(affected.runIds);
-    if (this.projection.deps.replica === true) return;
-    const changes = affected.workerChanged ? this.projection.publications.workerChanges() : this.projection.publications.commandChanges(affected.runIds);
-    for (const change of changes) this.publish(change);
+    const { dayCache, deps, publications, publish } = projectionOf(this);
+    if (affected.workerChanged) dayCache.clear();
+    else dayCache.invalidate(affected.runIds);
+    if (deps.replica === true) return;
+    const changes = affected.workerChanged ? publications.workerChanges() : publications.commandChanges(affected.runIds);
+    for (const change of changes) publish(change);
   }
 
 }
 
 export class RunQueueProjection extends QueueUpdates {
   foldCursor(position: number): FoldCursor {
-    return this.projection.fold.foldCursor(position);
+    return projectionOf(this).fold.foldCursor(position);
   }
 
   whenFolded(position: number, signal?: AbortSignal): Promise<void> {
-    return this.projection.fold.whenFolded(position, signal);
+    return projectionOf(this).fold.whenFolded(position, signal);
   }
 
   recordPublishedDay(day: string, surfaces: readonly PublishedSurface[]): void {
-    this.projection.publications.recordDay(day, surfaces);
+    projectionOf(this).publications.recordDay(day, surfaces);
   }
 
   admission(run: RunRecord): ReturnType<typeof runStatePresentation>["admission"] {
-    return runStatePresentation(run, this.projection.deps.authority.runStateFacts).admission;
+    return runStatePresentation(run, projectionOf(this).deps.authority.runStateFacts).admission;
   }
 
   queueSurface(runId: string): QueueSurfaceWire | undefined {
@@ -245,42 +258,44 @@ export class RunQueueProjection extends QueueUpdates {
   }
 
   queueSurfaces(runIds: readonly string[]): readonly QueueSurfaceWire[] {
+    const { deps } = projectionOf(this);
     const present = [...new Set(runIds)].filter(runId => {
-      const existence = this.projection.deps.reader.read(runId);
+      const existence = deps.reader.read(runId);
       return existence.state === "present" && existence.disposition === "live";
     });
-    return this.projection.deps.reader.withRunTreeSnapshot(present, runs => {
+    return deps.reader.withRunTreeSnapshot(present, runs => {
       const byId = new Map<string, RunRecord>(runs.map(run => [run.envelope.runId, run])), children = canonicalRunChildren(runs);
-      const read = openQueueRowRead(this.projection.deps, { runs });
+      const read = openQueueRowRead(deps, { runs });
       return runIds.flatMap(runId => {
         const run = byId.get(runId);
-        return run === undefined ? [] : [projectQueueRow({ run, children: children.get(runId) ?? [], read, deps: this.projection.deps }).surface];
+        return run === undefined ? [] : [projectQueueRow({ run, children: children.get(runId) ?? [], read, deps }).surface];
       });
     });
   }
 
   buildLaneDay(day: string, omitMonthCounts?: true): ReturnType<QueueDayReads["buildLaneDay"]> {
-    return this.projection.dayReads.buildLaneDay(day, omitMonthCounts);
+    return projectionOf(this).dayReads.buildLaneDay(day, omitMonthCounts);
   }
 
   processFactsChanged(): void {
-    this.projection.dayCache.clear();
+    projectionOf(this).dayCache.clear();
   }
 
   requestDashboardDay(day: string, request: DashboardDayReadOptions = {}): DashboardDayRead | Promise<DashboardDayRead> {
-    return this.projection.dayReads.requestDashboardDay(day, request);
+    return projectionOf(this).dayReads.requestDashboardDay(day, request);
   }
 
   stampDay(day: string, read: DashboardDayRead, cursor: number): string {
-    return this.projection.dayReads.stampDay(day, read, cursor);
+    return projectionOf(this).dayReads.stampDay(day, read, cursor);
   }
 
   servedDashboardDay(day: string, request: Pick<DashboardDayReadOptions, "signal" | "slot"> = {}): Promise<string> {
-    return this.projection.dayReads.servedDashboardDay(day, request);
+    return projectionOf(this).dayReads.servedDashboardDay(day, request);
   }
 
   buildActivityReportWire(from: string, to: string): ActivityReportWire {
-    return readQueueActivity({ from, to, health: this.projection.fold.health(), deps: this.projection.deps });
+    const { fold, deps } = projectionOf(this);
+    return readQueueActivity({ from, to, health: fold.health(), deps });
   }
 }
 
