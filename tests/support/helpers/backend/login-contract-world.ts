@@ -6,8 +6,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
-import { type DuoCeremonyGateFactory } from "../../../../src/backend/runtime/gates/duo-ceremony-gate.js";
-import { WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import { WorkerSessionManager, type WorkerSessionManagerOptions } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { defineVerifiedLoginRecipe } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { type SystemLoginContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { type BrowserSystemId, type WorkerId, BrowserSessionIdSchema, FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -15,16 +14,103 @@ import { type TestClock, manualClock } from "../../../../src/rules/time/clock.js
 import { type DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { type BrowserSessionCloseProof, type WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
 import { FIXTURE_DUO_CREDENTIAL_KEY, openDuoCeremonyLeaseDatabase } from "../duo-ceremony-fixtures.js";
-import { FIXTURE_SESSION_ACQUIRE_MS, ManualScheduler } from "../phase1f-executor-harness.js";
+import { FIXTURE_SESSION_ACQUIRE_MS } from "../phase1f-executor-harness.js";
 import { type AuthorityDatabase } from "../synthetic-storage-admission.js";
 
 interface CeremonyScript {
-  /** Called with the minted token when the ceremony half starts. Resolve it to let the ceremony finish. */
+
   readonly onCeremony: (token: DuoCeremonyLeaseToken, context: SystemLoginContext) => Promise<void>;
 }
 
+function scriptedRecipe(script: CeremonyScript, page: Page, SYSTEM: BrowserSystemId) {
+  let ceremonyCompleted = false;
+  return defineVerifiedLoginRecipe({
+    system: SYSTEM,
+    verify: async () => ceremonyCompleted
+      ? { authenticated: true, evidence: { system: SYSTEM, url: page.url(), positive: "stub session", negative: "no form" } }
+      : { authenticated: false, observedUrl: page.url(), reason: "the stub session is not proven until the ceremony ran", check: "application-route" },
+    navigate: async () => undefined,
+    ceremony: async (context, token) => {
+      await script.onCeremony(token, context);
+      ceremonyCompleted = true;
+    },
+  });
+}
 
+function sessionOpener(workerId: WorkerId, script: CeremonyScript, page: Page,
+  state: { opens: number; closes: number; SYSTEM: BrowserSystemId; CONFIG: ReturnType<typeof resolveConfigWithProvenance>["config"] }): WorkerBrowserSessionFactory["open"] {
+  return async input => {
+    state.opens += 1;
+    const sessionId = BrowserSessionIdSchema.parse(`00000000-0000-4000-8000-${String(state.opens).padStart(12, "0")}`);
+    const recipe = scriptedRecipe(script, page, state.SYSTEM);
+    return {
+      profileRevision: 1,
+      sessionId,
+      system: input.system,
+      instance: input.instance,
+      configFingerprint: input.configFingerprint,
+      signInFingerprint: input.configFingerprint,
+      acceptDownloads: input.acceptDownloads,
+      exclusive: input.exclusive,
+      driver: { system: input.system },
+      authentication: {
+        authenticate: (system, authOptions) => recipe({
+          page,
+          config: state.CONFIG,
+          instance: "prod",
+          label: `worker ${workerId} ${system} session`,
+          signal: authOptions.signal ?? input.signal,
+          credentials: { userId: "stub-user", password: "stub-pass" },
+          assertCurrent: () => undefined,
+          recordEvidence: () => undefined,
+          duoCeremony: input.duoCeremony,
+        }),
+      },
+      async reset() { return undefined; },
+      async close(): Promise<BrowserSessionCloseProof> {
+        state.closes += 1;
+        return { sessionId, system: input.system, pagesClosed: true, contextClosed: true };
+      },
+    };
+  };
+}
 
+function recipes(SYSTEM: BrowserSystemId, CONFIG: ReturnType<typeof resolveConfigWithProvenance>["config"]) {
+  function recipeFactory(
+    workerId: WorkerId,
+    script: CeremonyScript,
+    options: Readonly<{ withDiscard?: boolean }> = {},
+  ): Readonly<{
+    factory: WorkerBrowserSessionFactory;
+    opens: () => number;
+    closes: () => number;
+    discards: () => readonly unknown[];
+  }> {
+    const state = { opens: 0, closes: 0, SYSTEM, CONFIG };
+    const discards: unknown[] = [];
+
+    const page = { url: () => "https://app.example/", on: () => undefined, off: () => undefined, mainFrame: () => undefined,
+      locator: () => ({ count: async () => 1 }) } as unknown as Page;
+    const factory: WorkerBrowserSessionFactory = {
+      probeProfile: async () => undefined,
+      open: sessionOpener(workerId, script, page, state),
+      ...(options.withDiscard === false ? {} : {
+        async discardProfile(input) {
+          discards.push(input);
+          return { profileDirectory: `/tmp/fixture-profiles/${input.workerId}/${input.system}` };
+        },
+      }),
+    };
+    return { factory, opens: () => state.opens, closes: () => state.closes, discards: () => Object.freeze([...discards]) };
+  }
+  return recipeFactory;
+}
+
+function leaseRow(database: AuthorityDatabase) {
+  const row = database.authority.duoCeremonyLeases.get(FIXTURE_DUO_CREDENTIAL_KEY);
+  assert.ok(row !== undefined, "the credential's lease row must exist");
+  return row;
+}
 export function createLoginContractTestWorld() {
   const WORKFLOW_ID = WorkflowIdSchema.parse("person-lookup");
 
@@ -39,96 +125,14 @@ export function createLoginContractTestWorld() {
   const T0 = new Date("2026-08-21T12:00:00.000Z");
 
   const CONFIG = resolveConfigWithProvenance({}, hostConfigFacts({}), manualClock(T0)).config;
-
-  function recipeFactory(
-    workerId: WorkerId,
-    script: CeremonyScript,
-    options: Readonly<{ withDiscard?: boolean }> = {},
-  ): Readonly<{
-    factory: WorkerBrowserSessionFactory;
-    opens: () => number;
-    closes: () => number;
-    discards: () => readonly unknown[];
-  }> {
-    let opens = 0;
-    let closes = 0;
-    const discards: unknown[] = [];
-    // The stub sign-in page shows its form at once, so the recipe goes straight to the scripted ceremony.
-    const page = { url: () => "https://app.example/", on: () => undefined, off: () => undefined, mainFrame: () => undefined,
-      locator: () => ({ count: async () => 1 }) } as unknown as Page;
-    const factory: WorkerBrowserSessionFactory = {
-      probeProfile: async () => undefined,
-      async open(input) {
-        opens += 1;
-        let ceremonyCompleted = false;
-        const sessionId = BrowserSessionIdSchema.parse(`00000000-0000-4000-8000-${String(opens).padStart(12, "0")}`);
-        const recipe = defineVerifiedLoginRecipe({
-          system: SYSTEM,
-          verify: async () => ceremonyCompleted
-            ? { authenticated: true, evidence: { system: SYSTEM, url: page.url(), positive: "stub session", negative: "no form" } }
-            : { authenticated: false, observedUrl: page.url(), reason: "the stub session is not proven until the ceremony ran", check: "application-route" },
-          navigate: async () => undefined,
-          ceremony: async (context, token) => {
-            await script.onCeremony(token, context);
-            ceremonyCompleted = true;
-          },
-        });
-        return {
-          profileRevision: 1,
-          sessionId,
-          system: input.system,
-          instance: input.instance,
-          configFingerprint: input.configFingerprint,
-          signInFingerprint: input.configFingerprint,
-          acceptDownloads: input.acceptDownloads,
-          exclusive: input.exclusive,
-          driver: { system: input.system },
-          authentication: {
-            authenticate: (system, authOptions) => recipe({
-              page,
-              config: CONFIG,
-              instance: "prod",
-              label: `worker ${workerId} ${system} session`,
-              signal: authOptions.signal ?? input.signal,
-              credentials: { userId: "stub-user", password: "stub-pass" },
-              assertCurrent: () => undefined,
-        recordEvidence: () => undefined,
-              duoCeremony: input.duoCeremony,
-            }),
-          },
-          async reset() { return undefined; },
-          async close(): Promise<BrowserSessionCloseProof> {
-            closes += 1;
-            return { sessionId, system: input.system, pagesClosed: true, contextClosed: true };
-          },
-        };
-      },
-      ...(options.withDiscard === false ? {} : {
-        async discardProfile(input) {
-          discards.push(input);
-          return { profileDirectory: `/tmp/fixture-profiles/${input.workerId}/${input.system}` };
-        },
-      }),
-    };
-    return { factory, opens: () => opens, closes: () => closes, discards: () => Object.freeze([...discards]) };
-  }
-
-  function managerFor(
-    workerId: WorkerId,
-    factory: WorkerBrowserSessionFactory,
-    clock: TestClock,
-    scheduler: ManualScheduler,
-    duoCeremony: DuoCeremonyGateFactory,
-  ): WorkerSessionManager {
+  const recipeFactory = recipes(SYSTEM, CONFIG);
+  function managerFor(options: Pick<WorkerSessionManagerOptions,
+    "workerId" | "factory" | "clock" | "scheduler" | "duoCeremony">): WorkerSessionManager {
     const manager = new WorkerSessionManager({
-      workerId,
+      ...options,
       workflowId: WORKFLOW_ID,
       stores: taskStoreRegistry,
-      factory,
-      clock,
-      scheduler,
       acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS,
-      duoCeremony,
     });
     manager.bindRunConfigFingerprint(RUN_FINGERPRINT);
     return manager;
@@ -145,11 +149,6 @@ export function createLoginContractTestWorld() {
     return database;
   }
 
-  function leaseRow(database: AuthorityDatabase) {
-    const row = database.authority.duoCeremonyLeases.get(FIXTURE_DUO_CREDENTIAL_KEY);
-    assert.ok(row !== undefined, "the credential's lease row must exist");
-    return row;
-  }
   const cleanup = () => {
     for (const database of databases.splice(0)) database.close();
   };

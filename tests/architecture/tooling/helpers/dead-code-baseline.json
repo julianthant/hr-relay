@@ -382,7 +382,6 @@
     "tests/support/helpers/assistant-session-claims.ts": 1,
     "tests/support/helpers/backend/composed-queue-lane.ts": 1,
     "tests/support/helpers/backend/dashboard-harness.ts": 1,
-    "tests/support/helpers/backend/http-route-harness.ts": 2,
     "tests/support/helpers/backend/onboarding-write-world.ts": 1,
     "tests/support/helpers/dashboard/identity-review-wire.ts": 2,
     "tests/support/helpers/dashboard/mock-world/app-driver.ts": 5,
