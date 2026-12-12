@@ -140,14 +140,106 @@ export function checkDocsExistence(input: DocsInput): string[] {
   return [...scriptProblems(input), ...indexProblems(input), ...mapProblems(input)];
 }
 
-function main(): void {
+function git(...args: string[]): string {
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+}
+
+function draftBase(base: string): string {
+  if (base === "HEAD^1") {
+    return git("rev-parse", "HEAD^1").trim();
+  }
+  return git("merge-base", `origin/${base}`, "HEAD").trim();
+}
+
+function exemptions(body: string): Set<string> {
+  const pages = new Set<string>();
+  for (const line of body.split(/\r?\n/u)) {
+    if (!/^\s*Docs unaffected:/iu.test(line)) continue;
+    const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(line.trim()) ?? [];
+    if ((reason.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 3) {
+      throw new Error(`Expected Docs unaffected: docs/reference/<page>.md — <specific reason of at least three words> (${line})`);
+    }
+    pages.add(page);
+  }
+  return pages;
+}
+
+function passagePaths(page: string, text: string, folder: string): string[] {
+  const paths = mapPaths(text);
+  for (const [, target = ""] of text.matchAll(/\]\(<?([^\s)>?#]+)/gu)) {
+    if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
+    const path = decodeURIComponent(target);
+    paths.push(path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(page), path));
+  }
+  const prose = text.replace(/\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
+  for (const [path] of prose.matchAll(/(?<![\w./-])(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]+\b/giu)) paths.push(path);
+  return paths.flatMap((path) => [posix.normalize(path), posix.join(folder, path)]);
+}
+
+function passages(text: string) {
+  let folder = "";
+  const result: { text: string; line: number; folder: string }[] = [];
+  let pending = "";
+  let start = 1;
+  function flush(): void {
+    if (pending) result.push({ text: pending, line: start, folder });
+    pending = "";
+  }
+  for (const [index, line] of text.split("\n").entries()) {
+    const row = line.startsWith("|");
+    if (row || /^(?:\s*$|#|[-*] |\d+\. )/u.test(line)) flush();
+    if (line.startsWith("#")) folder = "";
+    folder = /relative to `([^`]+\/)`/u.exec(line)?.[1] ?? folder;
+    const parts = row ? [line] : line.split(/(?<=[.!?])\s+/u);
+    for (const part of parts) {
+      if (!pending) start = index + 1;
+      pending = `${pending} ${part}`.trim().replace(/\s+/gu, " ");
+      if (/[.!?]$/u.test(pending)) flush();
+    }
+    if (row || line.startsWith("#")) flush();
+  }
+  flush();
+  return result;
+}
+
+function impactProblems(page: string, base: string, changed: ReadonlySet<string>): string[] {
+  const current = passages(git("show", `HEAD:${page}`));
+  const previous = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
+  const retained = new Set(previous.map(({ text }) => text));
+  const problems: string[] = [];
+  for (const { text, line, folder } of current) {
+    if (!text || !retained.has(text)) continue;
+    const path = passagePaths(page, text, folder).find((candidate) => changed.has(candidate));
+    if (path) problems.push(`${page}:${line}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
+  }
+  return problems;
+}
+
+function draftProblems(body: string, branch: string): string[] {
+  const exempt = exemptions(body);
+  const base = draftBase(branch);
+  const changed = new Set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split("\0").filter(Boolean));
+  const pages = git("ls-tree", "-rz", "--name-only", base, "--", "docs/reference/").split("\0");
+  const head = new Set(git("ls-tree", "-rz", "--name-only", "HEAD", "--", "docs/reference/").split("\0"));
+  return pages.filter((page) => page.endsWith(".md") && head.has(page) && !exempt.has(page))
+    .flatMap((page) => impactProblems(page, base, changed));
+}
+
+function existenceProblems(): string[] {
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter((file) => file !== "");
   const read = tracked.filter((file) => file.endsWith(".md") || file.startsWith("scripts/"));
   const texts = Object.fromEntries(read.map((file) => [file, readFileSync(file, "utf8")]));
   const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
   const scripts = typeof manifest === "object" && manifest !== null && "scripts" in manifest ? manifest.scripts : undefined;
   if (typeof scripts !== "object" || scripts === null) throw new Error("docs-existence: package.json has no scripts object");
-  const problems = checkDocsExistence({ texts, tracked, scripts: Object.keys(scripts) });
+  return checkDocsExistence({ texts, tracked, scripts: Object.keys(scripts) });
+}
+
+function main(): void {
+  const [, , option, draft, base = "development"] = process.argv;
+  const problems = option === "--draft" && draft !== undefined
+    ? draftProblems(readFileSync(draft === "-" ? 0 : draft, "utf8"), base)
+    : existenceProblems();
   if (problems.length === 0) return;
   process.stderr.write(`${problems.join("\n")}\n`);
   process.exitCode = 1;

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ interface Request {
   title?: string;
   titleSet: boolean;
   closingLine: boolean;
+  draft?: string;
   worktree?: string;
   originBranches: string[];
   originSet: boolean;
@@ -55,7 +56,6 @@ function localBranchNames(): string[] {
 }
 
 function linkedWorktreePaths(): string[] {
-  // The first porcelain record is the main checkout.
   return gitLines(["worktree", "list", "--porcelain"])
     .filter((line) => line.startsWith("worktree "))
     .slice(1)
@@ -76,7 +76,6 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
-  // An origin task branch keeps an older lane segment. A new lane stays kebab-case.
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
   return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
@@ -134,6 +133,9 @@ function parse(argv: readonly string[]): Request {
     if (value === undefined || value.startsWith("--")) reject(report(token, "names:check is missing a value"));
     index += 1;
     switch (token) {
+      case "--draft":
+        request.draft = value;
+        break;
       case "--branch":
         request.branch = value;
         break;
@@ -172,6 +174,24 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
+function checkDraft(request: Request): void {
+  if (!request.closingLine && request.draft === undefined) return;
+  const body = readFileSync(request.draft ?? 0, "utf8");
+  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
+    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
+  }
+  const merge = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_REF?.endsWith("/merge")
+    && request.branch === process.env.GITHUB_HEAD_REF;
+  if (request.draft === undefined && !merge) return;
+  const base = request.draft === undefined ? "HEAD^1" : request.base ?? "development";
+  const script = fileURLToPath(new URL("./docs-existence.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--draft", "-", base], {
+    input: body, stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(1);
+}
+
 function main(): void {
   const request = parse(process.argv.slice(2));
   if (request.all) {
@@ -198,9 +218,7 @@ function main(): void {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(readFileSync(0, "utf8"))) {
-    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
-  }
+  checkDraft(request);
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);
