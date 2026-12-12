@@ -536,7 +536,9 @@ Editing a file inside the directory keeps the directory reference valid. Update 
 reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
-Write the explanation in prose. TODOs, template prompts, code examples and HTML comments do not count.
+Start at column zero and write the explanation in prose. The check reports the line number for
+TODOs, template prompts and any use of `Docs unaffected` outside a declaration, including in
+lists, code examples and HTML comments.
 The PR metadata job checks the task body against the proposed merge and its first parent.
 
 With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
