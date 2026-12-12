@@ -2,103 +2,20 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { z } from "zod";
 import { LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
-import type { RunDetailDescriptorView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
-import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
-import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
-import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
-import { ScenarioIdSchema, taskId } from "../../../../src/rules/identity/ids.js";
-import { flow } from "../../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { claimEventOf, instantOffsetOf, queuedEventOf, runRecordOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { descriptorWith, descriptorNamed, CATEGORIES, detailOf, spanBase, ranFor, seedRun, checkpointOf, terminal, SEED, NODE, deps, executeOnce } from "./timeline-evidence-fixture.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 {
 const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create());
-
-/* ── 1. the factory derives and REFUSES ──────────────────────────────────── */
-
-const FixtureInput = z.strictObject({ name: z.string().min(1) });
-const FixtureCanonicalInput = defineCanonicalInput(
-  FixtureInput,
-  z.strictObject({ name: z.string().min(1) }),
-  [{ name: "Sampleworker, Casefixture" }],
-);
-const SCENARIO = ScenarioIdSchema.parse("ocr/capability-wiring-happy");
-
-function fixtureContract(id: string, title: string) {
-  return defineTaskContract({
-    id: taskId(`ucpath/${id}`),
-    title,
-    effect: "read",
-    input: z.strictObject({ name: z.string().min(1) }),
-    output: z.strictObject({ value: z.string().min(1) }),
-    errorCodes: ["provider-unavailable"] as const,
-    subject: { kind: "none", reason: "timeline category fixture" },
-    scenarios: [SCENARIO],
-    freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY, defaultOverride: "forbidden" },
-    provenance: { default: "live" },
-    example: { value: "v" },
-  });
-}
-
-const READ_ONE = fixtureContract("read-timeline-one", "Read one");
-const READ_TWO = fixtureContract("read-timeline-two", "Read two");
-
-/** A two-node graph, so a declared timeline has something to be wrong about. */
-function descriptorWith(
-  timeline?: readonly Readonly<{ key: string; label: string; nodes: readonly string[] }>[],
-) {
-  return descriptorNamed("timeline-fixture", "tf", "first", timeline);
-}
-
-
-function descriptorNamed<First extends string>(
-  id: string,
-  code: string,
-  first: First,
-  timeline?: readonly Readonly<{ key: string; label: string; nodes: readonly string[] }>[],
-) {
-  const fixtureFlow = flow(FixtureInput)
-    .step(first, READ_ONE, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ name: input.name }) })
-    .step("second", READ_TWO, { dependsOn: [first], replay: "checkpoint", bind: ({ input }) => ({ name: input.name }) })
-    .build({
-      schema: z.strictObject({ done: z.boolean() }),
-      dependsOn: ["second"],
-      derive: () => ({ done: true }),
-    });
-  return defineWorkflowDescriptor({
-    id,
-    version: 1,
-    contractFingerprint: HASH_A,
-    code,
-    label: "Timeline fixture",
-    icon: "Search",
-    category: "operations",
-    canonicalInput: FixtureCanonicalInput,
-    inputSubject: "name",
-    surface: { shape: "single" },
-    enqueue: "reject-active",
-    actions: STANDARD_WORKFLOW_ACTIONS,
-    surfaces: {},
-    details: [],
-    identity: { matchKey: (input: z.output<typeof FixtureInput>) => `name:${input.name}` },
-    presentation: { title: (input: z.output<typeof FixtureInput>) => input.name },
-    scenarios: ["wiring-projection/happy"],
-    ...(timeline === undefined ? {} : { timeline }),
-    flow: fixtureFlow,
-  });
-}
 
 describe("the descriptor's declared timeline", () => {
 afterEach(cleanup);
@@ -109,7 +26,6 @@ afterEach(cleanup);
       { key: "second", label: "Read two", nodes: [{ id: "second", label: "Read two" }] },
     ]);
   });
-
 
   it("derives the default key for a node id that leads with a digit", () => {
     const digitLed = descriptorNamed("timeline-digit-fixture", "td", "2fa-prompt");
@@ -131,8 +47,6 @@ afterEach(cleanup);
   });
 
   it("REFUSES a declaration that leaves a node out, naming the node", () => {
-    // The load-bearing arm. A node missing from the declaration renders
-    // nowhere, and nothing else in the system would ever notice.
     assert.throws(
       () => descriptorWith([{ key: "only-the-first", label: "Only the first", nodes: ["first"] }]),
       /does not cover: second/,
@@ -187,7 +101,6 @@ afterEach(cleanup);
     );
   });
 
-
   it("REFUSES a category key that is a bare ordinal or a UUID", () => {
     assert.throws(
       () => descriptorWith([{ key: "3", label: "All", nodes: ["first", "second"] }]),
@@ -202,50 +115,6 @@ afterEach(cleanup);
   });
 });
 
-/* ── 2. the served fold ──────────────────────────────────────────────────── */
-
-const CATEGORIES: NonNullable<RunDetailDescriptorView["timeline"]> = [
-  { key: "extraction", label: "Kuali extraction", nodes: [{ id: "document", label: "Separation Document" }, { id: "plan", label: "Separation Plan" }] },
-  { key: "identity", label: "Identity check", nodes: [{ id: "comparison", label: "Identity Comparison" }, { id: "identity-approval", label: "Identity Approval" }] },
-  { key: "timecard", label: "Kronos timecard", nodes: [{ id: "timecard", label: "Timecard" }] },
-];
-
-function detailOf(w: DashboardWorld, timeline?: NonNullable<RunDetailDescriptorView["timeline"]>, seed = 1) {
-  return buildRunDetail(
-    { runReader: w.runReader, timeline: w.timeline,
-      stateRoot: w.stateRoot,
-      projection: w.projection,
-      authority: w.authority,
-      descriptors: { resolve: () => (timeline === undefined ? { details: [] } : { details: [], version: 1, contractFingerprint: HASH_A, timeline }) },
-    },
-    uuidOf(seed),
-  );
-}
-
-function spanBase(seed: number, node: string, attempt = 1) {
-  return {
-    workflow: "person-lookup" as const,
-    runId: uuidOf(seed),
-    traceId: traceOf(seed),
-    spanPath: `${traceOf(seed)}/${node}#${String(attempt)}`,
-    parentSpanPath: traceOf(seed),
-    attempt: 1,
-    kind: "task" as const,
-  };
-}
-
-/** One task span, started and ended, taking `ms` of the world's clock. */
-function ranFor(w: DashboardWorld, node: string, ms: number, outcome: "done" | "failed" = "done", attempt = 1): void {
-  w.writer.emit({ ...spanBase(1, node, attempt), t: "span.started", ts: w.clock.now().toISOString(), name: node });
-  w.clock.advanceWall(ms);
-  w.writer.emit({ ...spanBase(1, node, attempt), t: "span.ended", ts: w.clock.now().toISOString(), outcome });
-}
-
-function seedRun(w: DashboardWorld): void {
-  queuedEventOf(w, { seed: 1 });
-  claimEventOf(w, 1);
-}
-
 describe("the served categorical steps", () => {
 afterEach(cleanup);
   it("serves ONE step per category, not one per node", async () => {
@@ -257,8 +126,6 @@ afterEach(cleanup);
     const steps = detailOf(w, CATEGORIES).timeline.steps;
     assert.equal(steps?.length, 3);
     assert.deepEqual(steps?.map((step) => step.label), ["Kuali extraction", "Identity check", "Kronos timecard"]);
-    // The five raw events are still served beside them — the categorical strip
-    // is a presentation of the timeline, never a replacement for its history.
     assert.equal(detailOf(w, CATEGORIES).timeline.events.length, 2);
     assert.deepEqual(steps?.map(step => step.key), ["extraction", "identity", "timecard"]);
     assert.deepEqual(steps?.[0].members.map(member => [member.nodeId, member.categoryKey]), [
@@ -290,14 +157,13 @@ afterEach(cleanup);
   it("folds a re-execution into ×N rather than drawing a second segment", async () => {
     const w = await world();
     seedRun(w);
-    ranFor(w, "timecard", 5_000, "done", 1);
-    ranFor(w, "timecard", 9_000, "done", 2);
+    ranFor(w, "timecard", 5_000, { attempt: 1 });
+    ranFor(w, "timecard", 9_000, { attempt: 2 });
 
     const steps = detailOf(w, CATEGORIES).timeline.steps;
     const kronos = steps?.find((step) => step.label === "Kronos timecard");
     assert.equal(steps?.filter((step) => step.label === "Kronos timecard").length, 1);
     assert.equal(kronos?.executions, 2);
-    // Both executions are real work and both count toward the category's time.
     assert.equal(kronos?.durationSec, 14);
   });
 
@@ -319,26 +185,21 @@ afterEach(cleanup);
 
     const identity = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Identity check");
     assert.equal(identity?.state, "blocked");
-    // The gate is a MEMBER, so it takes no segment of its own; the category it
-    // belongs to is what goes hatched.
     assert.deepEqual(identity?.members.map((member) => [member.label, member.state]), [
       ["Identity Comparison", "done"],
       ["Identity Approval", "blocked"],
     ]);
-    // And a gate still owns no duration: the wait is a fact about a human.
     assert.equal(identity?.members.at(-1)?.durationSec, undefined);
   });
 
   it("lets a FAILURE anywhere in a category be the category's fact", async () => {
     const w = await world();
     seedRun(w);
-    ranFor(w, "document", 1_000, "done");
-    ranFor(w, "plan", 1_000, "failed");
+    ranFor(w, "document", 1_000, { outcome: "done" });
+    ranFor(w, "plan", 1_000, { outcome: "failed" });
 
     const extraction = detailOf(w, CATEGORIES).timeline.steps?.[0];
     assert.equal(extraction?.state, "failed");
-    // The member breakdown still shows which half succeeded — the fold states
-    // the loudest fact, the disclosure keeps the whole one.
     assert.deepEqual(extraction?.members.map((member) => member.state), ["done", "failed"]);
   });
 
@@ -363,41 +224,6 @@ afterEach(cleanup);
     assert.equal(detail.timeline.events.length, 1);
   });
 });
-
-
-
-
-function checkpointOf(
-  w: DashboardWorld,
-  input: Readonly<{ nodeId: string; runSeed: number; attempt?: number; claimGeneration?: number }>,
-): void {
-  w.authority.putCheckpoint(RunCheckpointRecordSchema.parse({
-    workflowId: "person-lookup",
-    itemId: uuidOf(1 + 5000),
-    nodeId: input.nodeId,
-    attempt: input.attempt ?? 8,
-    claimGeneration: input.claimGeneration ?? 1,
-    runId: uuidOf(input.runSeed),
-    output: { schemaHash: HASH_A, value: { value: "on file" } },
-    descriptorVersion: 1,
-    contractFingerprint: HASH_A,
-    implFingerprint: HASH_A,
-    provenance: [],
-    writtenAt: instantOffsetOf(0, 1_000),
-  }));
-}
-
-function terminal(w: DashboardWorld, outcome: "done" | "failed"): void {
-  w.authority.put(runRecordOf({
-    seed: 1,
-    lifecycle: {
-      state: "terminal",
-      outcome,
-      endedAt: instantOffsetOf(0, 90_000),
-      ...(outcome === "failed" ? { failureId: uuidOf(9001) } : {}),
-    },
-  }));
-}
 
 describe("a replayed node is not a node that never ran", () => {
 afterEach(cleanup);
@@ -430,7 +256,6 @@ afterEach(cleanup);
 
     const kronos = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Kronos timecard");
     assert.equal(kronos?.state, "replayed");
-    // NEVER `took 0s`: a replay emits no span, so nothing measured it.
     assert.equal(kronos?.durationSec, undefined);
     assert.deepEqual(kronos?.members, [{
       nodeId: "timecard", categoryKey: "timecard", label: "Timecard",
@@ -464,11 +289,9 @@ afterEach(cleanup);
   });
 
   it("REFUSES the claim on a run that stopped elsewhere — a failed run never reached the node", async () => {
-    // The load-bearing refusal. Only a terminal `done` run visited every node,
-    // so only there does "no span" rule out "the run stopped before this".
     const w = await world();
     seedRun(w);
-    ranFor(w, "comparison", 3_000, "failed");
+    ranFor(w, "comparison", 3_000, { outcome: "failed" });
     checkpointOf(w, { nodeId: "timecard", runSeed: 2 });
     terminal(w, "failed");
 
@@ -490,8 +313,6 @@ afterEach(cleanup);
   });
 
   it("folds a category whose members MIXED replay and execution as done", async () => {
-    // A category where something executed is a category that ran; the member
-    // list keeps the whole picture either way.
     const w = await world();
     seedRun(w);
     ranFor(w, "plan", 2_000);
@@ -506,8 +327,6 @@ afterEach(cleanup);
   });
 
   it("keeps a settled GATE reading `done`, because its own durable record says so", async () => {
-    // A gate never replays across runs (`replay-gate` reads this run's own
-    // `gate_results` row), so the gate arm is untouched by this decision.
     const w = await world();
     seedRun(w);
     ranFor(w, "comparison", 3_000);
@@ -533,39 +352,6 @@ afterEach(cleanup);
 {
 const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create());
 
-const SEED = 1;
-const NODE = "timecard-search";
-const SPAN_PATH = `${traceOf(SEED)}/${NODE}#1`;
-
-function deps(w: DashboardWorld) {
-  return { runReader: w.runReader, timeline: w.timeline,
-    stateRoot: w.stateRoot,
-    projection: w.projection,
-    authority: w.authority,
-    descriptors: { resolve: () => undefined },
-  };
-}
-
-// Distinct producers can emit the same span identity; each execution retains its own durable sequence.
-function executeOnce(w: DashboardWorld, pid: number, ms: number, attempt = 1): void {
-  const writer = createTimelineEmitter({ repository: w.timeline, clock: w.clock, pid });
-  const base = {
-    workflow: "person-lookup" as const,
-    runId: uuidOf(SEED),
-    traceId: traceOf(SEED),
-    attempt,
-    spanPath: SPAN_PATH,
-    parentSpanPath: traceOf(SEED),
-    kind: "task" as const,
-  };
-  writer.emit({ ...base, t: "span.started", ts: w.clock.now().toISOString(), name: NODE });
-  w.clock.advanceWall(ms);
-  writer.emit({ ...base, t: "span.ended", ts: w.clock.now().toISOString(), outcome: "done" });
-  w.clock.advanceWall(1_000);
-  w.projection.ingestFromTimeline();
-}
-
-/** The poisoned run, terminal exactly as the real one is. */
 async function poisonedWorld(): Promise<DashboardWorld> {
   const w = await world();
   queuedEventOf(w, { seed: SEED });
@@ -639,7 +425,6 @@ afterEach(cleanup);
   });
 
   it("leaves the FIRST execution's id byte-identical — the ordinal is read forward", async () => {
-    // Ordinal 1 adds no suffix, preserving existing timeline identities.
     const single = await world();
     queuedEventOf(single, { seed: SEED });
     claimEventOf(single, SEED);
@@ -656,29 +441,11 @@ afterEach(cleanup);
 {
 const {world, cleanup } = createRunDetailTestWorld(() => profileFixtures.create());
 
-/** A run the projection can render, with nothing on its timeline yet. */
-function seedRun(w: DashboardWorld, seed = 1): void {
-  queuedEventOf(w, { seed });
-  claimEventOf(w, seed);
-}
-
 function detailOf(w: DashboardWorld, seed = 1) {
   return buildRunDetail(
     { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
     uuidOf(seed),
   );
-}
-
-function spanBase(seed: number, node: string) {
-  return {
-    workflow: "person-lookup" as const,
-    runId: uuidOf(seed),
-    traceId: traceOf(seed),
-    spanPath: `${traceOf(seed)}/${node}#1`,
-    parentSpanPath: traceOf(seed),
-    attempt: 1,
-    kind: "task" as const,
-  };
 }
 
 describe("a timeline event's own measured duration", () => {
@@ -687,7 +454,6 @@ afterEach(cleanup);
     const w = await world();
     seedRun(w);
     const ts = (): string => w.clock.now().toISOString();
-
 
     w.writer.emit({ ...spanBase(1, "ucpath-person"), t: "span.started", ts: ts(), name: "ucpath-person" });
     w.clock.advanceWall(2_000);
@@ -702,7 +468,6 @@ afterEach(cleanup);
     const second = events.find((event) => event.label === "cross-verify");
     assert.deepEqual(timelineEventDuration({ durationMs: first?.durationMs }), { state: "present", ms: 2_000 });
     assert.deepEqual(timelineEventDuration({ durationMs: second?.durationMs }), { state: "present", ms: 3_000 });
-    // And the gap between the two events — 302s — appears nowhere.
     assert.equal(events.some((event) => event.durationMs?.state === "present" && event.durationMs.ms === 302_000), false);
   });
 
@@ -715,15 +480,12 @@ afterEach(cleanup);
     const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "ucpath-person");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");
-    // Unfinished steps have no measured duration; their running clock is a separate fact.
     assert.match(measured.state === "absent" ? measured.reason : "", /has not ended/);
   });
 
   it("reports a span whose START never reached the fold as absent, not as zero", async () => {
     const w = await world();
     seedRun(w);
-    // A projection tail seeded mid-run sees the end and never the start. The
-    // run's own queue instant is a plausible substitute and a wrong one.
     w.writer.emit({ ...spanBase(1, "cross-verify"), t: "span.ended", ts: w.clock.now().toISOString(), outcome: "done" });
 
     const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "cross-verify");
@@ -740,8 +502,6 @@ afterEach(cleanup);
     w.writer.emit({ ...spanBase(1, "cross-verify"), t: "span.ended", ts, outcome: "done" });
 
     const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "cross-verify");
-    // "It took less than a millisecond" and "we could not measure it" must not
-    // render as the same thing; the present arm admits zero for that reason.
     assert.deepEqual(timelineEventDuration({ durationMs: event?.durationMs }), { state: "present", ms: 0 });
   });
 
@@ -756,7 +516,6 @@ afterEach(cleanup);
 
     const events = detailOf(w).timeline.events;
     assert.equal(events.length > 0, true);
-    // Optional duration fields admit archived bytes; live details must declare measured or unmeasured.
     for (const event of events) {
       assert.notEqual(event.durationMs, undefined, `${event.label} carries no duration leaf`);
     }
@@ -777,14 +536,11 @@ afterEach(cleanup);
     });
     w.clock.advanceWall(600_000);
 
-    // Gate labels name the node only for a registered workflow.
     const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection,
       authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, uuidOf(1));
     const event = detail.timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");
-    // A park's ten minutes is a real fact about a HUMAN, and putting it under
-    // a node's name would report thinking time as execution time.
     assert.match(measured.state === "absent" ? measured.reason : "", /a gate is not a task span/);
   });
 });

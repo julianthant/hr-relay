@@ -17,7 +17,6 @@ import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createLogFoldedProjectionWorld();
 
-
 afterEach(cleanup);
 
 describe("THE run/queue projection", () => {
@@ -56,19 +55,23 @@ describe("THE run/queue projection", () => {
       const detailOf = () => buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
         projection: w.projection, authority: w.authority, descriptors }, runId);
       const detail = detailOf();
-      const owner = detail.timeline.steps?.find(step => step.key === "crm-data");
-      if (mode === "missing") {
-        assert.equal(detail.timeline.steps, undefined);
-        assert.deepEqual(detail.timeline.events.map(event => event.native?.nodeId), [source]);
-      } else {
-        assert.ok(owner);
-        assert.equal(owner.state, "blocked");
-        assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
-        assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
-        assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
-        assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
-          [[source, "crm-data"], [comparison, "crm-data"], [gate, "crm-data"]]);
-      }
+      const assertTimelineOwner = () => {
+        const owner = detail.timeline.steps?.find(step => step.key === "crm-data");
+        if (mode === "missing") {
+          assert.equal(detail.timeline.steps, undefined);
+          assert.deepEqual(detail.timeline.events.map(event => event.native?.nodeId), [source]);
+        } else {
+          assert.ok(owner);
+          assert.equal(owner.state, "blocked");
+          assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
+          assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
+          assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
+          assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
+            [[source, "crm-data"], [comparison, "crm-data"], [gate, "crm-data"]]);
+        }
+        return owner;
+      };
+      const owner = assertTimelineOwner();
 
       let served = detail;
       const unused = () => { throw new Error("not read by read_run_logs"); };
@@ -214,7 +217,6 @@ describe("THE run/queue projection", () => {
     w.projection.onChange(change => w.database.withAuthorityTransaction(() => { publications.push(change.kind); }));
     w.projection.ingestFromTimeline();
 
-    // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
     assert.deepEqual(publications, ["runs"]);
     assert.equal(w.database.getMeta().authorityGeneration, generation);
     assert.equal(w.projection.health().state, "live");
@@ -235,12 +237,9 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
       uuidOf(1),
     );
-    // A branch this run did not take is not a step of this run.
     assert.equal(detail.timeline.events.some((event) => event.label === "crm-dates"), false);
 
-    // "Cancelled" names an act someone took; nobody acted on this run.
     assert.deepEqual(detail.timeline.events.filter((event) => event.state === "cancelled"), []);
-    // Every step that DID run keeps an explicit, reasoned absence.
     for (const event of detail.timeline.events.filter((event) => event.state !== "skipped")) {
       assert.equal(event.notRun.state, "absent");
     }
@@ -250,7 +249,6 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     const w = await world();
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
-    // A missing skip reason remains absent; do not infer a familiar reason.
     taskEventsOf(w, 1, "crm-dates", "skipped");
 
     const detail = buildRunDetail(

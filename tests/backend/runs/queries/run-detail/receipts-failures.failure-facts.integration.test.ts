@@ -36,11 +36,12 @@ async function fixture(kind: "ucpath" | "i9" = "ucpath", { withheld = false, obs
   failedAt?: Readonly<{ nodeId: string; taskId: string; code: string }>;
   beforeFailure?: (world: DashboardWorld, failure: FailureRecord) => void | Promise<void>;
 } = {}) {
-  const module = kind === "ucpath" ? registeredModule(workStudyWorkflow) : onboardingModule;
+  const { module, nodeId, code, taskId } = kind === "ucpath"
+    ? { module: registeredModule(workStudyWorkflow), nodeId: "paypath-position",
+      code: "UNEXPECTED_PAGE_STATE", taskId: "ucpath/read-paypath-position" } as const
+    : { module: onboardingModule, nodeId: "i9-lookup",
+      code: "ONBOARDING_I9_LOOKUP_UNRESOLVED", taskId: "workflow:onboarding/read-i9-lookup" } as const;
   const descriptor = module.descriptor;
-  const nodeId = kind === "ucpath" ? "paypath-position" : "i9-lookup";
-  const code = kind === "ucpath" ? "UNEXPECTED_PAGE_STATE" : "ONBOARDING_I9_LOOKUP_UNRESOLVED";
-  const taskId = kind === "ucpath" ? "ucpath/read-paypath-position" : "workflow:onboarding/read-i9-lookup";
   const world = await makeWorld({ profileFixture: () => profiles.create(), descriptors: { resolve: () => descriptor } });
   worlds.push(world);
   const failure = FailureRecordSchema.parse({ ...failureRecordOf({ seed: 41, workflow: descriptor.id, code }),

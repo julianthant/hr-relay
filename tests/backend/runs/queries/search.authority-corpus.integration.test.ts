@@ -1,105 +1,17 @@
-import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { measuredSearchService } from "../../../support/helpers/backend/cross-date-search-harness.js";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, it, vi } from "vitest";
 import { z } from "zod";
-import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SANITIZED_CROSS_DATE_SEARCH_CORPUS } from "../../../support/fixtures/cross-date-search-corpus.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { insertMeasuredSearchRun } from "../../../support/helpers/backend/cross-date-search-harness.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { profileFixtures, openCorpus, corruptRunSource, TEST_CURSOR_SIGNING_KEY, resolveMeasuredSearchDescriptor, forgeCursorWithDisclosedSource, queuedSearchCorpusCandidate } from "./search-authority-fixture.js";
 
-const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
-function corruptRunSource(raw: DatabaseSync, sql: string, ...values: (string | number | null)[]) {
-  const trigger = z.object({ sql: z.string() }).parse(raw.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='runs_identity'").get());
-  raw.exec("DROP TRIGGER runs_identity");
-  try { raw.prepare(sql).run(...values); }
-  finally { raw.exec(trigger.sql); }
-}
-
-const TEST_CURSOR_SIGNING_KEY = new Uint8Array(32).fill(0x53);
-const MEASURED_SEARCH_DESCRIPTOR = Object.freeze({
-  id: "separations",
-  label: "Separations",
-  code: "sp",
-  category: "separation",
-});
-
-function resolveMeasuredSearchDescriptor(workflowId: string) {
-  return workflowId === MEASURED_SEARCH_DESCRIPTOR.id ? MEASURED_SEARCH_DESCRIPTOR : undefined;
-}
-
-const CursorAttackPayloadSchema = z.strictObject({
-  version: z.literal(1),
-  queryHash: z.string(),
-  sourceIdentity: z.string(),
-  authorityGeneration: z.number().int().nonnegative(),
-  expiresAt: z.string(),
-  generatedAt: z.string(),
-  order: z.literal("match-strength/enqueued-desc/run-id-asc:v2"),
-  after: z.strictObject({
-    matchRank: z.number().int().nonnegative(),
-    enqueuedAt: z.string(),
-    runId: z.string(),
-  }),
-  served: z.strictObject({
-    generation: z.number().int().nonnegative(),
-    pages: z.number().int().positive(),
-    digest: z.string(),
-  }),
-});
-
-function forgeCursorWithDisclosedSource(
-  cursor: string,
-  after: Readonly<{ enqueuedAt: string; runId: string }>,
-): string {
-  const [prefix, encoded] = cursor.split(".");
-  if (prefix !== "sc1" || encoded === undefined) throw new Error("test cursor does not carry an sc1 payload");
-  const payload = CursorAttackPayloadSchema.parse(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
-  const forgedPayload = canonicalJsonStringify({ ...payload, after: { ...payload.after, ...after } });
-  const forgedEncoded = Buffer.from(forgedPayload, "utf8").toString("base64url");
-  const forgedDigest = createHash("sha256")
-    .update("cross-date-search-cursor:v1\0")
-    .update(payload.sourceIdentity)
-    .update("\0")
-    .update(forgedEncoded)
-    .digest("hex");
-  return `sc1.${forgedEncoded}.${forgedDigest}`;
-}
-
-function queuedSearchCorpusCandidate(input: Readonly<{
-  seed: number;
-  shape?: "single" | "preview";
-  dryRun?: boolean;
-  resolvedInstance?: Readonly<Record<string, "prod">>;
-}>): RunRecord {
-  const base = runRecordOf({
-    seed: input.seed,
-    workflow: "separations",
-    shape: input.shape ?? "single",
-    dryRun: input.dryRun ?? true,
-    enqueuedAt: "2026-08-28T15:00:00.000Z",
-  });
-  return RunRecordSchema.parse({
-    ...base,
-    envelope: {
-      ...base.envelope,
-      resolvedInstance: input.resolvedInstance ?? {
-        kuali: "prod",
-        "new-kronos": "prod",
-        ucpath: "prod",
-      },
-    },
-  });
-}
 
 describe("cross-date search query", () => {
   it("pins the sanitized authority corpus that closed the facet vocabulary", () => {
@@ -122,11 +34,7 @@ describe("cross-date search query", () => {
 
 describe("cross-date search authority read", () => {
   it("ranks the corpus once per authority search", async () => {
-    const profile = await profileFixtures.create();
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-ranked-pass-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
+    const { profile, database } = await openCorpus("search-ranked-pass-test");
     try {
       insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 89, enqueuedAt: "2026-08-28T15:00:00.000Z" });
       insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 90, enqueuedAt: "2026-08-28T14:00:00.000Z" });
@@ -153,11 +61,7 @@ describe("cross-date search authority read", () => {
   });
 
   it("admits current workflows beyond the measured corpus", async () => {
-    const profile = await profileFixtures.create();
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-outside-corpus-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
+    const { profile, database } = await openCorpus("search-outside-corpus-test");
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     try {
       const run = runRecordOf({ seed: 87, enqueuedAt: "2026-08-28T15:00:00.000Z" });
@@ -203,11 +107,7 @@ describe("cross-date search authority read", () => {
     ];
 
     for (const { label, run } of cases) {
-      const profile = await profileFixtures.create();
-      const database = AuthorityDatabase.open(
-        { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-corpus-dimension-test" },
-        manualClock(new Date("2026-08-28T16:00:00.000Z")),
-      );
+      const { profile, database } = await openCorpus("search-corpus-dimension-test");
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       try {
         database.authority.runs.enqueue(run);
@@ -224,11 +124,7 @@ describe("cross-date search authority read", () => {
   });
 
   it("serves current queued lifecycle metadata", async () => {
-    const profile = await profileFixtures.create();
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-corpus-state-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
+    const { profile, database } = await openCorpus("search-corpus-state-test");
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     try {
       const run = queuedSearchCorpusCandidate({ seed: 83 });
@@ -245,9 +141,7 @@ describe("cross-date search authority read", () => {
   });
 
   it("admits genuine peer commits and keeps refusing raw corruption on reads and open across unrelated writes and generation changes", async () => {
-    const profile = await profileFixtures.create();
-    const path = profile.path, clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
-    const database = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-peer-test" }, clock);
+    const { profile, path, clock, database } = await openCorpus("search-peer-test");
     const raw = new DatabaseSync(path);
     let peer: AuthorityDatabase | undefined;
     try {
@@ -290,9 +184,7 @@ describe("cross-date search authority read", () => {
   });
 
   it("keeps a pinned search snapshot coherent across peer commits and preserves rollback admission", async () => {
-    const profile = await profileFixtures.create();
-    const path = profile.path, clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
-    const database = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-pinned-test" }, clock);
+    const { profile, path, clock, database } = await openCorpus("search-pinned-test");
     let peer: AuthorityDatabase | undefined;
     try {
       const run = insertMeasuredSearchRun(database, { authorityPath: path, seed: 93 });
@@ -319,13 +211,8 @@ describe("cross-date search authority read", () => {
   });
 
   it("refuses invalidated publication before facets or matching", async () => {
-    const profile = await profileFixtures.create();
-    const databasePath = profile.path;
-    const database = AuthorityDatabase.open(
-      { path: databasePath, busyTimeoutMs: 1_000, migrationOwner: "search-corpus-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
-    const raw = new DatabaseSync(databasePath);
+    const { profile, database } = await openCorpus("search-corpus-test");
+    const raw = new DatabaseSync(profile.path);
     let restoreFinalCorruption: (() => void) | undefined;
     try {
       const run = insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 88, enqueuedAt: "2026-08-28T15:00:00.000Z" });
@@ -402,13 +289,8 @@ describe("cross-date search authority read", () => {
   });
 
   it("refuses searchable columns that disagree with the strict run authority", async () => {
-    const profile = await profileFixtures.create();
-    const databasePath = profile.path;
-    const database = AuthorityDatabase.open(
-      { path: databasePath, busyTimeoutMs: 1_000, migrationOwner: "search-columns-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
-    const raw = new DatabaseSync(databasePath);
+    const { profile, database } = await openCorpus("search-columns-test");
+    const raw = new DatabaseSync(profile.path);
     let restoreFinalCorruption: (() => void) | undefined;
     try {
       const run = insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 89, enqueuedAt: "2026-08-28T15:00:00.000Z" });
@@ -461,11 +343,7 @@ describe("cross-date search authority read", () => {
   });
 
   it("returns a bounded page in stable match, time, and run-id order", async () => {
-    const profile = await profileFixtures.create();
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
-    );
+    const { profile, database } = await openCorpus("search-test");
     try {
       const oldestSecondById = insertMeasuredSearchRun(
         database,
@@ -558,12 +436,7 @@ describe("cross-date search authority read", () => {
 
 describe("cross-date search service", () => {
   it("accepts cursors only from the same BFF process signer", async () => {
-    const profile = await profileFixtures.create();
-    const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-signer-test" },
-      clock,
-    );
+    const { profile, clock, database } = await openCorpus("search-signer-test");
     try {
       insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 41, enqueuedAt: "2026-08-28T15:00:00.000Z" });
       const second = insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 42, enqueuedAt: "2026-08-27T15:00:00.000Z" });
@@ -618,12 +491,7 @@ describe("cross-date search service", () => {
   });
 
   it("normalizes offset instants across a Pacific DST day and keyset pages", async () => {
-    const profile = await profileFixtures.create();
-    const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-offset-test" },
-      clock,
-    );
+    const { profile, clock, database } = await openCorpus("search-offset-test", "2026-11-02T12:00:00.000Z");
     try {
       const middle = insertMeasuredSearchRun(
         database,
@@ -690,12 +558,7 @@ describe("cross-date search service", () => {
   });
 
   it("projects authoritative descriptor registration from one exact authority snapshot", async () => {
-    const profile = await profileFixtures.create();
-    const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
-    const database = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-service-test" },
-      clock,
-    );
+    const { profile, clock, database } = await openCorpus("search-service-test");
     try {
       const run = insertMeasuredSearchRun(database, { authorityPath: profile.path,
         seed: 7,
