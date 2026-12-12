@@ -11,12 +11,35 @@ export const SpeedProbeSchema = z.strictObject({
   snapshot: z.number().nonnegative().optional(),
 });
 
+type DayFrame = { type: string; monthCountsPending?: boolean; monthCountResult?: { state: string } };
+
+export function firstDayProbe() {
+  let requested = false, snapshot: number | undefined;
+  const request = (at: number) => {
+    if (requested) return undefined;
+    requested = true;
+    let framed: number | undefined;
+    return (envelope: DayFrame, now: number) => {
+      if (snapshot !== undefined) return;
+      if (envelope.type === "snapshot" && framed === undefined) {
+        if (!envelope.monthCountsPending) throw new Error("speed-profile-month-counts-not-deferred");
+        framed = now - at;
+      }
+      if (envelope.monthCountResult === undefined) return;
+      if (framed === undefined || envelope.monthCountResult.state !== "available") throw new Error("speed-profile-month-counts-order");
+      snapshot = framed;
+    };
+  };
+  return { request, sample: () => snapshot };
+}
+
 export function startSpeedProbe(directory: string) {
   if (existsSync(join(directory, "idle-mode"))) serveBackendProbe(join(directory, "idle.sock"), 20, start => process.cpuUsage(start));
   const histogram = monitorEventLoopDelay({ resolution: 1 });
   const log = createG4LogProbe(() => true);
   const authority: number[] = [], turns: number[] = [];
-  let listening: number | undefined, first: number | undefined, snapshot: number | undefined, ready = false;
+  const day = firstDayProbe();
+  let listening: number | undefined, ready = false;
   const record = (name: string, value: number) => {
     if (name === "authority-open") authority.push(value);
     else if (ready) turns.push(value);
@@ -33,12 +56,11 @@ export function startSpeedProbe(directory: string) {
       const used = process.threadCpuUsage(start);
       record(name, (used.user + used.system) / 1000);
     },
-    request(at: number) { first ??= at; return at; },
-    day(at: number, ms: number) { if (first === at) snapshot = ms; },
+    request: day.request,
   } });
   receiveLogRequests(log, histogram);
   process.on("exit", () => {
-    writeFileSync(join(directory, "speed.json"), JSON.stringify({ listening, authority, turns, snapshot }), { mode: 0o600, flag: "wx" });
+    writeFileSync(join(directory, "speed.json"), JSON.stringify({ listening, authority, turns, snapshot: day.sample() }), { mode: 0o600, flag: "wx" });
   });
   return () => { ready = true; };
 }

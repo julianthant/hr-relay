@@ -6,6 +6,7 @@ import type { SeededStoreSize } from "./seeded-store-options.js";
 
 const TargetSchema = z.strictObject({ runId: z.uuid(), day: z.iso.date(), enqueuedAt: z.string() });
 const CountSchema = z.strictObject({ runs: z.int(), paused: z.int() });
+type CheckpointSize = SeededStoreSize & { logPush?: boolean };
 type Reader = Pick<DatabaseSync, "prepare">;
 type Target = z.infer<typeof TargetSchema>;
 
@@ -26,16 +27,16 @@ export function checkpointTargets(databases: readonly Reader[], data: "copy" | "
   return { data, logs: { runId: logs.runId, day: logs.day }, review: { runId: review.runId, day: review.day } };
 }
 
-export function assertSeededCounts(databases: Readonly<{ state: Reader; archive: Reader }>, size: SeededStoreSize): void {
+export function assertSeededCounts(databases: Readonly<{ state: Reader; archive: Reader }>, size: CheckpointSize): void {
   for (const database of [databases.state, databases.archive]) {
     const counts = CountSchema.parse(database.prepare("SELECT count(*) AS runs, count(*) FILTER (WHERE pause_state = 'paused') AS paused FROM runs").get());
-    const expectedRuns = database === databases.state ? size.runs + 2 : size.runs;
+    const expectedRuns = database === databases.state ? size.runs + 2 + Number(size.logPush === true) : size.runs;
     if (counts.runs !== expectedRuns) throw new Error("checkpoint-seeded-runs-mismatch");
     if (counts.paused !== size.pausedRuns) throw new Error("checkpoint-seeded-paused-mismatch");
   }
 }
 
-export async function readCheckpointTargets(stateRoot: string, seeded?: SeededStoreSize): Promise<CheckpointTargets> {
+export async function readCheckpointTargets(stateRoot: string, seeded?: CheckpointSize): Promise<CheckpointTargets> {
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
   const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
   try {

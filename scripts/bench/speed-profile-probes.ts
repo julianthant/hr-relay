@@ -11,26 +11,20 @@ function wrap(source: string, expression: string, metric: string) {
 
 function streamProbe(source: string) {
   const start = 'app.get("/events/v1", async (c) => {';
-  const body = "dashboardEventStreamBody(connection, lifecycle)";
-  return insert(insert(source, start, start + " const requestAt = performance.now();"), body,
-    "dashboardEventStreamBody(connection, lifecycle, query.deferMonthCounts === undefined ? undefined : globalThis.relaySpeed.request(requestAt))");
+  const connect = "const connection = await deps.hub.connect(";
+  const timed = insert(source, start, start + " const requestAt = performance.now();");
+  const observed = insert(timed, connect,
+    "const observe = query.deferMonthCounts === undefined ? undefined : globalThis.relaySpeed.request(requestAt); " + connect);
+  return insert(observed, "dashboardEventStreamBody(connection, lifecycle)", "dashboardEventStreamBody(connection, lifecycle, observe)");
 }
 
 function frameProbe(source: string) {
   const signature = "lifecycle?: Parameters<typeof streamBody>[2]";
-  return insert(insert(source, signature, signature + ", requestAt?: number"), "return streamBody(connection, sseSerialize, lifecycle);", `
-    let framed;
+  const observed = insert(source, signature, signature + ", observe?: (frame: DashboardStreamEnvelope, at: number) => void");
+  return insert(observed, "return streamBody(connection, sseSerialize, lifecycle);", `
     return streamBody(connection, envelope => {
       const text = sseSerialize(envelope);
-      if (requestAt !== undefined && envelope.type === "snapshot" && framed === undefined) {
-        if (!envelope.monthCountsPending) throw new Error("speed-profile-month-counts-not-deferred");
-        framed = performance.now() - requestAt;
-      }
-      if (requestAt !== undefined && envelope.monthCountResult !== undefined) {
-        if (framed === undefined || envelope.monthCountResult.state !== "available") throw new Error("speed-profile-month-counts-order");
-        globalThis.relaySpeed.day(requestAt, framed);
-        requestAt = undefined;
-      }
+      observe?.(envelope, performance.now());
       return text;
     }, lifecycle);`);
 }

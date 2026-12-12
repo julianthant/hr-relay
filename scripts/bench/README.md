@@ -122,8 +122,9 @@ warm passes. The limits come from `speed-profile-report.ts`.
 | `log-publication` | Longest synchronous publication for that batch | Maximum ≤ 20 ms |
 | `quit` | SIGTERM to backend exit | p95 ≤ 10,000 ms |
 
-The log probe requires a terminal native dry run on the clone. The seeded profile adds a
-synthetic interrupted dry run for this probe. Run Detail ends at the first log row on a seeded store and the
+The log probe looks up a terminal native dry run read-only and refuses a missing target.
+When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
+the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
 first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.
 
 ## Dashboard checkpoint

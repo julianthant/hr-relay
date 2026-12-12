@@ -32,10 +32,13 @@ function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Sa
 
 type Plan = { options: SpeedOptions; runs: number; signal: AbortSignal; samples: Samples };
 
+function needsLogPush(options: SpeedOptions) {
+  return options.metrics.includes("log-delivery") || options.metrics.includes("log-publication");
+}
+
 async function launchesFor(store: CheckpointStore, plan: Plan) {
   const { options } = plan;
-  const wants = (key: Metric) => options.metrics.includes(key);
-  const run = wants("log-delivery") || wants("log-publication") ? await logTarget(store) : undefined;
+  const run = needsLogPush(options) ? await logTarget(store) : undefined;
   if (options.packaged) {
     const { withSpeedPackage } = await import("./speed-profile-package.js");
     return withSpeedPackage((entry, retain) => runSeries({ ...store, retainClone() { retain(); store.retainClone(); } },
@@ -79,7 +82,7 @@ export async function measureSpeed(options: SpeedOptions, signal: AbortSignal, r
       signal.throwIfAborted();
       if (options.metrics.includes("settings-build")) samples["settings-build"] = settingsSamples(store);
       return measured;
-    }, workspace => observeUpgrade(workspace, stages));
+    }, workspace => observeUpgrade(workspace, stages), needsLogPush(options));
     samples["upgrade-admission"] = stages.filter(stage => stage.name === "admission").map(stage => stage.ms);
     return { rows: reportRows(options.metrics, launches, samples), stages, load: stop() };
   } catch (error) { stop(); throw error; }

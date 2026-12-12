@@ -7,7 +7,6 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import { benchServeEnvironment } from "./clone-browser.js";
 import type { CheckpointStore } from "./dashboard-checkpoint-store.js";
 import { G4LogRunSchema } from "./read-lanes-log-push.js";
-import { seedLogTarget } from "./seeded-store.js";
 
 export type Stage = { name: string; ms: number };
 
@@ -31,12 +30,13 @@ export function observeUpgrade(workspace: string, stages: Stage[]) {
 }
 
 export async function logTarget(store: CheckpointStore) {
-  if (store.signin !== undefined) seedLogTarget(store.workspace);
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
   const database = openReadOnlyDatabase(join(store.workspace, ".tracker", "data", "profiles", store.profileId, "state.db"), 250);
   try {
-    return G4LogRunSchema.parse(database.prepare(`SELECT id AS runId, local_day AS day FROM runs
-      WHERE state = 'terminal' AND dry_run = 1 ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get());
+    const row = database.prepare(`SELECT id AS runId, local_day AS day FROM runs
+      WHERE state = 'terminal' AND dry_run = 1 ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get();
+    if (row === undefined) throw new Error("speed-profile-log-target-missing");
+    return G4LogRunSchema.parse(row);
   } finally { database.close(); }
 }
 
