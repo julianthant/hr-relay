@@ -242,6 +242,25 @@ jobs:
       - run: npm ci
       - run: npm run privacy:check
 
+  red-on-base:
+    name: red-on-base
+    if: ${{ inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Prove the changed cases fail on the base
+        run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
+
   ubuntu:
     needs: changes
     name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}

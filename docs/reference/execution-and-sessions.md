@@ -253,7 +253,9 @@ Full workflow preflight remains required at start and worker claim; explicit sto
 its fail-loud mixed-authority-snapshot check.
 Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
-summary. Standing workers defer boot readiness to the selected claim and retry refusals with
+summary. The selected run's Logs name the timeout and point to Settings › Preflight while the run
+is still queued. Consecutive identical refusals from one worker share one run note. Standing
+workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
 preparation and every claim. Drain workers exit with `stopped: preflight-refused` and retain the exact
 refusal in their report, including refusals during boot preflight.
@@ -853,6 +855,12 @@ or `unknown` startup state. Replaying the command asks for capacity again throug
 admits one Start at a time per workflow, in separate lanes. Other committed commands that release
 a runnable run, including gate and parked-write resolutions, request capacity in its authenticated
 home workflow.
+
+If the last worker retired while a gate was open, releasing the gate requests a cold worker for
+the queued continuation. Cold capacity repeats launch preflight once after a detector timeout.
+A second timeout names the check in the waiting run's Logs and points to Settings › Preflight.
+Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
+the named error to the command caller and leaves the roster as it was.
 
 ## Not built yet
 

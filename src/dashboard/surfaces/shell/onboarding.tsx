@@ -9,10 +9,6 @@ import "./onboarding.css";
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, SecretField } from "../../ds/ui.js";
 import { AppLockup } from "./app-lockup.js";
 
-/**
- * `problem` is a failure that still applies (profile authority, a blocked or unfinished log out) and stays until the session changes;
- * `signInProblem` is the session's answer to the last sign-in and clears on typing, on resubmit and on switching between Log in and Sign up.
- */
 export function Onboarding({ step, onStep, onDashboard, port, authenticated = false, problem, signInProblem, resumable = false }: {
   step: OnboardingStep; onStep: (step: OnboardingStep) => void; onDashboard: () => void; port: ServedOnboardingPort; authenticated?: boolean; problem?: string; signInProblem?: string;
   resumable?: boolean;
@@ -28,7 +24,6 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   const methods = { key: keyState === "complete" };
   const detailsDone = draft !== undefined || authenticated;
   const [submitting, setSubmitting] = useState(false);
-  /** Set at dispatch, so a second press before React re-renders is ignored too. */
   const busy = useRef(false);
   const setBusy = (value: boolean) => { busy.current = value; setSubmitting(value); };
   const [completionUnknown, setCompletionUnknown] = useState(false);
@@ -44,7 +39,6 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   useEffect(() => { const lifetime = submitted; submitted.current++; setBusy(false); setCompletionUnknown(false); return () => { lifetime.current++; }; }, [draft?.operationId]);
   const [loginError, setLoginError] = useState("");
   const [dismissed, setDismissed] = useState<string>();
-  /** The answer to the last sign-in; `problem` still applies beside it. */
   const formError = loginError || (signInProblem !== dismissed ? signInProblem : undefined);
   const error = loginError || problem || formError;
   const clearError = () => { setLoginError(""); setDismissed(signInProblem); };
@@ -141,7 +135,6 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   const openingStage = useWaitStage(step === "duo" && opening ? `${draft?.operationId}:${setupWindow?.state}:${setupWindow?.generation}` : undefined);
   const stage = useWaitStage(step === "duo" && !opening && waitingAttempt !== undefined ? `${draft?.operationId}:${waitingAttempt}` : undefined);
   const reopen = setupWindow !== undefined && setupWindow.state !== "open";
-  /** The pending press is Finish setup / Go to dashboard, not a cancellation. */
   const finishing = submitting && !cancelInFlight.current;
   const recoveryProvedCurrent = !port.unavailable && draft !== undefined && unknownCancellation.current?.operationId === draft.operationId
     && unknownCancellation.current.profileId === draft.profileId && (port.readRevision ?? 0) > unknownCancellation.current.readRevision;
@@ -168,7 +161,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   return <div className="hub-onboarding">
     <a tabIndex={0} href="#onboarding-main" className="skip">Skip to content</a><div className="brand"><AppLockup /></div>
     <main id="onboarding-main" tabIndex={-1}><div className="auth-layout">
-      <div className="stack"><header className="heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{description}</p></header>
+      <div className="stack"><header className="heading"><h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1><p>{description}</p></header>
         {(step === "login" || signup) ? <><form ref={form} className="auth-form" noValidate onSubmit={async event => {
           event.preventDefault();
           if (busy.current || port.unavailable) return;

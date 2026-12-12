@@ -86,7 +86,7 @@ describe("development task push", () => {
     const skipped = { result: "skipped" };
     for (const plan of [planFor("fast"), planFor("fast", { draft: true }),
       selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: "true" })]) {
-      const positive = { ...portableResults, lint: plan.lint ? portableResults.lint : skipped,
+      const positive = { ...portableResults, "red-on-base": { result: "success" }, lint: plan.lint ? portableResults.lint : skipped,
         integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped,
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan, {
@@ -247,7 +247,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(checks.split("\njobs:\n")[0]).toContain("value: ${{ toJSON(jobs) }}");
     expect(jobNames(staging)).toEqual(["names", "checks", "full-proof", "staging"]);
     expect(jobNames(production)).toEqual(["checks", "codeql", "dependencies", "full-proof", "production"]);
-    expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
+    expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "red-on-base", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
     expect(job(checks, "lint")).toContain("run: npm run lint");
     expect(job(checks, "lint")).toContain("working-directory: fast-duo");
     expect(job(checks, "lint")).toContain("if: ${{ fromJSON(needs.changes.outputs.plan).lint }}");
@@ -373,12 +373,12 @@ describe("per-PR cancellation with complete FIFO pipelines", () => {
       const dependencies = job(callee, name).match(/^ {4}needs: \[(.+)\]$/mu)?.[1]?.split(", ") ?? [];
       return [name, ...dependencies.flatMap(dependency => closure(dependency, [...ancestors, name]))];
     };
-    expect([...new Set(closure("unit"))].sort()).toEqual([...covered].sort());
+    expect(job(callee, "red-on-base")).toContain("inputs.kind == 'fast'");
+    expect([...new Set(closure("unit"))].sort()).toEqual(covered.filter(name => name !== "red-on-base").sort());
     expect(callee).not.toContain("group: ci-runners");
     for (const name of ["macos", "unit-proofs", "perf", "smoke"]) expect(covered).toContain(name);
   });
 });
-
 describe("cancelled admitted source work", () => {
   it.each(["staging", "production"])("stops inner checkout work while the %s gate rejects cancellation", name => {
     const entry = name === "staging" ? staging : production;

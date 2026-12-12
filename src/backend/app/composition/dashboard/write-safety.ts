@@ -1,4 +1,5 @@
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
+import type { LogWriter } from "../../../storage/events/log-writer.js";
 import { createIntakeParser } from "../../../processing/spreadsheet/intake-parser.js";
 import type { WorkflowDescriptorResolver } from "../../../runs/commands/run-command-context.js";
 import { runContinuationPort } from "../../../runs/lifecycle/run-record-service.js";
@@ -32,7 +33,7 @@ export function prepareWriteSafety(input: Pick<DashboardRuntimeResources, "admis
 }
 
 export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
-  readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
+  readLanes?: DashboardReadLanes; waitForRunLogs?: LogWriter["waitForRunLogs"];
   timeline?: RunDetailQueryDeps["timeline"] }) {
   const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });
@@ -55,7 +56,7 @@ export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admis
   const { timeline } = input;
   const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust,
     captures: { ...historicalReads.captures, withReadProof: read => admission.machine.withDashboardReadProof(read) } });
-  if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForLogBatch);
+  if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForRunLogs);
 
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };
 }

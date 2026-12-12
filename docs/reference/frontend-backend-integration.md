@@ -187,7 +187,7 @@ field membership and discriminated states. The client checks identity as well as
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
-| Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]` |
+| Day events | `subscriptions/subscription.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
 storage, and readiness. `DashboardDayWire` carries the selected day's queue,
@@ -416,6 +416,20 @@ Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
 Other stream transport reports name the `dashboard-day` and optional `run` topic kinds, with the HTTP status when one arrived.
 
+A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
+`monthCountsPending: true` and carries an empty `payload.monthCounts` while the counts are pending.
+Reading past that snapshot starts the full month-count proof. The stream sends the result in a
+later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
+reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
+the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
+subscription supplies month counts in its first snapshot.
+
+The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
+`onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
+`change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
+after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
+month counts, so the pending state has no visible placeholder.
+
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
 topics, never patched. A Settings or notification list read still pending when the first day
 snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
@@ -430,7 +444,12 @@ time in envelope order, and each connection's outbox hands envelopes out in curs
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
 connection still has the run open. A cut-off read's cause row names the phase it was in and the time
-it spent preparing, waiting for the log batch, on the read lane and finishing. Once ready, an idle
+it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
+waits for queued timeline work that affects its requested runs before opening the lane's log snapshot.
+If that work is pending without a queued drain, the read asks the writer to flush the batch
+and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
+serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
+Once ready, an idle
 read lane loads the lazily loaded read modules declared for that lane and runs their prebuilds, so the
 first run panel finds the run-detail resources already built. A lane loads another lane's modules only
 when a read asks for one. A refusal the read returned is not retried. Overflow, close and

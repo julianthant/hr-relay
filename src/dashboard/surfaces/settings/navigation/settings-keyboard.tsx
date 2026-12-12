@@ -17,7 +17,6 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const sendShown = SEND_SHORTCUT_TERMS.includes(query.toLowerCase());
   const actions = SHORTCUT_ACTIONS.filter(action => `${action.title} ${preferences.bindings[action.id].join(' ')}`.toLowerCase().includes(query.toLowerCase()));
   const edit = (id: ShortcutAction, index: number) => { setEditing({ id, index }); setCaptured(preferences.bindings[id][index] ?? ''); setError(''); };
-  /** Saves one change; a refusal becomes one plain sentence, never the validator's raw text. A failed save is the shared toast. */
   const commit = async (value: ShortcutPreferences): Promise<boolean | "recovered" | "refused"> => {
     setError('');
     try { return await saveShortcutPreferences(value); } catch (caught) {
@@ -43,7 +42,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
     <FormGroup label="Keyboard bindings">
       {actions.map(action => {
         const chords = preferences.bindings[action.id];
-        const defaults: readonly string[] = SHORTCUT_ACTIONS.find(item => item.id === action.id)!.defaults;
+        const defaults = DEFAULT_SHORTCUT_PREFERENCES.bindings[action.id];
         const changed = chords.length !== defaults.length || chords.some((chord, position) => chord !== defaults[position]);
         const save = (next: readonly string[]) => commit({ ...preferences, bindings: { ...preferences.bindings, [action.id]: [...next] } });
         const reset = changed ? <IconButton size="sm" label={`Reset ${action.title} shortcut`} icon={<Undo2 className={dsIcon.sm} />} onClick={() => save(defaults)} /> : null;

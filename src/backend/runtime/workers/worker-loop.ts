@@ -16,7 +16,7 @@ import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artif
 import type { RunDiagnosticCapture } from "../../../workflow-kit/diagnostics.js";
 import type { RunBrowserScreenshotCapture } from "../../../workflow-kit/diagnostics.js";
 import type { NoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-import { emitOptionalDiagnostic } from "../../logs/debug-events.js";
+import { reportWorkerAdmissionRefusal } from "./worker-admission-refusal.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import { executeClaimedRun } from "../execution/run-executor.js";
@@ -315,13 +315,9 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     let idle = false;
     let refusalStreak = 0;
     let lastRefusal: { refusal: WorkerPreflightRefusal; correlationId: string; omitted: number } | undefined;
-    const reportRefusal = (refusal: WorkerPreflightRefusal, correlationId: string, omitted: number) =>
-      emitOptionalDiagnostic(() => deps.debugEvents?.emit({ category: "worker", phase: "failed", correlationId,
-        area: "worker-admission", code: refusal.code, reason: "operation-refused",
-        ...(refusal.summary === undefined ? {} : { message: refusal.summary }), ...(omitted > 0 ? { omitted } : {}) }, { kind: "worker", workerId }));
     const finishRefusal = () => {
       if (lastRefusal !== undefined && lastRefusal.omitted > 0) {
-        reportRefusal(lastRefusal.refusal, lastRefusal.correlationId, lastRefusal.omitted);
+        reportWorkerAdmissionRefusal(deps, lastRefusal.refusal, lastRefusal.correlationId, lastRefusal.omitted);
       }
       lastRefusal = undefined;
     };
@@ -358,7 +354,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           lastRefusal.omitted++;
         } else {
           finishRefusal();
-          const result = reportRefusal(preflightRefusal, claimRequest.commandId, 0);
+          const result = reportWorkerAdmissionRefusal(deps, preflightRefusal, claimRequest.commandId, 0);
           lastRefusal = { refusal: preflightRefusal, correlationId: claimRequest.commandId, omitted: result === "budget-full" ? 1 : 0 };
         }
         if (deps.exitWhenIdle) { stopped = "preflight-refused"; break; }

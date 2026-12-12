@@ -65,8 +65,6 @@ function readerRules(rows: readonly ReaderCatalogRow[]): readonly ReaderRule[] {
     || (row.sourceClass === "runtime-isolation" && row.sensitivity === "ordinary")
     || row.sourceClass === "derived-host"
   ).map(({ key }) => key);
-  // Runtime-path defaults and provider accessors have their own direct source
-  // owners below; the resolver's structural Config pass is not double-counted.
   const settingsReadback = rows.filter((row) =>
     (row.sourceClass === "ordinary-settings" && row.defaultKind !== "runtime-path")
     || (row.sourceClass === "runtime-isolation" && row.defaultKind === "contract")
@@ -184,12 +182,12 @@ describe("settings catalog", () => {
     assert.equal(SettingsOverrideSchema.safeParse({ urls: { kuali: { test: { entry: "https://example.invalid" } } } }).success, true);
     assert.throws(() => ordinarySettingsObject("actor", z.strictObject({ id: z.string() })), /actor.label is missing/u);
   });
-  it("pins the 79-row closed registry and refuses a missing or duplicated row", () => {
-    assert.equal(SETTINGS_CATALOG.length, 79);
+  it("pins the 80-row closed registry and refuses a missing or duplicated row", () => {
+    assert.equal(SETTINGS_CATALOG.length, 80);
     assert.deepEqual(Object.fromEntries([
       "ordinary-settings", "protected-store", "derived-host", "runtime-isolation",
     ].map((sourceClass) => [sourceClass, SETTINGS_CATALOG.filter((row) => row.sourceClass === sourceClass).length])), {
-      "ordinary-settings": 72,
+      "ordinary-settings": 73,
       "protected-store": 3,
       "derived-host": 1,
       "runtime-isolation": 3,
