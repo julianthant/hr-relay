@@ -164,17 +164,21 @@ export function createNativePathPicker(options: Readonly<{ platform?: NodeJS.Pla
           result = await execute("/usr/bin/osascript", ["-e", kind === "folder" ? FOLDER_SCRIPT : FILE_SCRIPT,
             ...(hint === undefined ? [] : [hint])], signal);
         }
-        if (result.state !== "exited") return { state: "unavailable", field: request.field,
-          reason: result.state === "timeout" ? "timeout" : "dialog-failed" };
-        if (result.code !== 0) return { state: "unavailable", field: request.field, reason: "dialog-failed" };
-        const printed = result.stdout.endsWith("\r\n") ? result.stdout.slice(0, -2)
-          : result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
-        if (printed === CANCELLED) return { state: "cancelled", field: request.field };
-        const path = selectedPath(result.stdout, kind);
-        return path === undefined ? { state: "unavailable", field: request.field, reason: "dialog-failed" }
-          : { state: "selected", field: request.field, path };
+        return pickerResult(result, request.field, kind);
       } catch { return { state: "unavailable", field: request.field, reason: "dialog-failed" }; }
       finally { active = false; }
     },
   });
+}
+
+function pickerResult(result: PickerProcessResult, field: NativePathField, kind: "file" | "folder"): NativePathPickerResponse {
+  if (result.state !== "exited") return { state: "unavailable", field,
+    reason: result.state === "timeout" ? "timeout" : "dialog-failed" };
+  if (result.code !== 0) return { state: "unavailable", field, reason: "dialog-failed" };
+  const printed = result.stdout.endsWith("\r\n") ? result.stdout.slice(0, -2)
+    : result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
+  if (printed === CANCELLED) return { state: "cancelled", field };
+  const path = selectedPath(result.stdout, kind);
+  return path === undefined ? { state: "unavailable", field, reason: "dialog-failed" }
+    : { state: "selected", field, path };
 }

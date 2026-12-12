@@ -76,8 +76,11 @@ const logDatabaseReaders = new Set([
 const decisionReaders = [
   ...stateReaders,
   "backend/runs/start/rerun.ts",
+  "backend/runs/start/rerun-evidence.ts",
   "backend/runs/start/rerun-source.ts",
   "backend/runs/start/rerun-values.ts",
+  "backend/runs/start/rerun-value-source.ts",
+  "backend/runs/start/rerun-value-steps.ts",
   "backend/runs/lifecycle/delegation-admission.ts",
   "backend/runs/lifecycle/delegation-children.ts",
   "backend/runs/lifecycle/delegation-invocation.ts",
@@ -85,6 +88,10 @@ const decisionReaders = [
   "backend/runs/lifecycle/delegation-reuse.ts",
   "backend/runs/lifecycle/delegation-scope.ts",
   "backend/runs/workbooks.ts",
+  "backend/runs/workbook-audit.ts",
+  "backend/runs/workbook-events.ts",
+  "backend/runs/workbook-operations.ts",
+  "backend/runs/workbook-resolution.ts",
   "backend/runs/recovery/span-root-repair.ts",
 ];
 const srcFiles = () => walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", ".tsx"] })

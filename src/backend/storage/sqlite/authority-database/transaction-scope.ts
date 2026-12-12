@@ -3,6 +3,9 @@ import type { AuthorityTableName } from "../../../../models/config/authority.js"
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
 import type { LogMutation } from "../../events/log-mutations.js";
+import { commitWithStoreWitness } from "../../admission/stopped-store-witness.js";
+import type { RuntimeAdmission } from "../../admission/admission.js";
+import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
 import { AuthorityWriterBusyError } from "../authority-errors.js";
 import type { SlowOperationHook } from "../authority-repositories.js";
@@ -32,6 +35,7 @@ export type TransactionConnection = Readonly<{
   historyOwned(): boolean;
   assertOpen(): void;
   admitMutation(): void;
+  store(): { admission: RuntimeAdmission; path: string };
   failNativeClosure(errors: unknown[]): never;
   isOwnerLost(error: unknown): boolean;
   readSnapshot<Result>(read: () => Result): Result;
@@ -136,6 +140,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   const search = createRunSearchIndex(database);
   const priorSearch = search.publication();
   const insideDataVersion = readIntPragma(database, "data_version");
+  const cursor = mode === "authority" ? changeLogHighWater(database) : 0;
   connection.guardLogoutPreimage();
   const result = withNativeRecordReadScope(work);
   if (state.dirty) {
@@ -148,7 +153,12 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   connection.assertOpen();
   connection.publishLogoutPostimage();
   const settleChangeLog = connection.prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
-  database.exec("COMMIT");
+  if (state.dirty) {
+    const changes = readAuthorityChanges(database, cursor, 256);
+    const unchanged = changes.length > 0 && changes.length === changeLogHighWater(database) - cursor
+      && changes.every((row, index) => row.seq === cursor + index + 1 && ["worker_slots", "worker_pools", "auth_leases", "notifications", "notification_states"].includes(row.table));
+    commitWithStoreWitness({ ...connection.store(), database, unchanged }, () => database.exec("COMMIT"));
+  } else database.exec("COMMIT");
   if (searchValidation === "none" && !connection.hasChangeReader()) readState.validatedExternalDataVersion = readState.snapshotExternalDataVersion;
   settleChangeLog?.();
   return result;
@@ -161,7 +171,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
   try {
     result = commitWrite(connection, input);
   } catch (error) {
-    try { database.exec("ROLLBACK"); }
+    try { if (database.isTransaction) database.exec("ROLLBACK"); }
     catch (rollback) { connection.failNativeClosure([error, rollback]); }
     state.commitCallbacks.splice(0);
     throw error;

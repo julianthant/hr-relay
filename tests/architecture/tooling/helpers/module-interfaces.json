@@ -1,6 +1,19 @@
 {
   "modules": [
     {
+      "folder": "src/backend/app/registries",
+      "interfaces": ["src/backend/app/registries/test-target-registry.ts"],
+      "private": [
+        "src/backend/app/registries/test-target-schema.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "privateImporters": [
+        "src/backend/app/registries/test-target-registry.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/app/composition/dashboard",
       "interfaces": ["src/backend/app/composition/dashboard/compose.ts"],
       "private": ["src/backend/app/composition/dashboard/profile-account-routes.ts"],
@@ -1764,9 +1777,14 @@
       "private": [
         "src/rules/separations/department-option.ts",
         "src/rules/separations/employment-selection.ts",
+        "src/rules/separations/employment-staging.ts",
         "src/rules/separations/identity-approval.ts",
+        "src/rules/separations/identity-comparisons.ts",
         "src/rules/separations/identity-evidence.ts",
         "src/rules/separations/job-summary-classification.ts",
+        "src/rules/separations/separation-comments.ts",
+        "src/rules/separations/separation-plan.ts",
+        "src/rules/separations/separation-reconciliation.ts",
         "src/rules/separations/separation-subject.ts",
         "src/rules/separations/termination-receipt.ts",
         "src/rules/separations/termination-type.ts",
@@ -1790,7 +1808,11 @@
     {
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
-      "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "private": [
+        "src/rules/spreadsheets/workbook-color.ts",
+        "src/rules/spreadsheets/workbook-input.ts",
+        "src/rules/spreadsheets/workbook-metadata.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1841,9 +1863,17 @@
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
+        "src/workflow-kit/workflow-authoring.ts",
+        "src/workflow-kit/workflow-compiler.ts",
         "src/workflow-kit/workflow-delegation.ts",
+        "src/workflow-kit/workflow-inputs.ts",
+        "src/workflow-kit/workflow-omissions.ts",
         "src/workflow-kit/workflow-projections.ts",
-        "src/workflow-kit/workflow-terminal.ts"
+        "src/workflow-kit/workflow-results.ts",
+        "src/workflow-kit/workflow-sources.ts",
+        "src/workflow-kit/workflow-start-rows.ts",
+        "src/workflow-kit/workflow-terminal.ts",
+        "src/workflow-kit/workflow-validation.ts"
       ],
       "frozenImports": []
     },

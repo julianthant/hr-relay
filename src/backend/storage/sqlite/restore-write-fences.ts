@@ -6,7 +6,6 @@ import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../rule
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
 const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "run_evidence", "commands", "command_audits"] as const;
-/** A stopped predecessor store, such as one migration 24 reads, keeps its run evidence in `timeline_events`. */
 type FenceTable = typeof Tables[number] | "timeline_events" | "exclusive_session_leases";
 type RestoreWriteFences = Readonly<{ unresolved: readonly string[]; tables: readonly Readonly<{ name: FenceTable; rows: readonly string[] }>[] }>;
 
@@ -19,33 +18,33 @@ type FenceStatement = Readonly<{
   columns(): readonly Readonly<{ name: string }>[];
 }>;
 type FenceSource = Readonly<{ prepare(sql: string): FenceStatement }>;
-type ReadRows = (sql: string) => Iterable<unknown>;
+type ReadRows = (sql: string, key?: "id" | "cursor") => Iterable<unknown>;
 type FenceSummary = Readonly<{ unresolved: readonly string[]; tables: readonly FenceTable[] }>;
 
 const IntentRow = z.strictObject({ id: z.string(), status: z.string(), generation: z.number().int(), run_id: z.string().nullable(), payload_json: z.string() });
 const AttemptRow = z.strictObject({ id: z.string(), intent_id: z.string(), generation: z.number().int(), run_id: z.string(), payload_json: z.string() });
-const LifecycleRow = z.strictObject({ state: z.string(), lifecycle_json: z.string() });
+const LifecycleRow = z.strictObject({ id: z.string(), state: z.string(), lifecycle_json: z.string() });
 const StoredLifecycle = z.object({ lifecycle: z.object({ state: z.string(), writeIntentId: z.uuid().optional() }) });
-const SpanRow = z.strictObject({ operation_id: z.string().nullable(), payload_json: z.string() });
+const SpanRow = z.strictObject({ cursor: z.number().int(), operation_id: z.string().nullable(), payload_json: z.string() });
 const SpanObject = z.record(z.string(), z.unknown());
 
 function readWriteState(rows: ReadRows) {
   const unresolved = new Set<string>(), intentIds = new Set<string>();
   let hasWriteEvidence = false;
-  for (const raw of rows("SELECT id, status, generation, run_id, payload_json FROM write_intents ORDER BY id")) {
+  for (const raw of rows("SELECT id, status, generation, run_id, payload_json FROM write_intents", "id")) {
     const row = IntentRow.parse(raw), intent = WriteIntentRecordSchema.parse(JSON.parse(row.payload_json));
     if (row.id !== intent.writeIntentId || row.status !== intent.status || row.generation !== intent.generation || row.run_id !== ("runId" in intent ? intent.runId : null)) throw new Error("restore-write-fence-record-invalid");
     hasWriteEvidence = true;
     intentIds.add(intent.writeIntentId);
     if (intent.status !== "committed" && intent.status !== "observed-present") unresolved.add(intent.writeIntentId);
   }
-  for (const raw of rows("SELECT id, intent_id, generation, run_id, payload_json FROM write_attempts ORDER BY id")) {
+  for (const raw of rows("SELECT id, intent_id, generation, run_id, payload_json FROM write_attempts", "id")) {
     const row = AttemptRow.parse(raw), attempt = WriteAttemptRecordSchema.parse(JSON.parse(row.payload_json));
     if (row.id !== attempt.writeAttemptId || row.intent_id !== attempt.writeIntentId || row.generation !== attempt.generation || row.run_id !== attempt.runId) throw new Error("restore-write-attempt-record-invalid");
     hasWriteEvidence = true;
     if (!intentIds.has(attempt.writeIntentId)) unresolved.add(attempt.writeIntentId);
   }
-  for (const raw of rows("SELECT state, lifecycle_json FROM runs ORDER BY id")) {
+  for (const raw of rows("SELECT id, state, lifecycle_json FROM runs", "id")) {
     const row = LifecycleRow.parse(raw), { lifecycle } = StoredLifecycle.parse(JSON.parse(row.lifecycle_json));
     if (row.state !== lifecycle.state) throw new Error("restore-run-fence-record-invalid");
     if (row.state === "parked-write") {
@@ -57,7 +56,7 @@ function readWriteState(rows: ReadRows) {
 }
 
 export function readUnresolvedRestoreWrites(database: FenceSource): readonly string[] {
-  const { unresolved, tables } = readFenceSummary(sql => database.prepare(sql).iterate());
+  const { unresolved, tables } = readFenceSummary(streamRows(database));
   validateReadableFenceRows(database, tables);
   return unresolved;
 }
@@ -74,7 +73,7 @@ function evidenceTable(rows: ReadRows): "run_evidence" | "timeline_events" {
 }
 
 function hasSpanFence(rows: ReadRows, evidence: "run_evidence" | "timeline_events"): boolean {
-  for (const raw of rows(`SELECT operation_id, payload_json FROM ${evidence} ORDER BY cursor`)) {
+  for (const raw of rows(`SELECT cursor, operation_id, payload_json FROM ${evidence}`, "cursor")) {
     const row = SpanRow.parse(raw);
     if (row.operation_id !== null || hasTransaction(JSON.parse(row.payload_json))) return true;
   }
@@ -102,7 +101,7 @@ function fenceTableSelection(table: FenceTable): string {
 }
 
 export function readRestoreWriteFences(database: FenceReader): RestoreWriteFences {
-  const rows = (sql: string) => database.prepare(sql).all();
+  const rows = (sql: string, key?: string) => database.prepare(key ? `${sql} ORDER BY ${key}` : sql).all();
   const { unresolved, tables } = readFenceSummary(rows);
   return { unresolved, tables: tables.map(name => ({ name, rows: rows(`SELECT * FROM ${name}`).filter(row =>
     name !== "exclusive_session_leases" || exclusiveSessionLeaseFromRow(row).releasedAt === null).map(row => canonicalJsonStringify(row)).sort() })) };
@@ -111,6 +110,27 @@ export function readRestoreWriteFences(database: FenceReader): RestoreWriteFence
 const PrimaryKey = z.tuple([z.strictObject({ name: z.string() })]);
 const RowKey = z.union([z.string(), z.number()]);
 const quoteColumn = (column: string) => `"${column.replaceAll('"', '""')}"`;
+
+function* pages(database: FenceSource, sql: string, key: string, selection = "") {
+  const column = quoteColumn(key), order = ` ORDER BY ${column} LIMIT 256`;
+  const first = database.prepare(sql + selection + order);
+  const next = database.prepare(sql + selection + (selection ? " AND " : " WHERE ") + column + ">?" + order);
+  let after: string | number | undefined;
+  for (;;) {
+    const rows = after === undefined ? first.iterate() : next.iterate(after);
+    let count = 0;
+    for (const row of rows) {
+      after = RowKey.parse(row[key]);
+      yield row;
+      count++;
+    }
+    if (count < 256) return;
+  }
+}
+
+function streamRows(database: FenceSource): ReadRows {
+  return (sql, key) => key ? pages(database, sql, key) : database.prepare(sql).iterate();
+}
 
 type WitnessTable = {
   readonly name: FenceTable;
@@ -146,10 +166,10 @@ function indexFenceRows(source: FenceSource, index: FenceIndex, tables: readonly
   const keyOf = source.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0");
   const indexed = tables.map((name, tableId) => {
     const key = PrimaryKey.parse(keyOf.all(name))[0].name;
-    const rows = source.prepare(`SELECT * FROM ${name}${fenceTableSelection(name)}`);
-    const columns = rows.columns().map(column => column.name);
+    const sql = `SELECT * FROM ${name}`;
+    const columns = source.prepare(sql + " LIMIT 0").columns().map(column => column.name);
     let rowCount = 0;
-    for (const row of rows.iterate()) {
+    for (const row of pages(source, sql, key, fenceTableSelection(name))) {
       index.append(tableId, RowKey.parse(row[key]), canonicalJsonStringify(row));
       rowCount++;
     }
@@ -182,7 +202,6 @@ function compareFenceRows(
   const isEvidence = (table: FenceTable) => table === "run_evidence" || table === "timeline_events";
   for (const [index, { name: witness, key, columns, rowCount }] of witnesses.entries()) {
     const refusal = changed ?? `restore-would-weaken-write-evidence:${witness}`;
-    // Across the log cutover the same evidence rows live in `run_evidence` or a predecessor's `timeline_events`, matched by cursor.
     const name = isEvidence(witness) ? current.tables.find(isEvidence) ?? witness : witness;
     if (changed !== undefined) {
       const count = database.prepare(`SELECT count(*) AS n FROM ${name}${fenceTableSelection(name)}`).get()?.n;
@@ -206,7 +225,7 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
   let owned: FenceIndex | undefined;
   try {
     return readAuthority(source => {
-      const summary = readFenceSummary(sql => source.prepare(sql).iterate());
+      const summary = readFenceSummary(streamRows(source));
       const index = createRestoreFenceIndex();
       owned = index;
       const witnesses = indexFenceRows(source, index, summary.tables);
@@ -215,7 +234,7 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
       return Object.freeze({
         get digest() { return digest ??= digestFenceProof(witnesses, summary.unresolved, rows); },
         assertPreservedBy(database: FenceSource) {
-          const restored = readFenceSummary(sql => database.prepare(sql).iterate());
+          const restored = readFenceSummary(streamRows(database));
           validateReadableFenceRows(database, restored.tables);
           const unresolved = new Set(restored.unresolved);
           if (summary.unresolved.some(id => !unresolved.has(id))) throw new Error("restore-would-lose-unresolved-write");
@@ -223,7 +242,7 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
         },
         assertCurrent(database: FenceSource) {
           const errorCode = "restore-write-fences-changed";
-          const current = readFenceSummary(sql => database.prepare(sql).iterate());
+          const current = readFenceSummary(streamRows(database));
           if (current.tables.length !== summary.tables.length || summary.tables.some((table, position) => current.tables[position] !== table)
             || current.unresolved.length !== summary.unresolved.length || summary.unresolved.some((id, position) => current.unresolved[position] !== id)) {
             throw new Error(errorCode);

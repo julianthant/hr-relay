@@ -34,19 +34,21 @@ function selector(id: ElementId): string {
   return recipe.selector;
 }
 
-function wizard(observedRecord: string) {
+function wizard(observedRecord: string, options: { date?: string; transactionId?: string; checked?: boolean } = {}) {
   const events: string[] = [];
   const values = new Map<string, string>([
     ["#HR_TBH_WRK_EMPL_RCD_CHAR", observedRecord],
-    ["#HR_TBH_WRK_JOB_EFFDT", input.effectiveDate],
-    ["#UC_SS_TRANSACT_UC_TRANSACT_ID", "NEW"],
+    ["#HR_TBH_WRK_JOB_EFFDT", options.date ?? input.effectiveDate],
+    ["#UC_SS_TRANSACT_UC_TRANSACT_ID", options.transactionId ?? "NEW"],
   ]);
-  let checked = false;
+  let checked = options.checked ?? false;
+  if (checked) values.set(selector(UCPATH_SMART_HR_LAST_DATE_WORKED_INPUT), "06/09/2026");
   function locator(key: string) {
     return {
       waitFor: async () => undefined,
       fill: async (value: string) => { events.push(`fill:${key}`); values.set(key, value); },
       inputValue: async () => {
+        events.push(`read:${key}`);
         const value = values.get(key);
         if (value === undefined) throw new Error(`fixture has no value for ${key}`);
         return value;
@@ -57,7 +59,7 @@ function wizard(observedRecord: string) {
       selectOption: async () => { events.push(`select:${key}`); return ["RES"]; },
       click: async () => { events.push(`click:${key}`); },
       isChecked: async () => checked,
-      check: async () => { checked = true; },
+      check: async () => { events.push(`check:${key}`); checked = true; },
       blur: async () => undefined,
     };
   }
@@ -79,6 +81,8 @@ describe("actual termination staging employment record", () => {
     const w = wizard("4");
     const staging = await ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt);
     assert.equal(staging.observedEmplRecord, "4");
+    assert.ok(w.events.includes("read:#HR_TBH_WRK_JOB_EFFDT"));
+    assert.equal(w.events.includes("fill:#HR_TBH_WRK_JOB_EFFDT"), false);
     assert.equal(w.events.includes(`click:${selector(UCPATH_SMART_HR_CONTINUE_BUTTON)}`), true);
     assert.equal(w.events.includes("fill:#HR_TBH_WRK_EMPL_RCD_CHAR"), false);
     assert.deepEqual(w.events.filter(event => event.startsWith("click:")), [
@@ -87,6 +91,28 @@ describe("actual termination staging employment record", () => {
     ]);
     assert.equal(staging.stagedPageState, UCPATH_SMART_HR_TERMINATION_STAGED);
     assert.equal(staging.transactionIdDisplay, "NEW");
+  });
+
+  it("refuses a different derived effective date before Continue without filling it", async () => {
+    const w = wizard("4", { date: "06/12/2026" });
+    await assert.rejects(ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt),
+      /derived job effective date.*06\/12\/2026/u);
+    assert.equal(w.events.includes("fill:#HR_TBH_WRK_JOB_EFFDT"), false);
+    assert.equal(w.events.includes(`click:${selector(UCPATH_SMART_HR_CONTINUE_BUTTON)}`), false);
+  });
+
+  it("keeps a checked override and replaces the prefilled last day with the requested day", async () => {
+    const w = wizard("4", { checked: true });
+    const staging = await ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt);
+    assert.equal(w.events.some(event => event.startsWith("check:")), false);
+    assert.equal(staging.lastDateWorkedOverridden, true);
+    assert.equal(staging.lastDateWorked, input.lastDateWorked);
+  });
+
+  it("refuses staging when the wizard already has a transaction ID", async () => {
+    const w = wizard("4", { transactionId: "T009000001" });
+    await assert.rejects(ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt),
+      /displays Transaction ID "T009000001"/u);
   });
 });
 

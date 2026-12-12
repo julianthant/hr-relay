@@ -67,19 +67,14 @@ export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof c
   return row.profileId;
 }
 
-export async function createProfileSessionWorld() {
-  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
-  const lifetime = await runtimeLifetimeLock();
-  const machine = acquireEntrypointAdmission(root, "shared", lifetime);
-  function credentialsFor(owner: RuntimeAdmission) {
-    registerBoundProfile(owner, machine);
-    try {
-      return createCredentialStore({ stateRoot: owner.stateRoot });
-    } finally {
-      unregisterBoundProfile(owner);
-    }
-  }
-  mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
+async function signUp(session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
+  const active = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath(fields)));
+  if (active.state !== "active") throw new Error(`profile-session-world sign-up ${active.state}`);
+  return active;
+}
+
+function sessionLifecycle(machine: ReturnType<typeof acquireEntrypointAdmission>,
+  credentialsFor: ReturnType<typeof profileCredentials>["credentialsFor"]) {
   const machineRoot = machine.stateRoot;
   const sessions = new Set<Session>();
   const settlers = new WeakMap<Session, (operationId: string) => Promise<void>>();
@@ -123,12 +118,19 @@ export async function createProfileSessionWorld() {
     return { ...session.resumeLogout(result.operationId), operationId: result.operationId };
   }
 
-  async function signUp(session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
-    const active = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath(fields)));
-    if (active.state !== "active") throw new Error(`profile-session-world sign-up ${active.state}`);
-    return active;
-  }
+  return { open, logOut, sessions };
+}
 
+function profileCredentials(machine: ReturnType<typeof acquireEntrypointAdmission>) {
+  const machineRoot = machine.stateRoot;
+  function credentialsFor(owner: RuntimeAdmission) {
+    registerBoundProfile(owner, machine);
+    try {
+      return createCredentialStore({ stateRoot: owner.stateRoot });
+    } finally {
+      unregisterBoundProfile(owner);
+    }
+  }
   function savedLogin(profileId: string): { userId: string | undefined; password: string | undefined } {
     const owner: RuntimeAdmission = machine.profiles.admitProfile(profileId);
     try {
@@ -155,6 +157,17 @@ export async function createProfileSessionWorld() {
 
   function verifierBytes(): string { return readFileSync(join(machineRoot, "machine", "profile-verifiers.json"), "utf8"); }
 
+  return { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes };
+}
+
+export async function createProfileSessionWorld() {
+  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
+  const lifetime = await runtimeLifetimeLock();
+  const machine = acquireEntrypointAdmission(root, "shared", lifetime);
+  mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
+  const machineRoot = machine.stateRoot;
+  const { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes } = profileCredentials(machine);
+  const { open, logOut, sessions } = sessionLifecycle(machine, credentialsFor);
   async function close(): Promise<void> {
     try { for (const session of sessions) await session.close(); }
     finally { sessions.clear(); machine.release(); rmSync(root, { recursive: true, force: true }); }
