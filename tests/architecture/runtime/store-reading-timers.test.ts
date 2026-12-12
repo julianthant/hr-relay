@@ -45,8 +45,8 @@ const reviewed = new Map([
   ["src/backend/runtime/browser/onboarding-duo-provider.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
   ["src/backend/systems/browser-shared/ucsd-sso.ts#observeDuoTerminalRefusal", "Watches browser frames during the admitted Duo wait."],
   ["src/backend/systems/browser-shared/authenticated-application.ts#timer", "Bounds each settle step while a login waits for a proved landing."],
-  ["src/backend/systems/kuali/driver/interpreter.ts#lookupActionList", "Waits for the Kuali Action List to render the filtered links."],
-  ["src/backend/systems/new-kronos/driver/interpreter.ts#tick", "Spaces bounded New Kronos UI probes."],
+  ["src/backend/systems/kuali/driver/action-list.ts#waitForLinks", "Waits for the Kuali Action List to render the filtered links."],
+  ["src/backend/systems/new-kronos/driver/driver-controls.ts#tick", "Spaces bounded New Kronos UI probes."],
   ["src/backend/systems/new-kronos/session.ts#verifyNewKronosAuthenticatedApplication", "Waits for evidence that the New Kronos landing is complete."],
 ]);
 type TimerKind = "setInterval" | "setTimeout";

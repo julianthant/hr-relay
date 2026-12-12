@@ -1032,8 +1032,8 @@
       "rule": "institution-tenant",
       "sha256": "f41e752925e9f6c20127ba4805aba05fb528cc4716bba968397c72f8f5961aaf",
       "paths": [
+        "src/backend/systems/kuali/driver/document-page.ts",
         "src/backend/systems/kuali/driver/fake.ts",
-        "src/backend/systems/kuali/driver/interpreter.ts",
         "src/backend/systems/kuali/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
