@@ -458,14 +458,15 @@ includes its file path, so listing the path again is unnecessary.
   `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
   Use `added` for an absent old count and `removed` for an absent new count.
 - Kept comments require the action, source path and exact text. Include the verification source
-  in the surrounding prose. Guard inventories require the action and guard name. Architecture
-  lists in TypeScript require the action, inventory name and row key. For example,
-  `removed EXTRA_SURFACE_MODULES src/backend/assistant/service.ts` follows the inventory file
-  path. A separate disposition for the same module has its own key. These checks also apply
-  to owned files. Origin keys include both the surface and leaf path, as in
-  `changed origins wire/assistant-history chats[].title`. Grouped catalogs use
-  `origins.<group>`. Leaf tuples use the inventory name and leaf path.
-- For other implied paths, list the path and explain the reason in plain words on the next line.
+  in the surrounding prose.
+- JSON inventories require each changed row, even in owned files. Use the action and guard
+  name for guard records. For required guards, follow the inventory path with a declaration
+  such as `added rebuildRatchetActivation.requiredGuardNames import-cycles`.
+- Name every changed file under `tests/architecture/`, including owned helpers and fixtures.
+  A JSON row declaration names its file. For TypeScript, list the filename alone. The reviewer
+  checks the changed rows in the diff.
+- Explain each implied path in plain words on the line after its filename or one of its row
+  declarations. One reason per file suffices, even when several rows change.
 
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
