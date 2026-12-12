@@ -242,6 +242,7 @@ it("loads no candidates for a missing run and one origin per requested run acros
   } finally { observed.restore(); }
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   for (const sql of ["SELECT request_json FROM commands AS journal ORDER BY journal.id",
+    "SELECT request_json FROM (commands)",
     "SELECT c.request_json FROM database_states AS s, commands AS c"]) {
     const control = observeLookups();
     try {
@@ -266,7 +267,11 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
     receiptId: deriveEvidenceReceiptId(runId, attempt, version), descriptorFingerprint: contractFingerprint, configFingerprint,
   });
   const batch = () => evidenceReceipts.findByRuns([runId]).get(runId);
-  assert.deepEqual(batch(), receipt);
+  const observed = observeReceiptReads();
+  try {
+    assert.deepEqual(batch(), receipt);
+    observed.check(runId, version);
+  } finally { observed.restore(); }
   const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const all = StatementSync.prototype.all;
