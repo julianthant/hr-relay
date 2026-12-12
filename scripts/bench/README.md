@@ -149,9 +149,10 @@ not stop it; a copy run builds under its profile's own launcher lock. Only the c
 sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
-missing. The seeded store holds no OCR review run until #2712, so the seeded checkpoint skips the OCR review screen and
-reports its rows as `not seeded (#2712)`; a copy run still throws `checkpoint-review-run-missing` without one.
-Seeded runs carry no page-read cards or screenshots, so on a seeded store the Run Detail with Logs read ends at the
+missing. Only the seeded checkpoint adds a finished native OCR run and its page run to the requested background
+counts. It verifies the review record before launch and measures the first and warm reads of OCR review.
+Both modes throw `checkpoint-review-run-missing` without a finished review target.
+The background runs carry no page-read cards or screenshots, so on a seeded store the Run Detail with Logs read ends at the
 first log row; on a copy it ends at the first labelled log entry. The table header and `report.json`
 (`runDetailReady`) name the endpoint, and figures with different endpoints are not comparable. `--seed-runs` and `--seed-paused` set the
 scale, and the other `--seed-*` options are refused without `--seeded`. The #2531 seeded modes are 1x, 5x and 20x the
@@ -172,7 +173,8 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --base <base-sh
 ```
 
 Each SHA is checked out in its own temporary worktree, installed and built, as `idle-three-tab.ts --base` does, and gets
-its own store seeded at the same size by its own code. After one untimed first-use launch per SHA, `--runs` pairs of
+its own store seeded at the same size by its own code. Both SHAs must seed OCR review.
+After one untimed first-use launch per SHA, `--runs` pairs of
 timed launches interleave on one host, alternating which SHA goes first. The command prints one table with base and head
 p50, p95, range and sample count per measure and the host load at start and peak, and reports no measurable difference
 where the two ranges overlap. Before creating either worktree, the command checks that both SHAs contain the comparison's
