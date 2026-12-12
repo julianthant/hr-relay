@@ -148,7 +148,7 @@ function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: Sum
 }
 
 export function* activitySummaryChunks(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps,
-  { visitTopLevel, chunked = true }: { visitTopLevel?: SummaryContext["visitTopLevel"]; chunked?: boolean } = {}): Generator<void, ActivityReportWire, void> {
+  { visitTopLevel, chunked = true }: { visitTopLevel?: SummaryContext["visitTopLevel"]; chunked?: boolean }): Generator<void, ActivityReportWire, void> {
   const bounds = z.strictObject({ from: z.iso.date(), to: z.iso.date(), generatedAt: z.iso.datetime({ offset: true }) }).parse(input);
   if (bounds.from > bounds.to) throw new Error("run-summary-range-invalid");
 
