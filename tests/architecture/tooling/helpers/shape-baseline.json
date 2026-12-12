@@ -947,7 +947,6 @@
     "src/backend/app/preflight/runtime-admission.ts": 1,
     "src/backend/app/preflight/worker-admission.ts": 1,
     "src/backend/app/preflight/workflow-runners.ts": 2,
-    "src/backend/app/registries/test-target-registry.ts": 3,
     "src/backend/app/test-data/compose.ts": 1,
     "src/backend/assistant/activity.ts": 3,
     "src/backend/assistant/authorization.ts": 2,
@@ -2057,7 +2056,6 @@
   },
   "shape/value-exports": {
     "src/backend/app/registries/test-data.ts": 1,
-    "src/backend/app/registries/test-target-registry.ts": 21,
     "src/backend/app/registries/workflow-registry.ts": 5,
     "src/backend/runs/queries/run-detail.ts": 2,
     "src/backend/runs/queries/stored-run-read.ts": 2,

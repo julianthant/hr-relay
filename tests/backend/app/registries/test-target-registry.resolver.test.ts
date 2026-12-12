@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { FINALIZATION_PERSON_FACTS_DERIVED_REASON, SeparationsKualiFinalizationTestTargetResolutionSchema, resolveSeparationsKualiFinalizationTestTarget, resolveSeparationsTestTarget, TEST_TARGET_REGISTRY } from "../../../../src/backend/app/registries/test-target-registry.js";
+import { SeparationsKualiFinalizationTestTargetResolutionSchema } from "../../../../src/backend/app/registries/test-target-resolution.js";
+import {
+  FINALIZATION_PERSON_FACTS_DERIVED_REASON,
+  resolveSeparationsKualiFinalizationTestTarget,
+  resolveSeparationsTestTarget,
+  TEST_TARGET_REGISTRY,
+} from "../../../../src/backend/app/registries/test-target-registry.js";
 import { testDataInputSource } from "../../../support/helpers/test-data/test-data-source.js";
 
 
@@ -19,7 +25,6 @@ describe("test target registry architecture", () => {
     assert.deepEqual(resolutions.map(({ label }) => label), [SOLE_SUBJECT_LABEL]);
     assert.equal(resolutions.every(({ state }) => state === "blocked"), true);
 
-    // Function.length hides defaulted parameters; probe runtime access with a throwing third argument.
     const forbiddenEnvironment = new Proxy(Object.create(null) as NodeJS.ProcessEnv, {
       get: () => {
         throw new Error("standalone finalization resolver must not read an environment");
@@ -65,8 +70,6 @@ describe("test target registry architecture", () => {
     assert.equal(finalization.state, "blocked");
     assert.match(finalization.reason, /transactionNumber not yet filed/u);
     assert.match(finalization.reason, new RegExp(`last observed ${SOLE_SUBJECT_LAST_OBSERVED}$`, "u"));
-    // Its person leaves are never registry- or protected-settings-supplied, and the
-    // resolver says so in one public sentence once the pending leaves clear.
     assert.match(
       FINALIZATION_PERSON_FACTS_DERIVED_REASON,
       /^employee name, EID and timekeeper name are derived live by the composed separations chain and are never registry- or protected-settings-supplied; run the composed separations workflow$/,

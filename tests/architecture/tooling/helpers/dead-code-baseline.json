@@ -4,7 +4,6 @@
     "src/backend/app/composition/dashboard/worker-process.ts": 1,
     "src/backend/app/composition/runtime-composition.ts": 2,
     "src/backend/app/composition/worker/run-resources.ts": 1,
-    "src/backend/app/registries/test-target-registry.ts": 19,
     "src/backend/app/registries/workflow-registry.ts": 2,
     "src/backend/assistant/plugins/sessions/index.ts": 1,
     "src/backend/assistant/plugins/spreadsheets/index.ts": 3,
