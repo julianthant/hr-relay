@@ -151,6 +151,30 @@ describe("task PR declarations", () => {
     });
   });
 
+  it("distinguishes rules for the same source and both sides of an implied move", () => {
+    withTask(root => {
+      const shape = "tests/architecture/tooling/helpers/shape-baseline.json";
+      const scan = "tests/architecture/logs/helpers/redaction-surface-audit/surface-module-inventory.ts";
+      commitFiles(root, {
+        [shape]: { complexity: { [explorer]: 2 }, depth: { [explorer]: 1 } },
+        [scan]: 'const rows = [{ module: "src/a.ts", state: "audited" }];',
+        "src/old.ts": "export {};",
+      });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      git(root, ["mv", "src/old.ts", "src/new.ts"]);
+      commitFiles(root, {
+        [shape]: { complexity: { [explorer]: 1 } },
+        [scan]: 'const rows = [{ module: "src/a.ts", state: "no-surface" }];',
+      });
+      const body = `Closes #2706\n- ${shape} complexity ${explorer} 2 -> 1`;
+      const missing = [`${shape} depth ${explorer} 1 -> removed`, `${scan} changed src/a.ts`, "src/old.ts", "src/new.ts"];
+      const result = draftResult(root, body);
+      expect(result.status).toBe(1);
+      for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
+      expect(draftResult(root, [body, ...missing].join("\n")).status).toBe(0);
+    });
+  });
+
   it("reports each changed registration, kept comment and implied path together", () => {
     withTask(root => {
       const kept = "tests/architecture/tooling/helpers/kept-comments.json";
