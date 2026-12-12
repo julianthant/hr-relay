@@ -35,6 +35,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry `app/main.tsx` evaluates the module graph one stage per task, then `app/boot.tsx` renders the operator app. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
+| `tests/support/helpers/backend/` | `http-route-harness.ts` exposes HTTP fixtures backed by `http-route-storage.ts`, `http-route-app.ts` and `http-route-requests.ts`. `ocr-review-world.ts` uses `ocr-review-runtime.ts` for setup and `ocr-review-input.ts` for documents and review commands. `emergency-contact-retry-world.ts` uses `emergency-contact-retry-sessions.ts` for simulated systems and `emergency-contact-retry-workspace.ts` for profile copies. `onboarding-run-world.ts` builds on `onboarding-roster.ts` for roster choices and start plans. |
 | `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Startup upgrade cases use `startup-upgrade-faults.ts` to inject failures and observe retained resources. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
