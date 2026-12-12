@@ -98,7 +98,8 @@ it("refreshes a failed panel for another tree's matching fingerprint and active 
     f.fail(other, 704);
     assert.equal(failure("run_failures").sameFingerprintSeen, 2);
     assert.equal(failure().retry?.key, "retry-failed-step");
-    f.database.authority.runs.enqueue(RunRecordSchema.parse({ ...original, envelope: {
+    const runs = f.database.authority.runs;
+    runs.enqueue(RunRecordSchema.parse({ ...original, runNumber: runs.nextWorkflowRunNumber(original.envelope.workflow), envelope: {
       ...original.envelope, runId: uuidOf(705), traceId: "pl-170000-0705", attempt: original.envelope.attempt + 1,
     } }));
     assert.equal(failure("runs").retry, undefined);
