@@ -52,6 +52,8 @@ selected `profileId`, `epoch`, `revision` and canonical preference. The response
 missing, corrupt or refused authority returns a coded unavailable response rather than a browser
 default. The authenticated selected-profile composition owns the view.
 
+`GET /api/v1/assistant/activity` accepts one optional `search` value of up to 200 characters. Repeated keys return HTTP 400 before Relay reads history.
+
 Run proposals that require approval are confirmed by a typed answer to the current proposal. General controls whether the composer may use Full access to start supported dry runs.
 
 The composer recognizes the canonical setup command constants from `models/dashboard/assistant.ts`.
