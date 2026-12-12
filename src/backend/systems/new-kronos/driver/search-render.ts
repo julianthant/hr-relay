@@ -24,6 +24,6 @@ export function parseSlatIdentity(
   const match = SLAT_IDENTITY.exec(label.replace(/\s+/gu, " ").trim());
   if (match === null) return null;
   const [, displayName = "", employeeId = ""] = match;
-  if (/\bID \d{6,10}\b/u.test(displayName)) return null;
+  if (/\bID \d{6,10}(?!\d)/u.test(displayName)) return null;
   return Object.freeze({ displayName, employeeId });
 }
