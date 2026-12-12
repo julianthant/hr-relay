@@ -48,8 +48,9 @@ Read [the architecture](../../docs/architecture.md) and
 - A schema version on `development` is frozen. Use a new migration for any native shape change.
 - Boot upgrades supported registered person databases under stopped exclusive custody with a verified
   backup before mutation. Startup restores SQLite-damaged same-person authority only from a verified
-  backup preserving current write evidence and credentials; missing, foreign, future, version-skewed or
-  unprovable authority holds only that person's admission. Ordinary readers accept only the current schema.
+  backup preserving current write evidence and credentials. Require the pinned stopped-store witness
+  for a missing or unopenable source. Hold that person for foreign, future, version-skewed or
+  unprovable authority. Ordinary readers accept only the current schema.
 
 Before changing behavior, read the relevant [frontend/backend contract](../../docs/reference/frontend-backend-integration.md),
 [dashboard contract](../../docs/reference/dashboard-surfaces.md), and

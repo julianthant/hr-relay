@@ -9,6 +9,13 @@ const buildRoot = new URL("../../../../", import.meta.url);
 const errorTypes = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "Error", "UnknownCause"]);
 const systemCodes = new Set(["EPIPE", "ERR_IPC_CHANNEL_CLOSED", "ERR_SQLITE_ERROR", "ERR_INVALID_STATE"]);
 
+function appendFrames(stack: string, label: string, frames: string[]) {
+  for (const line of stack.split("\n").slice(1)) {
+    const path = /^ {4}at (src\/[a-zA-Z0-9_./-]+\.[jt]sx?):\d{1,6}:\d{1,6}$/u.exec(line)?.[1];
+    if (path !== undefined && existsSync(new URL(path, buildRoot))) frames.push(`${label} ${line.trim()}`);
+  }
+}
+
 function rejectionDetails(error: unknown): { message: string; stack?: string } {
   try {
     const causes = serializeErrorCauses(error);
@@ -18,14 +25,10 @@ function rejectionDetails(error: unknown): { message: string; stack?: string } {
       const type = errorTypes.has(cause.name) ? cause.name : "Error";
       const label = hasCode ? cause.code : type;
       labels.push(label);
-      for (const line of cause.stack.split("\n").slice(1)) {
-        const path = /^ {4}at (src\/[a-zA-Z0-9_./-]+\.[jt]sx?):\d{1,6}:\d{1,6}$/u.exec(line)?.[1];
-        if (path !== undefined && existsSync(new URL(path, buildRoot))) frames.push(`${label} ${line.trim()}`);
-      }
+      appendFrames(cause.stack, label, frames);
     }
     return { message: labels.join(" <- "), ...(frames.length ? { stack: frames.join("\n").slice(0, 65536) } : {}) };
   } catch {
-    // An error can throw from its stack or cause accessor. Keep the crash record in that case.
     return { message: "rejection-details-unavailable" };
   }
 }

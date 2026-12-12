@@ -6,11 +6,9 @@ import { wireError } from "./routes/failure-status.js";
 import { assertDashboardBuildCurrent } from "../../app/composition/dashboard/build-identity.js";
 
 export interface StaticBundle {
-  /** The realpath of `dist/dashboard`; every served byte resolves strictly inside it. */
   readonly distRoot: string;
 }
 
-/** Extension → media type. Closed on purpose: an unlisted extension is a 404, never a guessed type. */
 const CONTENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -30,20 +28,17 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
   ".txt": "text/plain; charset=utf-8",
 });
 
-/** Vite content-hashes everything under `assets/`; only those bytes may be cached forever. */
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const NO_CACHE = "no-cache";
 
 export type StaticBundleRefusal = "malformed-encoding" | "forbidden-character" | "dot-segment" | "outside-bundle";
 
-/** The app's own route prefixes: never the bundle's, decoded or not. */
 const RESERVED_PREFIXES: readonly string[] = Object.freeze(["/api", "/events", "/artifacts"]);
 
 function reserved(path: string): boolean {
   return RESERVED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
-// Keep filesystem paths on the cause; the fixed message can safely cross the wire.
 export class StaticBundleReadError extends Error {
   constructor(stage: "resolve" | "inspect" | "read", cause: unknown) {
     super(`the static bundle could not ${stage} the requested file`, { cause });
@@ -58,7 +53,6 @@ export type StaticBundleDecision =
   | Readonly<{ kind: "file"; relativeSegments: readonly string[]; contentType: string; cacheControl: string }>
   | Readonly<{ kind: "spa-fallback" }>;
 
-
 export function decideStaticBundlePath(input: Readonly<{ method: string; rawPath: string }>): StaticBundleDecision {
   const method = input.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") return { kind: "pass-through" };
@@ -69,7 +63,10 @@ export function decideStaticBundlePath(input: Readonly<{ method: string; rawPath
   } catch {
     return { kind: "refused", reason: "malformed-encoding" };
   }
-  // Decided on the DECODED path too: `/api%2Fv1/x` is not a bundle route.
+  return decodedBundlePath(decoded);
+}
+
+function decodedBundlePath(decoded: string): StaticBundleDecision {
   if (reserved(decoded)) return { kind: "pass-through" };
   if (decoded.includes("\0") || decoded.includes("\\")) return { kind: "refused", reason: "forbidden-character" };
   if (!decoded.startsWith("/")) return { kind: "refused", reason: "outside-bundle" };
@@ -82,12 +79,14 @@ export function decideStaticBundlePath(input: Readonly<{ method: string; rawPath
     if (segment === "" ) return { kind: "refused", reason: "outside-bundle" };
     if (segment === "." || segment === "..") return { kind: "refused", reason: "dot-segment" };
   }
+  return bundleFile(segments);
+}
+
+function bundleFile(segments: string[]): StaticBundleDecision {
   const last = segments[segments.length - 1] ?? "";
   const extension = extname(last).toLowerCase();
   const underAssets = segments[0] === "assets";
   if (extension === "") {
-    // A browser-app route: the SPA owns it. An extension-less name under the
-    // content-hashed assets tree is nothing Vite ever emits.
     return underAssets ? { kind: "not-found" } : { kind: "spa-fallback" };
   }
   const contentType = CONTENT_TYPES[extension];
@@ -104,7 +103,6 @@ function insideBundle(distRoot: string, candidate: string): boolean {
   return candidate === distRoot || candidate.startsWith(distRoot + sep);
 }
 
-
 export async function openStaticBundle(distDir: string, repoRoot: string): Promise<StaticBundle> {
   let distRoot: string;
   try {
@@ -114,7 +112,6 @@ export async function openStaticBundle(distDir: string, repoRoot: string): Promi
     throw new Error(`the built dashboard at ${distDir} could not be resolved`, { cause: error });
   }
   const bundle: StaticBundle = Object.freeze({ distRoot });
-  // Validate realpath containment and regular-file shape before reporting that the dashboard listens.
   const index = await locate(bundle, ["index.html"]);
   if (index.kind === "not-found") throw new Error(`the built dashboard at ${distRoot} has no index.html; run \`npm run web:build\` first`);
   if (index.kind === "outside-bundle") throw new Error(`the built dashboard's index.html at ${distRoot} resolves outside the bundle`);
@@ -127,7 +124,6 @@ type Physical =
   | Readonly<{ kind: "not-found" }>
   | Readonly<{ kind: "outside-bundle" }>;
 
-/** The physical half: the named bytes must exist, be a regular file, and stay inside the bundle after symlinks resolve. */
 async function locate(bundle: StaticBundle, relativeSegments: readonly string[]): Promise<Physical> {
   const lexical = resolve(bundle.distRoot, ...relativeSegments);
   if (!insideBundle(bundle.distRoot, lexical)) return { kind: "outside-bundle" };
@@ -135,8 +131,6 @@ async function locate(bundle: StaticBundle, relativeSegments: readonly string[])
   try {
     real = await realpath(lexical);
   } catch (error: unknown) {
-    // A name too long for the filesystem or a symlink cycle names nothing the
-    // bundle holds; anything else is a real fault and stays loud, but typed.
     if (isNoEntry(error) || hasCode(error, "ENAMETOOLONG") || hasCode(error, "ELOOP")) return { kind: "not-found" };
     throw new StaticBundleReadError("resolve", error);
   }
@@ -185,7 +179,6 @@ async function readAll(path: string): Promise<Uint8Array<ArrayBuffer>> {
   }
 }
 
-// Register static serving last so API, event and artifact routes retain precedence.
 export function staticBundleHandler(bundle: StaticBundle): MiddlewareHandler {
   return async (context, next) => {
     const decision = decideStaticBundlePath({ method: context.req.method, rawPath: context.req.path });
@@ -211,8 +204,6 @@ export function staticBundleHandler(bundle: StaticBundle): MiddlewareHandler {
       "x-content-type-options": "nosniff",
     });
     if (context.req.method.toUpperCase() === "HEAD") return new Response(null, { status: 200, headers: headers(physical.size) });
-    // The length is the body's own, so a rebuild between inspection and read
-    // can never send a header that disagrees with the bytes.
     const bytes = await readAll(physical.path);
     return new Response(bytes, { status: 200, headers: headers(bytes.byteLength) });
   };
