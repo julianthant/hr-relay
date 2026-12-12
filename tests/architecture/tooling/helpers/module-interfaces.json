@@ -1738,7 +1738,25 @@
     {
       "folder": "src/models/fields",
       "interfaces": ["src/models/fields/registry.ts", "src/models/fields/field-match.ts"],
-      "private": ["src/models/fields/field-coercers.ts"],
+      "private": ["src/models/fields/field-coercers.ts", "src/models/fields/contact-fields.ts", "src/models/fields/position-fields.ts", "src/models/fields/employment-fields.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/intake",
+      "interfaces": ["src/models/intake/manifest.ts", "src/models/intake/mapping.ts", "src/models/intake/validate.ts"],
+      "private": ["src/models/intake/manifest-rerun.ts", "src/models/intake/mapping-snapshot.ts", "src/models/intake/binding-resolution.ts", "src/models/intake/row-cells.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/ocr",
+      "interfaces": ["src/models/ocr/extraction.ts", "src/models/ocr/form-registry.ts", "src/models/ocr/review.ts"],
+      "private": ["src/models/ocr/record-admission.ts", "src/models/ocr/form-spec.ts", "src/models/ocr/operator-record.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/preflight",
+      "interfaces": ["src/models/preflight/preflight.ts"],
+      "private": ["src/models/preflight/report.ts", "src/models/preflight/runner-execution.ts"],
       "frozenImports": []
     },
     {

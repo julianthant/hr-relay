@@ -61,6 +61,14 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/models/dashboard/run-detail.ts` composes the Run Detail response and exposes the timeline, identity gate, parked write, captures, filing attempts and Logs schemas in `src/models/dashboard/run-detail/`.
 
+`src/models/fields/registry.ts` combines identity and name fields with the contact, position and employment fields in `contact-fields.ts`, `position-fields.ts` and `employment-fields.ts`.
+
+In `src/models/intake/`, `mapping.ts` uses `mapping-snapshot.ts` for fingerprints and `binding-resolution.ts` for saved bindings. `validate.ts` uses `row-cells.ts` to assemble each row before workflow validation and duplicate detection. `manifest.ts` shares valid rows and rerun schemas through `manifest-rerun.ts`.
+
+In `src/models/ocr/`, `form-spec.ts` supplies form definitions and checks to `form-registry.ts`. `extraction.ts` uses `record-admission.ts` to check and normalize answers. `review.ts` uses `operator-record.ts` for added records and corrections.
+
+`src/models/preflight/preflight.ts` serializes refreshes and handles command replay. `runner-execution.ts` applies deadlines and collects observations. `report.ts` checks capabilities and builds the report.
+
 `src/models/ocr/review-record.ts` owns canonical record fields and operator-added source provenance shared by review revisions, OCR commands and approved members; the leaf schema keeps workbook reference models independent of review graph initialization.
 
 `src/models/run/display-name.ts` owns the browser-safe run display-name schema; command and run records share that leaf.

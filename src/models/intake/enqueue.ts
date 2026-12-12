@@ -1,4 +1,3 @@
-/** Judge readiness on the proposed manifest using retained readAt and source-original corrections. */
 import type { z } from "zod";
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { CANONICAL_FIELDS } from "../fields/registry.js";
@@ -17,18 +16,15 @@ import type {
 } from "./session.js";
 import { validateIntakeRows } from "./validate.js";
 
-/** Exactly the session state an enqueue reads — decisions plus source identity. */
 export interface IntakeEnqueueSessionView {
   readonly workflow: string;
   readonly artifact: ArtifactRef;
-  /** The name the operator's file had; the manifest claims it forever. */
   readonly sourceName: string;
   readonly sheet: string;
   readonly bindings: readonly ColumnBinding[];
   readonly constants: readonly z.infer<typeof IntakeConstantSchema>[];
   readonly corrections: readonly z.infer<typeof IntakeRowCorrectionSchema>[];
   readonly exclusions: readonly z.infer<typeof IntakeRowExclusionSchema>[];
-  /** The instant validation read these rows with, retained by the session. */
   readonly readAt: string;
 }
 
@@ -40,17 +36,14 @@ export interface IntakeEnqueuePlan {
 export interface IntakeEnqueuePlanInput {
   readonly session: IntakeEnqueueSessionView;
   readonly projection: IntakeProjection;
-  /** Re-derived from `(artifact bytes, sheet, headerRowIndex)` — never stored. */
   readonly layout: IntakeLayout;
   readonly manifestId: string;
   readonly createdAt: string;
   readonly workflowContractFingerprint: string;
-    /** The schema every `parsedInput` must be re-read with. */
   readonly canonicalInputSchemaHash: string;
   readonly deriveItemId: (parsedInput: JsonValue) => ItemId;
 }
 
-/** The redacted source value a correction replaced; every failure here is a throw, because the session and the layout it was built against have become mutually inconsistent. */
 function originalCell(
   input: IntakeEnqueuePlanInput,
   correction: z.infer<typeof IntakeRowCorrectionSchema>,
@@ -88,9 +81,9 @@ function originalCell(
   return retainLocalEvidenceValue(field.classification, field.redactTransform, raw);
 }
 
-export function deriveIntakeEnqueuePlan(input: IntakeEnqueuePlanInput): IntakeEnqueuePlan {
+function validateSession(input: IntakeEnqueuePlanInput) {
   const { session, layout } = input;
-  const validation = validateIntakeRows({
+  return validateIntakeRows({
     workflow: session.workflow,
     sourceSha256: session.artifact.sha256,
     projection: input.projection,
@@ -103,6 +96,11 @@ export function deriveIntakeEnqueuePlan(input: IntakeEnqueuePlanInput): IntakeEn
     readAt: session.readAt,
     deriveItemId: input.deriveItemId,
   });
+}
+
+export function deriveIntakeEnqueuePlan(input: IntakeEnqueuePlanInput): IntakeEnqueuePlan {
+  const { session, layout } = input;
+  const validation = validateSession(input);
 
   const bindingByTarget = new Map(session.bindings.map((binding) => [binding.targetFieldId, binding]));
   const manifest = buildIntakeManifest({
@@ -147,7 +145,6 @@ export function deriveIntakeEnqueuePlan(input: IntakeEnqueuePlanInput): IntakeEn
   return Object.freeze({ manifest, readiness: enqueueReadiness(manifest) });
 }
 
-/** What the CURRENT session presents to `rerunDiff`; the source digest is not a parameter, so a prior manifest is found by these exact bytes and the four remaining axes are the whole question. */
 export function currentRerunState(input: Readonly<{
   session: Readonly<{
     workflow: string;
@@ -160,7 +157,6 @@ export function currentRerunState(input: Readonly<{
   }>;
   layout: IntakeLayout;
   projection: IntakeProjection;
-  /** Durable instant this exact decision snapshot is read against. */
   readAt: string;
   workflowContractFingerprint: string;
   canonicalInputSchemaHash: string;
