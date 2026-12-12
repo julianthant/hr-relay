@@ -39,7 +39,8 @@ it("returns an unavailable error when notification collection support is absent"
   });
 });
 
-it("refuses an invalid collection operation before querying notification authority", async () => {
+it.each(["operation=invalid", "operation=read&operation=unread", "operation=read&extra=true"])(
+  "refuses invalid collection query %s before querying notification authority", async query => {
   const { app, database } = await harness({
     notifications: database => ({
       ...notificationReads,
@@ -47,7 +48,7 @@ it("refuses an invalid collection operation before querying notification authori
     }),
   });
   const authorityRead = vi.spyOn(database, "withAuthorityReadSnapshot");
-  const response = await app.request(`${collectionPath}?operation=invalid`);
+  const response = await app.request(`${collectionPath}?${query}`);
 
   assert.equal(response.status, 400);
   const { state, code, retryable } = WireErrorSchema.parse(await response.json());
