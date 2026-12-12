@@ -122,9 +122,9 @@ function withTask(check: (root: string) => void): void {
   }
 }
 
-function draftResult(root: string, body: string) {
+function draftResult(root: string, body: string, owned: string[] = []) {
   writeFileSync(join(root, "pr-body.md"), body);
-  return runNamesCheck(draftArgs, root);
+  return runNamesCheck([...draftArgs, ...owned.flatMap(path => ["--owned", path])], root);
 }
 
 describe("task PR declarations", () => {
@@ -157,17 +157,17 @@ describe("task PR declarations", () => {
       const scan = "tests/architecture/logs/helpers/redaction-surface-audit/surface-module-inventory.ts";
       commitFiles(root, {
         [shape]: { complexity: { [explorer]: 2 }, depth: { [explorer]: 1 } },
-        [scan]: 'const rows = [{ module: "src/a.ts", state: "audited" }];',
+        [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "audited" }];',
         "src/old.ts": "export {};",
       });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       git(root, ["mv", "src/old.ts", "src/new.ts"]);
       commitFiles(root, {
         [shape]: { complexity: { [explorer]: 1 } },
-        [scan]: 'const rows = [{ module: "src/a.ts", state: "no-surface" }];',
+        [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "no-surface" }];',
       });
       const body = `Closes #2706\n- ${shape} complexity ${explorer} 2 -> 1`;
-      const missing = [`${shape} depth ${explorer} 1 -> removed`, `${scan} changed src/a.ts`, "src/old.ts", "src/new.ts"];
+      const missing = [`${shape} depth ${explorer} 1 -> removed`, `${scan} changed SURFACE_MODULE_DISPOSITIONS src/a.ts`, "src/old.ts", "src/new.ts"];
       const result = draftResult(root, body);
       expect(result.status).toBe(1);
       for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
@@ -179,11 +179,11 @@ describe("task PR declarations", () => {
     withTask(root => {
       const kept = "tests/architecture/tooling/helpers/kept-comments.json";
       const inventory = "docs/guard-inventory.json";
-      const scan = "tests/architecture/logs/redaction-surface-scan.test.ts";
+      const scan = "tests/architecture/workflow-kit/task-contract-sealing.test.ts";
       commitFiles(root, {
         [kept]: [{ path: "src/vendor.ts", text: "// Vendor limit" }],
         [inventory]: { guards: [{ name: "first" }, { name: "second" }] },
-        [scan]: 'const files = ["src/a.ts", "src/b.ts"];',
+        [scan]: 'assert.deepEqual(census, ["src/a.ts", "src/b.ts"]);',
         "src/importer.ts": "export {};",
       });
       const draft = `Closes #2706\n${kept}\n${inventory}\n${scan}\nsrc/importer.tsx`;
@@ -192,10 +192,69 @@ describe("task PR declarations", () => {
       const declarations = [
         `${kept} added src/vendor.ts // Vendor limit`,
         `${inventory} added first`, `${inventory} added second`,
-        `${scan} added src/a.ts`, `${scan} added src/b.ts`, "src/importer.ts",
+        `${scan} added census src/a.ts`, `${scan} added census src/b.ts`, "src/importer.ts",
       ];
       for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
       expect(draftResult(root, [draft, ...declarations].join("\n")).status).toBe(0);
+    });
+  });
+});
+
+describe("pre-review draft boundaries", () => {
+  it("distinguishes scan roots, scanned modules and dispositions while ignoring planted violations", () => {
+    withTask(root => {
+      const inventory = "tests/architecture/logs/helpers/redaction-surface-audit/surface-module-inventory.ts";
+      const fixture = "tests/architecture/tooling/dashboard-presentation-inventory.test.ts";
+      const service = "src/backend/assistant/service.ts";
+      const disposition = `const SURFACE_MODULE_DISPOSITIONS = Object.freeze(schema.parse([{ module: "${service}", state: "audited" }]));`;
+      commitFiles(root, {
+        [inventory]: `const SURFACE_MODULE_ROOTS = Object.freeze(["src/models/dashboard"]);
+          const EXTRA_SURFACE_MODULES = Object.freeze(["${service}"]);
+          ${disposition}`,
+        [fixture]: 'const additions = ["src/dashboard/old-probe.tsx"];',
+      });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, {
+        [inventory]: `const SURFACE_MODULE_ROOTS = Object.freeze(["src/models"]);
+          const EXTRA_SURFACE_MODULES = Object.freeze([]);
+          ${disposition}`,
+        [fixture]: 'const additions = ["src/dashboard/new-probe.tsx"];',
+      });
+      const expected = [
+        `${inventory} removed SURFACE_MODULE_ROOTS src/models/dashboard`,
+        `${inventory} added SURFACE_MODULE_ROOTS src/models`,
+        `${inventory} removed EXTRA_SURFACE_MODULES ${service}`,
+      ];
+      const result = draftResult(root, "Closes #2706", [inventory, fixture]);
+      expect(result.status).toBe(1);
+      for (const line of expected) expect(result.stderr).toContain(`missing ${line}\n`);
+      expect(draftResult(root, ["Closes #2706", ...expected].join("\n"), [inventory, fixture]).status).toBe(0);
+    });
+  });
+
+  it("uses Git directory claims without including adjacent paths", () => {
+    withTask(root => {
+      commitFiles(root, { "scripts/ci/sub/check.ts": "export {};", "scripts/ci-extra/task.ts": "export {};" });
+      const result = draftResult(root, "Closes #2706", ["scripts/ci/"]);
+      expect(result.stderr.trim()).toBe("PR_BODY: missing scripts/ci-extra/task.ts");
+      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts", ["scripts/ci/"]).status).toBe(0);
+    });
+  });
+
+  it.each([
+    ["backticks", "````md", "````"],
+    ["tildes", "  ~~~", "  ~~~~"],
+    ["HTML comments", "<!--", "-->"],
+  ])("ignores declarations inside %s and accepts visible lines", (_, start, end) => {
+    withTask(root => {
+      commitFiles(root, { "src/implied.ts": "export {};" });
+      const visible = "Closes #2706\nsrc/implied.ts";
+      const hidden = [start, visible, end].join("\n");
+      const result = draftResult(root, hidden);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("expected only Closes #2706");
+      expect(result.stderr).toContain("missing src/implied.ts");
+      expect(draftResult(root, `${hidden}\n${visible}`).status).toBe(0);
     });
   });
 });
