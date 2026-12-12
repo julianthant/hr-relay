@@ -1,7 +1,7 @@
 import "../../../support/helpers/credential-keychain-fake.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -443,5 +443,47 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
       await maintenance.stopped.reclassifyIncompleteProfileAsDraft(fixture.profileId);
       assert.equal(maintenance.readProfileRegistry().profiles.length, 0);
     } finally { maintenance.release(); }
+  } finally { await fixture.close(); }
+});
+
+function observeDocumentRead<T>(path: string, read: () => T): T {
+  const document = readFileSync(path, "utf8");
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    const result = read();
+    assert.equal(parse.mock.calls.filter(([text]) => text === document).length, 1);
+    return result;
+  } finally { parse.mockRestore(); }
+}
+
+it("uses one registry or receipt per stopped inventory check and rejects later damage", async () => {
+  const fixture = await createHistoricalIncompleteProfileFixture();
+  try {
+    writeStoppedProfileControlPredecessor(fixture, 1);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
+    try {
+      const operation = stopped.machine.maintenanceOperation();
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
+      try {
+        const claim = observeDocumentRead(fixture.registryPath, () => control.profileInventory(fixture.profileId));
+        await control.prepareBrowserInventory(false, browserProbe);
+        const path = join(fixture.workspace, ".tracker", "control", "profile-control-upgrade.json");
+        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
+        try {
+          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
+          const plan = observeDocumentRead(path, () => source.browserPlan());
+          assert.ok(plan);
+          assert.equal(plan.installationId, source.binding.installationId);
+          assert.deepEqual(plan.roots, []);
+          observeDocumentRead(path, () => source.revalidateSource());
+          observeDocumentRead(path, () => control.profileInventory(fixture.profileId));
+          const original = readFileSync(path);
+          try {
+            writeFileSync(path, "{}");
+            assert.throws(() => source.browserPlan(), /profile-control-upgrade-pending-conversion-unsupported/u);
+          } finally { writeFileSync(path, original); }
+        } finally { inventory.release(); }
+      } finally { releaseStoppedMachineControlUpgrade(control, operation, false, { admission: stopped }); }
+    } finally { stopped.release(); }
   } finally { await fixture.close(); }
 });
