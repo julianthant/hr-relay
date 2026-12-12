@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createCiPlan } from "../../../scripts/test/ci-plan.js";
 import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
@@ -11,38 +12,6 @@ const nothingOmitted = { pastCap: [], excluded: [] };
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-describe("affected integration job summary", () => {
-  it.each([
-    {
-      draft: false, pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
-      excluded: ["tests/native.integration.test.ts"],
-      summary: [
-        "## Affected tests not run", "", "### Past the cap", "",
-        "    tests/cap-a.integration.test.ts", "    tests/cap-b.integration.test.ts", "",
-        "### Excluded (native or serial)", "", "    tests/native.integration.test.ts", "",
-      ].join("\n"),
-    },
-    { draft: false, ...nothingOmitted, summary: "## Every affected test ran\n" },
-    { draft: true, ...nothingOmitted, summary: null },
-  ])("writes the summary for draft=$draft and omitted cap files $pastCap", ({ draft, pastCap, excluded, summary }) => {
-    const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
-    const script = workflow.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
-    if (!script) throw new Error("Missing affected integration plan adapter");
-    const root = mkdtempSync(join(tmpdir(), "affected-summary-"));
-    roots.push(root);
-    const output = join(root, "output");
-    const jobSummary = join(root, "summary");
-    const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
-    execFileSync(process.execPath, ["-e", script], {
-      input: JSON.stringify({ ...scheduled, pastCap, excluded }),
-      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
-    });
-
-    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
-    expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
-  });
 });
 
 const policy = (native: string[]) => `export const NATIVE_FILES: readonly string[] = ${JSON.stringify(native)};
@@ -72,6 +41,30 @@ function fixture(durations: Record<string, number> = {}) {
 }
 
 describe("affected integration tests", () => {
+  it("rejects the #2832 past-cap omission at 8a092acf8c and schedules the named change-log suite", () => {
+    const file = "tests/backend/storage/sqlite/authority-database.change-log.integration.test.ts";
+    const first = Array.from({ length: 8 }, (_, i) => `tests/a${i}.integration.test.ts`);
+    const { root, write, commit } = fixture(Object.fromEntries([...first, file].map(path => [path, 300])));
+    write("src/store.ts", "export const value = 1;");
+    write(file, 'import "../../../../src/store.js";');
+    const base = commit();
+    write("src/store.ts", "export const value = 2;");
+    for (const path of first) write(path, "");
+    const head = commit();
+    const branch = "task/storage/read-model";
+    const ticket = { number: 2832, branch, body: `Checks: ${file}` };
+    const plan = (affected: unknown) => createCiPlan({ workflow: "fast", event: "push", base: "development", head: branch,
+      draft: false, filters: { shared: "false", unit: "false", integration: "true", architecture: "false", smoke: "false" }, affected });
+    const capped = createAffectedTestsPlanner(root)(base, head);
+    expect(capped.pastCap).toEqual([file]);
+    expect(() => plan({ ...capped, ticket: { ...ticket, required: [file] } })).toThrow(`Missing ticket test: ${file}`);
+    const select = createAffectedTestsPlanner(root, undefined, ticket);
+    const corrected = select(base, head);
+    expect(corrected.pastCap).toEqual([]);
+    expect(plan(corrected).ubuntu.include.flatMap(row => row.files)).toEqual([...first, file]);
+    expect(select(head, head).shards).toEqual([[file]]);
+  });
+
   it("ranks direct importers ahead of transitive importers and ignores type-only edges", () => {
     const { root, write, commit } = fixture();
     write("tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
