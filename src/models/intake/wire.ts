@@ -1,4 +1,3 @@
-/** The intake session wire — the durable session joined with the re-derived parse view and suggestion hints, with `expectedVersion` served as the CAS token and rows never served. */
 import { z } from "zod";
 import { ArtifactRefSchema } from "../artifacts/artifacts.js";
 import {
@@ -32,17 +31,14 @@ export const IntakeValidationWireSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("validated"),
     validatedAt: IsoInstantSchema,
-    /** The retained observation instant; two-digit years resolve against it. */
     readAt: IsoInstantSchema,
     validRows: z.number().int().nonnegative(),
-    /** Current unresolved rows, separate from retained rejection history. */
     unresolvedRows: z.array(PositiveIntSchema),
     rejected: z.array(RowRejectSchema),
     excluded: z.array(PositiveIntSchema),
   }),
 ]);
 
-/** "This exact file has run before": the prior manifest is found by the session's own source digest, so the `source-artifact` axis is equal by construction and `diff` reports only the other axes. */
 export const IntakeRerunWireSchema = z.strictObject({
   intakeManifestId: IntakeManifestIdSchema,
   createdAt: IsoInstantSchema,
@@ -50,7 +46,6 @@ export const IntakeRerunWireSchema = z.strictObject({
   diff: RerunDiffSchema,
 });
 
-/** The immutable terminal manifest an operator may inspect; before enqueue only the reservation exists, so the surface cannot claim a manifest has been written. */
 export const IntakeManifestWireSchema = IntakeManifestTerminalProjectionSchema;
 export type IntakeManifestWire = z.infer<typeof IntakeManifestWireSchema>;
 
@@ -59,45 +54,34 @@ export const IntakeSessionWireSchema = z.strictObject({
   intakeSessionId: IntakeSessionIdSchema,
   workflow: WorkflowIdSchema,
   artifact: ArtifactRefSchema,
-    /** The name the file was uploaded under; absent on a session predating the leaf. */
   sourceName: z.string().min(1).optional(),
   workbookSource: WorkbookIntakeSourceSchema.optional(),
   state: IntakeSessionStateSchema,
-  /** The CAS token every intake command target carries. */
   expectedVersion: PositiveIntSchema,
-  /** Exact served review; only open, validated, ready sessions can confirm enqueue. */
   reviewBinding: FingerprintSchema.optional(),
   comparisonManifestId: IntakeManifestIdSchema.optional(),
-  /** Absent only on a durable session created before manifest identities were reserved at upload. */
   reservedManifestId: IntakeManifestIdSchema.optional(),
-  /** Set exactly when the session enqueued; the manifest is the rerun authority. */
   intakeManifestId: IntakeManifestIdSchema.optional(),
-  /** Present only after authority committed the immutable manifest. */
   manifest: IntakeManifestWireSchema.optional(),
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
 
-  /* ── re-derived from the immutable artifact on every read ─────────────── */
   sheets: z.array(z.string().min(1)).min(1),
   sheet: z.string().min(1),
   headerCandidates: z.array(ServedHeaderCandidateSchema),
   headerDiscoveryReason: HeaderDiscoverySchema.shape.reason,
-  /** Null while no header row is settled — and then there are no columns. */
   headerRowIndex: z.number().int().nonnegative().nullable(),
   headerFingerprint: FingerprintSchema.nullable(),
   columns: z.array(DetectedColumnSchema),
   rowCount: z.number().int().nonnegative(),
 
-  /* ── the workflow's declared targets, and the operator's decisions ────── */
   targets: z.array(IntakeTargetSchema),
   bindings: z.array(ColumnBindingSchema),
   constants: z.array(IntakeConstantSchema),
   corrections: z.array(IntakeRowCorrectionSchema),
   exclusions: z.array(IntakeRowExclusionSchema),
-  /** Proposals only. Never pre-applied, never folded into `bindings`. */
   suggestions: z.array(SuggestionSchema),
   validation: IntakeValidationWireSchema,
-  /** Absent when these bytes have never been enqueued for this workflow. */
   rerun: IntakeRerunWireSchema.optional(),
 }).superRefine((session, context) => {
   if (session.state === "enqueued" && session.intakeManifestId === undefined) {
@@ -128,6 +112,7 @@ export const IntakeSessionWireSchema = z.strictObject({
       message: "a manifest exists only after the session enqueues",
     });
   }
+}).superRefine((session, context) => {
   if (
     session.manifest !== undefined
     && session.intakeManifestId !== undefined
