@@ -133,7 +133,7 @@ function observeHydration(passes: number) {
   const tags = [vi.spyOn(prototype, "get"), vi.spyOn(prototype, "all"), vi.spyOn(prototype, "iterate")];
   const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
   const auditIds = new Set<string>(), pauseIds = new Set<string>();
-  const journal = /\b(?:FROM|JOIN)\s+(?:(?:main|history)\.)?["`[]?(?:commands|command_audits)\b/iu;
+  const journal = /(?:\bFROM\b|\bJOIN\b|,)\s*(?:["`[]?\w+["`\]]?\s*\.\s*)?["`[]?(?:commands|command_audits)\b/iu;
   return { auditIds, pauseIds, check() {
     const audits = new Set<string>();
     for (const reader of readers) {
@@ -172,8 +172,7 @@ function observeLookups(passes = 1) {
   const hydration = observeHydration(passes);
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
-  const projections: string[] = [];
-  const reads = new Map<string, number>(), statements: string[] = [], scans: string[] = [];
+  const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const statement = prepare.call(this, sql);
     if (/\bAS lookup_json\b/u.test(sql)) {

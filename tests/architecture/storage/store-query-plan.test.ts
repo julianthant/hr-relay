@@ -192,8 +192,8 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
       if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
     }
     auditStartupReads(fixture.profile.path, ids.length);
-    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
-      raw.prepare("SELECT r.id FROM runs AS r ORDER BY r.id").all();
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      sql: "SELECT r.id FROM runs AS r ORDER BY r.id",
     }), /runs scan budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
       name: "extra-run-count", sql: "SELECT count(*) AS count FROM runs",
@@ -205,7 +205,7 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
         using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
         assert.throws(() => auditBatchReads(batch, pages, false, () => {
           raw.prepare(`SELECT id FROM main.${table}`).all();
-        }), { message: table + " page budget" });
+        }), new RegExp(table + " page budget", "u"));
       } finally { batch.close(); }
     }
     const repeated = reopenForAudit(fixture);

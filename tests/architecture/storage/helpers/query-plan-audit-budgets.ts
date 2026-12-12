@@ -51,14 +51,21 @@ function observeReads(select: (sql: string) => string | undefined, repeat = fals
   };
 }
 
-const startupTable = /\b(?:FROM|JOIN)\s+(?:main\.)?["`[]?(runs|run_receipts|run_failures)\b/iu;
-const invariants = new Map<string, string>(invariantQueries().filter(({ sql }) => startupTable.test(sql)).map(({ sql, name }) => [sql, name]));
+const reviewedInvariants = [
+  "run-owner-exclusivity", "run-completion-revisions", "run-completion-consequences", "final-runs-bind-result-owner",
+  "failed-runs-bind-failure", "failures-bind-failed-run", "failure-identity-matches-run", "run-result-identity-matches-run",
+  "results-bind-terminal-run", "worker-owns-at-most-one-active-run", "started-dry-run-scenario-result-binds-run",
+];
 
-function startupRead(sql: string) {
-  const table = startupTable.exec(sql)?.[1]?.toLowerCase();
+function storageTable(sql: string) {
+  return /(?:\bFROM\b|\bJOIN\b|,)\s*(?:["`[]?\w+["`\]]?\s*\.\s*)?["`[]?(runs|run_receipts|run_failures)\b/iu.exec(sql)?.[1]?.toLowerCase();
+}
+
+function startupRead(sql: string, invariants: ReadonlyMap<string, string>) {
+  const table = storageTable(sql);
   if (table === undefined) return undefined;
   const invariant = invariants.get(sql);
-  if (invariant !== undefined) return invariant;
+  if (invariant !== undefined && reviewedInvariants.includes(invariant)) return invariant;
   if (/^SELECT 1 FROM (?:runs r LEFT JOIN run_search s|run_search s LEFT JOIN runs r) ON /u.test(sql)) return "search coverage";
   if (/^SELECT \* FROM (?:runs|run_failures) WHERE id\s*=\s*\?$/u.test(sql)) return table + " by id";
   if (/^SELECT payload_json FROM run_failures WHERE run_id=\?$/u.test(sql)) return "search failure";
@@ -67,7 +74,7 @@ function startupRead(sql: string) {
   return table;
 }
 
-export function auditStartupReads(path: string, rows: number, extra?: (raw: DatabaseSync) => void) {
+export function auditStartupReads(path: string, rows: number, extra?: { name?: string; sql: string }) {
   using raw = new DatabaseSync(path, { readOnly: true });
   raw.exec("BEGIN");
   const ready = raw.prepare("SELECT search_state FROM database_states WHERE id=1").get()?.search_state === "ready";
@@ -75,11 +82,13 @@ export function auditStartupReads(path: string, rows: number, extra?: (raw: Data
   const stored = raw.prepare("SELECT lifecycle_json, payload_json FROM runs JOIN run_failures ON runs.id=run_failures.run_id").all();
   assert.equal(stored.length, rows);
   const decoded = vi.spyOn(JSON, "parse");
-  const observed = observeReads(startupRead);
+  const invariants = new Map<string, string>(invariantQueries().map(({ sql, name }) => [sql, name]));
+  if (extra?.name) invariants.set(extra.sql, extra.name);
+  const observed = observeReads(sql => startupRead(sql, invariants));
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
-    extra?.(raw);
-    for (const table of ["runs", "run_failures", "run_receipts", ...invariants.values()]) {
+    if (extra) raw.prepare(extra.sql).all();
+    for (const table of ["runs", "run_failures", "run_receipts", ...reviewedInvariants]) {
       const { prepares, queries } = observed.count(table);
       assert.deepEqual({ prepares, queries }, { prepares: 1, queries: 1 }, table + " scan budget");
     }
@@ -100,10 +109,10 @@ export function auditStartupReads(path: string, rows: number, extra?: (raw: Data
 
 function batchRead(sql: string) {
   if (/FROM run_results WHERE run_id=\? AND settlement_version<\?/u.test(sql)) return "authentication";
-  return /\bFROM (run_failures|run_receipts)\b/iu.exec(sql)?.[1];
+  return storageTable(sql);
 }
 
-export function auditBatchReads(database: AuthorityDatabase, pages: readonly string[][], repeat = false) {
+export function auditBatchReads(database: AuthorityDatabase, pages: readonly string[][], repeat = false, extra?: () => void) {
   const { failures, evidenceReceipts } = database.authority;
   const expected = pages.map(ids => ({
     failures: new Map(ids.map(id => [id, failures.listByRun(id)])),
@@ -115,10 +124,12 @@ export function auditBatchReads(database: AuthorityDatabase, pages: readonly str
     for (const [index, ids] of pages.entries()) {
       assert.deepEqual(failures.listByRuns(ids), expected[index].failures);
       assert.deepEqual(evidenceReceipts.findByRuns(ids), expected[index].receipts);
-      if (ids.length > 0) queries++;
+      if (ids.length > 0) { queries++; extra?.(); }
       decoded += ids.length;
       const outcomes = observed.count("run_failures"), receipts = observed.count("run_receipts");
-      for (const count of [outcomes, receipts]) assert.deepEqual({ queries: count.queries, decoded: count.decoded }, { queries, decoded });
+      for (const [table, count] of [["run_failures", outcomes], ["run_receipts", receipts]] as const) {
+        assert.deepEqual({ queries: count.queries, decoded: count.decoded }, { queries, decoded }, table + " page budget");
+      }
       assert.deepEqual(observed.count("authentication"), { prepares: decoded, queries: decoded, decoded: 0 });
       const prepares = Math.min(queries, 1);
       assert.ok(outcomes.prepares === prepares && receipts.prepares === prepares,
