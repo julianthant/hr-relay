@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
@@ -7,7 +7,7 @@ import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
 import { AnalyticsSections, AnalyticsToolbar } from "./analytics-view.js";
-import type { ActivitySummary, ActivityViewState } from "./activity-view-model.js";
+import { useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExport } from "./activity-view-model.js";
 
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
@@ -31,8 +31,6 @@ function ReportBody(props: ReportBodyProps) {
   </div>;
 }
 
-type CsvExport = Readonly<{ exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
-
 function ReportToolbar({ range, today, onRange, reading, loaded, held, workflow, onWorkflow, locked, csv }: Readonly<{
   range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void; reading: boolean; loaded?: ActivitySummary;
   held: boolean; workflow: string; onWorkflow: (workflow: string) => void; locked: boolean; csv: CsvExport;
@@ -48,21 +46,6 @@ function ReportNotices({ error, notice }: Readonly<{ error?: string; notice?: st
     {error !== undefined && <p role="alert" className="m-0 text-body text-ui-danger">{error}</p>}
     {notice && <p role="status" className="m-0 text-body text-ui-secondary">{notice}</p>}
   </>;
-}
-
-function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" | "xlsx") => void | Promise<void>) | undefined): CsvExport {
-  const [exporting, setExporting] = useState<object>();
-  const [exportError, setExportError] = useState<{ report: ActivityViewState; reason: string }>();
-  const latest = useRef(data); latest.current = data;
-  const requestRef = useRef<object | undefined>(undefined);
-  const exportCsv = async () => {
-    if (!onExport || data.state !== 'loaded' || requestRef.current) return;
-    const report = data; const request = {}; requestRef.current = request; setExporting(request); setExportError(undefined);
-    try { await onExport('csv'); }
-    catch { if (requestRef.current === request && latest.current === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
-    finally { if (requestRef.current === request) { requestRef.current = undefined; setExporting(undefined); } }
-  };
-  return { exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
 }
 
 function reportFacts(data: ActivityViewState, range: ActivityDateRange, chosen: string, blocked: boolean) {

@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { formatDuration } from "../../lib/date-format.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
@@ -42,7 +43,6 @@ export interface ActivitySummary {
   readonly analytics: AnalyticsData;
 }
 
-/** Presentation data; neither a transport response nor an execution authority. */
 export type ActivityViewState =
   | { readonly state: "loaded"; readonly report: ActivitySummary }
   | { readonly state: "loading" }
@@ -56,4 +56,21 @@ export function activityCompletionRate(completed: number, terminal: number): str
 
 export function activityFailureRate(failed: number, terminal: number): string {
   return terminal === 0 ? "No terminal runs" : `${failed} of ${terminal} terminal runs · ${Math.round(failed / terminal * 100)}%`;
+}
+
+export type CsvExport = Readonly<{ exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
+
+export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" | "xlsx") => void | Promise<void>) | undefined): CsvExport {
+  const [exporting, setExporting] = useState<object>();
+  const [exportError, setExportError] = useState<{ report: ActivityViewState; reason: string }>();
+  const latest = useRef(data); latest.current = data;
+  const requestRef = useRef<object | undefined>(undefined);
+  const exportCsv = async () => {
+    if (!onExport || data.state !== 'loaded' || requestRef.current) return;
+    const report = data; const request = {}; requestRef.current = request; setExporting(request); setExportError(undefined);
+    try { await onExport('csv'); }
+    catch { if (requestRef.current === request && latest.current === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
+    finally { if (requestRef.current === request) { requestRef.current = undefined; setExporting(undefined); } }
+  };
+  return { exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
 }

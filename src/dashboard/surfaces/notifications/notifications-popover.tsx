@@ -1,5 +1,5 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip, dsFocus, dsIcon } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
@@ -93,16 +93,10 @@ function noticeRows(scroll: HTMLDivElement | null): HTMLElement[] {
   return [...(scroll?.querySelectorAll<HTMLElement>("li.notice-row") ?? [])];
 }
 
-function useClearFocus(items: readonly NotificationItem[], headRef: RefObject<HTMLElement | null>, scrollRef: RefObject<HTMLDivElement | null>) {
-  const [moveFocus, setMoveFocus] = useState<FocusMove>();
-  useEffect(() => {
-    if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
-    const rows = noticeRows(scrollRef.current).filter(row => row.querySelector("button.notice-main:not(:disabled)") !== null);
-    const next = moveFocus.after === undefined ? rows[0] : moveFocus.after.map(id => rows.find(row => row.dataset.id === id)).find(row => row !== undefined);
-    (next?.querySelector<HTMLElement>("button.notice-main") ?? headRef.current)?.focus();
-    setMoveFocus(undefined);
-  }, [moveFocus, items, headRef, scrollRef]);
-  return setMoveFocus;
+function rowAfterClear(move: FocusMove, scroll: HTMLDivElement | null): HTMLElement | null | undefined {
+  const rows = noticeRows(scroll).filter(row => row.querySelector("button.notice-main:not(:disabled)") !== null);
+  const next = move.after === undefined ? rows[0] : move.after.map(id => rows.find(row => row.dataset.id === id)).find(row => row !== undefined);
+  return next?.querySelector<HTMLElement>("button.notice-main");
 }
 
 export function NotificationsPopover({ state, open, onOpenChange, show, onShow, onReadAll, onClearAll, notice = "", onClear, ...handlers }: RowHandlers & {
@@ -115,7 +109,12 @@ export function NotificationsPopover({ state, open, onOpenChange, show, onShow, 
   const items = show === "unread" ? all.filter(item => !item.read) : all;
   const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
-  const setMoveFocus = useClearFocus(items, headRef, scrollRef);
+  const [moveFocus, setMoveFocus] = useState<FocusMove>();
+  useEffect(() => {
+    if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
+    (rowAfterClear(moveFocus, scrollRef.current) ?? headRef.current)?.focus();
+    setMoveFocus(undefined);
+  }, [moveFocus, items]);
   const clearRow = (id: string) => {
     const rows = noticeRows(scrollRef.current), index = rows.findIndex(row => row.dataset.id === id);
     setMoveFocus({ cleared: [id], after: [...rows.slice(index + 1), ...rows.slice(0, Math.max(index, 0)).reverse()].map(row => row.dataset.id) });
