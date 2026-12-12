@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { z } from "zod";
@@ -147,7 +147,13 @@ function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, { re
 }
 
 function requireNoUnhandledErrors(result: TestRunResult): void {
-  for (const error of result.unhandledErrors) process.stderr.write(`${JSON.stringify(error)}\n`);
+  for (const error of result.unhandledErrors) {
+    const path = error !== null && typeof error === "object" && "VITEST_TEST_PATH" in error ? error.VITEST_TEST_PATH : undefined;
+    const location = typeof path === "string" ? ` in ${relative(process.cwd(), path).replaceAll("\\", "/")}` : "";
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    const detail = cause instanceof Error ? firstLine(cause.message) + " " : "";
+    process.stderr.write(`Error: unhandled during red-on-base${location}: ${detail}${JSON.stringify(error)}\n`);
+  }
   if (result.unhandledErrors.length > 0) throw new Error("Vitest reported unhandled errors during red-on-base");
 }
 

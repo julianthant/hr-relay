@@ -49,13 +49,17 @@ function lookupState(input: StatusRead["input"], identity: ResolvedIdentity, sel
 
 type Match = z.output<typeof SearchPersonMatchOutputSchema>["confirmed"][number];
 
+function crmStartDate(crm: ResolvedIdentity["crmIdentity"]) {
+  return crm?.firstDayOfService === "" ? null : crm?.firstDayOfService ?? null;
+}
+
 function personDetails(selected: UcpathCandidate | null, matched: Match | undefined, crm: ResolvedIdentity["crmIdentity"], ambiguous: boolean) {
   if (ambiguous) return { name: null, department: null, hrStatus: null, startDate: null };
   return {
     name: selected?.name ?? matched?.name ?? crm?.name ?? null,
     department: selected?.department ?? crm?.department ?? null,
     hrStatus: selected?.hrStatus ?? null,
-    startDate: crm?.firstDayOfService === "" ? null : crm?.firstDayOfService ?? null,
+    startDate: crmStartDate(crm),
   };
 }
 

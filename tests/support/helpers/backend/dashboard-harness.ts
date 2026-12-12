@@ -24,7 +24,7 @@ import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 
 import { authorityFake, type AuthorityFake } from "./dashboard-authority.js";
 import { APP_VERSION, AT, DESCRIPTOR_SET_HASH } from "./dashboard-run-seeds.js";
-export { type AuthorityFake, type NotificationRecord, workerMemberOf, commitFixtureHealthObservation } from "./dashboard-authority.js";
+export { workerMemberOf, commitFixtureHealthObservation } from "./dashboard-authority.js";
 export * from "./dashboard-run-seeds.js";
 export * from "./dashboard-evidence-seeds.js";
 
