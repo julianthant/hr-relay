@@ -6,7 +6,7 @@ import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
-import type { ModelFrame, ModelRequest, ViewBody, ViewKey } from "./model-protocol.js";
+import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
 
 const STARTUP_PAGE_SIZE = 25;
 const REBUILD_DEADLINE_MS = 120_000;
@@ -41,12 +41,16 @@ function currentHistoryView<Value>(replica: Replica, read: () => Value): Value |
   return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
 }
 
+function notificationKey(key: ViewKey): key is NotificationKey {
+  return key === "notifications" || key.startsWith("notification-");
+}
+
 function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
-  if (key === "notifications") {
+  if (notificationKey(key)) {
     const view = replica.notifications;
     if (view === undefined) throw new Error("notification-view-unregistered");
     return replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica,
-      () => view.render(entities, replica.database, replica.history)));
+      () => view.render(entities, replica.database, replica.history, key)));
   }
   if (key === "lifecycle") return { ...entities.globals, notices: undefined, health: undefined,
     runs: [...entities.runs.values()].filter(({ run }) => run.lifecycle.state !== "terminal").map(({ run }) => run.envelope.runId) };
@@ -75,13 +79,12 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase): unknown;
+  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, key: NotificationKey): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
 function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities): boolean {
   const { tables } = changed;
-  if (key === "notifications") return false;
   if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
@@ -189,8 +192,8 @@ function coldLoad(replica: Replica): boolean {
 
 function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
   const { notifications, observed, dirty } = replica;
-  if (notifications?.update(model, changed) && observed.has("notifications")) dirty.add("notifications");
-  for (const key of observed) if (invalidated(key, changed, model)) dirty.add(key);
+  const noticesChanged = notifications?.update(model, changed);
+  for (const key of observed) if (notificationKey(key) ? noticesChanged : invalidated(key, changed, model)) dirty.add(key);
 }
 
 function follow(replica: Replica, model: ModelEntities, after: SourcePosition): boolean {

@@ -1,4 +1,4 @@
-import { notificationView } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
+import { notificationInboxView, notificationView } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
 import { startColdModel, readModelChanges } from "../../../../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
@@ -543,7 +543,7 @@ it("reuses inbox projections across a pool change and refreshes them after a not
     await f.inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
     const model = f.db.withAuthorityReadSnapshot(() => startColdModel(f.db));
     let seq = f.db.changes.capturedChangeKey().changeLogSeq;
-    const render = () => f.db.withAuthorityReadSnapshot(() => notificationView.render(model, f.db, f.db));
+    const render = () => f.db.withAuthorityReadSnapshot(() => notificationInboxView(model, f.db, f.db));
     const refresh = () => f.db.withAuthorityReadSnapshot(() => {
       const entries = f.db.changes.readChangePage(seq);
       expect(entries.length).toBeGreaterThan(0);

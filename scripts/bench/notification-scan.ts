@@ -25,7 +25,7 @@ const profile = cli === undefined ? undefined
   : cli.values.seeded === true ? seededProfile(cli.positionals, cli.values) : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
 if (profile !== undefined) process.env[RUNTIME_PROFILE_ENV] = profile;
 
-const [{ openNotifications }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
+const [{ openNotifications, openNotificationList }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
   import("../../src/backend/app/composition/dashboard/notification-sources.js"),
   import("../../src/backend/runs/queries/canonical-runs.js"),
   import("../../src/backend/runs/trust/canonical-reader.js"),
@@ -48,7 +48,7 @@ async function measuredNotifications() {
   if (!(buffer instanceof SharedArrayBuffer)) throw new Error("notification-scan-bench-invalid-buffer");
   const sample = new Float64Array(buffer);
   const { notificationCandidates, notificationCandidateCount } = await import("../../src/backend/runs/projections/read-model/notification-view.js");
-  const render: typeof notificationView.render = (entities, native, history) => {
+  const render: typeof notificationView.render = (entities, native, history, key) => {
     if (sample[0] === 0) {
       const seq = native.changes.capturedChangeKey().changeLogSeq;
       const start = systemClock.monotonicMs();
@@ -56,7 +56,7 @@ async function measuredNotifications() {
       const scanMs = systemClock.monotonicMs() - start;
       sample.set([1, seq, notificationCandidateCount(entities), scanMs]);
     }
-    return notificationView.render(entities, native, history);
+    return notificationView.render(entities, native, history, key);
   };
   return { notificationView: { ...notificationView, render } };
 }
@@ -105,9 +105,10 @@ async function measureDelivery({ lanes, database, refresh, seeded, runId }: {
   const rerun = await openNotifications(model);
   if (view !== rerun || first.body !== model.body("notifications")?.body) throw new Error("notification-scan-bench-store-moved");
   if (lanes.status().checkpoints.length !== 0) throw new Error("notification-scan-bench-checkpoint-overlap");
-  const { observations, diagnostics } = view.sources;
+  const { observations, diagnostics } = view;
+  const list = await openNotificationList(model);
   if (seeded !== undefined && !observations.some(row => row.event.kind === "gate-opened")) throw new Error("notification-scan-bench-empty-seed");
-  return { startupMs, seq, candidates, scanMs, warmMs, clickMs, observations: observations.length, diagnostics: diagnostics.length, listed: view.list.length };
+  return { startupMs, seq, candidates, scanMs, warmMs, clickMs, observations: observations.length, diagnostics: diagnostics.length, listed: list.length };
 }
 
 export async function measureNotificationScan(admission: RuntimeAdmission, database: AuthorityDatabase, runs: number, seeded?: SeededStoreSize) {

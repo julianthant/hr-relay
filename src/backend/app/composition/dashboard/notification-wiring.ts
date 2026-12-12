@@ -1,12 +1,14 @@
+import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
+import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
-import { notificationReadsOnModel, openNotifications } from "./notification-sources.js";
+import { notificationReadsOnModel, openNotificationList } from "./notification-sources.js";
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
-import { NotificationCollectionOperationSchema, notificationCollectionTarget, type NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
+import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema, notificationCollectionTarget, type NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
 import { createNotificationDisplayContext, notificationDisplayRunId } from "../../../runs/queries/notification-display.js";
 import { createNotificationTargetQuery } from "../../../runs/queries/notifications.js";
@@ -180,8 +182,8 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   const records = native === history ? notices : composeNotificationReads(native, history).list(actor);
   const target = createHistoryNotificationTarget(history, reader, notificationDescriptors);
   const deps = createProjectionDependencies({ database: history, lifecycle: reader, descriptors: notificationDescriptors });
-  const targets = records.map(({ notificationId }) => [notificationId, target(notificationId, actor)]);
-  const collections = NotificationCollectionOperationSchema.options.map(op => [op, notificationCollectionTarget(notices, actor, op)]);
+  const targets = new Map<string, ReturnType<typeof target>>(records.map(({ notificationId }) => [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))]));
+  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => [op, NotificationCollectionTargetSchema.parse(notificationCollectionTarget(notices, actor, op))]));
   let until = Infinity;
   for (const record of notices) {
     if (record.snooze.state !== "snoozed") continue;
@@ -192,17 +194,29 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
 }
 
 const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
+export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase) {
+  const now = systemClock.nowMs(), prior = modelLists.get(entities);
+  const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, now);
+  modelLists.set(entities, current);
+  return current.view;
+}
+
 export const notificationView = {
   update(entities, changes) {
     const dirty = updateNotificationIndex(entities, changes);
     if (dirty) modelLists.delete(entities);
     return dirty;
   },
-  render(entities, native, history) {
-    const sources = notificationCandidates(entities, native), now = systemClock.nowMs(), prior = modelLists.get(entities);
-    const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, now);
-    modelLists.set(entities, current);
-    return { sources, ...current.view };
+  render(entities, native, history, key) {
+    if (key === "notifications") return notificationCandidates(entities, native);
+    const view = notificationInboxView(entities, native, history);
+    if (key === "notification-list") return view.list;
+    if (key.startsWith("notification-target:")) return view.targets.get(key.slice("notification-target:".length))
+      ?? NotificationTargetSchema.parse({ kind: "refused", reason: "notification-unavailable" });
+    const operation = NotificationCollectionOperationSchema.parse(key.slice("notification-collection:".length));
+    const collection = view.collections.get(operation);
+    if (collection === undefined) throw new Error("notification-model-collection-missing");
+    return collection;
   },
 } satisfies NotificationView;
 
@@ -238,7 +252,7 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
     ...notificationStream({
       snapshot, reportListReadFailure: input.reportListReadFailure,
-      readLaneList: model === undefined ? undefined : async () => (await openNotifications(model)).list,
+      readLaneList: model === undefined ? undefined : () => openNotificationList(model),
       current: rows => {
         const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
         return prior?.rows === rows && prior.position === position() && within(prior, clock.nowMs());
