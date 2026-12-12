@@ -88,29 +88,30 @@ it("fails loud when the screen never becomes ready or its control is missing", a
 function streamCapture() {
   const listeners = new Map<string, (request: { url(): string }) => void>();
   let now = 100;
-  const timing = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
+  const readStream = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
   const first = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-07" };
   const emit = (event: string, request: typeof first, at: number) => {
     now = at;
     listeners.get(event)?.(request);
   };
-  return { emit, first, timing };
+  return { emit, first, timing: (queueVisibleMs = now) => readStream(queueVisibleMs) };
 }
 
 it("times the first day stream from its request to its response", () => {
   const { emit, first, timing } = streamCapture();
   emit("request", { url: () => "http://127.0.0.1:1/api/v1/bootstrap" }, 50);
-  expect(timing(50)).toBeUndefined();
+  expect(timing()).toBeUndefined();
   emit("request", first, 100);
   const retry = { ...first };
   emit("request", retry, 200);
   emit("response", retry, 250);
   expect(timing(300)).toBeUndefined();
   emit("response", first, 350);
+  expect(timing(350)).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
   const next = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-08" };
   emit("request", next, 900);
   emit("response", next, 900);
-  expect(timing(350)).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+  expect(timing()).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
 });
 
 it("leaves stream windows unmeasured when the first response arrives after Queue paint", () => {
