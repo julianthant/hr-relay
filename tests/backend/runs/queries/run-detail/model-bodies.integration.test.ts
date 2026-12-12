@@ -106,24 +106,23 @@ it("refreshes a failed panel for another tree's matching fingerprint and active 
   } finally { await f.dispose(); }
 });
 
-it("refreshes candidate rows and their action version after a workbook-only edit", async () => {
+it("marks the pinned row choice unavailable after a workbook-only edit", async () => {
   const f = await onboarding.fixture();
   const run = f.park(f.start());
   const panel = await pinnedPanel(f.database, run.envelope.runId, detailDeps(f.database, f.stateRoot, f.clock));
   const choice = () => {
     const section = panel().sections.find(row => row.section === "workbook-writes");
     assert.ok(section?.section === "workbook-writes");
-    const resolution = section.payload.referenceChoices?.[0]?.resolution;
-    assert.ok(resolution?.state === "available");
-    return resolution;
+    return section.payload.referenceChoices?.[0]?.resolution;
   };
   const before = choice();
+  assert.ok(before?.state === "available");
   assert.equal(before.candidates.length, 2);
+  const command = f.choice(run);
   f.edit(book => { book.sheets[0].rows[1].cells[0].value = "other@example.test"; });
-  const after = choice();
-  assert.equal(after.candidates.length, 1);
-  assert.ok(after.target.workbookVersion > before.target.workbookVersion);
-  assert.equal(after.target.workbookVersion, f.library.read(f.id).version);
+  assert.deepEqual(choice(), { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
+  assert.ok(f.library.read(f.id).version > before.target.workbookVersion);
+  assert.equal(f.kernel.execute(command).state, "rejected");
 });
 
 it("refreshes rendered OCR records from revision and approval keys independently", async () => {
