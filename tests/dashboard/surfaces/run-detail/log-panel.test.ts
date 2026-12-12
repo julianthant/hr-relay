@@ -92,10 +92,10 @@ afterEach_m0(_afterEachFixture1);
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
         title: 'OnBase Emergency Contact', steps: [failure], timeline: [],
-        headerActions: createElement_m0(FilingAttemptLinks, { history, runId: original }),
+        toolbar: createElement_m0(FilingAttemptLinks, { history, runId: original }),
       }))));
       assert_m0.match(host.textContent ?? '', /OnBase session unavailable/);
-      const attempts = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+      const attempts = host.querySelector<HTMLButtonElement>('header button[aria-haspopup="dialog"]');
       assert_m0(attempts);
       assert_m0.match(attempts.textContent || attempts.getAttribute('aria-label') || '', /OnBase attempt 1 · earlier/);
       await act_m0(async () => attempts.click());
@@ -164,9 +164,10 @@ afterEach_m0(_afterEachFixture1);
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host);
     try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, headerActions: createElement_m0('button', null, 'Stop member'), timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
       const labels = [...host.querySelectorAll('header button')].map(button => button.textContent);
-      for (const label of ['Review', 'Resolve', 'View failure']) assert_m0.equal(labels.includes(label), false, label);
+      assert_m0.equal(host.querySelector('[aria-label="Run actions"] button')?.textContent, 'Stop member');
+      for (const label of ['Review', 'Resolve', 'View failure', 'Stop member']) assert_m0.equal(labels.includes(label), false, label);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
