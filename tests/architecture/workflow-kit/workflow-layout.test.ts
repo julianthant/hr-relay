@@ -10,7 +10,7 @@ import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-pro
 import { auditWorkflowModuleRoles, type WorkflowRoleView } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
-import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
+import { declaredWorkflowId, literalModuleName } from "../../../scripts/build/workflow-source.js";
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 import {
   cleanFixtureFiles, cleanFixtureModules, FIXTURES, localHelperImports, outsideHelperImports,
@@ -82,8 +82,8 @@ function importPath(path: string, specifier: string): string | undefined {
 function importedHelpers(path: string, content: string, candidates: ReadonlySet<string>): string[] {
   const targets: string[] = [];
   function visit(node: ts.Node): void {
-    const specifier = moduleSpecifier(node);
-    const base = specifier && ts.isStringLiteralLike(specifier) ? importPath(path, specifier.text) : undefined;
+    const specifier = literalModuleName(moduleSpecifier(node));
+    const base = specifier === undefined ? undefined : importPath(path, specifier);
     if (base !== undefined) {
       const target = base.replace(/\.[jt]s$/u, "") + ".ts";
       const helper = candidates.has(target) ? target : base + "/index.ts";

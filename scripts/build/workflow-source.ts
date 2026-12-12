@@ -1,4 +1,3 @@
-/** Workflow source helpers: the relative-import closure walk and the declared-id parser the layout guard reads. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -14,6 +13,11 @@ function sha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
+export function literalModuleName(expression: ts.Expression | undefined): string | undefined {
+  while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  return expression && ts.isStringLiteralLike(expression) ? expression.text : undefined;
+}
+
 function relativeSpecifiers(sourcePath: string, content: string): readonly string[] {
   const source = ts.createSourceFile(sourcePath, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const specifiers: string[] = [];
@@ -23,8 +27,8 @@ function relativeSpecifiers(sourcePath: string, content: string): readonly strin
       specifiers.push(node.moduleSpecifier.text);
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const argument = node.arguments[0];
-      if (argument !== undefined && ts.isStringLiteral(argument)) specifiers.push(argument.text);
+      const target = literalModuleName(node.arguments[0]);
+      if (target !== undefined) specifiers.push(target);
     }
     ts.forEachChild(node, visit);
   }
@@ -46,7 +50,6 @@ function resolveSource(fromFile: string, specifier: string): string {
 
 const closureSources = new Map<string, { content: string; sha256: SourceHash["sha256"]; specifiers: readonly string[] }>();
 
-/** The closure, sorted by repo-relative path so iteration order cannot leak into the hash. */
 export function collectSourceClosure(repoRoot: string, entry: string): readonly SourceHash[] {
   const seen = new Set<string>();
   const sources: SourceHash[] = [];
@@ -69,7 +72,6 @@ export function collectSourceClosure(repoRoot: string, entry: string): readonly 
   return sources.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
 }
 
-/** Reads the id a descriptor declares, never one inferred from its folder. */
 export function declaredWorkflowId(entry: string): string {
   const source = ts.createSourceFile(
     entry, readFileSync(entry, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);

@@ -1,8 +1,9 @@
+import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
-import { collectSourceClosure } from "../../../scripts/build/workflow-source.js";
+import { collectSourceClosure, literalModuleName } from "../../../scripts/build/workflow-source.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const BUNDLE_SAFE_ROOTS = ["src/models/", "src/rules/", "src/workflow-kit/", "src/workflows/"];
@@ -18,6 +19,10 @@ function valueImportSpecifiers(path: string, content: string): readonly string[]
     if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined
       && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
       specifiers.push(node.moduleSpecifier.text);
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const target = literalModuleName(node.arguments[0]);
+      if (target !== undefined) specifiers.push(target);
     }
     ts.forEachChild(node, visit);
   }
@@ -74,6 +79,8 @@ export function stepBundleViolations(helperSource: string): string {
     writeFileSync(join(root, "src/backend/systems/crm/driver.ts"), "export const read = true;");
     writeFileSync(join(root, folder, "step.ts"), 'import "./read-input.js";');
     writeFileSync(join(root, folder, "read-input.ts"), helperSource);
+    const paths = collectSourceClosure(root, join(root, folder, "step.ts")).map(source => source.path);
+    assert.deepEqual(paths, [...paths].sort());
     return bundleViolations(folder + "/step.ts", root).join("\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
