@@ -345,7 +345,7 @@ async function executeBulk(context: CommandContext, input: unknown): Promise<Bul
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
   const context = { deps, inWorkflowLane: createSerialization() };
   return Object.freeze<DashboardCommandService>({
-    execute: (input, parentCommandId) => executeOne(context, input, parentCommandId),
+    execute: (input: unknown, parentCommandId?: string) => executeOne(context, input, parentCommandId),
     submit: input => submit(context, input),
     completeConsumed: (request, result) => completeConsumed(context, request, result),
     publish: (input, result) => publish(context, input, result),

@@ -26,10 +26,13 @@ function readOcrCommandResult(repositories: AuthorityRepositories, reader: Pick<
   if (audit === undefined || audit.result.state !== "applied") return { state: "unavailable" as const };
   if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || audit.result.commandId !== command.commandId) throw new OcrSourceRefusedError();
-  if (command.family === "ocr-review") {
-    const revision = repositories.ocrReviews.revision(runId, command.target.expectedRevision + 1);
-    if (revision?.origin.kind !== "command" || revision.origin.commandId !== commandId) throw new OcrSourceRefusedError();
-  } else if (!readOcrSnapshotsAuthority(repositories, review).some(snapshot => snapshot.snapshotId === commandId)) throw new OcrSourceRefusedError();
+  const verifyRecordedEffect = () => {
+    if (command.family === "ocr-review") {
+      const revision = repositories.ocrReviews.revision(runId, command.target.expectedRevision + 1);
+      if (revision?.origin.kind !== "command" || revision.origin.commandId !== commandId) throw new OcrSourceRefusedError();
+    } else if (!readOcrSnapshotsAuthority(repositories, review).some(snapshot => snapshot.snapshotId === commandId)) throw new OcrSourceRefusedError();
+  };
+  verifyRecordedEffect();
   return OcrCommandResultWireSchema.parse({ state: "recorded", request: command, result: audit.result });
 }
 type OcrSourceDependencies = Readonly<{

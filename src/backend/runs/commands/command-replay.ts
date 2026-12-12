@@ -95,7 +95,7 @@ function verifyStartReplay(repositories: AuthorityRepositories, request: Extract
 function verifySettingsReplay(
   dependencies: Pick<CommandKernelDependencies, "settings"> & Partial<Pick<CommandKernelDependencies, "lifecycle">>,
   request: Extract<CommandRequest, { family: "settings" }>,
-  journaled: Parameters<typeof deriveSettingsCommandFingerprint>[0], result: Extract<CommandResult, { state: "applied" }>,
+  journaled: Parameters<typeof deriveSettingsCommandFingerprint>[0], result: Extract<CommandResult, { state: "applied" | "already-applied" }>,
 ):
     | Readonly<{ kind: "ordinary"; value: z.infer<typeof OrdinarySettingsReplayVerificationSchema> }>
     | Readonly<{ kind: "protected"; value: z.infer<typeof ProtectedSettingsReplayVerificationSchema> }> {

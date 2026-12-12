@@ -219,6 +219,18 @@ function consumePlan(repositories: AuthorityRepositories, request: StartRequest,
   return { affectedTargets, versionChanges };
 }
 
+function verifyContinuation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
+  request: StartRequest, plan: StartPlanRecord) {
+  if (plan.rerun?.continuation === undefined) return;
+  const source = requireRun(repositories, request, plan.rerun.source.runId);
+  try {
+    assertOcrRecoverySnapshotCurrent(repositories, dependencies.lifecycle, source, workflow => dependencies.descriptors.resolve(workflow));
+  } catch (error) {
+    if (!(error instanceof RunContinuationRefusedError)) throw error;
+    reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
+  }
+}
+
 export function executeStartRun(
   dependencies: CommandKernelDependencies,
   repositories: AuthorityRepositories,
@@ -231,16 +243,7 @@ export function executeStartRun(
   }
   dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
   assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
-  const continuation = plan.rerun?.continuation;
-  if (continuation !== undefined && plan.rerun !== undefined) {
-    const source = requireRun(repositories, request, plan.rerun.source.runId);
-    try {
-      assertOcrRecoverySnapshotCurrent(repositories, dependencies.lifecycle, source, workflow => dependencies.descriptors.resolve(workflow));
-    } catch (error) {
-      if (!(error instanceof RunContinuationRefusedError)) throw error;
-      reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
-    }
-  }
+  verifyContinuation(dependencies, repositories, request, plan);
   const { affectedTargets, versionChanges } = consumePlan(repositories, request, now, plan);
   const fanOut = fanOutQueuedRuns(
     repositories,
