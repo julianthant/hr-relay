@@ -1,6 +1,7 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
@@ -186,8 +187,42 @@ it("loads no candidates for a missing run and one origin per requested run acros
     });
     assert.deepEqual(observed.reads, new Map([missing, ...ids].map(key => [key, 1])));
     observed.checkBudget();
+    using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+    const unrelated = raw.prepare("SELECT request_json FROM commands AS journal ORDER BY journal.id").all();
+    assert.ok(unrelated.length > 1);
+    for (const row of unrelated) {
+      assert.ok(typeof row.request_json === "string");
+      JSON.parse(row.request_json);
+    }
+    assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
   } finally { observed.restore(); }
 });
+
+function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelegation>>["f"]) {
+  const runId = f.run.envelope.runId;
+  const { runResults, evidenceReceipts } = f.database.authority;
+  assert.ok(runResults.refreshedSettlementVersion(runId) !== undefined);
+  const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle,
+    descriptors: childSettledObservationModules.modules.map(module => module.descriptor) }).ensureReceipt(runId);
+  const batch = () => evidenceReceipts.findByRuns([runId]).get(runId);
+  assert.deepEqual(batch(), receipt);
+  const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const all = StatementSync.prototype.all;
+  const fault = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function(this: StatementSync, ...args) {
+    const rows = all.apply(this, args);
+    if (/FROM run_receipts\b/u.test(this.sourceSQL)) {
+      for (const row of rows) {
+        assert.ok(typeof row.payload_json === "string");
+        row.payload_json = row.payload_json.replace(receipt.configFingerprint, different);
+      }
+    }
+    return rows;
+  });
+  try { assert.throws(batch, /receipt-settlement-binding-mismatch/u); }
+  finally { fault.mockRestore(); }
+  assert.deepEqual(batch(), receipt);
+}
 
 it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
   const { f, runs, manifests, retryIds } = await settledRetriedDelegation();
@@ -209,6 +244,7 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
     assert.deepEqual(observed.reads, new Map(keys.map(key => [key, 1])));
     assert.deepEqual(observed.scans, []);
   } finally { observed.restore(); }
+  checkRefreshedReceipt(f);
 });
 
 it("reads archived and current lifecycle commands through the attached history in archive-then-native order", async () => {

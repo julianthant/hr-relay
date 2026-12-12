@@ -192,6 +192,9 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
       if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
     }
     auditStartupReads(fixture.profile.path, ids.length);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
+      raw.prepare("SELECT r.id FROM runs AS r ORDER BY r.id").all();
+    }), /runs scan budget/u);
     const pages = [[], ids.slice(0, 1), ids.slice(1), []];
     const repeated = reopenForAudit(fixture);
     try {
