@@ -273,7 +273,16 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-review-validation.ts` | Private review checks against the compiled descriptor and authored steps. |
-| `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
+| `src/workflow-kit/workflow.ts` | Public descriptor factory, planning and projection access, and terminal execution bound to each descriptor. |
+| `src/workflow-kit/workflow-authoring.ts` | Descriptor declarations, step identity, required facts, and workbook requirements exposed through `workflow.ts`. |
+| `src/workflow-kit/workflow-compiler.ts` | Private descriptor assembly, step planning, and input and workbook callbacks. |
+| `src/workflow-kit/workflow-validation.ts` | Metadata, graph contracts, scenarios, and dry-run support. |
+| `src/workflow-kit/workflow-inputs.ts` | Input surfaces, examples, presets, and canonical samples. |
+| `src/workflow-kit/workflow-sources.ts` | Conditions and sources for display, corrections, and artifacts. |
+| `src/workflow-kit/workflow-projections.ts` | Runtime nodes, steps, timelines, purposes, and gates. |
+| `src/workflow-kit/workflow-omissions.ts` | Manual producers, skipped and retained nodes, and replacement fields. |
+| `src/workflow-kit/workflow-start-rows.ts` | Start row coverage and switch targets. |
+| `src/workflow-kit/workflow-results.ts` | Dependency planning, run identity checks, and terminal and preview result construction. |
 | `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/workflow-delegation.ts` | Private delegation target binding, child start-row checks, and delegation refresh authorization for workflow descriptors. |
 | `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, and the build manifest. |
