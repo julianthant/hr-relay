@@ -129,6 +129,85 @@ it('shows the day-loading failure for a selected run instead of calling the run 
   assert.equal(text.includes('is not in the loaded queue'), false);
 });
 
+type QueueRun = (typeof FIXTURE_DAY_WIRE.queueSurfaces)[number];
+type OneClickGate = ReturnType<typeof IdentityGateDetailWireSchema.parse>;
+
+async function mountRunLogs(client: DashboardClient, run: QueueRun): Promise<HTMLElement> {
+  window.history.replaceState(null, '', `/?day=${FIXTURE_DAY_WIRE.day}&run=${run.runId}&section=logs`);
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  return host;
+}
+
+function gateConfirmButton(host: HTMLElement): { block: Element; approve: HTMLButtonElement } {
+  const block = host.querySelector('form[aria-label="Is this the right person?"]');
+  assert(block, host.querySelector('.dashboard-log-column')?.textContent ?? '');
+  const approve = [...block.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Confirm');
+  assert(approve); assert.equal(approve.disabled, false);
+  return { block, approve };
+}
+
+function approvalDialogButton(): HTMLButtonElement {
+  const dialog = document.querySelector('[role="dialog"]');
+  assert(dialog);
+  assert.ok(dialog.textContent?.includes('Approve this identity'), dialog.textContent ?? '');
+  const confirm = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Approve');
+  assert(confirm);
+  return confirm;
+}
+
+async function assertRetainedConfirmationInert(input: { run: QueueRun; destination: 'other-run' | 'no-run'; block: Element; confirm: HTMLButtonElement; sent: readonly DashboardCommandRequest[] }): Promise<void> {
+  const { run, destination, block, confirm, sent } = input;
+  const other = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId !== run.runId);
+  assert(other);
+  const target = destination === 'other-run' ? `&run=${other.runId}` : '';
+  await act(async () => {
+    assert.deepEqual(window.history.state, { hrDashboardRouteCursor: 0 });
+    window.history.pushState({ hrDashboardRouteCursor: 1 }, '', `/?day=${FIXTURE_DAY_WIRE.day}${target}&section=logs`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  assert.equal(block.isConnected, false, 'the confirmation owner was unmounted by history navigation');
+  assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes('Approve this identity'), 'exercise the retained confirmation');
+  await act(async () => { confirm.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
+  assert.equal(sent.length, 0, 'a retained confirmation cannot dispatch after its Logs owner unmounted');
+}
+
+function assertGateAnswer(envelope: DashboardCommandRequest, run: QueueRun, oneClick: OneClickGate): void {
+  assert.equal(envelope.family, 'gate');
+  if (envelope.family === 'gate') assert.deepEqual(envelope.target, { runId: run.runId, gateId: 'identity-approval', expectedVersion: run.rowRevision });
+  assert.deepEqual(envelope.family === 'gate' && envelope.type === 'answer-identity-gate' ? envelope.payload : undefined,
+    { decision: 'approved', gateRef: oneClick.gateRef, optionRef: oneClick.options[0]?.ref });
+}
+
+function assertSampleRefusalToast(host: HTMLElement, bell: Element | null, previousCount: string | null | undefined): void {
+  const message = 'Sample run: nothing runs.';
+  assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
+  assert.ok(!host.querySelector('.dashboard-log-column')?.textContent?.includes(message), 'Logs does not retain the sample refusal');
+  assert.ok(bell);
+  assert.equal(bell.getAttribute('aria-label'), previousCount);
+}
+
+async function lagPanelBehindRow(subscriptions: readonly Parameters<DashboardClient['subscribeDay']>[0][], run: QueueRun, nextRevision: QueueRun['rowRevision']): Promise<void> {
+  await act(async () => {
+    subscriptions[0].onDay({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
+      row.runId === run.runId ? { ...row, rowRevision: nextRevision } : row) });
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+}
+
+async function settleLaggingPanel(input: { catchesUp: boolean; markAhead: () => void; subscriptions: readonly Parameters<DashboardClient['subscribeDay']>[0][]; client: DashboardClient; run: QueueRun }): Promise<void> {
+  const { catchesUp, markAhead, subscriptions, client, run } = input;
+  if (catchesUp) {
+    markAhead();
+    const rows = subscriptions[0].rows; assert(rows);
+    await act(async () => { await serveRunPanel(rows, client, run.runId); await new Promise(resolve => setTimeout(resolve, 20)); });
+  } else {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  }
+}
+
 for (const destination of ['confirm', 'other-run', 'no-run', 'sample-refused'] as const) it(destination === 'sample-refused'
   ? 'shows a refused sample approval as one toast without a Logs badge or notification'
   : `keeps a Logs confirmation bound to its mounted run: ${destination}`, async () => {
@@ -149,53 +228,21 @@ for (const destination of ['confirm', 'other-run', 'no-run', 'sample-refused'] a
       return destination === 'sample-refused' ? CommandResultSchema.parse({ state: 'rejected', commandId: request.commandId,
         code: 'SAMPLE_RUN_REFUSED', message: 'Sample run: nothing runs.' }) : transport.executeCommand(raw);
     } };
-  window.history.replaceState(null, '', `/?day=${FIXTURE_DAY_WIRE.day}&run=${run.runId}&section=logs`);
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  const block = host.querySelector('form[aria-label="Is this the right person?"]');
-  assert(block, host.querySelector('.dashboard-log-column')?.textContent ?? '');
-  const approve = [...block.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Confirm');
-  assert(approve); assert.equal(approve.disabled, false);
+  const host = await mountRunLogs(client, run);
+  const { block, approve } = gateConfirmButton(host);
   await act(async () => { approve.click(); await new Promise(resolve => setTimeout(resolve, 10)); });
   assert.equal(sent.length, 0);
-  const dialog = document.querySelector('[role="dialog"]');
-  assert(dialog);
-  assert.ok(dialog.textContent?.includes('Approve this identity'), dialog.textContent ?? '');
-  const confirm = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Approve');
-  assert(confirm);
+  const confirm = approvalDialogButton();
   if (destination === 'other-run' || destination === 'no-run') {
-    const other = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId !== run.runId);
-    assert(other);
-    const target = destination === 'other-run' ? `&run=${other.runId}` : '';
-    await act(async () => {
-      assert.deepEqual(window.history.state, { hrDashboardRouteCursor: 0 });
-      window.history.pushState({ hrDashboardRouteCursor: 1 }, '', `/?day=${FIXTURE_DAY_WIRE.day}${target}&section=logs`);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      await new Promise(resolve => setTimeout(resolve, 20));
-    });
-    assert.equal(block.isConnected, false, 'the confirmation owner was unmounted by history navigation');
-    assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes('Approve this identity'), 'exercise the retained confirmation');
-    await act(async () => { confirm.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
-    assert.equal(sent.length, 0, 'a retained confirmation cannot dispatch after its Logs owner unmounted');
+    await assertRetainedConfirmationInert({ run, destination, block, confirm, sent });
     return;
   }
   const bell = document.querySelector('button[aria-label^="Notifications,"]');
   const previousCount = bell?.getAttribute('aria-label');
   await act(async () => { confirm.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   assert.equal(sent.length, 1);
-  const envelope = sent[0];
-  assert.equal(envelope.family, 'gate');
-  if (envelope.family === 'gate') assert.deepEqual(envelope.target, { runId: run.runId, gateId: 'identity-approval', expectedVersion: run.rowRevision });
-  assert.deepEqual(envelope.family === 'gate' && envelope.type === 'answer-identity-gate' ? envelope.payload : undefined,
-    { decision: 'approved', gateRef: oneClick.gateRef, optionRef: oneClick.options[0]?.ref });
-  if (destination === 'sample-refused') {
-    const message = 'Sample run: nothing runs.';
-    assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
-    assert.ok(!host.querySelector('.dashboard-log-column')?.textContent?.includes(message), 'Logs does not retain the sample refusal');
-    assert.ok(bell);
-    assert.equal(bell.getAttribute('aria-label'), previousCount);
-  }
+  assertGateAnswer(sent[0], run, oneClick);
+  if (destination === 'sample-refused') assertSampleRefusalToast(host, bell, previousCount);
 });
 
 for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed panel is behind the row and ${catchesUp ? 'loads once the stream catches up' : 'stays stale without a day refresh while it lags'}`, async () => {
@@ -222,20 +269,9 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
     },
     executeCommand: async raw => { sent.push(DashboardCommandRequestSchema.parse(raw)); return transport.executeCommand(raw); },
   };
-  window.history.replaceState(null, '', `/?day=${FIXTURE_DAY_WIRE.day}&run=${run.runId}&section=logs`);
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  const block = host.querySelector('form[aria-label="Is this the right person?"]');
-  assert(block);
-  const approve = [...block.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Confirm');
-  assert(approve); assert.equal(approve.disabled, false);
-
-  await act(async () => {
-    subscriptions[0].onDay({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
-      row.runId === run.runId ? { ...row, rowRevision: nextRevision } : row) });
-    await new Promise(resolve => setTimeout(resolve, 20));
-  });
+  const host = await mountRunLogs(client, run);
+  const { block, approve } = gateConfirmButton(host);
+  await lagPanelBehindRow(subscriptions, run, nextRevision);
   assert.equal(subscriptions.length, 1, 'a lagging panel asks for no day refresh');
   assert.equal(host.querySelector('form[aria-label="Is this the right person?"]') === block, true, 'the loaded Logs mount survives loading');
   assert.ok(host.querySelector('.dashboard-log-column')?.textContent?.includes('Refreshing'));
@@ -243,13 +279,7 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
   await act(async () => approve.click());
   assert.equal(sent.length, 0);
 
-  if (catchesUp) {
-    ahead = true;
-    const rows = subscriptions[0].rows; assert(rows);
-    await act(async () => { await serveRunPanel(rows, client, run.runId); await new Promise(resolve => setTimeout(resolve, 20)); });
-  } else {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  }
+  await settleLaggingPanel({ catchesUp, markAhead: () => { ahead = true; }, subscriptions, client, run });
   const text = host.querySelector('.dashboard-log-column')?.textContent ?? '';
   assert.equal(subscriptions.length, 1, 'no day refresh starts');
   assert.equal(text.includes('Refreshing'), !catchesUp, text);
