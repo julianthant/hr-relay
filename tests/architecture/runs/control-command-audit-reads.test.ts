@@ -125,6 +125,44 @@ function custodyMutants(path: string, source: string): string[] {
   return mutants;
 }
 
+function refusalTerms(expression: ts.Expression): ts.Expression[] {
+  return ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.BarBarToken
+    ? [...refusalTerms(expression.left), ...refusalTerms(expression.right)] : [expression];
+}
+
+it("rejects every dropped or displaced workbook batch predicate", () => {
+  const path = "src/backend/runs/workbooks.ts";
+  const source = readFileSync(join(REPO_ROOT, path), "utf8");
+  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const scope = readCommandScopeSources();
+  const specs = DELEGATION_AUDIT_READS[path]?.filter(spec => spec.ordered !== undefined);
+  assert.equal(specs?.length, 2);
+  for (const spec of specs ?? []) {
+    const conditions = sourceNodes(proofOwner(parsed, spec.owner).body).filter(ts.isIfStatement).map(node => node.expression);
+    const groups = (spec.ordered ?? []).map(guard => {
+      const condition = conditions.find(node => compactSource(node) === guard);
+      assert.ok(condition);
+      return condition;
+    });
+    const terms = groups.map(group => refusalTerms(group).map(term => term.getText(parsed)));
+    assert.equal(terms.flat().length, spec.owner === "batchReferenceSelections" ? 34 : 20);
+    for (const [index, group] of terms.entries()) {
+      for (const [position, predicate] of group.entries()) {
+        for (const move of [false, true]) {
+          const changed = terms.map(values => [...values]);
+          changed[index]?.splice(position, 1);
+          if (move) changed[(index + 1) % groups.length]?.push(predicate);
+          let mutant = source;
+          for (const [i, condition] of groups.entries()) {
+            mutant = mutant.replace(condition.getText(parsed), () => changed[i]?.join(" || ") ?? "");
+          }
+          assert.ok(withoutCommandAuditReads(mutant, path, scope).includes("commandAudits"), predicate);
+        }
+      }
+    }
+  }
+});
+
 describe("finite native delegation audit read ownership", () => {
   it.each(Object.entries(DELEGATION_AUDIT_READS))("retains exact proof-bound reads and refuses altered authority in %s", (path, specs) => {
     const source = readFileSync(join(REPO_ROOT, path), "utf8");
@@ -144,7 +182,7 @@ describe("finite native delegation audit read ownership", () => {
       mutants.push(mutate(call, "repositories.commandAudits.findByCommand"));
     }
     for (const spec of specs) {
-      for (const guard of spec.guards) {
+      for (const guard of [...spec.guards, ...spec.ordered ?? []]) {
         const proof = expressions.find(expression => isGuardOf(expression, spec.owner, guard));
         assert.ok(proof, `missing refusal guard ${guard}`);
         mutants.push(mutate(proof, "true"));
