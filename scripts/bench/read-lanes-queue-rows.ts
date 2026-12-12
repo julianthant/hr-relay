@@ -17,23 +17,33 @@ export function g4QueueDayRows(day: string, rows: readonly G4QueueRow[], workflo
   return { day, rows: rows.length, selected: selected.length, topLevel: drawn.length };
 }
 
+export class G4AdmissionError extends Error {
+  override readonly name = "G4AdmissionError";
+}
+
 export async function admitG4Queue({ days, workflow, readDays, policy = WORKFLOW_SOURCES }: G4Admission): Promise<readonly G4QueueDayRows[]> {
   const source = readWorkflowSource(workflow, policy);
-  if (source !== "served") throw new Error(`read-lanes-g4-workflow-not-served workflow=${workflow} source=${source}`);
+  if (source !== "served") throw new G4AdmissionError(`read-lanes-g4-workflow-not-served workflow=${workflow} source=${source}`);
   const reads = await readDays(days);
   const refused = reads.find(read => read.status !== 200);
-  if (refused !== undefined) throw new Error(`read-lanes-g4-day-read-failed day=${refused.day} status=${String(refused.status)}`);
+  if (refused !== undefined) throw new G4AdmissionError(`read-lanes-g4-day-read-failed day=${refused.day} status=${String(refused.status)}`);
   const counted = reads.map(read => g4QueueDayRows(read.day, read.queueSurfaces, workflow, policy));
   const empty = counted.find(day => day.topLevel === 0);
   if (empty !== undefined) {
-    throw new Error(`read-lanes-g4-workflow-has-no-queue-rows workflow=${workflow} day=${empty.day} rows=${String(empty.rows)} selected=${String(empty.selected)}`);
+    throw new G4AdmissionError(`read-lanes-g4-workflow-has-no-queue-rows workflow=${workflow} day=${empty.day} rows=${String(empty.rows)} selected=${String(empty.selected)}`);
   }
   return counted;
 }
 
-export async function runWithG4QueueAdmission<T>(admission: G4Admission, measure: () => Promise<T>): Promise<T> {
+export async function runG4Selection<Run, Result>({ runs, withMeasuredCopy, measure, ...admission }: G4Admission & Readonly<{
+  runs: readonly Run[];
+  withMeasuredCopy: <T>(use: (workspace: string, retainClone: () => void) => Promise<T>) => Promise<T>;
+  measure: (run: Run, workspace: string, retainClone: () => void) => Promise<Result>;
+}>): Promise<Result[]> {
   await admitG4Queue(admission);
-  return await measure();
+  const results: Result[] = [];
+  for (const run of runs) results.push(await withMeasuredCopy((workspace, retainClone) => measure(run, workspace, retainClone)));
+  return results;
 }
 
 export async function fetchG4Days({ origin, session, days, timeoutMs }: {

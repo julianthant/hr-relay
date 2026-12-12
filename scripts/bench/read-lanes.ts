@@ -17,7 +17,7 @@ import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js
 import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
 import { readG4DaysOnCopy } from "./read-lanes-queue-admission.js";
-import { fetchG4Days, g4DayEvidence, runWithG4QueueAdmission } from "./read-lanes-queue-rows.js";
+import { fetchG4Days, G4AdmissionError, g4DayEvidence, runG4Selection } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
@@ -495,24 +495,22 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
   const writeReport = (outcome: object) => {
     writeFileSync(path, `${JSON.stringify({ ...report, ...outcome }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   };
-  await runWithG4QueueAdmission({ days, workflow, readDays: list => readG4DaysOnCopy({ profile, days: list, admit: admitG4Copy }) }, async () => {
-    try {
-      for (let index = 0; index < repetitions; index++) {
-        for (const shape of selected) {
-          process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
-          const result = await withBenchProfileClone(profile, async (clone, retainClone) => {
-            const profileId = await admitG4Copy(clone);
-            return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
-              ...(logRun === undefined ? {} : { logRun }) });
-          });
-          results[shape].push(result);
-        }
-      }
-    } catch (cause) {
-      writeReport({ decision: "inconclusive" });
-      throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
-    }
-  });
+  const plan = Array.from({ length: repetitions }, (_, index) => selected.map(shape => ({ shape, index }))).flat();
+  try {
+    await runG4Selection({ days, workflow, runs: plan,
+      readDays: list => readG4DaysOnCopy({ profile, days: list, admit: admitG4Copy, entry: fileURLToPath(import.meta.url) }),
+      withMeasuredCopy: use => withBenchProfileClone(profile, use),
+      async measure({ shape, index }, clone, retainClone) {
+        process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
+        const profileId = await admitG4Copy(clone);
+        results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+          ...(logRun === undefined ? {} : { logRun }) }));
+      } });
+  } catch (cause) {
+    if (cause instanceof G4AdmissionError) throw cause;
+    writeReport({ decision: "inconclusive" });
+    throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
+  }
   const shapes = selected.map(shape => summarizeG4(shape, results[shape], startGate));
   const eligible = shapes.find(shape => shape.passesG2 && shape.verdict !== "fail");
   const decision = eligible === undefined ? "stop-for-design" : eligible.verdict === "pass" ? eligible.shape : "inconclusive";

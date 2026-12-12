@@ -219,6 +219,7 @@ const queueRow = (workflowId: string, visibility?: "inline" | "linked" | "hidden
   ({ workflowId, parent: visibility === undefined ? null : { runId: parentId, visibility } });
 const policy = { "emergency-contact": "served", "person-lookup": "served", ocr: "hidden", "ucpath-check": "assistant-only" } as const;
 const days = ["2026-12-05", "2026-12-06"] as const;
+const nested = [queueRow("emergency-contact"), queueRow("person-lookup", "inline")];
 const read = (...perDay: (readonly ReturnType<typeof queueRow>[])[]) => () =>
   Promise.resolve(days.map((day, index) => ({ day, status: 200, queueSurfaces: perDay[index] ?? [] })));
 const admit = (workflow: string, readDays: Parameters<typeof admitG4Queue>[0]["readDays"]) => admitG4Queue({ days, workflow, readDays, policy });
@@ -250,7 +251,6 @@ it("surfaces an HTTP refusal of a day read", async () => {
   await expect(admit("person-lookup", refused)).rejects.toThrow("read-lanes-g4-day-read-failed day=2026-12-06 status=503");
 });
 
-const nested = [queueRow("emergency-contact"), queueRow("person-lookup", "inline")];
 const selection = (perDay: ReturnType<typeof read>, workflow = "person-lookup") => {
   const events: string[] = [];
   let copies = 0;
