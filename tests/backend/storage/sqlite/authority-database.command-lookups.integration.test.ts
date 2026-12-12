@@ -1,7 +1,8 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
-import { DatabaseSync, StatementSync } from "node:sqlite";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
@@ -121,9 +122,54 @@ function unseekedTableReads(plan: readonly string[]): string[] {
   return plan.filter(line => table.test(line) && !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line));
 }
 
-function observeLookups() {
+function isTagPrototype(value: object | null): value is SQLTagStore {
+  return value !== null && ["all", "get", "iterate"].every(name => typeof Reflect.get(value, name) === "function");
+}
+
+function observeHydration(passes: number) {
+  using probe = new DatabaseSync(":memory:");
+  const prototype = Reflect.getPrototypeOf(probe.createTagStore());
+  assert.ok(isTagPrototype(prototype));
+  const tags = [vi.spyOn(prototype, "get"), vi.spyOn(prototype, "all"), vi.spyOn(prototype, "iterate")];
+  const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
+  const auditIds = new Set<string>(), pauseIds = new Set<string>();
+  const journal = /\b(?:FROM|JOIN)\s+(?:(?:main|history)\.)?["`[]?(?:commands|command_audits)\b/iu;
+  return { auditIds, pauseIds, check() {
+    const audits = new Set<string>();
+    for (const reader of readers) {
+      for (const [index, statement] of reader.mock.contexts.entries()) {
+        assert.ok(statement instanceof StatementSync);
+        const sql = statement.sourceSQL.trim();
+        if (!journal.test(sql) || /^EXPLAIN /iu.test(sql) || /\bAS lookup_json\b/u.test(sql)) continue;
+        assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
+        const key: unknown = reader.mock.calls[index]?.[0];
+        assert.ok(typeof key === "string" && auditIds.has(key) && !audits.has(key), "one audit per matching command");
+        audits.add(key);
+      }
+    }
+    checkCommands();
+  }, restore() { for (const spy of [...tags, ...readers]) spy.mockRestore(); } };
+
+  function checkCommands() {
+    const commands = new Map<string, number>();
+    for (const tag of tags) {
+      for (const [parts, key] of tag.mock.calls) {
+        const sql = parts.join("?");
+        if (!journal.test(sql)) continue;
+        assert.equal(sql, "SELECT * FROM commands WHERE id = ?", "unprojected journal read");
+        assert.ok(typeof key === "string" && pauseIds.has(key), "only retry pause commands need hydration");
+        const count = (commands.get(key) ?? 0) + 1;
+        commands.set(key, count);
+        assert.ok(count <= passes, "at most one missing pause lookup per pass");
+      }
+    }
+  }
+}
+
+function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
+  const hydration = observeHydration(passes);
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
   const projections: string[] = [];
@@ -135,7 +181,8 @@ function observeLookups() {
       const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
       if (unseekedTableReads(plan).length > 0) scans.push(`${sql}\n${plan.join("\n")}`);
       const all = statement.all.bind(statement);
-      vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
+      statement.all = (...args) => {
+        const [key, ...parameters] = args;
         assert.ok(typeof key === "string");
         reads.set(key, (reads.get(key) ?? 0) + 1);
         const rows = all(key, ...parameters);
@@ -144,23 +191,30 @@ function observeLookups() {
           assert.ok(typeof row.lookup_json === "string" && typeof row.id === "string");
           assert.ok(!unique.has(row.id), "each candidate is decoded once per key");
           unique.add(row.id);
+          hydration.auditIds.add(row.id);
           projections.push(row.lookup_json);
           const fields = sql.includes("json_array(id)") ? ["manifestId"] : ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId"];
           const lookup: unknown = parse(row.lookup_json);
           assert.ok(lookup && typeof lookup === "object" && fields.some(field => Reflect.get(lookup, field) === key),
             "a nested reference alone must not reach the lifecycle decoder");
+          if (Reflect.get(lookup, "operation") === "delegation-retry") {
+            const pause = lifecycleCommandId("delegation-manual-pause", row.id);
+            hydration.pauseIds.add(pause);
+            hydration.auditIds.add(pause);
+          }
         }
         return rows;
-      });
+      };
     }
     return statement;
   });
   return { reads, statements, scans, projections, checkBudget() {
+    hydration.check();
     assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
     const projected = new Set(projections);
     const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);
     assert.deepEqual(parses.sort(), projections.sort(), "one production decode per row");
-  }, restore: () => { spy.mockRestore(); decoded.mockRestore(); } };
+  }, restore: () => { spy.mockRestore(); decoded.mockRestore(); hydration.restore(); } };
 }
 
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
@@ -229,7 +283,7 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
   const journal = f.database.authority.lifecycleJournal;
   const expected = lookupRead(journal, runs, manifests, retryIds);
   f.database.dashboard.summaryWorkflows();
-  const observed = observeLookups();
+  const observed = observeLookups(2);
   try {
     f.database.withAuthorityReadSnapshot(() => {
       f.database.dashboard.summaryWorkflows();
