@@ -15,185 +15,15 @@ import {
 } from "../../../../models/ui/ucpath-transaction-findings.js";
 import { z } from "zod";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
-import {
-  BrowserSystemIdSchema,
-  DateOnlySchema,
-  ElementIdSchema,
-  ObservationIdSchema,
-  PageStateIdSchema,
-  ScenarioIdSchema,
-  ScreenIdSchema,
-} from "../../../../rules/identity/ids.js";
-import {
-  UiEffectSchema,
-  UiRoleSchema,
-  UiSensitivitySchema,
-  UiEvidenceReferenceSchema,
-  UiPortMapRowReferenceSchema,
-  UiVerificationEvidenceManifestSchema,
-  UiVerificationScenarioSchema,
-  UiVerificationSchema,
-} from "../../../../models/ui/contracts.js";
+import { DateOnlySchema, ElementIdSchema, PageStateIdSchema, ScenarioIdSchema } from "../../../../rules/identity/ids.js";
+import { UiPortMapRowReferenceSchema } from "../../../../models/ui/contracts.js";
 import { PREFLIGHT_SCENARIO_MANIFESTS } from "../../../../models/trust/preflight-scenarios.js";
 import { UCPATH_PERSON_ORG_ROWS } from "./person-org-ui-registry.js";
 import { UCPATH_SMART_HR_TEMPLATE_ROWS } from "./smart-hr-template-ui-registry.js";
 import { UCPATH_SMART_HR_SEARCH_ROWS } from "./smart-hr-search-ui-registry.js";
 import { UCPATH_SMART_HR_RECEIPT_ROWS } from "./smart-hr-receipt-ui-registry.js";
-import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../../../../models/ui/driver.js";
 
-const SelectorKeySchema = z.string().regex(/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\(\)$/);
-const UiPortContextSchema = z.enum([
-  "search-results-view-toggle",
-  "employment-instances-view-toggle",
-  // The shared Empl ID source key binds Page B and the SS Smart HR search; scope each control separately.
-  "smart-hr-wizard-details",
-  "ss-smart-hr-search",
-]);
-
-const LocatorRecipeSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("role"),
-    role: z.enum(["textbox", "link", "button"]),
-    name: z.string().min(1),
-    exact: z.boolean(),
-  }),
-  z.strictObject({ kind: z.literal("css"), selector: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal("view-toggle"),
-    headerSelector: z.string().min(1),
-  }),
-  z.strictObject({
-    kind: z.literal("indexed-css"),
-    selectorPrefix: z.string().min(1),
-    selectorSuffix: z.string().min(1),
-  }),
-  z.strictObject({
-    kind: z.literal("css-fallback"),
-    selectors: z.array(z.string().min(1)).min(2),
-  }),
-]);
-
-const StateEvidenceRuleSchema = z.strictObject({
-  kind: z.literal("visible"),
-  element: ElementIdSchema,
-});
-
-const ObservationRecipeSchema = z.strictObject({
-  kind: z.literal("element-text"),
-  element: ElementIdSchema,
-  valueType: UiObservationValueTypeSchema,
-});
-
-const ScreenDefinitionSchema = z.strictObject({
-  id: ScreenIdSchema,
-  system: BrowserSystemIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  verification: UiVerificationSchema,
-});
-
-const ElementDefinitionSchema = z.strictObject({
-  id: ElementIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  role: UiRoleSchema,
-  effect: UiEffectSchema,
-  sensitivity: UiSensitivitySchema,
-  valueType: z.enum([...UiObservationValueTypeSchema.options, "rows", "none"]),
-  scope: z.enum(["page", "content-frame"]),
-  locator: LocatorRecipeSchema,
-  requiredStates: z.array(PageStateIdSchema),
-  verification: UiVerificationSchema,
-  selectorKey: SelectorKeySchema,
-  portContext: UiPortContextSchema.optional(),
-  supersedes: z.array(ElementIdSchema),
-});
-
-const PageStateDefinitionSchema = z.strictObject({
-  id: PageStateIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  evidence: z.array(StateEvidenceRuleSchema).min(1),
-  timeoutMs: z.number().int().positive(),
-  verification: UiVerificationSchema,
-});
-
-const ObservationDefinitionSchema = z.strictObject({
-  id: ObservationIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  valueType: UiObservationValueTypeSchema,
-  read: ObservationRecipeSchema,
-  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
-  verification: UiVerificationSchema,
-});
-
-const DriverRootRecipeSchema = z.strictObject({
-  kind: z.literal("content-frame"),
-  selector: z.literal("#main_target_win0"),
-  verification: UiVerificationSchema,
-  selectorKey: SelectorKeySchema,
-});
-
-const UiRegistrySchema = z.strictObject({
-  system: BrowserSystemIdSchema,
-  root: DriverRootRecipeSchema,
-  screens: z.array(ScreenDefinitionSchema).min(1),
-  elements: z.array(ElementDefinitionSchema).min(1),
-  states: z.array(PageStateDefinitionSchema).min(1),
-  observations: z.array(ObservationDefinitionSchema).min(1),
-  scenarios: z.array(UiVerificationScenarioSchema).min(1),
-});
-
-const UiRegistryPortBindingSchema = z.union([
-  z.strictObject({
-    system: BrowserSystemIdSchema,
-    legacyKey: z.string().min(1),
-    disposition: z.literal("ported"),
-    semanticKind: z.literal("element"),
-    canonicalId: ElementIdSchema,
-    evidence: z.strictObject({
-      verifiedAt: DateOnlySchema,
-      fixtureEvidenceRef: UiEvidenceReferenceSchema,
-      liveReadOnlyEvidenceRef: UiEvidenceReferenceSchema,
-    }),
-  }),
-  z.strictObject({
-    system: BrowserSystemIdSchema,
-    legacyKey: z.string().min(1),
-    disposition: z.literal("ported"),
-    semanticKind: z.literal("element"),
-    canonicalBindings: z.array(z.strictObject({
-      context: UiPortContextSchema,
-      canonicalId: ElementIdSchema,
-    })).min(2),
-    evidence: z.strictObject({
-      verifiedAt: DateOnlySchema,
-      fixtureEvidenceRef: UiEvidenceReferenceSchema,
-      liveReadOnlyEvidenceRef: UiEvidenceReferenceSchema,
-    }),
-  }),
-  z.strictObject({
-    system: BrowserSystemIdSchema,
-    legacyKey: z.string().min(1),
-    disposition: z.literal("driver-internal"),
-    semanticKind: z.literal("driver-internal"),
-  }),
-]);
-
-const UiEvidenceBindingInputSchema = z.strictObject({
-  evidenceByRef: z.record(UiEvidenceReferenceSchema, UiVerificationEvidenceManifestSchema),
-  portBindings: z.array(UiRegistryPortBindingSchema),
-});
+import { UiRegistrySchema, UiEvidenceBindingInputSchema } from "./ui-registry-schema.js";
 
 const pendingFindingsProvenance = {
   status: "pending-live-verification",
@@ -212,7 +42,6 @@ const PendingFindingLocatorSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("text-pattern"), pattern: z.string().min(1) }),
 ]);
 
-// Supplied anchors are candidates; no live match-count or visibility certification was captured.
 export const UCPATH_PENDING_FINDINGS_RECIPES = deepFreeze(z.strictObject({
   provenance: PendingFindingsProvenanceSchema,
   elements: z.array(z.strictObject({
@@ -292,9 +121,18 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
   const terms = [...registry.screens, ...registry.elements, ...registry.states, ...registry.observations]
     .flatMap((definition) => definition.searchTerms.map((term) => term.trim().toLowerCase()));
   if (new Set(terms).size !== terms.length) issues.push("search terms must resolve to one canonical id");
+  auditDefinitions(registry, issues);
+  auditElementLinks(registry, issues);
+  auditSupersession(registry, issues);
+  auditReads(registry, issues);
+  auditScenarios(registry, issues, new Set<string>(allIds));
+  return issues;
+}
+
+type Registry = z.infer<typeof UiRegistrySchema>;
+
+function auditDefinitions(registry: Registry, issues: string[]) {
   const screens = new Set(registry.screens.map(({ id }) => id));
-  const elements = new Map(registry.elements.map((element) => [element.id, element]));
-  const states = new Map(registry.states.map((state) => [state.id, state]));
   const scenarios = new Set(registry.scenarios.map(({ id }) => id));
   const definitions = [...registry.screens, ...registry.elements, ...registry.states, ...registry.observations];
   for (const definition of definitions) {
@@ -309,6 +147,11 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
   for (const scenario of registry.root.verification.scenarios) {
     if (!scenarios.has(scenario)) issues.push(`driver root references unknown verification scenario ${scenario}`);
   }
+}
+
+function auditElementLinks(registry: Registry, issues: string[]) {
+  const elements = new Map(registry.elements.map((element) => [element.id, element]));
+  const states = new Map(registry.states.map((state) => [state.id, state]));
   for (const element of registry.elements) {
     for (const state of element.requiredStates) {
       const stateDefinition = states.get(state);
@@ -320,6 +163,9 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
       if (superseded === element.id) issues.push(`${element.id} cannot supersede itself`);
     }
   }
+}
+
+function auditSupersession(registry: Registry, issues: string[]) {
   const visited = new Set<string>();
   const visiting = new Set<string>();
   function visitSupersedes(id: string): void {
@@ -335,6 +181,10 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
     visited.add(id);
   }
   for (const element of registry.elements) visitSupersedes(element.id);
+}
+
+function auditReads(registry: Registry, issues: string[]) {
+  const elements = new Map(registry.elements.map((element) => [element.id, element]));
   for (const state of registry.states) {
     for (const evidence of state.evidence) {
       const element = elements.get(evidence.element);
@@ -347,12 +197,14 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
     if (!element) issues.push(`${observation.id} reads an unknown element`);
     else if (element.screen !== observation.screen) issues.push(`${observation.id} reads across screens`);
   }
+}
+
+function auditScenarios(registry: Registry, issues: string[], semanticIds: Set<string>) {
   const globalScenarioIds = [
     ...PREFLIGHT_SCENARIO_MANIFESTS.map(({ id }) => ScenarioIdSchema.parse(id)),
     ...registry.scenarios.map(({ id }) => id),
   ];
   if (new Set(globalScenarioIds).size !== globalScenarioIds.length) issues.push("UI scenario ids must be globally unique");
-  const semanticIds = new Set(allIds);
   for (const scenario of registry.scenarios) {
     if (scenario.system !== registry.system) issues.push(`${scenario.id} crosses a system boundary`);
     for (const id of scenario.semanticIds) {
@@ -369,7 +221,6 @@ export function auditUcpathUiRegistry(registryInput: unknown = UCPATH_UI_REGISTR
   for (const scenario of registry.scenarios) {
     if (!referencedScenarios.has(scenario.id)) issues.push(`verification scenario ${scenario.id} is vacuous`);
   }
-  return issues;
 }
 
 function portRowKey(row: z.infer<typeof UiPortMapRowReferenceSchema>): string {
@@ -381,69 +232,89 @@ export function auditUcpathUiEvidenceBindings(input: unknown): readonly string[]
   if (!parsed.success) return parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
   const { evidenceByRef, portBindings } = parsed.data;
   const issues: string[] = [];
-  const facts = [
-    ...UCPATH_UI_REGISTRY.screens.map((fact) => ({ ...fact, screen: fact.id })),
-    ...UCPATH_UI_REGISTRY.elements,
-    ...UCPATH_UI_REGISTRY.states,
-    ...UCPATH_UI_REGISTRY.observations,
-  ];
+  const facts = registryFacts();
   const factsById = new Map(facts.map((fact) => [fact.id, fact]));
   const bindingsByRow = new Map(portBindings.map((binding) => [
     portRowKey({ system: binding.system, legacyKey: binding.legacyKey }),
     binding,
   ]));
 
-  for (const fact of facts) {
-    const expectedRows = fact.verification.portMapRows.map(portRowKey);
-    for (const row of fact.verification.portMapRows) {
-      if (!bindingsByRow.has(portRowKey(row))) issues.push(`${fact.id} references unknown port-map row ${portRowKey(row)}`);
-    }
-    const evidenceRefs = [
-      [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
-      [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
-    ] as const;
-    for (const [ref, evidenceKind] of evidenceRefs) {
-      const manifest = evidenceByRef[ref];
-      if (!manifest) {
-        issues.push(`${fact.id} is missing evidence manifest ${ref}`);
-        continue;
-      }
-      if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
-      if (manifest.system !== fact.system) issues.push(`${fact.id} ${ref} crosses systems`);
-      if (manifest.verifiedAt !== fact.verification.verifiedAt) issues.push(`${fact.id} ${ref} verification date drifted`);
-      if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
-      const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
-      if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
-      for (const assertion of assertions) {
-        if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
-        if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
-          issues.push(`${fact.id} ${ref} assertion scenario drifted`);
-        }
-        const assertionRows = assertion.portMapRows.map(portRowKey);
-        if (JSON.stringify(assertionRows) !== JSON.stringify(expectedRows)) {
-          issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
-        }
-      }
-    }
-  }
+  for (const fact of facts) auditFact(fact, bindingsByRow, evidenceByRef, issues);
   for (const [ref, manifest] of Object.entries(evidenceByRef)) {
     for (const assertion of manifest.assertions) {
       if (!factsById.has(assertion.semanticId)) issues.push(`${ref} asserts unknown semantic id ${assertion.semanticId}`);
     }
   }
 
+  auditPortRows(bindingsByRow, issues);
+  return issues;
+}
+
+type EvidenceInput = z.infer<typeof UiEvidenceBindingInputSchema>;
+type Bindings = ReadonlyMap<string, EvidenceInput["portBindings"][number]>;
+
+function registryFacts() {
+  return [
+    ...UCPATH_UI_REGISTRY.screens.map((fact) => ({ ...fact, screen: fact.id })),
+    ...UCPATH_UI_REGISTRY.elements,
+    ...UCPATH_UI_REGISTRY.states,
+    ...UCPATH_UI_REGISTRY.observations,
+  ];
+}
+
+function auditFact(
+  fact: ReturnType<typeof registryFacts>[number],
+  bindingsByRow: Bindings,
+  evidenceByRef: EvidenceInput["evidenceByRef"],
+  issues: string[],
+) {
+  const expectedRows = fact.verification.portMapRows.map(portRowKey);
+  for (const row of fact.verification.portMapRows) {
+    if (!bindingsByRow.has(portRowKey(row))) issues.push(`${fact.id} references unknown port-map row ${portRowKey(row)}`);
+  }
+  const evidenceRefs = [
+    [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
+    [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
+  ] as const;
+  for (const [ref, evidenceKind] of evidenceRefs) {
+    const manifest = evidenceByRef[ref];
+    if (!manifest) {
+      issues.push(`${fact.id} is missing evidence manifest ${ref}`);
+      continue;
+    }
+    if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
+    if (manifest.system !== fact.system) issues.push(`${fact.id} ${ref} crosses systems`);
+    if (manifest.verifiedAt !== fact.verification.verifiedAt) issues.push(`${fact.id} ${ref} verification date drifted`);
+    if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
+    const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
+    if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
+    for (const assertion of assertions) {
+      if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
+      if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
+        issues.push(`${fact.id} ${ref} assertion scenario drifted`);
+      }
+      const assertionRows = assertion.portMapRows.map(portRowKey);
+      if (JSON.stringify(assertionRows) !== JSON.stringify(expectedRows)) {
+        issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
+      }
+    }
+  }
+}
+
+function canonicalIds(binding: Extract<EvidenceInput["portBindings"][number], { disposition: "ported" }>) {
+  return "canonicalBindings" in binding
+    ? binding.canonicalBindings.map(({ canonicalId }) => canonicalId)
+    : [binding.canonicalId];
+}
+
+function auditPortRows(bindingsByRow: Bindings, issues: string[]) {
   const rootBinding = bindingsByRow.get(portRowKey({ system: "ucpath", legacyKey: UCPATH_UI_REGISTRY.root.selectorKey }));
   if (!rootBinding || rootBinding.disposition !== "driver-internal") {
     issues.push("UCPath driver root must resolve to its driver-internal port-map row");
   }
   for (const element of UCPATH_UI_REGISTRY.elements) {
     const binding = bindingsByRow.get(portRowKey({ system: element.system, legacyKey: element.selectorKey }));
-    const canonicalIds = binding?.disposition === "ported"
-      ? "canonicalBindings" in binding
-        ? binding.canonicalBindings.map(({ canonicalId }) => canonicalId)
-        : [binding.canonicalId]
-      : [];
-    if (!binding || binding.disposition !== "ported" || !canonicalIds.includes(element.id)) {
+    if (!binding || binding.disposition !== "ported" || !canonicalIds(binding).includes(element.id)) {
       issues.push(`${element.id} does not resolve to its exact ported row`);
       continue;
     }
@@ -461,9 +332,7 @@ export function auditUcpathUiEvidenceBindings(input: unknown): readonly string[]
       issues.push(`${element.id} port-map evidence drifted`);
     }
   }
-  return issues;
 }
-
 
 export { UCPATH_PERSON_ORG_DETAIL_RECIPE } from "./ui-person-org-detail.js";
 
@@ -481,7 +350,6 @@ export const UCPATH_PENDING_READ_RECIPES = Object.freeze(z.strictObject({
   results: 'table[id^="l0PERSON$"] span[id^="EMPLID$"]', dialog: '[id="#ICOK"]', dialogMessage: "[id^=ptModContainer], [id^=ptMod], [role=dialog], .ps-modal", nextResult: 'a[id*="hnext"], a[id*="PSNEXT"]', mask: "#pt_modalMask, .ps_modalmask",
 }));
 
-// Candidate recipes remain outside the verified registry until live read-only acceptance.
 export const UCPATH_PENDING_CONTACT_RECIPES = deepFreeze({
   status: "pending-live-verification",
   path: "/psc/ucphrprd/EMPLOYEE/HRMS/c/ADMINISTER_WORKFORCE_(GBL).EMERGENCY_CONTACT.GBL?NavColl=true&uc_deep_link=1",

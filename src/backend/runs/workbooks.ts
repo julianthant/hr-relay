@@ -1,427 +1,24 @@
-import { historicalWorkbookWriteMatches } from "../../models/dashboard/workbooks-historical.js";
-import type { TimelineEventRecord } from "../../models/events/timeline.js";
-import { readTimelineRecords } from "../storage/events/timeline-reader.js";
-import { authenticateRootRun } from "../storage/sqlite/delegation-root-authority.js";
-import { validateNativeLifecycleRequest } from "../storage/sqlite/native-lifecycle-request.js";
-import { CanonicalWorkerTransitionRequestSchema } from "../storage/sqlite/run-store-contracts.js";
-import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
-import { z } from "zod";
-import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
+import type { z } from "zod";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
-import { encodeSavedWorkbook, type SavedWorkbook, type WorkbookOperationReceipt, type WorkbookOperationRecord } from "../../models/dashboard/workbooks.js";
+import type { WorkbookOperationRecord } from "../../models/dashboard/workbooks.js";
 import { ActionDescriptorWireSchema, type ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../models/dashboard/run-decision.js";
 import { spreadsheetField } from "../../models/fields/workbook-fields.js";
 import { projectDecision } from "./decisions/project-decision.js";
-import { DECISION_CATALOG } from "./decisions/decision-catalog.js";
 import type { DecisionAnswerer } from "./decisions/decision-answer.js";
 import { NativeRunEventWireSchema, RunWorkbookWritesWireSchema, WorkbookReferenceRowCandidateWireSchema, RunWorkbookReferenceChoiceWireSchema, type RunWorkbookReferenceChoiceWire, type RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
-
-import { WorkbookBatchResultSchema, WorkbookReferenceWriteSchema } from "../../models/processing/workbooks/read-result.js";
-import { schemaBoundValueSchema, deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import type { RunRecord } from "../../models/run/record.js";
-import type { CommandRequest } from "../../rules/commands/commands.js";
-import { deriveStableUuid, lifecycleCommandId } from "../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { localDatePart, type Clock } from "../../rules/time/clock.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { currentWorkbookAtRevision, writeRecordedRunWorkbook, verifyCurrentWorkbookReference } from "../workbooks/workbook-library-service.js";
-import { liveRunWorkbookReference, readRetainedWorkbookReference, retainedRunWorkbookRows, runReferenceWriteSource } from "../workbooks/carried-run-references.js";
-import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
-import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
-import { ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema } from "../../models/processing/workbooks/reference-fields.js";
-import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
-import { ONBOARDING_ROSTER_GATE_ID, ONBOARDING_ROSTER_TYPE_ID, OnboardingRosterChoiceSchema, type OnboardingRosterBindingSchema } from "../../models/workflows/onboarding/roster.js";
-import { bindOnboardingRosterSources, onboardingRosterChoiceCopies, onboardingRosterRow } from "../../rules/onboarding/roster.js";
-import { deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../../models/workflow/gates.js";
-import { readContinuationGate, validateRunContinuation } from "../storage/sqlite/run-continuation.js";
-import { rejectCommandRequest } from "./commands/command-refusal.js";
-import { OcrCanonicalInput, OcrInputSchema } from "../../models/workflows/ocr/input.js";
-import { EmergencyContactCanonicalInput, EmergencyContactInputSchema, emergencyContactOcrInput } from "../../models/workflows/emergency-contact/input.js";
-import { bindOcrRoster } from "../../rules/spreadsheets/ocr-roster.js";
-import { resolveWorksheetRows } from "../../rules/spreadsheets/reference-rows.js";
-import { workbookMatches } from "../workbooks/master-changes.js";
-import { batchReferenceGateId, batchReferenceRows, isBatchReferenceWorkflow, onbaseParentReferenceReview, references, referencesFor, type BatchCandidate, type BatchRows, type BatchSelection, type Reference } from "./workbook-references.js";
-
-const onboardingInputBinding = Object.freeze({
-  sourceToIngress(source: unknown) {
-    const { roster: _roster, ...input } = OnboardingCanonicalValueSchema.parse(source);
-    return OnboardingInput.parse(input);
-  },
-  assertSubmission(input: unknown) {
-    if (input !== null && typeof input === "object" && Object.hasOwn(input, "roster")) {
-      throw new Error("Onboarding roster values are captured by Relay; caller-supplied roster input is invalid");
-    }
-  },
-  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
-    if (input === null || typeof input !== "object" || Array.isArray(input)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    const email = OnboardingInput.shape.email.parse(Reflect.get(input, "email"));
-    if (references === undefined || references.length === 0) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    return { ...input, email, roster: bindOnboardingRosterSources(references, email, capturedAt).roster };
-  },
-});
-const ocrInputBinding = Object.freeze({
-  sourceToIngress(source: unknown) {
-    if (source === null || typeof source !== "object" || Array.isArray(source)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    return { ...source, roster: null, rosterChoice: "not-required" };
-  },
-  assertSubmission(input: unknown) {
-    if (input !== null && typeof input === "object" && (Reflect.get(input, "roster") != null
-      || Object.hasOwn(input, "rosterChoice") && Reflect.get(input, "rosterChoice") !== "not-required")) {
-      throw new Error("OCR roster values are captured by Relay; caller-supplied roster input is invalid");
-    }
-  },
-  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
-    if (input === null || typeof input !== "object" || Array.isArray(input) || references === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    const { roster, conflicts } = bindOcrRoster(references, capturedAt);
-    return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
-  },
-});
-interface WorkbookInputBinding {
-  sourceToIngress?(this: void, source: unknown): unknown;
-  assertSubmission(input: unknown): void;
-  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
-}
-const workbookInputBindings: ReadonlyMap<object, WorkbookInputBinding> = new Map<object, WorkbookInputBinding>([
-  [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
-]);
-
-export function workbookInputBinding(canonicalInput: object) {
-  return workbookInputBindings.get(canonicalInput);
-}
-
-export function workbookStartChildInput(parent: object, child: object, input: unknown) {
-  if (parent !== EmergencyContactCanonicalInput || child !== OcrInputSchema) return undefined;
-  return { ...emergencyContactOcrInput(EmergencyContactInputSchema.parse(input)), roster: null };
-}
-
-type ReferenceCommand = Extract<CommandRequest, { type: "resolve-workbook-reference-row" }>;
-type RowCommand = Extract<CommandRequest, { type: "resolve-workbook-row" }>;
-function referenceOfOperation(run: RunRecord, entry: WorkbookOperationRecord) {
-  const source = entry.operation.source;
-  const found = (source.kind !== "run" && source.kind !== "run-reference") || source.runId !== run.envelope.runId ? undefined
-    : references(run).find(reference => reference.digest === source.referenceDigest && reference.value.snapshot.libraryId === entry.libraryId);
-  if (found === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const change = entry.operation.change;
-  if ("mode" in found.value.request || (change.kind !== "patch" && change.kind !== "add") || !found.value.request.keys.includes(change.key)
-    || Object.keys(change.values).some(field => !found.value.request.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  if (source.kind === "run-reference") {
-    const authority = source.authority, request = found.value.request, snapshot = found.value.snapshot;
-    const exactSource = "contentRevision" in authority
-      ? "sheetId" in request && request.sheetId === authority.sheetId && snapshot.version === authority.contentRevision
-      : !("sheetId" in request) && historicalWorkbookWriteMatches(found.bound, authority);
-    if (!exactSource
-      || !snapshot.worksheets.some(sheet => sheet.sheetId === authority.sheetId)
-      || snapshot.type.keyFieldId !== authority.keyFieldId
-      || authority.requiredFields.length !== request.fields.length
-      || authority.requiredFields.some(field => !request.fields.includes(field))
-      || Object.keys(change.values).some(field => !authority.writableFields.includes(field))) {
-      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    }
-  }
-  return found;
-}
-
-function rowAnswer(repositories: AuthorityRepositories, run: RunRecord, resolving: WorkbookOperationRecord, answer: DecisionAnswerer) {
-  const event = repositories.timelineEvents.get(operationEventId(run.envelope.runId, resolving.libraryId, resolving.operation.operationId));
-  if (event?.payload.kind !== "workbook-write-recorded" || event.payload.resolvedBy === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return answer(event.payload.resolvedBy, { id: "confirm", label: DECISION_CATALOG["workbook-row"].options[0]?.label ?? "Confirm row" }, event.payload.at);
-}
-
-function operationEventId(runId: string, libraryId: string, operationId: string) {
-  return deriveStableUuid("run-workbook-write", canonicalJsonStringify({ runId, libraryId, operationId }));
-}
-
-function appendReceipt(repositories: AuthorityRepositories, run: RunRecord, receipt: WorkbookOperationReceipt, resolvedBy?: string) {
-  const eventId = operationEventId(run.envelope.runId, receipt.libraryId, receipt.operationId);
-  const digest = sha256Hex(canonicalJsonStringify(receipt));
-  const existing = repositories.timelineEvents.get(eventId);
-  if (existing !== undefined) {
-    if (existing.payload.kind !== "workbook-write-recorded" || existing.payload.runId !== run.envelope.runId
-      || existing.payload.libraryId !== receipt.libraryId || existing.payload.operationId !== receipt.operationId
-      || existing.payload.receiptDigest !== digest) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    return;
-  }
-  repositories.timelineEvents.append({ schemaVersion: 1, eventId, workflow: run.envelope.workflow,
-    scope: { kind: "run", runId: run.envelope.runId }, occurredAt: receipt.at, recordedAt: receipt.at,
-    retentionDate: localDatePart(new Date(receipt.at)), source: { kind: "native" },
-    payload: { kind: "workbook-write-recorded", runId: run.envelope.runId, workflow: run.envelope.workflow,
-      attempt: run.envelope.attempt, traceId: run.envelope.traceId, claimGeneration: run.claimGeneration,
-      libraryId: receipt.libraryId, operationId: receipt.operationId, receiptDigest: digest, at: receipt.at,
-      ...(resolvedBy === undefined ? {} : { resolvedBy }) } });
-}
-
-function capturedOperations(repositories: AuthorityRepositories, run: RunRecord) {
-  const entries = repositories.workbooks.runOperations(run.envelope.runId)
-    .filter(entry => (entry.operation.source.kind === "run" || entry.operation.source.kind === "run-reference") && entry.operation.source.referenceDigest !== undefined);
-  for (const entry of entries) referenceOfOperation(run, entry);
-  return entries;
-}
-
-function resolvingEntry(entries: readonly WorkbookOperationRecord[], entry: WorkbookOperationRecord): WorkbookOperationRecord | undefined {
-  return entries.find(candidate => candidate.libraryId === entry.libraryId && candidate.receipt.state === "applied"
-    && candidate.operation.change.kind === "patch" && candidate.operation.change.resolves?.operationId === entry.operation.operationId);
-}
-
-function worksheetCandidates(reference: Reference, key: string, record: SavedWorkbook) {
-  const capturedSheet = reference.snapshot.worksheets[0];
-  const workbook = encodeSavedWorkbook(record).workbook;
-  const sheet = workbook.sheets.find(item => item.id === capturedSheet?.sheetId);
-  if (sheet === undefined || sheet.name !== capturedSheet?.name) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  const bound = (field: string) => sheet.columnBindings?.filter(binding => binding.fieldId === field).length ?? 0;
-  const fields = reference.request.fields;
-  const keyFieldId = reference.snapshot.type.keyFieldId;
-  if (keyFieldId === null) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  if (bound(keyFieldId) !== 1 || new Set(fields).size !== fields.length || fields.some(field => bound(field) !== 1)) {
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  }
-  const candidates = workbookMatches({ ...workbook, sheets: [sheet] }, keyFieldId, key).map(match => {
-    const rowNumber = sheet.rows.findIndex(row => row.id === match.rowId) + 1;
-    const values = Object.fromEntries(fields.map(field => {
-      const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field) ?? -1;
-      return [field, match.row.cells[column]?.value ?? null];
-    }));
-    return { sheetId: sheet.id, rowId: match.rowId, values, label: `${sheet.name} · Row ${rowNumber}`, rowNumber };
-  });
-  return { version: record.version, candidates };
-}
-
-function liveCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, key: string) {
-  const { reference: live, current } = liveRunWorkbookReference(repositories.workbooks, reference.bound);
-  return worksheetCandidates(live, key, current);
-}
-
-function liveOperationCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, entry: WorkbookOperationRecord, key: string) {
-  if (entry.operation.source.kind !== "run-reference" || !("contentRevision" in entry.operation.source.authority))
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  const { version, candidates } = liveCandidates(repositories, reference, key);
-  return { version, candidates: candidates.map(({ sheetId, rowId, label, rowNumber }) => ({ sheetId, rowId, label, rowNumber })) };
-}
-function expectedSourceChange(cause: unknown): cause is WorkbookLibraryError {
-  return cause instanceof WorkbookLibraryError && (cause.code === "WORKBOOK_VERSION_CONFLICT"
-    || cause.code === "WORKBOOK_NOT_FOUND" || cause.code === "WORKBOOK_REVISION_UNAVAILABLE");
-}
-
-function onboardingReference(run: RunRecord) {
-  if (run.envelope.workflow !== "onboarding") throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const input = parseCanonicalInputSnapshot(OnboardingCanonicalInput, run.input.parsed);
-  const roster = OnboardingCanonicalValueSchema.parse(input).roster;
-  const group = references(run).filter(reference => reference.value.request.typeId === ONBOARDING_ROSTER_TYPE_ID);
-  if (group.length === 0) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const binding = roster.state === "resolved" ? roster.row.binding : roster.binding;
-  const rebound = bindOnboardingRosterSources(group.map(reference => reference.bound), input.email, binding.capturedAt);
-  const historicalChoice = run.envelope.descriptorVersion < 4 && roster.state === "resolve-required"
-    && roster.reason === "row-ambiguous" && rebound.copies.length > 0
-    && canonicalJsonStringify(rebound.anchor) === canonicalJsonStringify(roster.binding);
-  if (!historicalChoice && canonicalJsonStringify(rebound.roster) !== canonicalJsonStringify(roster)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const reference = group.find(candidate => candidate.digest === binding.referenceDigest) ?? group[0];
-  return { roster, reference, group, binding, copies: historicalChoice ? [] : rebound.copies };
-}
-
-function referenceNative(run: RunRecord, record: TimelineEventRecord | undefined) {
-  const event = record?.payload.kind === "span" ? record.payload.event : undefined;
-  if (record === undefined || record.source.kind !== "native" || record.scope.kind !== "run"
-    || record.scope.runId !== run.envelope.runId || record.workflow !== run.envelope.workflow
-    || event === undefined || !("runId" in event) || event.runId !== run.envelope.runId
-    || event.workflow !== run.envelope.workflow || event.traceId !== run.envelope.traceId
-    || event.attempt > run.envelope.attempt || event.spanPath !== run.envelope.traceId
-    || record.occurredAt !== event.ts) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return NativeRunEventWireSchema.parse({ eventId: record.eventId, order: record.cursor, runId: event.runId,
-    attempt: event.attempt, traceId: event.traceId, spanPath: event.spanPath });
-}
-
-function queuedReferenceNative(repositories: AuthorityRepositories, run: RunRecord) {
-  const authority = authenticateRootRun(repositories, run);
-  const records = readTimelineRecords(repositories.timelineEvents, 0, run.envelope.runId).records
-    .filter(record => record.payload.kind === "span" && record.payload.event.t === "run.queued");
-  const record = records[0];
-  const event = record?.payload.kind === "span" && record.payload.event.t === "run.queued" ? record.payload.event : undefined;
-  const id = deriveStableUuid("timeline-span-singleton", canonicalJsonStringify({ scope: { kind: "run", runId: run.envelope.runId },
-    attempt: run.envelope.attempt, spanPath: run.envelope.traceId, type: "run.queued" }));
-  if (records.length !== 1 || record?.eventId !== id || event === undefined || event.ts !== run.envelope.enqueuedAt
-    || event.attempt !== run.envelope.attempt || event.itemId !== run.envelope.itemId
-    || event.actorId !== authority.command.requestedBy || event.descriptorVersion !== run.envelope.descriptorVersion
-    || event.contractFingerprint !== run.envelope.contractFingerprint || event.configFingerprint !== run.envelope.configFingerprint
-    || event.configSnapshotId !== run.envelope.configSnapshotId
-    || canonicalJsonStringify(event.resolvedInstance) !== canonicalJsonStringify(run.envelope.resolvedInstance)) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
-  return referenceNative(run, record);
-}
-
-function pendingReferenceNative(repositories: AuthorityRepositories, run: RunRecord, gateId = ONBOARDING_ROSTER_GATE_ID) {
-  if (run.lifecycle.state === "parked-gate" && run.lifecycle.gateId === gateId) {
-    const lifecycle = run.lifecycle;
-    const parked = repositories.lifecycleJournal.findGatePark(run.envelope.runId, lifecycle.gateId, run.version);
-    if (parked === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    validateNativeLifecycleRequest(parked);
-    const audit = repositories.lifecycleJournal.findAuditByCommand(parked.commandId);
-    const request = CanonicalWorkerTransitionRequestSchema.parse(parked.request);
-    if (parked.operation !== "worker-transition" || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
-      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(parked) || audit.result.kind !== "run"
-      || audit.result.runId !== run.envelope.runId || audit.result.appliedVersion > run.version
-      || request.runId !== run.envelope.runId || Number(request.claim.claimGeneration) !== Number(run.claimGeneration)
-      || canonicalJsonStringify(request.lifecycle) !== canonicalJsonStringify(lifecycle)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    const record = repositories.timelineEvents.get(lifecycleCommandId("timeline-lifecycle", parked.commandId));
-    const event = record?.payload.kind === "span" ? record.payload.event : undefined;
-    if (event?.t !== "gate.opened" || event.gate !== lifecycle.gateId || event.ts !== lifecycle.parkedAt) {
-      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    }
-    return referenceNative(run, record);
-  }
-  if (run.lifecycle.state === "terminal") {
-    const lifecycle = run.lifecycle;
-    const records = readTimelineRecords(repositories.timelineEvents, 0, run.envelope.runId).records
-      .filter(record => record.payload.kind === "span" && record.payload.event.t === "span.ended" && record.payload.event.kind === "run");
-    const record = records[0];
-    const event = record?.payload.kind === "span" ? record.payload.event : undefined;
-    if (records.length !== 1 || event?.t !== "span.ended" || event.kind !== "run" || event.outcome !== lifecycle.outcome
-      || event.ts !== lifecycle.endedAt || lifecycle.outcome === "failed" && event.failureId !== lifecycle.failureId) {
-      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    }
-    return referenceNative(run, record);
-  }
-  return queuedReferenceNative(repositories, run);
-}
-
-export function authenticateOnboardingRosterChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
-  const { roster, reference, group, binding } = onboardingReference(run);
-  const row = schemaBoundValueSchema(OnboardingRosterChoiceSchema, deriveSchemaHash(OnboardingRosterChoiceSchema, "output")).parse(gate.result).value.row;
-  const command = "commandId" in gate ? repositories.commands.get(gate.commandId) : undefined;
-  const audit = "commandId" in gate ? repositories.commandAudits.findByCommand(gate.commandId) : undefined;
-  const eventId = "commandId" in gate ? lifecycleCommandId("timeline-gate-resolved", gate.commandId) : undefined;
-  const recorded = eventId === undefined ? undefined : repositories.timelineEvents.get(eventId);
-  const native = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
-  if (recorded?.source.kind !== "native" || recorded.eventId !== eventId || recorded.scope.kind !== "run" || recorded.scope.runId !== run.envelope.runId
-    || recorded.workflow !== run.envelope.workflow || native === undefined || native.runId !== gate.runId
-    || native.workflow !== run.envelope.workflow || native.traceId !== run.envelope.traceId || native.gate !== gate.gateId
-    || native.attempt > run.envelope.attempt || native.ts !== gate.resolvedAt || recorded.occurredAt !== gate.resolvedAt
-    || native.resultHash !== sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`)) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
-  if (roster.state !== "resolve-required" || gate.runId !== run.envelope.runId || gate.gateId !== ONBOARDING_ROSTER_GATE_ID
-    || gate.nodeId !== ONBOARDING_ROSTER_GATE_ID || !("resolvedBy" in gate)
-    || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)
-    || command?.family !== "run" || command.type !== "resolve-workbook-reference-row"
-    || command.target.runId !== gate.runId || command.target.gateId !== gate.gateId || command.target.expectedVersion !== gate.expectedVersion
-    || command.requestedBy !== gate.resolvedBy || command.target.referenceDigest !== binding.referenceDigest
-    || command.target.libraryId !== binding.workbookId || command.target.typeId !== binding.workbookType || command.target.key !== binding.rowKey.email
-    || row.binding.referenceDigest !== (command.payload.referenceDigest ?? reference.digest)
-    || !group.some(candidate => candidate.digest === row.binding.referenceDigest && candidate.value.snapshot.libraryId === row.binding.workbookId
-      && candidate.value.snapshot.worksheets.some(sheet => sheet.sheetId === row.binding.sheetId))
-    || row.binding.workbookType !== binding.workbookType
-    || row.binding.rowKey.email !== binding.rowKey.email
-    || row.binding.workbookVersion !== (command.payload.workbookVersion ?? command.target.workbookVersion)
-    || row.binding.capturedAt !== gate.resolvedAt || row.binding.sheetId !== command.payload.sheetId || row.binding.rowId !== command.payload.rowId
-    || audit?.result.state !== "applied" || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
-  return { row, native: referenceNative(run, recorded) };
-}
-
-export function authenticateOnboardingRosterExecution(repositories: AuthorityRepositories, run: RunRecord) {
-  if (run.envelope.workflow !== "onboarding") return;
-  const { roster } = onboardingReference(run);
-  validateRunContinuation(repositories, run.envelope);
-  const gate = readContinuationGate(repositories, run.envelope, ONBOARDING_ROSTER_GATE_ID);
-  if (gate === undefined) {
-    if (roster.state === "resolve-required" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done") {
-      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    }
-    return;
-  }
-  if (roster.state !== "resolve-required") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const source = repositories.runs.get(gate.runId);
-  if (source === undefined || source.input.workbookReferences === undefined || run.input.workbookReferences === undefined
-    || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(run.input.parsed)
-    || canonicalJsonStringify(source.input.workbookReferences) !== canonicalJsonStringify(run.input.workbookReferences)) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
-  return { ...authenticateOnboardingRosterChoice(repositories, source, gate), gate };
-}
-
-function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord, retained = false) {
-  const data = batchReferenceRows(repositories, run, retained);
-  if (data === undefined || !("commandId" in gate)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const complete = completeBatchChoice(data, batchReferenceSelections(repositories, run, data));
-  const command = repositories.commands.get(gate.commandId), audit = repositories.commandAudits.findByCommand(gate.commandId);
-  const recorded = repositories.timelineEvents.get(lifecycleCommandId("timeline-gate-resolved", gate.commandId));
-  const event = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
-  if (complete === undefined || gate.runId !== run.envelope.runId || gate.gateId !== data.gateId || String(gate.nodeId) !== String(gate.gateId)
-    || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)
-    || canonicalJsonStringify(gate.result) !== canonicalJsonStringify(complete)
-    || command?.family !== "run" || command.type !== "resolve-workbook-reference-row"
-    || command.target.runId !== gate.runId || command.target.gateId !== gate.gateId || command.target.expectedVersion !== gate.expectedVersion
-    || command.requestedBy !== gate.resolvedBy || audit?.result.state !== "applied" || audit.completedAt !== gate.resolvedAt
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-    || event === undefined || event.gate !== gate.gateId || event.ts !== gate.resolvedAt
-    || event.resultHash !== sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`) || recorded === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  if (audit.result.commandId !== gate.commandId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return { native: referenceNative(run, recorded) };
-}
-
-export function authenticateWorkbookReferenceChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
-  return isBatchReferenceWorkflow(run.envelope.workflow) ? authenticateBatchReferenceChoice(repositories, run, gate)
-    : authenticateOnboardingRosterChoice(repositories, run, gate);
-}
-
-export function authenticateWorkbookReferenceExecution(repositories: AuthorityRepositories, run: RunRecord) {
-  if (!isBatchReferenceWorkflow(run.envelope.workflow)) return authenticateOnboardingRosterExecution(repositories, run);
-  const retained = run.lifecycle.state === "terminal";
-  return authenticateBatchReferenceExecution(repositories, run, batchReferenceRows(repositories, run, retained), retained);
-}
-
-function authenticateBatchReferenceExecution(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows | undefined, retained: boolean) {
-  validateRunContinuation(repositories, run.envelope);
-  const gateId = batchReferenceGateId(run.envelope.workflow);
-  const gate = readContinuationGate(repositories, run.envelope, gateId);
-  if (gate === undefined) {
-    if (data !== undefined && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    return;
-  }
-  const source = repositories.runs.get(gate.runId);
-  if (source === undefined || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(run.input.parsed)
-    || canonicalJsonStringify(source.input.workbookReferences) !== canonicalJsonStringify(run.input.workbookReferences)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return { ...authenticateBatchReferenceChoice(repositories, source, gate, retained), gate };
-}
-
-function batchReferenceSelections(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows) {
-  const selections = new Map<string, BatchSelection>();
-  const anchor = data.sources[0];
-  for (const record of readTimelineRecords(repositories.timelineEvents, 0, run.envelope.runId).records) {
-    const event = record.payload;
-    if (event.kind !== "workbook-reference-row-selected" || event.attempt < data.sourceAttempt) continue;
-    const command = repositories.commands.get(event.commandId), audit = repositories.commandAudits.findByCommand(event.commandId);
-    const choice = data.pending.find(choice => choice.key === event.key);
-    const source = data.sources.find(item => item.digest === event.referenceDigest);
-    const referenceCommand = command?.type === "resolve-workbook-reference-row" ? command : undefined;
-    const chosenDigest = referenceCommand?.payload.referenceDigest ?? (data.sources.length === 1 ? anchor?.digest : undefined);
-    const candidate = choice?.candidates.find(candidate => candidate.referenceDigest === event.referenceDigest && candidate.sheetId === event.sheetId && candidate.rowId === event.rowId);
-    if (record.source.kind !== "native" || record.scope.kind !== "run" || record.scope.runId !== run.envelope.runId || record.workflow !== run.envelope.workflow
-      || event.runId !== run.envelope.runId || event.workflow !== run.envelope.workflow || event.traceId !== run.envelope.traceId
-      || event.attempt !== data.sourceAttempt || event.gateId !== data.gateId
-      || anchor === undefined || source === undefined || chosenDigest !== event.referenceDigest || event.checkpointDigest !== data.checkpointDigest
-      || record.occurredAt !== event.at || record.recordedAt !== event.at
-      || record.eventId !== deriveStableUuid("workbook-reference-row-selected", event.commandId)
-      || command?.family !== "run" || command.type !== "resolve-workbook-reference-row"
-      || command.target.runId !== event.runId || command.target.gateId !== event.gateId || command.target.key !== event.key
-      || command.target.referenceDigest !== anchor.digest || command.target.libraryId !== anchor.value.snapshot.libraryId
-      || command.target.typeId !== data.typeId || command.target.workbookVersion !== anchor.value.snapshot.version
-      || (command.payload.referenceDigest === undefined) !== (data.sources.length === 1)
-      || (command.payload.workbookVersion ?? (data.sources.length === 1 ? source.value.snapshot.version : undefined)) !== source.value.snapshot.version
-      || command.payload.sheetId !== event.sheetId || command.payload.rowId !== event.rowId
-      || audit?.result.state !== "applied" || audit.completedAt !== event.at || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-      || candidate === undefined || selections.has(event.key)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    if (audit.result.commandId !== event.commandId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    selections.set(event.key, { candidate, record });
-  }
-  return selections;
-}
-
-function completeBatchChoice(data: BatchRows, selections: ReadonlyMap<string, BatchSelection>) {
-  return data.pending.every(({ key }) => selections.has(key)) ? data.complete(selections) : undefined;
-}
+import { ONBOARDING_ROSTER_GATE_ID } from "../../models/workflows/onboarding/roster.js";
+import { batchReferenceRows, isBatchReferenceWorkflow } from "./workbook-references.js";
+import { onboardingReference, pendingReferenceNative, queuedReferenceNative } from "./workbook-events.js";
+import { authenticateOnboardingRosterExecution, authenticateBatchReferenceExecution, batchReferenceSelections } from "./workbook-audit.js";
+import { referenceOfOperation, rowAnswer, operationEventId, capturedOperations, resolvingEntry, liveCandidates, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
+import { resolveReference, resolve, liveBatchCandidates, batchCandidateWire } from "./workbook-resolution.js";
+import { write, writeCopies } from "./workbook-writes.js";
+import { read, readReferenceFields, type RunWorkbookServiceDeps } from "./workbook-reads.js";
 
 type PickCandidate = Readonly<{ sheetId: string; rowId: string; label: string; rowNumber?: number;
   referenceDigest?: string; workbookVersion?: number;
@@ -442,28 +39,6 @@ export function rowPickDecision(type: "pick-row" | "workbook-row", title: string
         cells: [{ columnId: "row", value: candidate.label }, ...(candidate.values ?? []).map(({ fieldId, value }) => ({ columnId: fieldId, value: value === null ? "" : typeof value === "object" ? value.value : String(value) }))] })),
       ...(typed ? { typed: { label: "Enter row number", placeholder: "Row number", pattern: "^[1-9]\\d*$" } } : {}),
     } } }], { title: type === "pick-row" ? "Which row should Relay use?" : "Which row should Relay update?", context: `${candidates.length} rows match this person.` });
-}
-
-function batchCandidateWire({ referenceDigest, ...candidate }: BatchCandidate, multiple: boolean, workbookVersion: number) {
-  return WorkbookReferenceRowCandidateWireSchema.parse({ ...candidate, ...(multiple ? { referenceDigest, workbookVersion } : {}) });
-}
-
-function liveBatchCandidates(repositories: AuthorityRepositories, data: BatchRows, candidates: readonly BatchCandidate[]) {
-  try {
-    const books = new Map(data.sources.map(({ digest, value }) => {
-      if (!("sheetId" in value.request)) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-      return [digest, currentWorkbookAtRevision(repositories.workbooks, value.snapshot.libraryId, value.snapshot.version)] as const;
-    }));
-    return { state: "current" as const, numbered: candidates.map(candidate => {
-      const current = books.get(candidate.referenceDigest);
-      const index = current?.workbook.sheets.find(sheet => sheet.id === candidate.sheetId)?.rows.findIndex(row => row.id === candidate.rowId);
-      if (current === undefined || index === undefined || index < 0) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      return { wire: batchCandidateWire(candidate, data.sources.length > 1, current.version), rowNumber: index + 1 };
-    }) };
-  } catch (cause) {
-    if (!expectedSourceChange(cause)) throw cause;
-    return { state: "unavailable" as const };
-  }
 }
 
 function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined): RunWorkbookReferenceChoiceWire[] {
@@ -513,68 +88,7 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
   });
 }
 
-function resolveBatchReference(repositories: AuthorityRepositories, run: RunRecord, command: ReferenceCommand, capturedAt: string) {
-  const data = batchReferenceRows(repositories, run, false);
-  const anchor = data?.sources[0];
-  const chosenDigest = command.payload.referenceDigest ?? (data !== undefined && data.sources.length === 1 ? anchor?.digest : undefined);
-  const source = data?.sources.find(item => item.digest === chosenDigest);
-  if (data === undefined || anchor === undefined || source === undefined
-    || command.target.gateId !== data.gateId
-    || command.target.referenceDigest !== anchor.digest || command.target.libraryId !== anchor.value.snapshot.libraryId
-    || command.target.typeId !== data.typeId || command.target.workbookVersion !== anchor.value.snapshot.version
-    || (command.payload.referenceDigest === undefined) !== (data.sources.length === 1)
-    || (command.payload.workbookVersion ?? (data.sources.length === 1 ? source.value.snapshot.version : undefined)) !== source.value.snapshot.version) {
-    rejectCommandRequest(command, "invalid-state", "The retained worksheet reference changed. Reload its row choices.");
-  }
-  const selections = batchReferenceSelections(repositories, run, data);
-  const pending = data.pending.find(choice => choice.key === command.target.key);
-  const candidate = pending?.candidates.find(candidate => candidate.referenceDigest === source.digest
-    && candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
-  if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet.");
-  if (liveBatchCandidates(repositories, data, [candidate]).state === "unavailable")
-    rejectCommandRequest(command, "invalid-state", "The spreadsheet changed after the run captured it.");
-  const refusal = data.choiceRefusal?.(command.target.key, candidate);
-  if (refusal !== undefined) rejectCommandRequest(command, "invalid-state", refusal);
-  const appended = repositories.timelineEvents.append({ schemaVersion: 1, eventId: deriveStableUuid("workbook-reference-row-selected", command.commandId),
-    workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId }, occurredAt: capturedAt, recordedAt: capturedAt,
-    retentionDate: localDatePart(new Date(capturedAt)), source: { kind: "native" }, payload: {
-      kind: "workbook-reference-row-selected", runId: run.envelope.runId, workflow: run.envelope.workflow, attempt: data.sourceAttempt,
-      traceId: run.envelope.traceId, gateId: data.gateId, commandId: command.commandId,
-      referenceDigest: source.digest, checkpointDigest: data.checkpointDigest, key: command.target.key,
-      sheetId: candidate.sheetId, rowId: candidate.rowId, at: capturedAt,
-    } });
-  if (appended.state === "queued") throw new Error("workbook-reference-row-selection-not-evidence");
-  selections.set(command.target.key, { candidate, record: appended.record });
-  const complete = completeBatchChoice(data, selections);
-  return complete ?? { state: "pending" as const };
-}
-
-function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined) {
-  if (isBatchReferenceWorkflow(run.envelope.workflow)) return buildBatchReferenceChoices(repositories, run, answer);
-  if (run.envelope.workflow !== "onboarding") return [];
-  const { roster, reference, group, binding } = onboardingReference(run);
-  if (roster.state === "resolved") return [];
-  const base = { libraryId: binding.workbookId, typeId: binding.workbookType, referenceDigest: reference.digest,
-    key: binding.rowKey.email, reason: roster.reason };
-  const choice = authenticateOnboardingRosterExecution(repositories, run);
-  if (choice !== undefined) {
-    const { row } = choice;
-    const { legalName, livedName } = row.references;
-    const values = [{ fieldId: "email", value: row.binding.rowKey.email }, { fieldId: "fullName", value: legalName }, { fieldId: "livedName", value: livedName }];
-    const chosen = group.find(member => member.digest === row.binding.referenceDigest);
-    const sheet = chosen?.value.snapshot.worksheets.find(sheet => sheet.sheetId === row.binding.sheetId);
-    if (sheet === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    const label = `${sheet.name} · ${legalName}`;
-    return [{ ...base, native: choice.gate.runId === run.envelope.runId ? choice.native : queuedReferenceNative(repositories, run),
-      resolution: { state: "resolved", workbookVersion: row.binding.workbookVersion, resolvedAt: choice.gate.resolvedAt,
-      selected: { sheetId: row.binding.sheetId, rowId: row.binding.rowId, label, values,
-        ...(group.length > 1 ? { referenceDigest: row.binding.referenceDigest, workbookVersion: row.binding.workbookVersion } : {}) },
-      ...(answer === undefined || "source" in choice.gate ? {} : { answer: answer(choice.gate.commandId, { id: "confirm", label }, choice.gate.resolvedAt) }) } }];
-  }
-  const native = pendingReferenceNative(repositories, run);
-  if (run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== ONBOARDING_ROSTER_GATE_ID) {
-    return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
-  }
+function rosterPicks(repositories: AuthorityRepositories, { group, binding, reference }: ReturnType<typeof onboardingReference>) {
   let picks: PickCandidate[];
   let anchorVersion: number | undefined;
   try {
@@ -589,8 +103,28 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
     });
   } catch (cause) {
     if (!expectedSourceChange(cause)) throw cause;
+    return { state: "unavailable" as const };
+  }
+  return { state: "current" as const, picks, anchorVersion };
+}
+
+function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined) {
+  if (isBatchReferenceWorkflow(run.envelope.workflow)) return buildBatchReferenceChoices(repositories, run, answer);
+  if (run.envelope.workflow !== "onboarding") return [];
+  const onboarding = onboardingReference(run);
+  const { roster, reference, group, binding } = onboarding;
+  if (roster.state === "resolved") return [];
+  const base = { libraryId: binding.workbookId, typeId: binding.workbookType, referenceDigest: reference.digest,
+    key: binding.rowKey.email, reason: roster.reason };
+  const choice = authenticateOnboardingRosterExecution(repositories, run);
+  if (choice !== undefined) return resolvedRoster({ repositories, run, answer, choice, group, base });
+  const native = pendingReferenceNative(repositories, run);
+  if (run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== ONBOARDING_ROSTER_GATE_ID) {
     return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
   }
+  const available = rosterPicks(repositories, onboarding);
+  if (available.state === "unavailable") return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
+  const { picks, anchorVersion } = available;
   const candidates = picks.map(({ rowNumber: _rowNumber, ...candidate }) => candidate);
   if (candidates.length === 0 || anchorVersion === undefined) return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
   const target = { runId: run.envelope.runId, expectedVersion: run.version, libraryId: binding.workbookId,
@@ -607,15 +141,40 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
     decision: rowPickDecision("pick-row", sheet?.name ?? "Roster rows", action, picks) } }];
 }
 
+function resolvedRoster({ repositories, run, answer, choice, group, base }: {
+  repositories: AuthorityRepositories; run: RunRecord; answer?: DecisionAnswerer;
+  choice: NonNullable<ReturnType<typeof authenticateOnboardingRosterExecution>>;
+  group: ReturnType<typeof onboardingReference>["group"];
+  base: Pick<z.input<typeof RunWorkbookReferenceChoiceWireSchema>, "libraryId" | "typeId" | "referenceDigest" | "key" | "reason">;
+}) {
+  const { row } = choice;
+  const { legalName, livedName } = row.references;
+  const values = [{ fieldId: "email", value: row.binding.rowKey.email }, { fieldId: "fullName", value: legalName }, { fieldId: "livedName", value: livedName }];
+  const chosen = group.find(member => member.digest === row.binding.referenceDigest);
+  const sheet = chosen?.value.snapshot.worksheets.find(sheet => sheet.sheetId === row.binding.sheetId);
+  if (sheet === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  const label = `${sheet.name} · ${legalName}`;
+  return [{ ...base, native: choice.gate.runId === run.envelope.runId ? choice.native : queuedReferenceNative(repositories, run),
+    resolution: { state: "resolved", workbookVersion: row.binding.workbookVersion, resolvedAt: choice.gate.resolvedAt,
+    selected: { sheetId: row.binding.sheetId, rowId: row.binding.rowId, label, values,
+      ...(group.length > 1 ? { referenceDigest: row.binding.referenceDigest, workbookVersion: row.binding.workbookVersion } : {}) },
+    ...(answer === undefined || "source" in choice.gate ? {} : { answer: answer(choice.gate.commandId, { id: "confirm", label }, choice.gate.resolvedAt) }) } }];
+}
+
+function operationNative(repositories: AuthorityRepositories, run: RunRecord, entry: WorkbookOperationRecord) {
+  const event = repositories.timelineEvents.get(operationEventId(run.envelope.runId, entry.libraryId, entry.operation.operationId));
+  if (event?.payload.kind !== "workbook-write-recorded" || event.payload.runId !== run.envelope.runId
+    || event.payload.attempt > run.envelope.attempt || event.payload.traceId !== run.envelope.traceId
+    || event.payload.receiptDigest !== sha256Hex(canonicalJsonStringify(entry.receipt))) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  const native = { eventId: event.eventId, order: event.cursor, runId: run.envelope.runId,
+    attempt: event.payload.attempt, traceId: event.payload.traceId, spanPath: run.envelope.traceId };
+  return native;
+}
+
 export function buildRunWorkbookSection(repositories: AuthorityRepositories, run: RunRecord, answer?: DecisionAnswerer): RunWorkbookWritesWire {
   const entries = capturedOperations(repositories, run);
   return RunWorkbookWritesWireSchema.parse({ runId: run.envelope.runId, referenceChoices: buildReferenceChoices(repositories, run, answer), operations: entries.map(entry => {
-    const event = repositories.timelineEvents.get(operationEventId(run.envelope.runId, entry.libraryId, entry.operation.operationId));
-    if (event?.payload.kind !== "workbook-write-recorded" || event.payload.runId !== run.envelope.runId
-      || event.payload.attempt > run.envelope.attempt || event.payload.traceId !== run.envelope.traceId
-      || event.payload.receiptDigest !== sha256Hex(canonicalJsonStringify(entry.receipt))) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    const native = { eventId: event.eventId, order: event.cursor, runId: run.envelope.runId,
-      attempt: event.payload.attempt, traceId: event.payload.traceId, spanPath: run.envelope.traceId };
+    const native = operationNative(repositories, run, entry);
     const base = { receipt: entry.receipt, native };
     if (entry.receipt.state !== "resolve-required") return { ...base, resolution: { state: "not-required" } };
     const resolving = resolvingEntry(entries, entry);
@@ -642,245 +201,17 @@ export function buildRunWorkbookSection(repositories: AuthorityRepositories, run
   }) });
 }
 
-function claimedRun(repositories: AuthorityRepositories, captured: RunRecord): RunRecord {
-  const run = repositories.runs.get(captured.envelope.runId);
-  if (run?.lifecycle.state !== "running" || run.cancelRequested === true || repositories.deletedRuns.get(captured.envelope.runId) !== undefined
-    || Number(run.claimGeneration) !== Number(captured.claimGeneration)
-    || canonicalJsonStringify(run.envelope) !== canonicalJsonStringify(captured.envelope)
-    || canonicalJsonStringify(run.input) !== canonicalJsonStringify(captured.input)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  return run;
-}
-
-type RunWorkbookServiceDeps = Readonly<{ database: AuthorityDatabase; clock: Clock;
-  resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined }>;
-
-function writeRow(deps: RunWorkbookServiceDeps, repositories: AuthorityRepositories, run: RunRecord, command: z.output<typeof WorkbookReferenceWriteSchema>,
-  copy?: Readonly<{ binding: z.output<typeof OnboardingRosterBindingSchema>; expectedVersion: number }>): WorkbookOperationReceipt {
-  const reference = references(run).find(candidate => candidate.value.request.typeId === command.typeId && candidate.digest === command.referenceDigest);
-  if (reference === undefined || "mode" in reference.value.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const operationId = deriveStableUuid("run-workbook-write-request", canonicalJsonStringify({ runId: run.envelope.runId, writeId: command.writeId,
-    ...(copy === undefined ? {} : { referenceDigest: command.referenceDigest, sheetId: copy.binding.sheetId, rowId: copy.binding.rowId }) }));
-  const previous = repositories.workbooks.runOperations(run.envelope.runId).find(entry => entry.operation.operationId === operationId);
-  if (previous !== undefined && previous.libraryId !== reference.value.snapshot.libraryId) throw new WorkbookLibraryError("WORKBOOK_OPERATION_CONFLICT");
-  const values = Object.fromEntries(command.values.map(cell => [cell.fieldId, cell.value]));
-  if (previous !== undefined && ((previous.operation.source.kind !== "run-reference" && previous.operation.source.kind !== "run")
-    || previous.operation.source.referenceDigest !== command.referenceDigest
-    || previous.operation.change.kind !== "patch" || previous.operation.change.key !== command.key
-    || canonicalJsonStringify(previous.operation.change.values) !== canonicalJsonStringify(values)
-    || copy !== undefined && (previous.operation.change.selection?.sheetId !== copy.binding.sheetId
-      || previous.operation.change.selection.rowId !== copy.binding.rowId || previous.operation.change.selection.expectedVersion !== copy.expectedVersion))) {
-    throw new WorkbookLibraryError("WORKBOOK_OPERATION_CONFLICT");
-  }
-  if (previous !== undefined) {
-    referenceOfOperation(run, previous);
-    appendReceipt(repositories, run, previous.receipt);
-    return previous.receipt;
-  }
-  const descriptor = deps.resolveDescriptor?.(run.envelope.workflow), declaration = descriptor?.workbookReference;
-  if (run.envelope.dryRun || run.cancelRequested === true || repositories.deletedRuns.get(run.envelope.runId) !== undefined
-    || descriptor === undefined || descriptor.contractFingerprint !== run.envelope.contractFingerprint || declaration === undefined
-    || declaration.mode !== "keys" || declaration.id !== reference.value.request.typeId
-    || declaration.id !== reference.value.snapshot.type.id
-    || declaration.keyFieldId !== reference.value.snapshot.type.keyFieldId
-    || canonicalJsonStringify(descriptor.requiredWorkbookFields) !== canonicalJsonStringify(reference.value.request.fields)
-    || !reference.value.request.fields.includes(declaration.keyFieldId)
-    || declaration.writableFields.length === 0
-    || declaration.writableFields.some(field => !reference.value.request.fields.includes(field))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const row = reference.value.snapshot.rows.find(row => row.key === command.key);
-  if (row === undefined || command.values.some(cell => !reference.value.request.fields.includes(cell.fieldId))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const { snapshot } = reference.value, { source, live, expectedVersion: capturedVersion } = runReferenceWriteSource(repositories.workbooks, reference, run.envelope.runId, declaration);
-  if (repositories.workbooks.libraryState(snapshot.libraryId).removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
-  if (repositories.workbooks.read(snapshot.libraryId)?.version === capturedVersion) verifyCurrentWorkbookReference(repositories.workbooks, live);
-  if (command.values.some(cell => !source.authority.writableFields.includes(cell.fieldId))) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const admitted = "selectedRow" in reference.value.request ? reference.value.request.selectedRow : undefined;
-  const matched = run.envelope.workflow !== "onboarding" && row.state === "matched" ? row.matches[0] : undefined;
-  let chosen = admitted ?? (matched === undefined ? undefined : { sheetId: matched.sheetId, rowId: matched.rowId });
-  let expectedVersion = capturedVersion;
-  if (run.envelope.workflow === "onboarding") {
-    const roster = copy === undefined ? onboardingReference(run) : undefined;
-    if (roster !== undefined && roster.copies.length > 0) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    const binding = copy?.binding ?? (roster?.roster.state === "resolved" ? roster.roster.row.binding
-      : authenticateOnboardingRosterExecution(repositories, run)?.row.binding);
-    if (binding === undefined || binding.referenceDigest !== reference.digest
-      || binding.referenceDigest !== command.referenceDigest || binding.workbookId !== reference.value.snapshot.libraryId
-      || binding.workbookType !== command.typeId
-      || binding.rowKey.email !== command.key) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    chosen = { sheetId: binding.sheetId, rowId: binding.rowId };
-    expectedVersion = copy?.expectedVersion ?? binding.workbookVersion;
-  }
-  if (chosen === undefined || chosen.sheetId !== source.authority.sheetId
-    || (run.envelope.workflow !== "onboarding" || copy !== undefined) && !row.matches.some(candidate =>
-      candidate.sheetId === chosen.sheetId && candidate.rowId === chosen.rowId)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-  const selection = { ...chosen, expectedVersion };
-  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, source, reference.value.snapshot.libraryId, operationId,
-    { kind: "patch", key: command.key, values, expectedVersion, selection });
-  appendReceipt(repositories, run, receipt);
-  return receipt;
-}
-
 export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
   return Object.freeze({
-    read(captured: RunRecord, value: z.input<typeof WorkbookReferenceReadRequestSchema>) {
-      const command = WorkbookReferenceReadRequestSchema.parse(value);
-      return deps.database.withAuthorityReadSnapshot(() => {
-        const repositories = deps.database.authority, run = claimedRun(repositories, captured);
-        const sources = referencesFor(run, command.typeId).map(reference => {
-          const read = readRetainedWorkbookReference(repositories.workbooks, reference.bound, command);
-          return { referenceDigest: read.referenceDigest, reference: read.reference };
-        });
-        const first = sources[0];
-        if (first === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-        return WorkbookReferenceReadSchema.parse({ state: "read", ...first, sources });
-      });
-    },
-    readReferenceFields(captured: RunRecord, value: z.input<typeof ReadReferenceFieldsRequestSchema>) {
-      const command = ReadReferenceFieldsRequestSchema.parse(value);
-      return deps.database.withAuthorityReadSnapshot(() => {
-        const repositories = deps.database.authority;
-        const run = claimedRun(repositories, captured);
-        const selection = referencesFor(run, command.typeId);
-        const sheets = selection.flatMap(({ value: reference, digest, bound }) => {
-          const keyField = command.keyField ?? reference.snapshot.type.keyFieldId;
-          const { matchesFor } = retainedRunWorkbookRows(repositories.workbooks, bound, { lookupKeyField: command.keyField,
-            normalizeKey: keyField === "email" ? key => key.trim().toLowerCase() : key => key.trim() });
-          const matches = matchesFor(command.key);
-          return reference.snapshot.worksheets.map(worksheet => ({
-            source: `${digest}/${worksheet.sheetId}`, sheet: worksheet.name,
-            rows: matches.filter(({ sheet }) => sheet.id === worksheet.sheetId).map(({ sheet, row, rowNumber }) => ({
-              row: rowNumber,
-              values: command.columns.flatMap(field => {
-                const columns = sheet.columnBindings?.flatMap((binding, index) =>
-                  binding.fieldId === field && binding.basis !== "unmapped" ? [index] : []) ?? [];
-                if (columns.length > 1) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-                if (columns[0] === undefined) return [];
-                const cell = row.cells[columns[0]]?.value;
-                const value = cell instanceof Date ? cell.toISOString().slice(0, 10)
-                  : typeof cell === "string" || typeof cell === "number" ? String(cell).trim() : "";
-                return [{ field, value }];
-              }),
-            })),
-          }));
-        });
-        const parentReview = onbaseParentReferenceReview(repositories, run, command, selection);
-        return ReadReferenceFieldsResultSchema.parse({ state: "read-fields", sheets, ...(parentReview === undefined ? {} : { parentReview }) });
-      });
-    },
-    resolveReference(repositories: AuthorityRepositories, command: ReferenceCommand, capturedAt: string) {
-      const run = repositories.runs.get(command.target.runId);
-      if (run === undefined || repositories.deletedRuns.get(command.target.runId) !== undefined || run.version !== command.target.expectedVersion
-        || run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== command.target.gateId) {
-        rejectCommandRequest(command, "invalid-state", "The roster gate changed. Reload its row choice.");
-      }
-      if (isBatchReferenceWorkflow(run.envelope.workflow)) return resolveBatchReference(repositories, run, command, capturedAt);
-      if (command.target.gateId !== ONBOARDING_ROSTER_GATE_ID) rejectCommandRequest(command, "invalid-state", "The roster gate changed. Reload its row choice.");
-      const { roster, group, binding } = onboardingReference(run);
-      const chosen = group.find(member => member.digest === (command.payload.referenceDigest ?? (group.length === 1 ? group[0]?.digest : undefined)));
-      if (roster.state !== "resolve-required" || chosen === undefined || command.target.libraryId !== binding.workbookId || command.target.typeId !== binding.workbookType
-        || command.target.referenceDigest !== binding.referenceDigest || command.target.key !== binding.rowKey.email
-        || (command.payload.referenceDigest === undefined) !== (group.length === 1)) {
-        rejectCommandRequest(command, "invalid-state", "The captured roster reference changed.");
-      }
-      let live: ReturnType<typeof liveCandidates>;
-      try { live = liveCandidates(repositories, chosen, binding.rowKey.email); }
-      catch (cause) {
-        if (!expectedSourceChange(cause)) throw cause;
-        rejectCommandRequest(command, "invalid-state", cause.message);
-      }
-      const selected = live.candidates.find(candidate => candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
-      const expectedVersion = command.payload.workbookVersion ?? command.target.workbookVersion;
-      if (live.version !== expectedVersion || selected === undefined || group.length > 1 && command.payload.workbookVersion === undefined) {
-        rejectCommandRequest(command, "invalid-state", "The live roster row changed. Reload its row choice.");
-      }
-      try {
-        const row = onboardingRosterRow({ ...binding, workbookId: chosen.value.snapshot.libraryId, referenceDigest: chosen.digest,
-          workbookVersion: live.version, capturedAt }, selected);
-        return { schemaHash: deriveSchemaHash(OnboardingRosterChoiceSchema, "output"), value: { decision: "selected" as const, row } };
-      } catch (cause) {
-        if (!(cause instanceof z.ZodError)) throw cause;
-        rejectCommandRequest(command, "invalid-state", "The live roster name values are invalid. Correct the workbook before choosing its row.");
-      }
-    },
-    write(captured: RunRecord, value: z.infer<typeof WorkbookReferenceWriteSchema>): WorkbookOperationReceipt {
-      const command = WorkbookReferenceWriteSchema.parse(value);
-      return deps.database.withAuthorityTransaction(repositories => writeRow(deps, repositories, claimedRun(repositories, captured), command));
-    },
-    writeCopies(captured: RunRecord, value: z.infer<typeof WorkbookReferenceWriteSchema>): z.output<typeof WorkbookBatchResultSchema> | undefined {
-      if (captured.envelope.workflow !== "onboarding") return undefined;
-      const command = WorkbookReferenceWriteSchema.parse(value);
-      return deps.database.withAuthorityTransaction(repositories => {
-        const run = claimedRun(repositories, captured);
-        const { roster, copies: resolvedCopies, group } = onboardingReference(run);
-        const primary = roster.state === "resolved" ? roster.row.binding : authenticateOnboardingRosterExecution(repositories, run)?.row.binding;
-        if (primary === undefined) return undefined;
-        const copies = roster.state === "resolved" ? resolvedCopies
-          : onboardingRosterChoiceCopies(group.map(reference => reference.bound), primary.rowKey.email, roster.binding.capturedAt, primary);
-        if (copies.length === 0) return undefined;
-        if (run.envelope.dryRun || command.typeId !== primary.workbookType || command.key !== primary.rowKey.email
-          || command.referenceDigest !== primary.referenceDigest) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-        const gateSelected = roster.state === "resolve-required";
-        const authorizedValues = (binding: typeof primary) => {
-          const reference = group.find(member => member.digest === binding.referenceDigest);
-          const match = reference?.value.snapshot.rows.find(row => row.key === binding.rowKey.email)?.matches
-            .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId);
-          return reference?.value.snapshot.version === binding.workbookVersion ? match?.values : undefined;
-        };
-        const chosen = gateSelected ? authorizedValues(primary) : undefined;
-        const stale = new Set(gateSelected ? copies.filter(copy => {
-          const values = authorizedValues(copy);
-          return chosen === undefined || values === undefined
-            || resolveWorksheetRows([chosen, values], match => match).state !== "resolved";
-        }) : []);
-        const appliedVersions = new Map<string, number>();
-        return WorkbookBatchResultSchema.parse({ state: "batch-recorded", rows: [primary, ...copies].map(binding => {
-          const address = { libraryId: binding.workbookId, sheetId: binding.sheetId, rowId: binding.rowId };
-          if (stale.has(binding)) {
-            return { ...address, state: "refused", code: "WORKBOOK_VERSION_CONFLICT", message: "This row no longer matches the chosen row; update it by hand." };
-          }
-          const expectedVersion = appliedVersions.get(binding.workbookId) ?? binding.workbookVersion;
-          try {
-            const receipt = writeRow(deps, repositories, run, { ...command, referenceDigest: binding.referenceDigest }, { binding, expectedVersion,
-            });
-            if (receipt.state === "applied") appliedVersions.set(binding.workbookId, receipt.version);
-            return { ...address, state: "recorded", operationId: receipt.operationId, receiptState: receipt.state,
-              ...(receipt.reason === undefined ? {} : { reason: receipt.reason }) };
-          } catch (cause) {
-            if (!(cause instanceof WorkbookLibraryError) || cause.code !== "WORKBOOK_METADATA_UNSUPPORTED" && !expectedSourceChange(cause)) throw cause;
-            return { ...address, state: "refused", code: cause.code, message: cause.message };
-          }
-        }) });
-      });
-    },
-    resolve(repositories: AuthorityRepositories, command: RowCommand): WorkbookOperationReceipt {
-      const run = repositories.runs.get(command.target.runId);
-      if (run === undefined || repositories.deletedRuns.get(command.target.runId) !== undefined || run.version !== command.target.expectedVersion) {
-        rejectCommandRequest(command, "invalid-state", "The workbook run changed. Reload its row choice.");
-      }
-      const entries = capturedOperations(repositories, run);
-      const original = entries.find(entry => entry.libraryId === command.target.libraryId && entry.operation.operationId === command.target.operationId);
-      if (original === undefined || original.receipt.state !== "resolve-required" || resolvingEntry(entries, original) !== undefined
-        || sha256Hex(canonicalJsonStringify(original.receipt)) !== command.target.receiptDigest) {
-        rejectCommandRequest(command, "invalid-state", "The retained workbook choice changed.");
-      }
-      const reference = referenceOfOperation(run, original);
-      const change = original.operation.change;
-      if (change.kind !== "patch" && change.kind !== "add") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      let live: ReturnType<typeof liveOperationCandidates>;
-      try { live = liveOperationCandidates(repositories, reference, original, change.key); }
-      catch (cause) {
-        if (!expectedSourceChange(cause)) throw cause;
-        rejectCommandRequest(command, "invalid-state", "The captured workbook source changed. Reload its row choice.");
-      }
-      if (live.version !== command.target.workbookVersion || !live.candidates.some(candidate => candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId)) {
-        rejectCommandRequest(command, "invalid-state", "The live workbook row changed. Reload its row choice.");
-      }
-      if (original.operation.source.kind !== "run" && original.operation.source.kind !== "run-reference") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, original.operation.source, original.libraryId,
-        deriveStableUuid("run-workbook-row-resolution", command.commandId), { kind: "patch", key: change.key, values: change.values,
-          expectedVersion: live.version, selection: { ...command.payload, expectedVersion: live.version },
-          resolves: { operationId: original.operation.operationId, receiptDigest: command.target.receiptDigest } });
-      if (receipt.state !== "applied") rejectCommandRequest(command, "invalid-state", "The selected row cannot accept the captured change; operator-owned cells remain protected.");
-      appendReceipt(repositories, run, receipt, command.commandId);
-      return receipt;
-    },
+    read: read.bind(undefined, deps),
+    readReferenceFields: readReferenceFields.bind(undefined, deps),
+    resolveReference,
+    write: write.bind(undefined, deps),
+    writeCopies: writeCopies.bind(undefined, deps),
+    resolve: resolve.bind(undefined, deps),
   });
 }
+
+export { workbookInputBinding, workbookStartChildInput } from "./workbook-input.js";
+export { authenticateOnboardingRosterChoice, authenticateOnboardingRosterExecution,
+  authenticateWorkbookReferenceChoice, authenticateWorkbookReferenceExecution } from "./workbook-audit.js";

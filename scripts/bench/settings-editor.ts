@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { benchGit } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -65,7 +65,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
           }
           const stats = (values: readonly number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: Math.max(...values) });
           const build = samples.map(sample => sample.buildCpuMs);
-          return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() },
             mainCpuMs: stats(samples.map(sample => sample.mainCpuMs)), protectedReadCpuMs: stats(samples.map(sample => sample.protectedReadCpuMs)),
             editorCpuMs: stats(samples.map(sample => sample.editorCpuMs)), buildCpuMs: stats(build),

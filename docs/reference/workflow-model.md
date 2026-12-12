@@ -276,7 +276,9 @@ The checks have distinct owners:
 | --- | --- |
 | Group membership, exact entry references, duplicate ids, cycles, omission dependencies | `src/workflow-kit/workflow-definition.ts` |
 | Graph dependencies, node kinds, branch targets, transaction options, gate declarations | `src/workflow-kit/flow.ts` |
-| Contract effects, schemas, timeline completeness, result and display paths | `src/workflow-kit/workflow.ts` |
+| Contract effects and schemas | `src/workflow-kit/workflow-validation.ts` |
+| Timeline completeness | `src/workflow-kit/workflow-projections.ts` |
+| Result and display paths | `src/workflow-kit/workflow-sources.ts` |
 | Exact store and contract-object resolution | `composeWorkflowModule` in `src/workflow-kit/workflow-definition.ts` |
 | Module roles, short codes, implementation bindings | `src/workflow-kit/validation/workflow-module-audit.ts` |
 | Descriptor import closure and registry conformance | `tests/architecture/workflow-kit/descriptor-coverage.test.ts` |

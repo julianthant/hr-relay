@@ -1,9 +1,10 @@
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { isDeepStrictEqual } from "node:util";
+import { notificationStream } from "./notification-stream.js";
 import { notificationReadsOnModel, openNotifications } from "./notification-sources.js";
-import { compareNotificationRows, notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
-import { upsertListedRow, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
+import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
+import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import { NotificationCollectionOperationSchema, notificationCollectionTarget, type NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
@@ -218,26 +219,8 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
   const { list, collection } = input.notificationReads ?? composeNotificationReads(database);
   const { project, position, retained, within } = createNotificationListProjector(input, list);
   const snapshot = (actor: string) => database.withAuthorityReadSnapshot(() => project(actor, clock.nowMs()));
-  let streamed: readonly NotificationWire[] | undefined;
-  let pollFailure: Error | undefined, pollPending: Promise<void> | undefined;
   const model = readLanes?.model;
   if (readLanes !== undefined && model === undefined) throw new Error("notification-model-missing");
-  const listListeners = new Set<() => void>();
-  const notify = () => { for (const listener of listListeners) listener(); };
-  const settlePoll = (rows: NotificationWire[]) => {
-    const changed = pollFailure !== undefined || !isDeepStrictEqual(rows, streamed);
-    pollFailure = undefined;
-    streamed = rows;
-    if (changed) notify();
-  };
-  const reportPollFailure = (error: unknown) => {
-    if (!(error instanceof Error)) throw error;
-    if (pollFailure === undefined) {
-      pollFailure = error;
-      input.reportListReadFailure?.();
-    }
-    notify();
-  };
   return {
     withSnapshot: (actor, respond) => database.withAuthorityReadSnapshot(() => {
       const rows = project(actor, clock.nowMs());
@@ -253,43 +236,13 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     target: (id, actor) => database.withAuthorityReadSnapshot(() => notificationTarget(id, actor)),
     status: notificationObserver.status,
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
-    streamList: {
-      read: model === undefined ? () => {
-        const rows = snapshot(LOCAL_OPERATOR_ACTOR_ID);
-        streamed ??= rows;
-        return rows;
-      } : async () => {
-        const rows = (await openNotifications(model)).list;
-        streamed ??= rows;
-        return rows;
+    ...notificationStream({
+      snapshot, reportListReadFailure: input.reportListReadFailure,
+      readLaneList: model === undefined ? undefined : async () => (await openNotifications(model)).list,
+      current: rows => {
+        const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
+        return prior?.rows === rows && prior.position === position() && within(prior, clock.nowMs());
       },
-      notePublication: row => {
-        if (streamed !== undefined) streamed = [...upsertListedRow(streamed, row)].sort(compareNotificationRows);
-      },
-      onChange: listener => { listListeners.add(listener); return () => { listListeners.delete(listener); }; },
-    },
-    pollList: () => {
-      if (streamed === undefined || listListeners.size === 0) return;
-      if (model !== undefined) {
-        if (pollPending !== undefined) return pollPending;
-        const before = streamed;
-        pollPending = openNotifications(model).then(({ list: rows }) => {
-          if (streamed === before) settlePoll(rows);
-        }, (error: unknown) => {
-          if (streamed === before) reportPollFailure(error);
-        }).finally(() => { pollPending = undefined; });
-        return pollPending;
-      }
-      const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
-      let rows: NotificationWire[];
-      try {
-        if (pollFailure === undefined && prior?.rows === streamed && prior.position === position() && within(prior, clock.nowMs())) return;
-        rows = snapshot(LOCAL_OPERATOR_ACTOR_ID);
-      } catch (error) {
-        reportPollFailure(error);
-        return;
-      }
-      settlePoll(rows);
-    },
+    }),
   };
 }

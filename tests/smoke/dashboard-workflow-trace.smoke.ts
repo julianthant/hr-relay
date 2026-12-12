@@ -1,4 +1,3 @@
-/** Workflow trace: a started run is followed through running, its gate and done, and its write is recorded once. */
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { answerScriptedGate, seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, ONBOARDING_EMAIL, ONBOARDING_SCRIPT, PERSON_LOOKUP_SCRIPT, SEPARATIONS_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
@@ -54,7 +53,7 @@ test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Fo
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
 
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -63,7 +62,6 @@ test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Fo
   await expect(row).toContainText("Running");
   expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "parked-gate" } });
 
-  // The answer is held in flight: a second press while it is pending must not send a second command.
   const answers: string[] = [];
   let release: () => void = () => undefined;
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -142,7 +140,6 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect(row).toContainText("Done");
   expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "save-transaction", eid: "10812345" }]);
 
-  // Logs opens from a press on the row itself.
   await page.goto(page.url().replace(/[?&]run=[^&]*/u, ""));
   await expect(page.getByText("No run open")).toBeVisible();
   await row.click();
@@ -155,7 +152,7 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { script: PERSON_LOOKUP_SCRIPT });
   failures.allow(new RegExp(String.raw`^(?:http 500: GET |console: Failed to load resource: the server responded with a status of 500 \(Internal Server Error\) )http://127\.0\.0\.1:\d+/api/v1/runs/${runId}/logs$`, "u"),
     "The seeded Person Lookup run's logs cannot resolve a data origin for its UCPath search, so the panel's Logs read fails; Rerun does not need it.");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
@@ -172,7 +169,6 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   await menu.click();
   await rerun.click();
   await expect.poll(started.sent, { message: "the held Rerun reached the server" }).toBe(1);
-  // A finished run reruns in one click: no dialog opens, and a second press while it queues is refused.
   await expect(page.getByRole("dialog", { name: "Rerun", exact: true })).toBeHidden();
   await menu.click();
   await rerun.click();
@@ -245,7 +241,7 @@ test("Work-Study: Cancel on a run parked at its gate ends it as Cancelled and wr
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -289,7 +285,7 @@ test("Person Lookup: start, each step held, done, and nothing written", async ({
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { script: PERSON_LOOKUP_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -304,7 +300,6 @@ test("Person Lookup: start, each step held, done, and nothing written", async ({
 
 const crmDocFiles = (directory: string): string[] => { try { return readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".zip")); } catch { return []; } };
 
-/** The workflow is a hidden source (#437): it has no sidebar entry or queue, so the run is reached by URL and the rest is asserted through the API. */
 async function openHiddenRun(page: import("@playwright/test").Page, baseUrl: string, day: string, runId: string): Promise<void> {
   const url = new URL("/", baseUrl);
   url.searchParams.set("day", day);
@@ -317,7 +312,7 @@ test("CRM Document Download: started through the API, each step held, done in th
   const status = async (runId: string) => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status;
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000001"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -336,7 +331,7 @@ test("CRM Document Download: a failed download shows Failed in the run panel and
   const request = seededRequestOver(seeded.baseUrl);
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000002"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -347,16 +342,14 @@ test("CRM Document Download: a failed download shows Failed in the run panel and
   expect(crmDocFiles(seeded.scripted.documentsDirectory())).toHaveLength(0);
 });
 
-/** Starts an Emergency Contact run for the people (employee IDs) its PDF holds and drives it through the OCR child's identity lookups to the review gate. */
 async function startEmergencyContact(seeded: SeededServer, failures: { allow(pattern: RegExp, reason: string): void }, people: string) {
   const request = seededRequestOver(seeded.baseUrl);
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const submission = await seeded.scripted.submission(EMERGENCY_CONTACT_SCRIPT, people);
-  const runId = await startScriptedRun(request, SEEDED_NOW, people, seeded.scripted.ocrRosterReference(), EMERGENCY_CONTACT_SCRIPT, submission);
+  const runId = await startScriptedRun(request, SEEDED_NOW, people, { reference: seeded.scripted.ocrRosterReference(), script: EMERGENCY_CONTACT_SCRIPT, submission });
   return { request, runId };
 }
 
-/** Answers the OCR review's gate with the command its approve control sends and drives the run on, from the members' first step. */
 async function releaseEmergencyContact(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, runId: string) {
   const parked = await seeded.scripted.drive(runId);
   let position = parked.position;
@@ -427,10 +420,9 @@ test("Emergency Contact: a Save whose answer is lost parks the person's run and 
   expect(seeded.scripted.writes()).toHaveLength(1);
 });
 
-/** Starts an I-9 Check Start run for the two scripted people, then drives it to where both PDF reviews wait; each OCR child parks on its own drive. */
 async function startI9ToReview(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, subject = "10000001,10000002"): Promise<string> {
   const submission = await seeded.scripted.submission(I9_CHECK_START_SCRIPT, subject);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "", seeded.scripted.i9Reference(), I9_CHECK_START_SCRIPT, submission);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "", { reference: seeded.scripted.i9Reference(), script: I9_CHECK_START_SCRIPT, submission });
   for (const _review of subject.split(",")) {
     const parked = await seeded.scripted.drive(runId);
     expect(parked.position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });
@@ -492,7 +484,7 @@ test("Separations: start, each step held, done, and one write to UCPath and one 
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Separations");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "4501", undefined, SEPARATIONS_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "4501", { script: SEPARATIONS_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -524,13 +516,13 @@ const onboardingStarted = async ({ dashboard, seeded, page, failures }: { dashbo
   await dashboard.open();
   await dashboard.openWorkflow("Onboarding");
   const roster = seeded.scripted.onboardingRosterReference([[ONBOARDING_EMAIL, "Fixture Hire"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, ONBOARDING_EMAIL, roster, ONBOARDING_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, ONBOARDING_EMAIL, { reference: roster, script: ONBOARDING_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   return { request, runId, row };
 };
 const approveHire = (request: ReturnType<typeof seededRequestOver>, runId: string) =>
-  answerScriptedGate(request, SEEDED_NOW, runId, ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema, { decision: "new-hire", ruledOut: [] });
+  answerScriptedGate(request, SEEDED_NOW, runId, { gateId: ONBOARDING_WRITE_REVIEW_GATE, schema: OnboardingWriteApprovalSchema, value: { decision: "new-hire", ruledOut: [] } });
 
 test("Onboarding: start, each step held, the hire review answered, done, and the hire submitted once", async ({ dashboard, seeded, page, failures }) => {
   const { request, runId, row } = await onboardingStarted({ dashboard, seeded, page, failures });
@@ -564,14 +556,13 @@ test("Onboarding: start, each step held, the hire review answered, done, and the
   expect(seeded.scripted.writes()).toHaveLength(2);
 });
 
-/** Each step, broken, ends the run as Failed; the writes before it stand and the ones after it never happen. */
 for (const [step, writesBefore] of [["resolve-action", 0], ["document", 0], ["name-search", 0], ["job-summary", 0], ["timecard-search", 0], ["timecard", 0], ["file-termination", 0], ["finalize-kuali", 1]] as const) {
   test(`Separations: a failed ${step} step shows Failed on the row and leaves ${String(writesBefore)} write${writesBefore === 1 ? "" : "s"}`, async ({ dashboard, seeded, page, failures }) => {
     const request = seededRequestOver(seeded.baseUrl);
     failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
     await dashboard.open();
     await dashboard.openWorkflow("Separations");
-    const runId = await startScriptedRun(request, SEEDED_NOW, "4502", undefined, SEPARATIONS_SCRIPT);
+    const runId = await startScriptedRun(request, SEEDED_NOW, "4502", { script: SEPARATIONS_SCRIPT });
     const row = page.locator(`[data-demo-row-id="${runId}"]`);
     await expect(row).toBeVisible();
     const run = await seeded.scripted.drive(runId);
@@ -614,7 +605,6 @@ async function holdDayCursor(seeded: SeededServer): Promise<Record<string, strin
 }
 
 test("Onboarding: a hire submit whose answer is lost parks the run and is asked for once", async ({ dashboard, seeded, page, failures }) => {
-  // Queuing the hire changes the day counts and publishes a snapshot above this cursor.
   const resume = await holdDayCursor(seeded);
   const { request, runId } = await onboardingStarted({ dashboard, seeded, page, failures });
   const first = await seeded.scripted.drive(runId);

@@ -19,8 +19,7 @@ export function createPersonLookupProvenanceCheckpoint(input: {
     nodeId: string,
     outputSchema: z.ZodType,
     output: unknown,
-    provenance: readonly FactProvenance[],
-    writtenAt = input.now,
+    { provenance, writtenAt = input.now }: { provenance: readonly FactProvenance[]; writtenAt?: string },
   ): RunCheckpointRecord {
     return RunCheckpointRecordSchema.parse({
       workflowId: "person-lookup",
