@@ -3,16 +3,9 @@ import type { SharePointBrowserTransferInput, SharePointBrowserTransferResult } 
 export async function sharePointBrowserTransport(input: SharePointBrowserTransferInput): Promise<SharePointBrowserTransferResult> {
   const chunks: string[] = [];
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let refusal: Readonly<{ state: "transfer-refused" }> | undefined;
-  let tooLarge = false;
-  const cleanupFailures: ("reader-cancel" | "reader-release")[] = [];
-  try {
-    if (location.origin !== input.origin || new URL(input.url).origin !== input.origin) throw new Error("scope");
-    const response = await fetch(input.url, { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
-      headers: { Accept: input.kind === "json" ? "application/json;odata=nometadata" : "*/*" }, signal: input.controller.signal });
-    reader = response.body?.getReader();
-    if (reader === undefined || response.status !== 200 || response.redirected || new URL(response.url).origin !== input.origin
-      || new URL(response.url).href !== new URL(input.url).href) throw new Error("response");
+  let failed = false, tooLarge = false, cleanupFailed = false;
+  const checks = { validate(response: Response) {
+    if (response.status !== 200 || response.redirected || new URL(response.url).origin !== input.origin || new URL(response.url).href !== new URL(input.url).href) throw new Error("response");
     const length = response.headers.get("content-length");
     if (length !== null && (!/^\d+$/u.test(length) || !Number.isSafeInteger(Number(length)))) throw new Error("length");
     if (length !== null && Number(length) > input.limit) { tooLarge = true; throw new Error("limit"); }
@@ -21,14 +14,21 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
       ? ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"]
       : ["text/csv", "application/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"];
     if (!allowed.includes(media)) throw new Error("media");
-    const pending = new Uint8Array(64 * 1024);
-    let used = 0, total = 0, prefix = "";
-    // An object method keeps tsx's name helper out of the browser transport.
+  }, scope() { if (location.origin !== input.origin || new URL(input.url).origin !== input.origin) throw new Error("scope"); } };
+  try {
+    checks.scope();
+    const response = await fetch(input.url, { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
+      headers: { Accept: input.kind === "json" ? "application/json;odata=nometadata" : "*/*" }, signal: input.controller.signal });
+    reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("response");
+    checks.validate(response);
+    let pending = "", total = 0, prefix = "";
     const output = {
-      emit() {
-        let binary = "";
-        for (let index = 0; index < used; index++) binary += String.fromCharCode(pending[index]);
-        chunks.push(btoa(binary)); used = 0;
+      append(value: Uint8Array) {
+        for (const byte of value) {
+          pending += String.fromCharCode(byte);
+          if (pending.length === 64 * 1024) { chunks.push(btoa(pending)); pending = ""; }
+        }
       },
     };
     while (true) {
@@ -37,21 +37,15 @@ export async function sharePointBrowserTransport(input: SharePointBrowserTransfe
       total += part.value.byteLength;
       if (total > input.limit) { tooLarge = true; throw new Error("limit"); }
       if (prefix.length < 512) prefix += new TextDecoder().decode(part.value.subarray(0, 512 - prefix.length));
-      let offset = 0;
-      while (offset < part.value.length) {
-        const count = Math.min(pending.length - used, part.value.length - offset);
-        pending.set(part.value.subarray(offset, offset + count), used); used += count; offset += count;
-        if (used === pending.length) output.emit();
-      }
+      output.append(part.value);
     }
     if (total === 0 || /^\s*<(?:!doctype\s+html|html|form)(?:\s|>)/iu.test(prefix)) throw new Error("body");
-    if (used > 0) output.emit();
-  } catch { refusal = { state: "transfer-refused" }; }
-  finally {
+    if (pending.length > 0) chunks.push(btoa(pending));
+  } catch { failed = true; chunks.length = 0; } finally {
     if (reader !== undefined) {
-      try { await reader.cancel(); } catch { cleanupFailures.push("reader-cancel"); }
-      try { reader.releaseLock(); } catch { cleanupFailures.push("reader-release"); }
+      try { await reader.cancel(); } catch { cleanupFailed = true; }
+      try { reader.releaseLock(); } catch { cleanupFailed = true; }
     }
   }
-  return { chunks: refusal === undefined ? chunks : [], failed: refusal !== undefined, tooLarge, cleanupFailed: cleanupFailures.length !== 0 };
+  return { chunks, failed, tooLarge, cleanupFailed };
 }

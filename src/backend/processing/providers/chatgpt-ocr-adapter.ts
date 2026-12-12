@@ -29,6 +29,50 @@ class InvalidOcrResponseError extends ChatGptAccountError {
   constructor(readonly reason: string) { super("CHATGPT_OCR_INVALID"); }
 }
 
+async function readPageBytes(deps: ChatGptOcrPageDependencies, input: z.infer<typeof OcrExtractionRequestSchema>, current: () => void) {
+  const chunks: Buffer[] = []; let size = 0;
+  const stream = await deps.artifacts.open(input.page).catch(error => {
+    if (error instanceof ArtifactReadClosureUnprovedError) throw new ChatGptResourceClosureUnprovedError(error);
+    throw error;
+  });
+  let readFailure: { readonly error: unknown } | undefined;
+  try {
+    current();
+    for await (const chunk of stream) {
+      current();
+      if (!(chunk instanceof Uint8Array)) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+      size += chunk.byteLength;
+      if (size > input.page.bytes) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+      chunks.push(Buffer.from(chunk));
+    }
+  } catch (error) { readFailure = { error }; }
+  try { stream.destroy(); }
+  catch (error) { throw new ChatGptResourceClosureUnprovedError(readFailure === undefined ? error
+    : new AggregateError([readFailure.error, error], "OCR artifact read and closure failed")); }
+  if (readFailure !== undefined) throw readFailure.error;
+  current();
+  const bytes = Buffer.concat(chunks);
+  if (size !== input.page.bytes || createHash("sha256").update(bytes).digest("hex") !== input.page.sha256)
+    throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  return bytes;
+}
+
+async function validatePdf(bytes: Buffer, current: () => void) {
+  const { pdf } = await import("pdf-to-img");
+  current();
+  const document = await pdf(bytes);
+  let pdfFailure: { readonly error: unknown } | undefined;
+  try {
+    current();
+    if (document.length !== 1) throw new InvalidOcrResponseError("OCR requires exactly one PDF page.");
+  } catch (error) { pdfFailure = { error }; }
+  try { await document.destroy(); }
+  catch (error) { throw new ChatGptResourceClosureUnprovedError(pdfFailure === undefined ? error
+    : new AggregateError([pdfFailure.error, error], "OCR PDF validation and closure failed")); }
+  if (pdfFailure !== undefined) throw pdfFailure.error;
+  current();
+}
+
 export function createChatGptOcrPageReader(deps: ChatGptOcrPageDependencies) {
   return Object.freeze({ async readPage(inputValue: unknown, signal: AbortSignal) {
     return deps.account.withOcrOperation(async operation => {
@@ -37,45 +81,8 @@ export function createChatGptOcrPageReader(deps: ChatGptOcrPageDependencies) {
       const capturedAt = deps.clock.now().toISOString(), input = OcrExtractionRequestSchema.parse(inputValue);
       const mediaType = z.enum([...ChatGptImageMediaTypeSchema.options, "application/pdf"]).parse(input.page.mediaType);
       if (input.page.bytes === 0 || input.page.bytes > 21_000_000) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-      const chunks: Buffer[] = []; let size = 0;
-      const stream = await deps.artifacts.open(input.page).catch(error => {
-        if (error instanceof ArtifactReadClosureUnprovedError) throw new ChatGptResourceClosureUnprovedError(error);
-        throw error;
-      });
-      let readFailure: { readonly error: unknown } | undefined;
-      try {
-        current();
-        for await (const chunk of stream) {
-          current();
-          if (!(chunk instanceof Uint8Array)) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-          size += chunk.byteLength;
-          if (size > input.page.bytes) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-          chunks.push(Buffer.from(chunk));
-        }
-      } catch (error) { readFailure = { error }; }
-      try { stream.destroy(); }
-      catch (error) { throw new ChatGptResourceClosureUnprovedError(readFailure === undefined ? error
-        : new AggregateError([readFailure.error, error], "OCR artifact read and closure failed")); }
-      if (readFailure !== undefined) throw readFailure.error;
-      current();
-      const bytes = Buffer.concat(chunks);
-      if (size !== input.page.bytes || createHash("sha256").update(bytes).digest("hex") !== input.page.sha256)
-        throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-      if (mediaType === "application/pdf") {
-        const { pdf } = await import("pdf-to-img");
-        current();
-        const document = await pdf(bytes);
-        let pdfFailure: { readonly error: unknown } | undefined;
-        try {
-          current();
-          if (document.length !== 1) throw new InvalidOcrResponseError("OCR requires exactly one PDF page.");
-        } catch (error) { pdfFailure = { error }; }
-        try { await document.destroy(); }
-        catch (error) { throw new ChatGptResourceClosureUnprovedError(pdfFailure === undefined ? error
-          : new AggregateError([pdfFailure.error, error], "OCR PDF validation and closure failed")); }
-        if (pdfFailure !== undefined) throw pdfFailure.error;
-        current();
-      }
+      const bytes = await readPageBytes(deps, input, current);
+      if (mediaType === "application/pdf") await validatePdf(bytes, current);
       const metadata = { formType: input.formType, sourceSha256: input.page.sha256, sourcePage: input.sourcePage,
         source: { kind: "provider" as const, providerId: CHATGPT_OCR_PROVIDER_ID, modelId: deps.model }, readAt: capturedAt };
       current();

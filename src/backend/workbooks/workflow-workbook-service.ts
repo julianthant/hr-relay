@@ -10,14 +10,16 @@ import type { Clock } from "../../rules/time/clock.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { type WorkbookLibraryRepository } from "./workbook-library-service.js";
 
-export function createWorkflowWorkbookService(deps: Readonly<{ repository: WorkbookLibraryRepository; clock: Clock;
+type WorkflowDependencies = Readonly<{ repository: WorkbookLibraryRepository; clock: Clock;
   publicationSource?: () => Readonly<{ workflowId: string; workflowLabel: string; partitionDay: string }>;
   references?: Readonly<{ runId: string; write(command: z.infer<typeof WorkbookReferenceWriteSchema>): WorkbookOperationReceipt;
     writeCopies?(command: z.infer<typeof WorkbookReferenceWriteSchema>): z.infer<typeof WorkbookBatchResultSchema> | undefined;
     read?(command: z.infer<typeof WorkbookReferenceReadRequestSchema>): z.infer<typeof WorkbookReferenceReadSchema>;
     readFields?(command: z.infer<typeof ReadReferenceFieldsRequestSchema>): z.infer<typeof ReadReferenceFieldsResultSchema> }>;
-}>) {
-  return Object.freeze({
+}>;
+
+function referenceReaders(deps: WorkflowDependencies) {
+  return {
     readReference(runIdValue: unknown, commandValue: unknown, signal: AbortSignal) {
       const runId = RunIdSchema.parse(runIdValue), command = WorkbookReferenceReadRequestSchema.parse(commandValue);
       signal.throwIfAborted();
@@ -34,6 +36,12 @@ export function createWorkflowWorkbookService(deps: Readonly<{ repository: Workb
       signal.throwIfAborted();
       return result;
     },
+  };
+}
+
+export function createWorkflowWorkbookService(deps: WorkflowDependencies) {
+  return Object.freeze({
+    ...referenceReaders(deps),
     async publish(runIdValue: unknown, commandValue: unknown, signal: AbortSignal): Promise<z.output<typeof WorkflowWorkbookResultSchema>> {
       const runId = RunIdSchema.parse(runIdValue), command = WorkflowWorkbookCommandSchema.parse(commandValue);
       if ("kind" in command) {
