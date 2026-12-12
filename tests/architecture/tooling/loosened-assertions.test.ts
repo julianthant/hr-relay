@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import {
   caseSource,
@@ -11,38 +10,10 @@ import {
   testTitle,
 } from "./fixtures/loosened-assertion-cases.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { findLoosenedAssertions } from "./helpers/loosened-assertions.js";
+import { checkRulings, findLoosenedAssertions, formatViolation } from "./helpers/loosened-assertions.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
 const ledgerPath = "tests/architecture/tooling/helpers/loosened-assertion-rulings.json";
-const rulingLedger = z.array(z.strictObject({
-  path: z.string().regex(/^tests\/.+\.test\.tsx?$/u),
-  title: z.string().min(1),
-  line: z.string().min(1),
-  ruling: z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*#issuecomment-[1-9]\d*$/u),
-}));
-
-type Violation = ReturnType<typeof findLoosenedAssertions>[number];
-
-function formatViolation({ path, title, line, lineNumber }: Violation): string {
-  return `${path}:${lineNumber} [${title}] removed or weakened: ${line}`;
-}
-
-function checkRulings(changedPaths: ReadonlySet<string>, violations: readonly Violation[], text: string): string[] {
-  const ledger = rulingLedger.safeParse(JSON.parse(text));
-  if (!ledger.success) throw new Error(`Invalid loosened-assertion ruling ledger: ${ledger.error.message}`);
-  const remaining = [...violations];
-  const problems: string[] = [];
-  for (const { path, title, line, ruling } of ledger.data) {
-    if (!changedPaths.has(path)) continue;
-    const index = remaining.findIndex(violation =>
-      violation.path === path && violation.title === title && violation.line === line);
-    if (index === -1) problems.push(`Unused assertion ruling for ${path} [${title}] ${line} (${ruling})`);
-    else remaining.splice(index, 1);
-  }
-  return [...problems, ...remaining.map(formatViolation)];
-}
-
 const removed = { path: testFile, title: testTitle, line: countAssertion, lineNumber: 3 };
 
 describe("loosened assertions", () => {
@@ -145,7 +116,9 @@ describe("loosened assertions", () => {
     expect(findLoosenedAssertions(testFile, before, after)).toEqual([]);
   });
 
-  const applyRulingLedger = checkRulings.bind(null, new Set([testFile]));
+  function applyRulingLedger(violations: ReturnType<typeof findLoosenedAssertions>, text: string): string[] {
+    return checkRulings(new Set([testFile]), violations, text);
+  }
 
   it("accepts an exact ruling for one violation without suppressing a second", () => {
     const before = caseSource([exactAssertion, countAssertion]);
