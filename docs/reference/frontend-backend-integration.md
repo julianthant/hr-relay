@@ -187,7 +187,7 @@ field membership and discriminated states. The client checks identity as well as
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
-| Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]` |
+| Day events | `subscriptions/subscription.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
 storage, and readiness. `DashboardDayWire` carries the selected day's queue,
@@ -423,6 +423,12 @@ later `change.monthCountResult` with `state: "available"` and the count array as
 reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
 the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
 subscription supplies month counts in its first snapshot.
+
+The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
+`onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
+`change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
+after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
+month counts, so the pending state has no visible placeholder.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
 topics, never patched. A Settings or notification list read still pending when the first day

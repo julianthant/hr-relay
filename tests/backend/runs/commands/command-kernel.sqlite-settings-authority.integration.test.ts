@@ -34,7 +34,7 @@ describe("SQLite settings authority", () => {
       intakeProjections: NO_INTAKE_PROJECTIONS,
       descriptors: { resolve: (id) => DESCRIPTORS.find((descriptor) => String(descriptor.id) === id) },
       writeResolution: { recheck: unused, resolveAbsent: unused },
-      workerRuntime: { pool: { ...unusedWorkerPool(), admit: async (_commandId, options) => { if (!options.preflight) effects++; } } },
+      workerRuntime: { pool: { ...unusedWorkerPool(), admit: async () => { effects++; } } },
     });
     const command = { family: "worker-browser", type: "plan-worker-count", commandId: pending.commandId,
       requestedAt: pending.requestedAt, requestedBy: "local-operator", source: "dashboard",
@@ -50,7 +50,6 @@ describe("SQLite settings authority", () => {
     assert.deepEqual(f.store.read(), before);
     assert.deepEqual(readFileSync(path), bytes);
     assert.equal(f.execute(pending).state, "applied");
-    // Positive control: the same valid pool request reaches its effect with a fresh ID.
     assert.equal((await kernel.executeWorkerPool({ ...command, commandId: randomUUID() })).state, "applied");
     assert.equal(effects, 1);
     assert.deepEqual(readFileSync(path), bytes);

@@ -1,5 +1,5 @@
-import { DS_STATUS } from "../../../src/dashboard/ds/ui.js";
 // @vitest-environment jsdom
+import { DS_STATUS } from "../../../src/dashboard/ds/ui.js";
 import assert from "node:assert/strict";
 import { act, createElement, StrictMode, useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -56,11 +56,10 @@ function selection(rowsInput: readonly Partial<ActivityPopulationRun>[] = [{ sta
   return ActivityPopulationSelectionSchema.parse({ report: { ...report, snapshot: { ...identity, token: "as1.fixture.signature" } }, population, successfulTiming, snapshot: { ...identity, reportToken: "as1.fixture.signature", populationDigest: sha256Hex(canonicalJsonStringify({ population, successfulTiming })), token: "ap1.fixture.signature" } });
 }
 const monthCounts = new WeakMap<object, Map<string, number>>();
-/** What the day stream does when a run on `day` moves: a frame whose month count for that day grew. */
 function changeRunData(client: object, day: string): void {
   const counts = monthCounts.get(client) ?? new Map<string, number>(); monthCounts.set(client, counts);
   counts.set(day, (counts.get(day) ?? 0) + 1);
-  noteRunData(client, { day, queueSurfaces: [], monthCounts: [...counts].map(([day, count]) => ({ day, count })) } as unknown as DashboardDayWire);
+  noteRunData(client, { day, queueSurfaces: [], monthCounts: [...counts].map(([day, count]) => ({ day, count })) } as unknown as DashboardDayWire, undefined, "ready");
 }
 function browseResult(selected: ActivityPopulationSelection, browse: ActivityPopulationBrowse): ActivityPopulationBrowseResult {
   const all = selected.population.filter(row => browse.metric === "completed" ? row.status === "done" : browse.metric === "timed" ? row.status === "done" && row.parentRunId === null && row.durationMs !== null : browse.metric === "failed" ? row.status === "failed" : ["queued", "running", "cancelling", "blocked", "awaiting-approval"].includes(row.status));
