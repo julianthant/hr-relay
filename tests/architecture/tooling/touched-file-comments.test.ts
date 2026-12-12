@@ -120,6 +120,8 @@ describe("deleted obligations", () => {
       ' * at module initialization. */',
       '// Save before',
       '// loading the module.',
+      'load();',
+      '// Columns follow INTERRUPTS: the pending interrupt before the event.',
       statement,
     ].join("\n");
     expect(auditTouchedFile({ path: sourcePath, before, after: statement })).toEqual([
@@ -138,7 +140,7 @@ describe("deleted obligations", () => {
 it.each([
   ["src/profile.ts", 'type ProfileBinding = { moduleInitialization: true };'],
   ["scripts/lint/profile.ts", 'context.report({ message: "Check profile binding at module initialization" });'],
-  ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding).toBeDefined(); });'],
+  ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
 ])("requires changed profile enforcement in %s even for a deleted source file", (path, proof) => {
   const before = "// Profile binding occurs at module initialization.";
   const read = (prior: string) => (args: string[]) => {
@@ -152,4 +154,28 @@ it.each([
     "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
   ]);
   expect(auditChanges(read(""), "base", [])).toEqual([]);
+});
+
+it.each([
+  'it("checks module initialization", () => { expect(profileBinding).toBeDefined(); });',
+  ...["skipIf(true)", "runIf(false)", "skip", "todo", "fails"].flatMap(modifier => {
+    const assertion = 'expect(profileBinding.phase).toBe("module initialization");';
+    return [
+      `it.${modifier}("binds", () => { ${assertion} });`,
+      `test.${modifier}("binds", () => { ${assertion} });`,
+      `describe.${modifier}("suite", () => { it("binds", () => { ${assertion} }); });`,
+      `suite.${modifier}("suite", () => { test("binds", () => { ${assertion} }); });`,
+    ];
+  }),
+])("rejects ineffective ordering evidence in %s", proof => {
+  const before = "// Profile binding occurs at module initialization.";
+  const read = (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from("D\0src/old.ts\0A\0tests/profile.test.ts\0");
+    if (args[1] === "base:src/old.ts") return Buffer.from(before);
+    if (args[1] === "HEAD:tests/profile.test.ts") return Buffer.from(proof);
+    throw new Error(args.join(" "));
+  };
+  expect(auditChanges(read, "base", [])).toEqual([
+    "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
+  ]);
 });
