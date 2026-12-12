@@ -101,6 +101,8 @@ export const rolloutSections = ["", "### Steps\n", "Paths relative to `src/`.\n"
   const history = `## Historical rollout\n${context}${original}`;
   return {
     base: current + original,
+    decorated: current.replace("Current rollout", "Current rollout ##") + original,
+    renamed: current.replace("Current rollout", "Active deployment") + original,
     unchanged: `${current}${original}\n${history}`,
     corrected: current + "Run `plan.ts` after import.\n" + history,
   };

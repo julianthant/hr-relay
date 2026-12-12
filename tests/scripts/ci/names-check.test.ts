@@ -179,11 +179,18 @@ describe("names:check draft documentation impact", () => {
     }
   });
 
-  it.each(rolloutSections)("distinguishes rollout headings with shared context %#", ({ base, unchanged, corrected }) => {
+  it.each(rolloutSections)("distinguishes rollout headings with shared context %#", ({ base, decorated, renamed, unchanged, corrected }) => {
     const root = mkdtempSync(join(tmpdir(), "docs-rollout-"));
     try {
       prepare(root, base, "", "src/plan.ts");
       writeFileSync(join(root, "src/plan.ts"), "export {};");
+      for (const page of [decorated, renamed]) {
+        writeFileSync(join(root, MAP_PAGE), page);
+        git(root, ["commit", "-qam", "edit only the rollout heading in the map"]);
+        const stalePlan = checkDraft(root, "");
+        expect(stalePlan.status).toBe(1);
+        expect(stalePlan.stderr).toContain("src/plan.ts changed");
+      }
       writeFileSync(join(root, MAP_PAGE), unchanged);
       git(root, ["commit", "-qam", "add historical rollout"]);
       const result = checkDraft(root, "");
