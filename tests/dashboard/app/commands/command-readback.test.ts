@@ -103,3 +103,39 @@ it("reads back without the tab header that lets a newer read from the same tab r
   await client.dashboardDay(FIXTURE_DAY_WIRE.day);
   assert.deepEqual(tabs.map(tab => tab !== null), [false, true]);
 });
+
+it.each(["foreground", "readback"])("keeps the current day when the %s response arrives first", async first => {
+  const readback = Promise.withResolvers<Response>();
+  const foreground = Promise.withResolvers<Response>();
+  const slots: boolean[] = [];
+  const publications: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (url, init) => {
+    assert.equal(new URL(url).searchParams.get("day"), FIXTURE_DAY_WIRE.day);
+    slots.push(new Headers(init?.headers).has("x-relay-tab"));
+    return slots.length === 1 ? readback.promise : foreground.promise;
+  } });
+  const publish = (value: typeof FIXTURE_DAY_WIRE) => {
+    assert.deepEqual(value, FIXTURE_DAY_WIRE);
+    publications.push(value.day);
+  };
+  const older = assert.rejects(readbackClient(client, NO_WAITS).dashboardDay(FIXTURE_DAY_WIRE.day).then(publish), {
+    code: "READ_SUPERSEDED", status: 409,
+  });
+  const current = client.dashboardDay(FIXTURE_DAY_WIRE.day).then(publish);
+  assert.deepEqual(slots, [false, true]);
+  const refuse = async () => {
+    readback.resolve(Response.json({ state: "error", code: "READ_SUPERSEDED", message: "superseded", retryable: false }, { status: 409 }));
+    await older;
+  };
+  const serve = async () => {
+    foreground.resolve(Response.json(FIXTURE_DAY_WIRE));
+    await current;
+  };
+  if (first === "foreground") await serve();
+  else await refuse();
+  assert.deepEqual(publications, first === "foreground" ? [FIXTURE_DAY_WIRE.day] : []);
+  if (first === "foreground") await refuse();
+  else await serve();
+  assert.deepEqual(publications, [FIXTURE_DAY_WIRE.day]);
+  assert.deepEqual(slots, [false, true]);
+});
