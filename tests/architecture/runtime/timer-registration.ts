@@ -125,8 +125,14 @@ export function callable(expression: ts.Expression, checker: ts.TypeChecker, see
   const declaration = declarationOf(expression, checker);
   if (declaration === undefined || declaration.getSourceFile() !== expression.getSourceFile()) return undefined;
   if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
-  if ((ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration))
-    && declaration.initializer !== undefined) return callable(declaration.initializer, checker, seen);
+  const initializer = callbackInitializer(declaration);
+  return initializer === undefined ? undefined : callable(initializer, checker, seen);
+}
+
+function callbackInitializer(declaration: ts.Declaration): ts.Expression | undefined {
+  if (ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration)) {
+    return declaration.initializer;
+  }
   return undefined;
 }
 
