@@ -789,6 +789,8 @@ export function LoadedApp({
   const onRailSettings = useCallback(() => openSettings(), [openSettings]);
   const onRailLogout = useCallback(() => setLogoutOpen(true), []);
   const railSessionControls = useMemo(() => <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />, [sessionsOpen, setSessionsOpen]);
+  const railProfile = useMemo(() => ({ account: railAccount, onSettings: onRailSettings, onLogout: onRailLogout, sessionControls: railSessionControls }), [railAccount, onRailSettings, onRailLogout, railSessionControls]);
+  const railWorkflows = useMemo(() => ({ workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: onRailSelect, onStartRun: openStartFor, canStartRun }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, onRailSelect, openStartFor, canStartRun]);
   const harness = workflowComposition.harness;
   const LogPreview = harness?.LogPreview;
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: dateError, rows: queueRows, workflowLabel: workflowLabelOf });
@@ -946,10 +948,8 @@ export function LoadedApp({
         target.focus({ preventScroll: true });
       }} className={`${dsLayer.skipFocus} sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:rounded-lg focus:bg-ui-panel focus:px-4 focus:py-2 focus:text-ui-primary focus:outline-2 focus:outline-ui-info`}>Skip to run logs</a> : null}
       <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkspaceRail workflows={authority.catalog} counts={servedWorkflowCounts} active={activeWorkflowId}
-        onSelect={onRailSelect} settingsOpen={settingsOpen} inbox={railInbox} onOpenNotification={onInboxNotification} searchData={searchData} onSearch={onSearch} onSearchAction={onSearchAction}
-        account={railAccount} onSettings={onRailSettings} onLogout={onRailLogout} sessionControls={railSessionControls}
-        onStartRun={openStartFor} canStartRun={canStartRun} />
+      <WorkspaceRail rail={railWorkflows} profile={railProfile} settingsOpen={settingsOpen}
+        inbox={railInbox} onOpenNotification={onInboxNotification} searchData={searchData} onSearch={onSearch} onSearchAction={onSearchAction} />
 
       <main
         id={DASHBOARD_MAIN_REGION_ID}

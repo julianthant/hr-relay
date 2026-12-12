@@ -16,11 +16,16 @@ import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
-export const WorkspaceRail = memo(function WorkspaceRail({ workflows, counts, active, onSelect, settingsOpen, inbox, onOpenNotification, searchData, onSearch, onSearchAction, account, onSettings, onLogout, sessionControls, onStartRun, canStartRun }: {
+export type WorkspaceRailWorkflows = Readonly<{
+  workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[] | undefined; active: string;
+  onSelect: (id: string) => void; onStartRun: (id: string) => void; canStartRun: (id: string) => boolean;
+}>;
+export type WorkspaceRailProfile = Readonly<{
   account?: { name: string; initials: string; email?: string | undefined } | undefined; onSettings: () => void; onLogout: () => void; sessionControls: ReactNode;
-  onStartRun: (id: string) => void; canStartRun: (id: string) => boolean;
-  workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[]; active: string;
-  onSelect: (id: string) => void;
+}>;
+
+export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settingsOpen, inbox, onOpenNotification, searchData, onSearch, onSearchAction }: {
+  rail: WorkspaceRailWorkflows; profile: WorkspaceRailProfile;
   settingsOpen: boolean;
   inbox: InboxWiring;
   searchData: NavbarData;
@@ -28,12 +33,13 @@ export const WorkspaceRail = memo(function WorkspaceRail({ workflows, counts, ac
   onSearch: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
 }) {
+  const { workflows, counts, active, onSelect, onStartRun, canStartRun } = rail;
+  const { account, onSettings, onLogout, sessionControls } = profile;
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<NotificationsShow>("all");
   const { toast } = useToasts();
   const onAlert = useNotificationAlert();
   const notificationRail = useNotificationRailModel({ open, onAlert, setOpen, onOpenNotification, served: inbox,
-    // "Target is gone" explains nothing, so only a specific reason is shown under the title.
     onRefused: (item, message) => toast({ tone: "danger", key: "notification-refused", title: item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification",
       ...(message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? {} : { description: message }) }) });
   const start = useShortcutPreferences().bindings.start[0];

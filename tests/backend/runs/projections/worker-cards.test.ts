@@ -5,7 +5,7 @@ import type { WorkerMemberView } from "../../../../src/backend/runtime/workers/w
 import { WorkerBrowserObservationSchema } from "../../../../src/models/run/worker-control.js";
 import { WorkerSlotRecordSchema, workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { canStopWorker, workerDirectiveNote, workerElapsedSeconds } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+import { canStopWorker, workerDirectiveNote, workerElapsedSeconds } from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
 import { BrowserSessionIdSchema, IsoInstantSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
