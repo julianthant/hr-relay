@@ -79,7 +79,6 @@ function checkpoint(nodeId: "read" | "fold" | "skip", value: unknown) {
 
 const RESOLVED_FOLD = { state: "resolved" as const, nodeId: "fold", checkpoint: checkpoint("fold", { eid: "10873698", present: true }) };
 const RESOLVED_READ = { state: "resolved" as const, nodeId: "read", checkpoint: checkpoint("read", { eid: "10873698", present: true }) };
-/** `skip` belongs to the "skipping" omittable step, which produces nothing for it — always legally step-omitted here. */
 const NOT_RUN_SKIP = { state: "not-run" as const, nodeId: "skip", reason: "step-omitted" as const };
 
 describe("resolveTerminalDependencies under step omission", () => {
@@ -88,17 +87,17 @@ describe("resolveTerminalDependencies under step omission", () => {
     const evidence = [RESOLVED_READ, RESOLVED_FOLD, NOT_RUN_SKIP];
     const hash = vi.spyOn(schemaBoundValue, "deriveSchemaHash");
     try {
-      const first = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, CLOCK).record;
-      const second = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, CLOCK).record;
+      const first = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, { clock: CLOCK }).record;
+      const second = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, { clock: CLOCK }).record;
       assert.deepEqual(second, first);
       assert.throws(() => buildRunResult(stepOmissionTerminalDescriptor, run, [
         { ...RESOLVED_READ, checkpoint: { ...RESOLVED_READ.checkpoint, output: { schemaHash: HASH_B, value: { eid: "10873698", present: true } } } },
         RESOLVED_FOLD, NOT_RUN_SKIP,
-      ], CLOCK), /checkpoint output schema/);
+      ], { clock: CLOCK }), /checkpoint output schema/);
       assert.throws(() => buildRunResult(stepOmissionTerminalDescriptor, run, [
         { ...RESOLVED_READ, checkpoint: { ...RESOLVED_READ.checkpoint, output: { schemaHash: OUTPUT_HASH, value: { eid: "10873698", present: "invalid" } } } },
         RESOLVED_FOLD, NOT_RUN_SKIP,
-      ], CLOCK));
+      ], { clock: CLOCK }));
       assert.equal(hash.mock.calls.length, 0);
     } finally { hash.mockRestore(); }
   });
@@ -115,7 +114,7 @@ describe("resolveTerminalDependencies under step omission", () => {
         RESOLVED_FOLD,
         NOT_RUN_SKIP,
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(record.dependencies.map((dependency) => [dependency.nodeId, dependency.state]), [
       ["read", "asserted"],
@@ -137,7 +136,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           },
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency fold is not producible by any step omission and cannot be asserted/,
     );
@@ -156,7 +155,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read asserted output schema .* does not match/,
     );
@@ -175,7 +174,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read is asserted for step "folding", but its declared omittable step is "reading"/,
     );
@@ -185,7 +184,7 @@ describe("resolveTerminalDependencies under step omission", () => {
     assert.throws(
       () => buildRunResult(
         stepOmissionTerminalDescriptor,
-        runningRun(), // no stepOmissions on the envelope at all
+        runningRun(),
         [
           {
             state: "asserted", nodeId: "read", step: "reading", assertedAt: ASSERTED_AT,
@@ -194,7 +193,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read is asserted for step "reading", which this run did not omit/,
     );
@@ -210,7 +209,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           { state: "not-run", nodeId: "fold", reason: "step-omitted" },
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency fold belongs to no omittable step and cannot be marked step-omitted/,
     );
@@ -226,7 +225,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read cannot be marked not-run as operator-asserted; an asserted node carries its output in the asserted evidence arm/,
     );
@@ -328,7 +327,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(result.dependencies.map(({ nodeId }) => nodeId), ["search-identity", "crm-identity", "matching", "crm-selected-record", "crm-results", "active-status", "crm-dates"]);
     assert.equal(result.dependencies[6]?.state, "not-run");
@@ -347,7 +346,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", { ...ACTIVE, datesEid: "10873698" }) },
         { state: "resolved", nodeId: "crm-dates", checkpoint: checkpoint("crm-dates", CRM_DATES) },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(result.dependencies.map(({ state }) => state), ["resolved", "resolved", "not-run", "not-run", "not-run", "resolved", "resolved"]);
   });
@@ -356,21 +355,21 @@ describe("factory-authenticated terminal run results", () => {
     const active = { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) };
     const skipped = { state: "not-run", nodeId: "crm-dates", reason: "condition-false" };
     assert.throws(
-      () => buildRunResult({ ...personLookupDescriptor }, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped], CLOCK),
+      () => buildRunResult({ ...personLookupDescriptor }, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped], { clock: CLOCK }),
       /exact object returned by defineWorkflowDescriptor/,
     );
-    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active], CLOCK), /missing=crm-dates/);
+    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active], { clock: CLOCK }), /missing=crm-dates/);
     assert.throws(
-      () => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, { ...skipped, nodeId: "searching" }], CLOCK),
+      () => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, { ...skipped, nodeId: "searching" }], { clock: CLOCK }),
       /extra=searching/,
     );
-    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, skipped], CLOCK), /duplicate/);
+    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, skipped], { clock: CLOCK }), /duplicate/);
     assert.throws(
       () => buildRunResult(personLookupDescriptor, runningRun(), [
         ...personLookupTerminalIdentityEvidence(runningRun()).filter(entry => entry.nodeId !== "search-identity"),
         { state: "not-run", nodeId: "search-identity", reason: "condition-false" },
         active, skipped,
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /unconditional.*cannot be marked not-run/,
     );
     assert.throws(
@@ -378,7 +377,7 @@ describe("factory-authenticated terminal run results", () => {
         ...personLookupTerminalIdentityEvidence(runningRun()),
         active,
         { ...skipped, reason: "branch-not-selected" },
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /does not match authenticated reason condition-false/,
     );
     assert.throws(
@@ -386,7 +385,7 @@ describe("factory-authenticated terminal run results", () => {
         ...personLookupTerminalIdentityEvidence(runningRun()),
         { ...active, checkpoint: { ...active.checkpoint, contractFingerprint: HASH_A } },
         skipped,
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /checkpoint descriptor binding does not match/,
     );
   });
@@ -400,7 +399,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
         { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.throws(() => RunResultRecordSchema.parse({
       ...result,
@@ -451,13 +450,13 @@ describe("canonical awaited child terminal evidence", () => {
       ...personLookupTerminalIdentityEvidence(child),
       { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
-    ], CLOCK);
+    ], { clock: CLOCK });
     return { state: "child-resolved", nodeId: "child", parentRunId: parentRun().envelope.runId, edgeId: "fixture-child-result-edge",
       childRun: { runId: child.envelope.runId, itemId: child.envelope.itemId, workflowId: child.envelope.workflow,
         attempt: child.envelope.attempt, descriptorVersion: child.envelope.descriptorVersion, contractFingerprint: child.envelope.contractFingerprint, lifecycle: "done" }, result: record };
   };
   it("derives from the retained child result and binds its exact terminal identity", () => {
-    const { record } = buildRunResult(parentDescriptor, parentRun(), [evidence()], CLOCK);
+    const { record } = buildRunResult(parentDescriptor, parentRun(), [evidence()], { clock: CLOCK });
     assert.deepEqual(record.result.value, { state: "done" });
     assert.equal(record.dependencies[0]?.state, "child-resolved");
     assert.ok(record.dependencies[0]?.state === "child-resolved");
@@ -473,7 +472,7 @@ describe("canonical awaited child terminal evidence", () => {
       { ...valid, childRun: { ...valid.childRun, lifecycle: "unknown" } },
       { ...valid, result: { ...valid.result, resultDigest: HASH_A } },
       { ...valid, result: { ...valid.result, attempt: 2 } } ]) {
-      assert.throws(() => buildRunResult(parentDescriptor, parentRun(), [invalid], CLOCK));
+      assert.throws(() => buildRunResult(parentDescriptor, parentRun(), [invalid], { clock: CLOCK }));
     }
   });
 });
