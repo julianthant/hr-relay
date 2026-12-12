@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentNameSchema } from "./attachments.js";
-import { DisplayText, FailureCode } from "./shared.js";
+import { DisplayText, FailureCode } from "./vocabulary.js";
 
 import { AssistantMessageRoleSchema } from "../primitives.js";
 

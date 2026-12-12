@@ -33,6 +33,49 @@ function admittedFactoryDelegations(source: ts.SourceFile, checker: ts.TypeCheck
     return symbol?.name === name
       && symbol.declarations?.some(declaration => resolve(declaration.getSourceFile().fileName) === owner) === true;
   };
+  function inspectDelegation(body: ts.Block): void {
+    const [scopeCheck, prepare, delegate] = body.statements;
+    if (ts.isIfStatement(scopeCheck)
+      && compact(scopeCheck.expression) === 'request.configFingerprint!==scope.configFingerprint||!scope.requestedCapabilities.includes(`system.${request.system}.${request.instance??"prod"}`asPreflightAdmissionScope["requestedCapabilities"][number])'
+      && ts.isBlock(scopeCheck.thenStatement) && scopeCheck.elseStatement === undefined
+      && scopeCheck.thenStatement.statements.length === 1 && ts.isThrowStatement(scopeCheck.thenStatement.statements[0])
+      && ts.isNewExpression(scopeCheck.thenStatement.statements[0].expression)
+      && canonicalValue(scopeCheck.thenStatement.statements[0].expression.expression, "PreflightAdmissionRefusal", join(REPO_ROOT, "src/rules/preflight/preflight-admission.ts"))
+      && compact(scopeCheck.thenStatement.statements[0].expression) === 'newPreflightAdmissionRefusal("scope-mismatch","Browserrequestdiffersfromitsadmittedpreflightscope.")'
+      && compact(prepare) === 'awaitpreflight.prepareSession(scope,request.system,request.signal);'
+      && ts.isReturnStatement(delegate) && delegate.expression !== undefined
+      && ts.isCallExpression(delegate.expression) && compact(delegate.expression) === 'factory.open(request)') admitted.push(delegate.expression);
+  }
+
+  function inspectFactory(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): void {
+    const method = properties[0];
+    if (properties.length === 4 && ts.isMethodDeclaration(method) && method.name.getText(source) === "open"
+      && method.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true
+      && method.parameters.length === 1 && method.parameters[0].name.getText(source) === "request"
+      && method.parameters[0].type !== undefined && compact(method.parameters[0].type) === 'Parameters<WorkerBrowserSessionFactory["open"]>[0]'
+      && method.body?.statements.length === 3) {
+      if (hasFactoryPeers(properties)) inspectDelegation(method.body);
+    }
+  }
+
+  function hasFactoryPeers(properties: ts.NodeArray<ts.ObjectLiteralElementLike>): boolean {
+    return ts.isSpreadAssignment(properties[2])
+      && compact(properties[2]) === '...(factory.discardProfile===undefined?{}:{discardProfile:factory.discardProfile.bind(factory)})'
+      && ts.isSpreadAssignment(properties[3])
+      && compact(properties[3]) === '...(factory.sharedBrowserHost===undefined?{}:{sharedBrowserHost:factory.sharedBrowserHost})'
+      && compact(properties[1]) === 'asyncprobeProfile(request:Parameters<WorkerBrowserSessionFactory["probeProfile"]>[0]){if(!scope.requestedCapabilities.includes(`system.${request.system}.${request.instance??"prod"}`asPreflightAdmissionScope["requestedCapabilities"][number]))thrownewPreflightAdmissionRefusal("scope-mismatch","Browserprobediffersfromitsadmittedpreflightscope.");awaitpreflight.prepareSession(scope,request.system,request.signal);returnfactory.probeProfile(request);}';
+  }
+
+  function inspectReturn(statement: ts.Statement): void {
+    if (ts.isReturnStatement(statement) && statement.expression !== undefined
+      && ts.isCallExpression(statement.expression) && statement.expression.expression.getText(source) === "Object.freeze"
+      && ts.isPropertyAccessExpression(statement.expression.expression)
+      && canonicalValue(statement.expression.expression.expression, "Object", ES5_LIB_PATH)
+      && statement.expression.arguments.length === 1 && ts.isObjectLiteralExpression(statement.expression.arguments[0])) {
+      inspectFactory(statement.expression.arguments[0].properties);
+    }
+  }
+
   function visit(node: ts.Node): void {
     if (ts.isFunctionDeclaration(node) && canonicalType(node.type, "WorkerBrowserSessionFactory", "src/workflow-kit/session.ts")
       && node.parameters.length === 3 && node.parameters[0].name.getText(source) === "factory"
@@ -41,36 +84,7 @@ function admittedFactoryDelegations(source: ts.SourceFile, checker: ts.TypeCheck
       && node.parameters[2].name.getText(source) === "scope"
       && canonicalType(node.parameters[2].type, "PreflightAdmissionScope", "src/rules/preflight/preflight-admission.ts")
       && node.body?.statements.length === 1) {
-      const statement = node.body.statements[0];
-      if (ts.isReturnStatement(statement) && statement.expression !== undefined
-        && ts.isCallExpression(statement.expression) && statement.expression.expression.getText(source) === "Object.freeze"
-        && ts.isPropertyAccessExpression(statement.expression.expression)
-        && canonicalValue(statement.expression.expression.expression, "Object", ES5_LIB_PATH)
-        && statement.expression.arguments.length === 1 && ts.isObjectLiteralExpression(statement.expression.arguments[0])) {
-        const properties = statement.expression.arguments[0].properties;
-        const method = properties[0];
-        if (properties.length === 4 && ts.isMethodDeclaration(method) && method.name.getText(source) === "open"
-          && method.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true
-          && method.parameters.length === 1 && method.parameters[0].name.getText(source) === "request"
-          && method.parameters[0].type !== undefined && compact(method.parameters[0].type) === 'Parameters<WorkerBrowserSessionFactory["open"]>[0]'
-          && method.body?.statements.length === 3 && ts.isSpreadAssignment(properties[2])
-          && compact(properties[2]) === '...(factory.discardProfile===undefined?{}:{discardProfile:factory.discardProfile.bind(factory)})'
-          && ts.isSpreadAssignment(properties[3])
-          && compact(properties[3]) === '...(factory.sharedBrowserHost===undefined?{}:{sharedBrowserHost:factory.sharedBrowserHost})'
-          && compact(properties[1]) === 'asyncprobeProfile(request:Parameters<WorkerBrowserSessionFactory["probeProfile"]>[0]){if(!scope.requestedCapabilities.includes(`system.${request.system}.${request.instance??"prod"}`asPreflightAdmissionScope["requestedCapabilities"][number]))thrownewPreflightAdmissionRefusal("scope-mismatch","Browserprobediffersfromitsadmittedpreflightscope.");awaitpreflight.prepareSession(scope,request.system,request.signal);returnfactory.probeProfile(request);}') {
-          const [scopeCheck, prepare, delegate] = method.body.statements;
-          if (ts.isIfStatement(scopeCheck)
-            && compact(scopeCheck.expression) === 'request.configFingerprint!==scope.configFingerprint||!scope.requestedCapabilities.includes(`system.${request.system}.${request.instance??"prod"}`asPreflightAdmissionScope["requestedCapabilities"][number])'
-            && ts.isBlock(scopeCheck.thenStatement) && scopeCheck.elseStatement === undefined
-            && scopeCheck.thenStatement.statements.length === 1 && ts.isThrowStatement(scopeCheck.thenStatement.statements[0])
-            && ts.isNewExpression(scopeCheck.thenStatement.statements[0].expression)
-            && canonicalValue(scopeCheck.thenStatement.statements[0].expression.expression, "PreflightAdmissionRefusal", join(REPO_ROOT, "src/rules/preflight/preflight-admission.ts"))
-            && compact(scopeCheck.thenStatement.statements[0].expression) === 'newPreflightAdmissionRefusal("scope-mismatch","Browserrequestdiffersfromitsadmittedpreflightscope.")'
-            && compact(prepare) === 'awaitpreflight.prepareSession(scope,request.system,request.signal);'
-            && ts.isReturnStatement(delegate) && delegate.expression !== undefined
-            && ts.isCallExpression(delegate.expression) && compact(delegate.expression) === 'factory.open(request)') admitted.push(delegate.expression);
-        }
-      }
+      inspectReturn(node.body.statements[0]);
     }
     ts.forEachChild(node, visit);
   }
@@ -154,7 +168,7 @@ describe("driver lease boundary", () => {
   });
 
   it("proves the lease surface it guards actually exists", () => {
-    // A rename would otherwise turn every scan above vacuously green.
+
     const manager = readFileSync(join(REPO_ROOT, "src/backend/runtime/workers/worker-sessions.ts"), "utf8");
     assert.ok(manager.includes("async withDriver<"), "worker-sessions must own the withDriver lease");
     assert.ok(

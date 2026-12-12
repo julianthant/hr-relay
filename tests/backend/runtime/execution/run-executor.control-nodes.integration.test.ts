@@ -1,47 +1,57 @@
+import assert from "node:assert/strict";
 import { createProfileFixtureSet, type BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
-import { plan1Contract, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
 import { randomUUID } from "node:crypto";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { testWorkerPorts, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { testRunLifecycle,testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-
-import assert from "node:assert/strict";
-import { afterAll,afterEach,describe,it } from "vitest";
+import { testRunLifecycle, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { afterAll, afterEach, describe, it } from "vitest";
 import { z } from "zod";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../../src/backend/runs/commands/gate-command.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { ChildRunExecutor, RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
-import { createGateSourceRuntime,type GateSourceDelivery,type GateSourceEnvelope } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
+import {
+  createGateSourceRuntime,
+  type GateSourceDelivery,
+  type GateSourceEnvelope,
+} from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
 import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import type { GateResultRecord } from "../../../../src/models/workflow/gates.js";
-import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
-import {
-DelegationEdgeIdSchema,
-GateIdSchema,
-RunIdSchema,
-TraceIdSchema,
-WorkflowIdSchema,
-} from "../../../../src/rules/identity/ids.js";
+import { GateIdSchema, RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor,type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { HASH_A,UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { QUEUED_RUN,RUN_ID,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { HASH_A, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN, RUN_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import {
-happySessionHarness,
-ManualScheduler,
-openAuthorityHarness,
-recordingLogger,
-recordingTimelineEmitter,
-sessionManagerFor,
-type AuthorityHarness,
+  happySessionHarness,
+  ManualScheduler,
+  openAuthorityHarness,
+  recordingLogger,
+  recordingTimelineEmitter,
+  sessionManagerFor,
+  type AuthorityHarness,
 } from "../../../support/helpers/phase1f-executor-harness.js";
+
+import {
+  ControlInput,
+  GateResultSchema,
+  descriptorMeta,
+  gateBranchDescriptor,
+  settledParallelDescriptor,
+  childLeafDescriptor,
+  childRunDescriptor,
+  conditionalGateDescriptor,
+  SOURCE_APPROVAL,
+  sourceGateDescriptor,
+  sourceChildRef,
+  childTerminalGateDescriptor,
+} from "./run-executor.control-descriptors.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -49,131 +59,6 @@ const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose();
 });
-
-/* ── test descriptors (real factory builds, no tasks → no manifest rows) ─── */
-
-const ControlInput = z.strictObject({
-  name: z.string().min(1),
-  route: z.enum(["left", "right"]).default("left"),
-});
-const ControlCanonicalInput = defineCanonicalInput(
-  ControlInput,
-  z.strictObject({ name: z.string().min(1), route: z.enum(["left", "right"]) }),
-  [{ name: "Sampleworker, Casefixture" }, { name: "Morrow, Bea", route: "right" }],
-);
-const GateResultSchema = z.strictObject({ approved: z.boolean() });
-
-function descriptorMeta(id: string, code: string) {
-  return {
-    id,
-    version: 1,
-    contractFingerprint: HASH_A,
-    code,
-    label: "Control fixture",
-    icon: "Search",
-    category: "operations",
-    canonicalInput: ControlCanonicalInput,
-    inputSubject: "name",
-    surface: { shape: "single" },
-    enqueue: "reject-active",
-    actions: STANDARD_WORKFLOW_ACTIONS,
-    surfaces: {},
-    details: [],
-    identity: { matchKey: (input: z.output<typeof ControlInput>) => `name:${input.name}` },
-    presentation: { title: (input: z.output<typeof ControlInput>) => input.name },
-    scenarios: [`${id}/happy`],
-  } as const;
-}
-
-const gateBranchFlow = flow(ControlInput)
-  .branch("route", {
-    dependsOn: [],
-    choose: ({ input }) => input.route,
-    cases: { left: ["left-gate"], right: ["right-gate"] },
-  })
-  .gate("left-gate", {
-    dependsOn: ["route"],
-    label: "Left approval",
-    resolvedBy: "operator",
-    result: GateResultSchema,
-  })
-  .gate("right-gate", {
-    dependsOn: ["route"],
-    label: "Right approval",
-    resolvedBy: "operator",
-    result: GateResultSchema,
-  })
-  .build({
-    schema: z.strictObject({ route: z.enum(["left", "right"]) }),
-    dependsOn: [],
-    derive: ({ input }) => ({ route: input.route }),
-  });
-
-const gateBranchDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("control-gate-branch", "cg"),
-  flow: gateBranchFlow,
-});
-
-const settledParallelFlow = flow(ControlInput)
-  .parallel("fan", [
-    { id: "a", nodes: ["gate-a"] },
-    { id: "b", nodes: ["gate-b"] },
-  ], { join: "all-settled" })
-  .gate("gate-a", { dependsOn: ["fan"], label: "A", resolvedBy: "operator", result: GateResultSchema })
-  .gate("gate-b", { dependsOn: ["fan"], label: "B", resolvedBy: "operator", result: GateResultSchema })
-  .build({
-    schema: z.strictObject({ ok: z.boolean() }),
-    dependsOn: [],
-    derive: () => ({ ok: true }),
-  });
-
-const settledParallelDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("control-parallel-settled", "cp"),
-  flow: settledParallelFlow,
-});
-
-const childResult = z.strictObject({ ok: z.boolean() });
-const childLeafDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("control-child-leaf", "cl"),
-  flow: flow(ControlInput)
-    .step("observe", plan1Contract, { dependsOn: [], replay: "checkpoint",
-      bind: ({ input }) => ({ emplId: "10800000", text: input.name, mode: "ok" as const }) })
-    .build({ schema: childResult, dependsOn: ["observe"], derive: () => ({ ok: true }) }),
-});
-const childTarget = {
-  id: childLeafDescriptor.id,
-  input: ControlInput,
-  result: childResult,
-};
-
-const childRunFlow = flow(ControlInput)
-  .childRun("delegate", childTarget, {
-    dependsOn: [],
-    edgeId: DelegationEdgeIdSchema.parse("control-delegate"),
-    cardinality: "one",
-    bind: ({ input }) => input,
-    deriveChildItemId: (_input, identity) => identity.canonicalItemId,
-    await: "terminal",
-    join: "one",
-    policy: {
-      onChildFailed: "fail-parent",
-      cascadeCancel: "cascade",
-      afterChildRetry: "resume-parent",
-      visibility: "inline",
-    },
-  })
-  .build({
-    schema: z.strictObject({ ok: z.boolean() }),
-    dependsOn: [],
-    derive: () => ({ ok: true }),
-  });
-
-const childRunDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("control-child-run", "cc"),
-  flow: childRunFlow,
-});
-
-/* ── harness ─────────────────────────────────────────────────────────────── */
 
 function controlQueuedRun(descriptor: AnyWorkflowDescriptor, route: "left" | "right") {
   return {
@@ -239,77 +124,6 @@ function claim(database: AuthorityDatabase, descriptor: AnyWorkflowDescriptor): 
 }
 
 const SIGNAL = new AbortController().signal;
-
-const conditionalGateDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("conditional-gate-fixture", "cq"),
-  flow: flow(ControlInput)
-    .gate("review", {
-      dependsOn: [],
-      label: "Review",
-      resolvedBy: "operator",
-      result: GateResultSchema,
-      when: { kind: "equals", of: { from: "input", path: "route" }, value: "right" },
-    })
-    .build({
-      schema: z.strictObject({ done: z.boolean() }),
-      dependsOn: ["review"],
-      derive: () => ({ done: true }),
-    }),
-});
-
-const SOURCE_EVENT = z.strictObject({ ticket: z.string().min(1), created: z.boolean() });
-const CHILD_TERMINAL_EVENT = z.strictObject({
-  ticket: z.string().min(1),
-  terminal: z.enum(["done", "failed"]),
-  complete: z.boolean(),
-});
-const SOURCE_APPROVAL = z.strictObject({ approved: z.boolean(), note: z.string() });
-const sourceGateFlow = flow(ControlInput)
-  .gate("approval", { dependsOn: [], label: "Approval", resolvedBy: "operator", result: SOURCE_APPROVAL })
-  .gate("ticket-created", {
-    dependsOn: ["approval"],
-    label: "Ticket created",
-    resolvedBy: "external",
-    subscribes: {
-      kind: "external",
-      sourceId: "source-fixture",
-      event: SOURCE_EVENT,
-      correlationKey: "ticket",
-    },
-    result: z.strictObject({ created: z.boolean() }),
-    resolve: (event: z.output<typeof SOURCE_EVENT>) => ({ created: event.created }),
-  })
-  .build({ schema: z.strictObject({ created: z.boolean() }), dependsOn: ["ticket-created"],
-    derive: ({ outputs }) => ({ created: outputs["ticket-created"].created }) });
-const sourceGateDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("source-gate-fixture", "sg"),
-  flow: sourceGateFlow,
-});
-const sourceChildRef = {
-  id: WorkflowIdSchema.parse("source-child-fixture"),
-  input: ControlInput,
-  result: z.strictObject({ complete: z.boolean() }),
-};
-const childTerminalGateDescriptor = defineWorkflowDescriptor({
-  ...descriptorMeta("child-terminal-gate-fixture", "ct"),
-  flow: flow(ControlInput)
-    .gate("children-complete", {
-      dependsOn: [],
-      label: "Children complete",
-      resolvedBy: "children-terminal",
-      subscribes: {
-        kind: "workflow",
-        workflow: sourceChildRef,
-        event: CHILD_TERMINAL_EVENT,
-        correlationKey: "ticket",
-        terminal: ["done"],
-      },
-      result: z.strictObject({ complete: z.boolean() }),
-      resolve: (event: z.output<typeof CHILD_TERMINAL_EVENT>) => ({ complete: event.complete }),
-    })
-    .build({ schema: z.strictObject({ complete: z.boolean() }), dependsOn: ["children-complete"],
-      derive: ({ outputs }) => ({ complete: outputs["children-complete"].complete }) }),
-});
 
 describe("conditional operator gates", () => {
   it("records a false declared condition without a gate result or opened gate", async () => {
@@ -589,8 +403,6 @@ describe("branch + gate dispatch", () => {
 
     const parked = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "left-gate" });
-    // And a resume past an UNRESOLVED gate is impossible: validation refuses by
-    // name rather than treating the missing decision as an implicit approval.
     const parkedRun = database.authority.runs.get(RUN_ID);
     assert.ok(parkedRun && parkedRun.lifecycle.state === "parked-gate");
     const resumeAt = parkedRun.lifecycle.state === "parked-gate" ? parkedRun.lifecycle.resumeAt : undefined;
@@ -630,7 +442,6 @@ describe("branch + gate dispatch", () => {
     const resumeAt = parkedRun.lifecycle.state === "parked-gate" ? parkedRun.lifecycle.resumeAt : undefined;
     assert.ok(resumeAt);
 
-    // The kernel's resolve-gate arm: store the schema-bound result, resume.
     const gateResult = {
       schemaHash: deriveSchemaHash(GateResultSchema, "output"),
       value: { approved: true },
@@ -659,7 +470,6 @@ describe("branch + gate dispatch", () => {
     const result = database.authority.runResults.get(RUN_ID);
     assert.ok(result);
     assert.deepEqual(result.result.value, { route: "left" });
-    // The non-selected branch target never parked and never resolved.
     assert.equal(database.authority.gateResults.get(`${RUN_ID}:right-gate`), undefined);
   });
 
@@ -731,7 +541,6 @@ describe("parallel and seam arms", () => {
     assert.equal(failure.nodeId, "delegate");
     assert.match(failure.summary, /delegation executor seam/);
 
-    // With a seam wired, the arm parses the typed child outcome.
     const contexts: string[] = [];
     const wired = await controlHarness(childRunDescriptor);
     const { database, path } = wired.authority;

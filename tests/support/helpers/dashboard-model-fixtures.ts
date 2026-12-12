@@ -1,32 +1,44 @@
+const RUN_1 = "11111111-1111-4111-8111-111111111111";
 
+const RUN_2 = "22222222-2222-4222-8222-222222222222";
 
+const ITEM_1 = "33333333-3333-4333-8333-333333333333";
 
+const NOTE_1 = "44444444-4444-4444-8444-444444444444";
 
+const RECORD_1 = "55555555-5555-4555-8555-555555555555";
 
+const ARTIFACT_1 = "66666666-6666-4666-8666-666666666666";
 
-export function createDashboardModelFixtures() {
-  const RUN_1 = "11111111-1111-4111-8111-111111111111";
+const SESSION_1 = "88888888-8888-4888-8888-888888888888";
 
-  const RUN_2 = "22222222-2222-4222-8222-222222222222";
+const HASH_A = "a".repeat(64);
 
-  const ITEM_1 = "33333333-3333-4333-8333-333333333333";
+const HASH_B = "b".repeat(64);
 
-  const NOTE_1 = "44444444-4444-4444-8444-444444444444";
+const NOW = "2026-07-31T17:00:00.000Z";
 
-  const RECORD_1 = "55555555-5555-4555-8555-555555555555";
+function queueActions() {
+  return [
+    {
+      key: "cancel", label: "Cancel run", intent: "destructive", icon: "cancel",
+      placement: ["footer", "menu"], kind: "command", command: "cancel", expectedVersion: 1,
+      confirm: {
+        title: "Cancel this run",
+        body: "Final: a cancelled run is never resumed.",
+        confirmLabel: "Cancel the run",
+        tone: "destructive",
+      },
+    },
+    {
+      key: "rename", label: "Rename run\u2026", intent: "neutral", icon: "rename",
+      placement: ["menu"], kind: "command", command: "rename", expectedVersion: 1,
+    },
+  ];
+}
 
-  const ARTIFACT_1 = "66666666-6666-4666-8666-666666666666";
-
-
-  const SESSION_1 = "88888888-8888-4888-8888-888888888888";
-
-  const HASH_A = "a".repeat(64);
-
-  const HASH_B = "b".repeat(64);
-
-  const NOW = "2026-07-31T17:00:00.000Z";
-
-  const QUEUE = {
+function queueRow() {
+  return {
     runId: RUN_1,
     itemId: ITEM_1,
     workflowId: "onboarding",
@@ -40,11 +52,11 @@ export function createDashboardModelFixtures() {
     configFingerprint: HASH_B,
     resolvedInstances: [{ system: "ucpath", instance: "prod" }],
     dryRun: false,
-  priority: "interactive",
-  runNumber: { state: "present", value: 1 },
-  session: { state: "absent", reason: "This fixture has no run session." },
-  linkedRuns: [],
-  facts: { state: "absent", reason: "run is running and has not produced a terminal result" },
+    priority: "interactive",
+    runNumber: { state: "present", value: 1 },
+    session: { state: "absent", reason: "This fixture has no run session." },
+    linkedRuns: [],
+    facts: { state: "absent", reason: "run is running and has not produced a terminal result" },
     startedAt: NOW,
     updatedAt: NOW,
     endedAt: { state: "absent", reason: "run is running" },
@@ -59,28 +71,14 @@ export function createDashboardModelFixtures() {
     pipeline: [{ id: "search", label: "Search", state: "active" }],
     panelKind: "run",
     availableSections: ["logs", "receipt", "context-data"],
-    // The row's served controls, bound to `rowRevision` as their CAS target.
-    actions: [
-      {
-        key: "cancel", label: "Cancel run", intent: "destructive", icon: "cancel",
-        placement: ["footer", "menu"], kind: "command", command: "cancel", expectedVersion: 1,
-        confirm: {
-          title: "Cancel this run",
-          body: "Final: a cancelled run is never resumed.",
-          confirmLabel: "Cancel the run",
-          tone: "destructive",
-        },
-      },
-      {
-        key: "rename", label: "Rename run\u2026", intent: "neutral", icon: "rename",
-        placement: ["menu"], kind: "command", command: "rename", expectedVersion: 1,
-      },
-    ],
+    actions: queueActions(),
     rowRevision: 1,
     surfaceKind: "single",
   };
+}
 
-  const DAY = {
+function dashboardDay(QUEUE: ReturnType<typeof queueRow>) {
+  return {
     day: "2026-07-31",
     descriptorHash: HASH_A,
     projectionGeneration: 1,
@@ -107,7 +105,52 @@ export function createDashboardModelFixtures() {
       revision: 1,
     }],
   };
+}
 
+function workflowPrimitive() {
+  return {
+    id: "onboarding",
+    code: "on",
+    label: "Onboarding",
+    icon: "UserPlus",
+    categoryId: "onboarding",
+    descriptorFingerprint: HASH_A,
+    availability: { state: "available" },
+    role: { kind: "standalone" },
+
+    start: {
+      summary: "Look one person up in UCPath and CRM.",
+      enqueue: "reject-active",
+
+      version: 7,
+
+      readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: true, requiredWorkbookFields: [],
+      inputRun: {
+        placeholder: "Enter EIDs or names, semicolon-separated",
+        parser: {
+          split: { kind: "delimited", delimiters: [";", "\n"] },
+          rules: [{ when: { kind: "otherwise" }, emit: "query" }],
+        },
+      },
+      steps: [
+        {
+          key: "identity",
+          label: "Identity",
+          includedByDefault: true,
+          control: { state: "required", reason: "Identity is required." },
+        },
+        {
+          key: "crm-dates",
+          label: "CRM Dates",
+          includedByDefault: false,
+          control: { state: "selectable", inputField: "includeCrmDates" },
+        },
+      ],
+    },
+  };
+}
+
+function runPages() {
   const DETAIL = {
     runId: RUN_1,
     rowRevision: 1,
@@ -152,48 +195,14 @@ export function createDashboardModelFixtures() {
       height: 720,
     },
   };
-  const WORKFLOW_PRIMITIVE = {
-    id: "onboarding",
-    code: "on",
-    label: "Onboarding",
-    icon: "UserPlus",
-    categoryId: "onboarding",
-    descriptorFingerprint: HASH_A,
-    availability: { state: "available" },
-    role: { kind: "standalone" },
+  return { DETAIL, NOTE_PAGE, REVIEW_PAGE, PEOPLE_PAGE, ARTIFACT };
+}
 
-    start: {
-      summary: "Look one person up in UCPath and CRM.",
-      enqueue: "reject-active",
-
-
-      version: 7,
-
-      readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: true, requiredWorkbookFields: [],
-      inputRun: {
-        placeholder: "Enter EIDs or names, semicolon-separated",
-        parser: {
-          split: { kind: "delimited", delimiters: [";", "\n"] },
-          rules: [{ when: { kind: "otherwise" }, emit: "query" }],
-        },
-      },
-      steps: [
-        {
-          key: "identity",
-          label: "Identity",
-          includedByDefault: true,
-          control: { state: "required", reason: "Identity is required." },
-        },
-        {
-          key: "crm-dates",
-          label: "CRM Dates",
-          includedByDefault: false,
-          control: { state: "selectable", inputField: "includeCrmDates" },
-        },
-      ],
-    },
-  };
-
+export function createDashboardModelFixtures() {
+  const QUEUE = queueRow();
+  const DAY = dashboardDay(QUEUE);
+  const { DETAIL, NOTE_PAGE, REVIEW_PAGE, PEOPLE_PAGE, ARTIFACT } = runPages();
+  const WORKFLOW_PRIMITIVE = workflowPrimitive();
   const BOOTSTRAP = {
     wireVersion: 1,
     appVersion: "1.0.0",

@@ -1,4 +1,3 @@
-/** Copy rehearsal of startup and dashboard preflight. Never writes the source workspace. */
 import { createServer } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +27,6 @@ const reservedPorts = [rebuildRuntimeIsolation.backendPort, rebuildRuntimeIsolat
 const token = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
 const ControlRecordSchema = z.looseObject({ workspace: z.string() });
 
-/** Installation record and the two runtime-owner markers. The database keeps its own paths. */
 export const rehearsalControlFiles = [
   join(".tracker", "control", "installation.json"),
   join(rebuildRuntimeIsolation.stateRoot, ".runtime-owner.json"),
@@ -52,7 +50,6 @@ export function rebindControlWorkspace(root: string, workspace: string): void {
   const realRoot = realpathSync(root);
   for (const relativePath of rehearsalControlFiles) {
     const path = join(root, relativePath);
-    // A copied directory symlink would point the write back at the source store.
     const parent = relative(realRoot, realpathSync(dirname(path)));
     if (parent.startsWith("..") || isAbsolute(parent)) throw new Error("prelogin-control-outside-copy");
     if (lstatSync(path).isSymbolicLink()) throw new Error("prelogin-control-symlink");
@@ -151,7 +148,6 @@ export function copyDisposableProfile(source: string, target: string, scope: "tr
     || !isAbsolute(fromSource) && fromSource !== ".." && !fromSource.startsWith(`..${sep}`)) {
     throw new Error("profile-clone-target-refused");
   }
-  // Place the signing fence before copying any of the source's credential authority.
   writeFileSync(join(targetRoot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { flag: "wx", mode: 0o600, flush: true });
   const trackerOnly = scope === "tracker";
   const sourceMarker = join(sourceRoot, DISPOSABLE_PROFILE_CLONE_MARKER);
@@ -172,7 +168,6 @@ export function copyWorkspace(source: string, target: string): void {
   catch { throw new Error("prelogin-copy-failed"); }
 }
 
-/** Deletes the copy only after its storage owners closed; an unproved closure keeps it. */
 export async function closeThenDelete(release: () => void, close: () => Promise<void>, remove: () => void, write: (line: string) => void): Promise<boolean> {
   let ok = true;
   try { release(); } catch (error) { write(`FAIL ${failureToken(error)}`); ok = false; }
@@ -186,6 +181,44 @@ function deleteCopy(copy: string, tmpRoot: string): void {
   assertCopyInsideTmp(copy, tmpRoot);
   if (lstatSync(copy).isSymbolicLink()) throw new Error("prelogin-copy-symlink");
   rmSync(copy, { recursive: true, force: true });
+}
+
+async function checkProfile(owner: ReturnType<RuntimeAdmission["profiles"]["admitProfile"]>, write: (line: string) => void) {
+  let result = 0;
+  const current = readCurrentConfig(owner.stateRoot);
+  write(`SCHEMA user_version=${String(current.schema)}`);
+  const preflightStarted = systemClock.monotonicMs();
+  const { authority } = createDashboardPreflight({
+    repoRoot: repositoryRoot,
+    config: current.config,
+    stateRoot: owner.stateRoot,
+    artifactRoot: owner.artifactRoot,
+    backendPort: rebuildRuntimeIsolation.backendPort,
+    frontendPort: 0,
+    clock: systemClock,
+    admission: owner,
+    credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }),
+    backupDirectory: join(owner.stateRoot, "backups", "authority"),
+    configFingerprint: "0".repeat(64),
+  });
+  const report = await authority.refresh(new AbortController().signal);
+  write(`TIMING preflight ms=${String(Math.round(systemClock.monotonicMs() - preflightStarted))}`);
+  for (const row of report.results) {
+    write(`CHECK ${row.check} ${row.status}`);
+    if (row.status === "fail") result = 1;
+  }
+  return result;
+}
+
+async function checkProfiles(machine: RuntimeAdmission, write: (line: string) => void): Promise<number> {
+  let result = 0;
+  for (const profile of machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready")) {
+    const owner = machine.profiles.admitProfile(profile.profileId);
+    try {
+      if (await checkProfile(owner, write) !== 0) result = 1;
+    } finally { owner.release(); }
+  }
+  return result;
 }
 
 export async function runPreloginRehearsal(options: { readonly workspace?: string; readonly write?: (line: string) => void } = {}): Promise<number> {
@@ -226,33 +259,7 @@ export async function runPreloginRehearsal(options: { readonly workspace?: strin
     }
     if (lock === undefined) throw new Error("prelogin-lifetime-missing");
     machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lock);
-    for (const profile of machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready")) {
-      const owner = machine.profiles.admitProfile(profile.profileId);
-      try {
-        const current = readCurrentConfig(owner.stateRoot);
-        write(`SCHEMA user_version=${String(current.schema)}`);
-        const preflightStarted = systemClock.monotonicMs();
-        const { authority } = createDashboardPreflight({
-          repoRoot: repositoryRoot,
-          config: current.config,
-          stateRoot: owner.stateRoot,
-          artifactRoot: owner.artifactRoot,
-          backendPort: rebuildRuntimeIsolation.backendPort,
-          frontendPort: 0,
-          clock: systemClock,
-          admission: owner,
-          credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }),
-          backupDirectory: join(owner.stateRoot, "backups", "authority"),
-          configFingerprint: "0".repeat(64),
-        });
-        const report = await authority.refresh(new AbortController().signal);
-        write(`TIMING preflight ms=${String(Math.round(systemClock.monotonicMs() - preflightStarted))}`);
-        for (const row of report.results) {
-          write(`CHECK ${row.check} ${row.status}`);
-          if (row.status === "fail") result = 1;
-        }
-      } finally { owner.release(); }
-    }
+    if (await checkProfiles(machine, write) !== 0) result = 1;
   } catch (error) {
     write(`FAIL ${failureToken(error)}`);
     result = 1;
@@ -270,7 +277,6 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     process.stderr.write("verify:prelogin: --workspace needs a path\n");
     process.exitCode = 1;
   } else {
-    // An unproved closure can leave the lifetime listener open; the result is final either way.
     process.exit(await runPreloginRehearsal(workspace === undefined ? {} : { workspace }));
   }
 }

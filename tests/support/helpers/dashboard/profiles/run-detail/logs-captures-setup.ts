@@ -4,48 +4,18 @@ import { NotePageSchema } from "../../../../../../src/models/dashboard/run-detai
 import type * as FixtureIdentityTypes from "../../../../fixtures/dashboard/fixture-identity.js";
 import type * as FixtureQueueTypes from "../../../../fixtures/dashboard/fixture-queue.js";
 
-
 type NoteSeed = Readonly<{
   level: "info" | "warning" | "error";
   minute: number;
   message: string;
 }>;
+type Setup = {
+  at: typeof FixtureIdentityTypes.at;
+  uuidOf: typeof FixtureIdentityTypes.uuidOf;
+  FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
+};
 
-export function createLogsCapturesSetup({ at, uuidOf, FIXTURE_IDS }: {
-at: typeof FixtureIdentityTypes.at;
-uuidOf: typeof FixtureIdentityTypes.uuidOf;
-FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
-}) {
-  function notePageOf(seed: number, notes: readonly NoteSeed[]) {
-    const rows = notes.map((note, index) => ({
-      kind: "note" as const,
-      native: { eventId: uuidOf(seed * 1000 + index + 1), order: index * 2 + 1,
-        runId: uuidOf(seed), attempt: 1, traceId: traceOf(seed), spanPath: traceOf(seed) },
-      logId: uuidOf(seed * 1000 + index + 1),
-      sequence: index,
-      note: {
-        native: { eventId: uuidOf(seed * 1000 + index + 1), order: index * 2 + 1,
-          runId: uuidOf(seed), attempt: 1, traceId: traceOf(seed), spanPath: traceOf(seed) },
-        noteId: uuidOf(seed * 1000 + index + 1),
-        runId: uuidOf(seed),
-        sequence: index,
-        at: at(note.minute, index),
-        level: note.level,
-        message: note.message,
-      },
-    }));
-    const page = NotePageSchema.parse({
-      runId: uuidOf(seed),
-      rows,
-      notes: rows.map((row) => row.note),
-      nextCursor: { state: "absent", reason: "end-of-page" },
-    });
-    if (page.rows === undefined) {
-      throw new Error(`fixture log page for run ${String(page.runId)} omits live rows`);
-    }
-    return page;
-  }
-
+function logEntries({ FIXTURE_IDS }: Setup) {
   const logSeeds = [
     [FIXTURE_IDS.queuedRun, 1, [
       { level: "info", minute: 55, message: "Run queued at interactive priority" },
@@ -92,7 +62,42 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
       { level: "warning", minute: 13, message: "2 members failed cross-verification" },
     ]],
   ] as const satisfies readonly (readonly [string, number, readonly NoteSeed[]])[];
+  return logSeeds;
+}
 
+export function createLogsCapturesSetup(setup: Setup) {
+  const { at, uuidOf } = setup;
+  function notePageOf(seed: number, notes: readonly NoteSeed[]) {
+    const rows = notes.map((note, index) => ({
+      kind: "note" as const,
+      native: { eventId: uuidOf(seed * 1000 + index + 1), order: index * 2 + 1,
+        runId: uuidOf(seed), attempt: 1, traceId: traceOf(seed), spanPath: traceOf(seed) },
+      logId: uuidOf(seed * 1000 + index + 1),
+      sequence: index,
+      note: {
+        native: { eventId: uuidOf(seed * 1000 + index + 1), order: index * 2 + 1,
+          runId: uuidOf(seed), attempt: 1, traceId: traceOf(seed), spanPath: traceOf(seed) },
+        noteId: uuidOf(seed * 1000 + index + 1),
+        runId: uuidOf(seed),
+        sequence: index,
+        at: at(note.minute, index),
+        level: note.level,
+        message: note.message,
+      },
+    }));
+    const page = NotePageSchema.parse({
+      runId: uuidOf(seed),
+      rows,
+      notes: rows.map((row) => row.note),
+      nextCursor: { state: "absent", reason: "end-of-page" },
+    });
+    if (page.rows === undefined) {
+      throw new Error(`fixture log page for run ${String(page.runId)} omits live rows`);
+    }
+    return page;
+  }
+
+  const logSeeds = logEntries(setup);
   const FIXTURE_LOG_SECTIONS = Object.freeze(Object.fromEntries(logSeeds.map(([runId, seed, notes]) => [
     runId,
     Object.freeze({ logs: sectionResponse({ section: "logs", payload: notePageOf(seed, notes) }) }),

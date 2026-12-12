@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { createDashboardPreflightRunners, DashboardPreflightRunnerInput } from "../../../../src/backend/app/preflight/dashboard-runners.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 
-export function preflightPortRunner(root: string, frontendPort: number, OWNER_NONCE: string, FINGERPRINT: string, CLOCK: Clock,
+export function preflightPortRunner({ root, frontendPort, OWNER_NONCE, FINGERPRINT, CLOCK }: {
+  root: string; frontendPort: number; OWNER_NONCE: string; FINGERPRINT: string; CLOCK: Clock;
+},
   compose: (input: Omit<DashboardPreflightRunnerInput, "config" | "authorityHealth">
     & { configFingerprint: string; authorityDoctorOptions: unknown; backendOwned: () => boolean }) => ReturnType<typeof createDashboardPreflightRunners>["runners"],
 ) {

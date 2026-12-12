@@ -19,7 +19,6 @@ const CLOSE_REASONS = [
 ] as const satisfies readonly BrowserSessionCloseReason[];
 const everyCloseReason: [Exclude<BrowserSessionCloseReason, (typeof CLOSE_REASONS)[number]>] extends [never] ? true : never = true;
 
-/** One representative browser per table row; a closing row's reason does not change its verdicts. */
 const browsers: Record<WorkerSessionBrowserKey, WorkerSessionBrowser> = {
   closed: { state: "closed" },
   "starting/launching": { state: "starting", phase: "launching" },
@@ -52,10 +51,6 @@ const events: Record<WorkerSessionEventType, WorkerSessionEvent> = {
 const eventTypes = Object.keys(events) as WorkerSessionEventType[];
 const stop = { type: "close", reason: "worker-stop" } as const;
 
-/**
- * Written by hand from the guards in worker-sessions.ts; it is the specification the table must reproduce.
- * `close` here is a stop (parked), the one reason a pending sign-in admits.
- */
 const to = (state: WorkerSessionState) => ({ state });
 const PENDING = { refused: "acquisition-pending" } as const;
 const OPEN = { refused: "session-open" } as const;
@@ -121,7 +116,6 @@ const expected: Record<WorkerSessionBrowserKey, Record<WorkerSessionEventType, W
   },
 };
 
-/** A failed system: launch, lease and an empty close are refused; otherwise its browser moves and the system stays failed. */
 function expectedFailed(key: WorkerSessionBrowserKey, type: WorkerSessionEventType): WorkerSessionTransition {
   const verdict = expected[key][type];
   if (type === "launch" || type === "lease" || ("refused" in verdict && verdict.refused === "no-session")) return LOST;
@@ -129,7 +123,6 @@ function expectedFailed(key: WorkerSessionBrowserKey, type: WorkerSessionEventTy
   return to(failed(verdict.state.state === "failed" ? verdict.state.browser : verdict.state));
 }
 
-/** Applies events in order and returns each verdict; a refusal leaves the state where it was. */
 function walk(start: WorkerSessionState, sequence: readonly WorkerSessionEvent[]) {
   let state = start;
   const states: WorkerSessionState[] = [];
@@ -191,12 +184,9 @@ describe("worker browser session transition table", () => {
       const key = workerSessionStateKey(state);
       if (reached.has(key)) continue;
       reached.add(key);
-      for (const type of eventTypes) {
-        if (type === "close-proved") continue;
-        for (const event of everyVariant(type)) {
-          const verdict = transitionWorkerSession(state, event);
-          if ("state" in verdict) queue.push(verdict.state);
-        }
+      for (const event of eventTypes.filter(type => type !== "close-proved").flatMap(everyVariant)) {
+        const verdict = transitionWorkerSession(state, event);
+        if ("state" in verdict) queue.push(verdict.state);
       }
     }
     expect([...reached].sort()).toEqual(["closing/session", "closure-unproved", "failed/closing/session", "failed/closure-unproved"]);
@@ -209,17 +199,14 @@ describe("worker browser session transition table", () => {
 
   it("never clears failed: every event from a failed state stays failed or is refused", () => {
     for (const key of browserKeys) {
-      for (const type of eventTypes) {
-        for (const event of everyVariant(type)) {
-          const verdict = transitionWorkerSession(failed(browsers[key]), event);
-          if ("state" in verdict) expect(verdict.state.state).toBe("failed");
-        }
+      for (const event of eventTypes.flatMap(everyVariant)) {
+        const verdict = transitionWorkerSession(failed(browsers[key]), event);
+        if ("state" in verdict) expect(verdict.state.state).toBe("failed");
       }
     }
   });
 
   it("keeps the retained browser closable after its acquisition also loses the Duo ceremony lease", () => {
-    // Login fails, its close fails (the browser is retained), then the ceremony release fails while the gate unwinds.
     expect(walk(browsers.closed, [
       events.launch, events.launched, events["login-failed"], events["close-failed"], events["ceremony-release-failed"],
       stop, events["close-proved"], events.launch, stop,
@@ -234,7 +221,6 @@ describe("worker browser session transition table", () => {
       LOST,
       LOST,
     ]);
-    // The release failure arrives first: the login's own close still runs, and a failed one is retried at shutdown.
     expect(walk(browsers["starting/signing-in"], [
       events["ceremony-release-failed"], events["login-failed"], events["close-failed"], stop, events["close-proved"],
     ]).verdicts).toEqual([
@@ -244,7 +230,6 @@ describe("worker browser session transition table", () => {
       to(failed({ state: "closing", owner: "session", reason: "worker-stop" })),
       to(failed(browsers.closed)),
     ]);
-    // A stopped sign-in's close keeps its reason when the release fails during it.
     expect(walk(browsers["starting/signing-in"], [stop, events["ceremony-release-failed"], events["close-proved"]]).verdicts).toEqual([
       to({ state: "closing", owner: "acquisition", reason: "worker-stop" }),
       to(failed({ state: "closing", owner: "acquisition", reason: "worker-stop" })),
@@ -266,7 +251,6 @@ describe("worker browser session transition table", () => {
   });
 
   it("follows a late browser after a launching acquisition outlives its close bound", () => {
-    // The late login fails and its close fails; a second shutdown proves the retained browser closed.
     const failedClose = walk(browsers.closed, [
       events.launch, events["acquisition-close-timeout"], events.launched, events["login-failed"], events["close-failed"],
       stop, events["close-proved"], events.launch, stop,
@@ -283,11 +267,9 @@ describe("worker browser session transition table", () => {
       LOST,
     ]);
     expect(failedClose.health).toEqual(["starting", "starting", "starting", "unknown", "failed", "unknown", "closed", "closed", "closed"]);
-    // The late login's own close proves.
     expect(walk(browsers.closed, [
       events.launch, events["acquisition-close-timeout"], events.launched, events["login-failed"], events["close-proved"], events.launch,
     ]).verdicts.slice(-2)).toEqual([to(failed(browsers.closed)), LOST]);
-    // The late login succeeds: the browser is held but refused for reuse, and shutdown closes it.
     expect(walk(browsers.closed, [
       events.launch, events["acquisition-close-timeout"], events.launched, events["signed-in"], events.lease,
       { type: "close", reason: "parked" }, events["close-proved"],
@@ -312,7 +294,6 @@ describe("worker browser session transition table", () => {
     };
     for (const key of browserKeys) {
       expect(workerSessionHealth(browsers[key])).toBe(health[key]);
-      // A failed system's closure is unproved, so even its signed-in browser never reports authenticated.
       expect(workerSessionHealth(failed(browsers[key]))).toBe(health[key] === "authenticated" ? "failed" : health[key]);
     }
     expect([...new Set(Object.values(health))].sort()).toEqual([...WorkerBrowserObservationSchema.shape.health.options].sort());
@@ -321,11 +302,11 @@ describe("worker browser session transition table", () => {
   it("keeps every verdict frozen", () => {
     for (const key of browserKeys) {
       for (const type of eventTypes) {
-        for (const state of [browsers[key], failed(browsers[key])]) {
+        [browsers[key], failed(browsers[key])].forEach(state => {
           const verdict = transitionWorkerSession(state, events[type]);
           expect(Object.isFrozen(verdict)).toBe(true);
           if ("state" in verdict) expect(Object.isFrozen(verdict.state)).toBe(true);
-        }
+        });
       }
     }
     expect(Object.isFrozen(browsers["closing/acquisition"])).toBe(false);

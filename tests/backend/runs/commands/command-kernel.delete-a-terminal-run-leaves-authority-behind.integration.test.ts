@@ -152,7 +152,7 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
     const parentId = startOne(harness, rejectActiveDescriptor, "10800000");
     const parent = harness.database.authority.runs.get(parentId); assert.ok(parent);
     const childId = "aaaaaaaa-5555-4555-8555-aaaaaaaaaaaa";
-    const child = kernelRejectMemberRecord(parent, parentId, childId, "ordinary:delete", "kr-170000-5555", "members", NOW);
+    const child = kernelRejectMemberRecord(parent, { parentRunId: parentId, runId: childId, itemKey: "ordinary:delete", traceId: "kr-170000-5555", edgeId: "members", now: NOW });
     assert.equal(harness.database.authority.runs.enqueue(child).state, "inserted");
     const parentVersion = settle(harness, parentId);
     settle(harness, childId);
@@ -172,7 +172,7 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
     const parentId = startOne(harness, rejectActiveDescriptor, "10800000");
     const parent = harness.database.authority.runs.get(parentId); assert.ok(parent);
     const childId = "aaaaaaaa-6666-4666-8666-aaaaaaaaaaaa";
-    const child = kernelRejectMemberRecord(parent, parentId, childId, "foreign:delete", "kr-170000-6666", "members", NOW);
+    const child = kernelRejectMemberRecord(parent, { parentRunId: parentId, runId: childId, itemKey: "foreign:delete", traceId: "kr-170000-6666", edgeId: "members", now: NOW });
     child.envelope.parent.tracePrefix = "kr-170000-ffff";
     assert.equal(harness.database.authority.runs.enqueue(child).state, "inserted");
     const parentVersion = settle(harness, parentId);
@@ -197,7 +197,7 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
     const childId = "aaaaaaaa-4444-4444-8444-aaaaaaaaaaaa";
     const manifestId = "bbbbbbbb-4444-4444-8444-bbbbbbbbbbbb";
     const dependencyId = "cccccccc-4444-4444-8444-cccccccccccc";
-    assert.equal(harness.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, parentId, childId, "child:delete", "kr-170000-4444", "delete-edge", NOW)).state, "inserted");
+    assert.equal(harness.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, { parentRunId: parentId, runId: childId, itemKey: "child:delete", traceId: "kr-170000-4444", edgeId: "delete-edge", now: NOW })).state, "inserted");
     harness.database.authority.delegationManifests.insert({
       manifestId,
       parentRunId: parentId,
@@ -225,7 +225,6 @@ describe("delete — a terminal run leaves authority behind one tombstone", () =
       updatedAt: NOW,
     });
 
-    // The parent settles on its own; the child is still queued.
     const parentVersion = settle(harness, parentId);
     const refused = harness.kernel.execute(runCommand("delete", parentId, parentVersion));
     assert.equal(refused.state, "rejected");

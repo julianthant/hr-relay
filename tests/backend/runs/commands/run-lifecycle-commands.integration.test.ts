@@ -274,7 +274,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
     const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
     const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores, authority: database, sessions: manager, emitter, clock, ids: { uuid: randomUUID }, scheduler, taskDeadlineMs: 60_000, operator: "local-operator", log });
     const canonical = canonicalChildExecution({ lifecycle: testRunLifecycle(database, clock), descriptor: emergencyContactModule.descriptor, stores, authority: database, sessions: manager, emitter, clock, ids: sequentialIdFactory("b"), scheduler, taskDeadlineMs: 60_000, log, artifacts, writeSequencer },
-      database, profile.path, resolveReadable, createOcrCheckpointPublication, {
+      database, profile.path, { resolve: resolveReadable, checkpointPublication: createOcrCheckpointPublication, options: {
         workbooks,
         resources: (reader, run) => {
           assert.ok(runClaim(run));
@@ -283,7 +283,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
           return { ...(needsNotes ? { taskNotes: notes } : {}), providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: () => randomUUID() },
             adapters: { "ocr.approved-snapshot": createOcrApprovedSnapshotAdapter({ clock, reader: createApprovedOcrRecordReader({ database, run, reader, resolveDescriptor: resolveReadable, assertCurrent: () => admission.assertProfileRuntime() }) }) } } };
         },
-      });
+      } });
     const manifest = buildOcrSourceManifest(upload.artifact, rendered);
     const readings = ocrPageInputs(manifest, READING_ID, "emergency-contact").map((page, index) => {
       const person = PEOPLE[index];

@@ -1,4 +1,3 @@
-/** The header-suggestion scorer: it proposes and cannot bind, because a binding requires `confirmedAt`, and a column whose samples do not parse is suppressed no matter how well its header scored. */
 import { z } from "zod";
 import {
   IntakeTargetFieldIdSchema,
@@ -15,18 +14,13 @@ import type { IntakeProjection } from "./projection.js";
 export const SuggestionSchema = z.strictObject({
   targetFieldId: IntakeTargetFieldIdSchema,
   sourceColumnId: SourceColumnIdSchema,
-  /** 0–1. Not a probability — a rank, and only ever a rank. */
   score: z.number().min(0).max(1),
-  /** What produced the score, so the grid can say WHY a column is proposed. */
   why: z.array(z.enum(["alias-exact", "label-exact", "token-overlap", "samples-parse"])).min(1),
-    /* True when a second candidate scores within `AMBIGUITY_EPSILON`: the grid must NOT pre-highlight an ambiguous suggestion. */
   ambiguous: z.boolean(),
 });
 export type Suggestion = z.infer<typeof SuggestionSchema>;
 
-/** Below this a proposal is noise and is not shown at all. */
 const SUGGESTION_FLOOR = 0.35;
-/** Two candidates this close are indistinguishable to the scorer. */
 const AMBIGUITY_EPSILON = 0.05;
 
 function tokens(value: string): Set<string> {
@@ -42,7 +36,6 @@ function tokenOverlap(left: string, right: string): number {
   return shared / new Set([...a, ...b]).size;
 }
 
-/** What fraction of a column's non-blank samples survive this field's own coercion and schema; `null` when there are no samples, which must not read as evidence of absence. */
 function sampleAgreement(
   canonicalFieldId: keyof typeof CANONICAL_FIELDS,
   column: DetectedColumn,
@@ -57,8 +50,6 @@ function sampleAgreement(
       field.schema.parse(field.coerce(sample, location));
       parsed += 1;
     } catch (error) {
-      // A refused cell is the measurement. Anything else is a real fault and
-      // must not be counted as "this column does not look like this field".
       if (!isCellCoercionError(error) && !(error instanceof z.ZodError)) throw error;
     }
   }
@@ -82,12 +73,15 @@ function headerScore(canonicalFieldId: keyof typeof CANONICAL_FIELDS, column: De
   return best > 0 ? { score: best * 0.8, why: ["token-overlap"] } : { score: 0, why: [] };
 }
 
-/** Rank each detected column against each declared target field, ordered by target then descending score, carrying every candidate above the floor. */
+function suggestionScore(header: number, agreement: number | null): number {
+  if (agreement === null) return header * 0.9;
+  return agreement === 0 ? 0 : header * 0.7 + agreement * 0.3;
+}
+
 export function suggestBindings(args: {
   workflow: string;
   detected: readonly DetectedColumn[];
   projection: IntakeProjection;
-  /** The observation instant; resolves a two-digit year in a sample value. */
   readAt: string;
 }): Suggestion[] {
   const workflow = WorkflowIdSchema.parse(args.workflow);
@@ -106,13 +100,7 @@ export function suggestBindings(args: {
         targetFieldId: target.targetFieldId,
       });
       if (header.score === 0 && (agreement === null || agreement === 0)) continue;
-      // A header that matches while NONE of the data parses is a mis-map, not
-      // a weak match — it scores zero rather than being merely discounted.
-      const score = agreement === null
-        ? header.score * 0.9
-        : agreement === 0
-          ? 0
-          : header.score * 0.7 + agreement * 0.3;
+      const score = suggestionScore(header.score, agreement);
       const why = agreement !== null && agreement > 0 ? [...header.why, "samples-parse" as const] : header.why;
       if (score >= SUGGESTION_FLOOR && why.length > 0) scored.push({ column, score, why });
     }
@@ -132,7 +120,6 @@ export function suggestBindings(args: {
   return out;
 }
 
-/** The top proposal per target, excluding ambiguous ones (which must not preselect). */
 export function unambiguousTopSuggestions(
   suggestions: readonly Suggestion[],
 ): ReadonlyMap<IntakeTargetFieldId, Suggestion> {

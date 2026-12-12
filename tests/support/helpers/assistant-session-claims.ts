@@ -8,8 +8,7 @@ import { CommandResultSchema, type CommandRequest } from "../../../src/rules/com
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { personLookupQueuedRun } from "./phase1f-executor-harness.js";
 
-/** In-memory session claim owner with the durable owner's once-only rules. */
-export function inMemorySessionClaims(): AssistantSessionClaims & { all(): readonly Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>[] } {
+function inMemorySessionClaims(): AssistantSessionClaims & { all(): readonly Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>[] } {
   const rows = new Map<string, { claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>();
   return {
     claim(input) {
@@ -32,7 +31,6 @@ export function inMemorySessionClaims(): AssistantSessionClaims & { all(): reado
 const T = "2026-11-09T12:00:00.000Z", hex = (digit: string) => digit.repeat(64);
 type Owner = { readonly profileId: string; readonly epoch: number };
 
-/** The real session owner over fake plan/submit/run ports; `submit` runs the effect hook before its effect, like the command kernel. */
 export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boolean; current?: () => Owner; at?: string;
   result?: (command: CommandRequest, runIds: readonly string[]) => unknown; plan?: Partial<StartPlanWire>;
   beforePrepare?: () => Promise<void>; beforeEffect?: () => Promise<void> }> = {}) {
@@ -59,7 +57,7 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
     },
     browserMode: () => "headless", fullAccessAllowed: () => fullAccess, current: options.current ?? (() => owner), clock: manualClock(new Date(at)), actorId: "local-operator" };
   const authorization = createAssistantSessionAuthorization(ports);
-  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], mode: AssistantApprovalMode = "ask", assertCurrent = () => {}) =>
+  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask", assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
     authorization.start(accepted, { workflowId, entries }, mode, new AbortController().signal, assertCurrent);
   return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) { fullAccess = next; } };
 }

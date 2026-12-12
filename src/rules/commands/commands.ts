@@ -12,12 +12,10 @@ import { CommandEnvelopeFields } from "./families/envelope.js";
 import { CommandRequestSchema } from "./families/request.js";
 import { GateArmAnswerRequestSchema, IdentityGateAnswerRequestSchema } from "./families/gate.js";
 import { MarkedProtectedSettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, SettingsCommandFamilyRequestSchema } from "./families/settings.js";
-import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema, WorkerPauseCommandKindSchema, WorkerRemovalCommandKindSchema } from "./families/worker.js";
-import { OcrRecordToggleCommandKindSchema } from "./families/ocr-review.js";
-import { BasicRunCommandKindSchema } from "../../models/run/lifecycle-command.js";
-import { WorkerBrowserCommandKindSchema } from "../../models/run/worker-control.js";
-import { CollectionNotificationCommandKindSchema, SingleNotificationCommandKindSchema } from "../../models/notifications/notification-vocabulary.js";
+import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema } from "./families/worker.js";
+import { COMMAND_ACTIONS_BY_FAMILY, CommandActionSchema, CommandFamilySchema } from "./command-actions.js";
 
+export { CommandActionSchema, CommandFamilySchema };
 export { RunDisplayNameSchema } from "../../models/run/display-name.js";
 export { OperatorReasonSchema } from "./families/envelope.js";
 export { CommandRequestSchema } from "./families/request.js";
@@ -66,7 +64,6 @@ export const AssistantCommandAttributionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("assistant"), requestedBy: ActorIdSchema, profileId: z.uuid(), conversationId: z.uuid(), acceptedMessageId: z.uuid(), binding: AssistantActionBindingSchema }),
 ]);
 
-/** A command id the caller sent again with different content: the caller's mistake, answered by name. */
 export class CommandIdReusedError extends Error {
   readonly code = "COMMAND_ID_REUSED";
   constructor(commandId: string) {
@@ -75,66 +72,12 @@ export class CommandIdReusedError extends Error {
   }
 }
 
-/** A durable command identity cannot be reused by another command or authority. */
 export class CommandIdentityConflictError extends Error {
   constructor(message = "command-divergent: command identity belongs to a different command") {
     super(message);
     this.name = "CommandIdentityConflictError";
   }
 }
-
-export const CommandFamilySchema = z.enum([
-  "ocr-review",
-  "application",
-  "assistant-model-preference",
-  "failure-resolution",
-  "workflow-batch",
-  "start",
-  "intake",
-  "worker-browser",
-  "settings",
-  "run",
-  "gate",
-  "notification",
-]);
-
-export const CommandActionSchema = z.enum([
-  "correct-ocr-record", ...OcrRecordToggleCommandKindSchema.options, "add-ocr-record",
-  "pause-all",
-  "pause-all-and-quit",
-  "check-parked-write",
-  "set-assistant-model-preference",
-  "annotate-failure",
-  "set-batch-grouping",
-  "start-run",
-  "inspect-intake",
-  "confirm-intake-mapping",
-  "correct-intake-row",
-  "exclude-intake-row",
-  "validate-intake",
-  "enqueue-intake-manifest",
-  "plan-worker-count",
-  "spawn-worker",
-  "stop-worker",
-  ...WorkerRemovalCommandKindSchema.options,
-  ...WorkerPauseCommandKindSchema.options,
-  ...WorkerBrowserCommandKindSchema.options,
-  "apply-settings",
-  "apply-protected-settings",
-  ...BasicRunCommandKindSchema.options,
-  "recover-run",
-  "rename",
-  "delete",
-  "recheck-write",
-  "resolve-write-absent",
-  "fail-read-back",
-  "resolve-workbook-row",
-  "resolve-workbook-reference-row",
-  "resolve-gate",
-  ...SingleNotificationCommandKindSchema.options,
-  ...CollectionNotificationCommandKindSchema.options,
-  "notification-clear",
-]);
 
 export function markSettingsCommand(command: unknown): z.infer<typeof SettingsCommandFamilyRequestSchema> {
   const parsed = SettingsCommandFamilyRequestSchema.parse(command);
@@ -151,7 +94,6 @@ export function markSettingsCommand(command: unknown): z.infer<typeof SettingsCo
   }));
 }
 
-/** Crash recovery binds every canonical command-envelope field, not only the patch. */
 export function deriveSettingsCommandFingerprint(command: unknown): string {
   const parsed = markSettingsCommand(command);
   return FingerprintSchema.parse(sha256Hex(
@@ -173,21 +115,6 @@ export const CommandFamilySpecSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "each command action needs one effect class" });
   }
 });
-
-const COMMAND_ACTIONS_BY_FAMILY = {
-  "ocr-review": ["correct-ocr-record", "discard-ocr-record", "restore-ocr-record", "add-ocr-record"],
-  application: ["pause-all", "pause-all-and-quit"],
-  "assistant-model-preference": ["set-assistant-model-preference"],
-  "failure-resolution": ["annotate-failure"],
-  "workflow-batch": ["set-batch-grouping"],
-  start: ["start-run"],
-  intake: ["inspect-intake", "confirm-intake-mapping", "correct-intake-row", "exclude-intake-row", "validate-intake", "enqueue-intake-manifest"],
-  "worker-browser": ["plan-worker-count", "spawn-worker", "stop-worker", "remove-worker", "retry-worker", "pause-worker", "resume-worker", "refresh-browser", "reopen-browser", "check-parked-write"],
-  settings: ["apply-settings", "apply-protected-settings"],
-  run: ["retry", "recover-run", "pause", "resume", "cancel", "bump", "rename", "delete", "recheck-write", "resolve-write-absent", "fail-read-back", "resolve-workbook-row", "resolve-workbook-reference-row"],
-  gate: ["resolve-gate"],
-  notification: ["notification-read", "notification-unread", "notification-snooze", "notification-unsnooze", "notification-read-all", "notification-unread-all", "notification-snooze-all", "notification-unsnooze-all", "notification-clear"],
-} as const satisfies Record<z.infer<typeof CommandFamilySchema>, readonly z.infer<typeof CommandActionSchema>[]>;
 
 export const CommandFamilyRegistrySchema = z.array(CommandFamilySpecSchema).superRefine((entries, context) => {
   const families = entries.map(({ family }) => family);
@@ -217,25 +144,14 @@ export const CommandFamilyRegistrySchema = z.array(CommandFamilySpecSchema).supe
   }
 });
 
-export const COMMAND_FAMILY_REGISTRY = deepFreeze(CommandFamilyRegistrySchema.parse([
-  { family: "ocr-review", actions: ["correct-ocr-record", "discard-ocr-record", "restore-ocr-record", "add-ocr-record"] },
-  { family: "application", actions: ["pause-all", "pause-all-and-quit"] },
-  { family: "assistant-model-preference", actions: ["set-assistant-model-preference"] },
-  { family: "failure-resolution", actions: ["annotate-failure"] },
-  { family: "workflow-batch", actions: ["set-batch-grouping"] },
-  { family: "start", actions: ["start-run"] },
-  { family: "intake", actions: ["inspect-intake", "confirm-intake-mapping", "correct-intake-row", "exclude-intake-row", "validate-intake", "enqueue-intake-manifest"] },
-  { family: "worker-browser", actions: ["plan-worker-count", "spawn-worker", "stop-worker", "remove-worker", "retry-worker", "pause-worker", "resume-worker", "refresh-browser", "reopen-browser", "check-parked-write"] },
-  { family: "settings", actions: ["apply-settings", "apply-protected-settings"] },
-  { family: "run", actions: ["retry", "recover-run", "pause", "resume", "cancel", "bump", "rename", "delete", "recheck-write", "resolve-write-absent", "fail-read-back", "resolve-workbook-row", "resolve-workbook-reference-row"] },
-  { family: "gate", actions: ["resolve-gate"] },
-  { family: "notification", actions: ["notification-read", "notification-unread", "notification-snooze", "notification-unsnooze", "notification-read-all", "notification-unread-all", "notification-snooze-all", "notification-unsnooze-all", "notification-clear"] },
-].map((entry) => ({
-  ...entry,
-  effects: entry.actions.map((action) => COMMAND_EFFECT_BY_ACTION[CommandActionSchema.parse(action)]),
-}))));
+export const COMMAND_FAMILY_REGISTRY = deepFreeze(CommandFamilyRegistrySchema.parse(
+  Object.entries(COMMAND_ACTIONS_BY_FAMILY).map(([family, actions]) => ({
+    family,
+    actions,
+    effects: actions.map(action => COMMAND_EFFECT_BY_ACTION[CommandActionSchema.parse(action)]),
+  })),
+));
 
-/** Run actions the assistant proposes through its own confirmed card. */
 const assistantRunAction = (family: string, action: string) => family === "run" && (action === "pause" || action === "resume" || action === "cancel");
 
 export function commandAssistantAvailability(isActive: (family: string, action: string) => boolean) {
@@ -256,10 +172,8 @@ export function commandAssistantAvailability(isActive: (family: string, action: 
 
 export type CommandEnvelope = z.infer<typeof CommandEnvelopeSchema>;
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
-/** What the dashboard may send to `/api/v1/commands`: a kernel command, or an identity answer ingress resolves into one. */
 export const DashboardCommandRequestSchema = z.union([CommandRequestSchema, IdentityGateAnswerRequestSchema, GateArmAnswerRequestSchema]);
 export type DashboardCommandRequest = z.infer<typeof DashboardCommandRequestSchema>;
-/** Start, or a run command that leaves work queued for a worker of its workflow; only these may carry workerStartup. */
 export type CapacityRequest = Extract<CommandRequest, { family: "start" } | { family: "run" }>;
 const QUEUEING_RUN_TYPES: ReadonlySet<string> = new Set(["resume", "retry"]);
 export function needsWorkerCapacity(request: DashboardCommandRequest): request is CapacityRequest {

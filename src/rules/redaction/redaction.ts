@@ -5,114 +5,34 @@ import {
   DataClassificationSchema,
   EvidenceTransformSchema,
   evidenceTransformAllowed,
-  refineLocalEvidenceTransformPair,
 } from "./redaction-policy.js";
 import { sha256Hex } from "../validation/sha256.js";
+import { ClassifiedDiagnosticValueSchema, RedactedFieldSchema, RedactedValueSchema, RedactionResultSchema } from "./redaction-schemas.js";
 
+export { ClassifiedDiagnosticValueSchema, RedactedFieldSchema, RedactedValueSchema, RedactionResultSchema };
 export { DataClassificationSchema, EvidenceTransformSchema, evidenceTransformAllowed } from "./redaction-policy.js";
-
-export const ClassifiedDiagnosticValueSchema = z.strictObject({
-  key: z.string().regex(/^[a-z][A-Za-z0-9]*$/),
-  classification: DataClassificationSchema,
-  transform: EvidenceTransformSchema,
-  value: JsonValueSchema,
-}).superRefine(refineLocalEvidenceTransformPair);
-
-const RawValueField = { rawValue: JsonValueSchema.optional() } as const;
-const RedactedDropArm = z.strictObject({
-  state: z.literal("redacted"),
-  classification: DataClassificationSchema,
-  transform: z.literal("drop"),
-  ...RawValueField,
-});
-const RedactedDigestArm = z.strictObject({
-  state: z.literal("transformed"),
-  classification: DataClassificationSchema,
-  transform: z.literal("digest"),
-  value: FingerprintSchema,
-  ...RawValueField,
-});
-const RedactedLast4Arm = z.strictObject({
-  state: z.literal("transformed"),
-  classification: DataClassificationSchema,
-  transform: z.literal("last4"),
-  value: z.string().max(4, "must contain at most four characters"),
-  ...RawValueField,
-});
-const RedactedBasenameArm = z.strictObject({
-  state: z.literal("transformed"),
-  classification: DataClassificationSchema,
-  transform: z.literal("basename"),
-  value: z.string(),
-  ...RawValueField,
-});
-const RedactedCountArm = z.strictObject({
-  state: z.literal("transformed"),
-  classification: DataClassificationSchema,
-  transform: z.literal("count"),
-  value: z.number().int().nonnegative(),
-  ...RawValueField,
-});
-const RedactedAllowedArm = z.strictObject({
-  state: z.literal("allowed"),
-  classification: DataClassificationSchema,
-  transform: z.literal("allow"),
-  value: JsonValueSchema,
-  ...RawValueField,
-});
-
-/** A redacted value with no key of its own, sharing `RedactedFieldSchema`'s exact arms and `redactValue`'s exact transform: a second redaction path is a second thing to drift. */
-export const RedactedValueSchema = z.discriminatedUnion("transform", [
-  RedactedDropArm,
-  RedactedDigestArm,
-  RedactedLast4Arm,
-  RedactedBasenameArm,
-  RedactedCountArm,
-  RedactedAllowedArm,
-]).superRefine(refineLocalEvidenceTransformPair);
-
-const KEYED = { key: z.string() } as const;
-export const RedactedFieldSchema = z.discriminatedUnion("transform", [
-  RedactedDropArm.extend(KEYED),
-  RedactedDigestArm.extend(KEYED),
-  RedactedLast4Arm.extend(KEYED),
-  RedactedBasenameArm.extend(KEYED),
-  RedactedCountArm.extend(KEYED),
-  RedactedAllowedArm.extend(KEYED),
-]).superRefine(refineLocalEvidenceTransformPair);
-
-export const RedactionResultSchema = z.strictObject({
-  fields: z.array(RedactedFieldSchema),
-  warnings: z.array(z.string()),
-});
 
 export function redactionDigest(value: z.infer<typeof JsonValueSchema>) {
   const canonical = canonicalJsonStringify(value);
   return FingerprintSchema.parse(sha256Hex(`hrauto:redaction-digest:v1\0${canonical}`));
 }
 
-/** A stable operator-safe reference for one direct identifier, never the identifier itself. */
 export function directIdentifierDigestReference(value: string): string {
   return `identifier#${redactionDigest(value).slice(0, 12)}`;
 }
 
-/** Display the identifier supplied by the authorized local caller. */
 export function directIdentifierDisplay(value: string): string { return value; }
 
-/** An Employee ID in operator text: its last four digits only. */
 export function maskedEid(value: string): string { return `••••${value.slice(-4)}`; }
 
-/** Every Employee ID inside free operator text, masked. */
 export function maskEidsInText(text: string): string { return text.replace(/\b10\d{6}\b/gu, maskedEid); }
 
-/** Operator-visible permanent-write identity, derived only from the authority digest. */
 export function idempotencyKeyDigestReference(digestInput: unknown, withheld = false): string {
   if (withheld || digestInput === "withheld-protected-input") return "protected transaction key (withheld)";
   const digest = FingerprintSchema.parse(digestInput);
   return `key digest ${digest.slice(0, 12)}…`;
 }
 
-/** A UUID-shaped evidence reference whose byte derivation carries no source identifier. */
 export function redactedEvidenceId(namespace: string, parts: readonly string[]): string {
   const digest = sha256Hex(`hrauto:${namespace}:v1\0${parts.join("\0")}`);
   return [
@@ -124,7 +44,6 @@ export function redactedEvidenceId(namespace: string, parts: readonly string[]):
   ].join("-");
 }
 
-/** The last path segment over BOTH separators, in a form the dashboard bundle can reach; splitting on the Windows separator as well is deliberately wider than POSIX `basename`. */
 function pathBasename(value: string): string {
   const trimmed = value.replace(/[\\/]+$/, "");
   const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
@@ -142,7 +61,6 @@ function count(value: z.infer<typeof JsonValueSchema>): number {
   return 1;
 }
 
-/** Apply one declared (classification, transform) pair to one value; the pair is REFUSED here as well as at declaration time, because this is the last place before the value becomes durable. */
 export function redactValue(
   classification: z.infer<typeof DataClassificationSchema>,
   transform: z.infer<typeof EvidenceTransformSchema>,
@@ -166,7 +84,6 @@ export function redactValue(
   }
 }
 
-/** Retain a complete classified value in local evidence, never provider payloads. */
 export function retainLocalEvidenceValue(
   classification: z.infer<typeof DataClassificationSchema>,
   transform: z.infer<typeof EvidenceTransformSchema>,
@@ -204,7 +121,31 @@ export function maskSsnText(text: string): string {
   return text.replace(/(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d)/gu, "[SSN masked]");
 }
 
-// Diagnostic text never carries authorization material or URL query values.
+function structuredValueEnd(text: string, start: number): number {
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let end = start; end < text.length; end++) {
+    const character = text[end];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') quoted = false;
+    } else if (character === '"') quoted = true;
+    else if (character === "{" || character === "[") depth++;
+    else if (character === "}" || character === "]") depth--;
+    if (!quoted && depth === 0) return end + 1;
+  }
+  return text.length;
+}
+
+function credentialEnd(text: string, start: number): number {
+  if (text[start] === '"' || text[start] === "{" || text[start] === "[") return structuredValueEnd(text, start);
+  let end = start;
+  while (end < text.length && !/[,}\]]/u.test(text[end])) end++;
+  return end;
+}
+
 export function sanitizeDebugText(text: string): string {
   const credentialKey = /password|passwd|token|cookie|authorization|private[-_ ]?key|challenge|signature/iu;
   const keys = /("(?:\\(?:["\\/bfnrt]|u[0-9a-f]{4})|[\x20-\x21\x23-\x5b\x5d-\u{10ffff}])*")\s*:\s*/giu;
@@ -215,30 +156,7 @@ export function sanitizeDebugText(text: string): string {
     const key: unknown = JSON.parse(match[1]);
     if (typeof key !== "string" || !credentialKey.test(key)) continue;
     const start = match.index + match[0].length;
-    let end = start;
-    if (text[start] === '"' || text[start] === "{" || text[start] === "[") {
-      let depth = 0;
-      let quoted = false;
-      let escaped = false;
-      for (; end < text.length; end++) {
-        const character = text[end];
-        if (quoted) {
-          if (escaped) escaped = false;
-          else if (character === "\\") escaped = true;
-          else if (character === '"') {
-            quoted = false;
-            if (depth === 0) { end++; break; }
-          }
-        } else if (character === '"') quoted = true;
-        else if (character === "{" || character === "[") depth++;
-        else if (character === "}" || character === "]") {
-          depth--;
-          if (depth === 0) { end++; break; }
-        }
-      }
-    } else {
-      while (end < text.length && !/[,}\]]/u.test(text[end])) end++;
-    }
+    const end = credentialEnd(text, start);
     redacted += text.slice(retainedFrom, start) + '"[removed]"';
     retainedFrom = end;
   }

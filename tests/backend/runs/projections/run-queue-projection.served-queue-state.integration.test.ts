@@ -83,25 +83,23 @@ describe("THE run/queue projection", () => {
     assert.deepEqual(actionKeys(9), ["pause", "cancel", "rename"], "the awaiting-approval row");
 
     assert.deepEqual(actionKeys(8), []);
-    // The operation's cancel is the TREE cancel, keyed so the footer titles it
-    // with its blast radius.
     assert.equal(actionKeys(6).includes("cancel-tree"), true);
 
     for (const surface of day.queueSurfaces) {
-      if (surface.runId === uuidOf(8)) continue; // the settled member, above
+      if (surface.runId === uuidOf(8)) continue;
       assert.ok(surface.actions.length > 0, `row ${surface.runId} was served no control at all`);
-      for (const action of surface.actions) {
+      surface.actions.forEach((action) => {
         if (action.kind === "navigation") {
           assert.equal(action.key, "rerun");
           if (action.navigate.kind !== "rerun") {
             assert.fail(`${surface.runId}/${action.key} was not a rerun navigation`);
           }
           assert.equal(action.navigate.expectedVersion, surface.rowRevision, `${surface.runId}/${action.key}`);
-          continue;
+          return;
         }
         assert.equal(action.kind, "command");
         assert.equal(action.expectedVersion, surface.rowRevision, `${surface.runId}/${action.key}`);
-      }
+      });
     }
   });
 
@@ -131,7 +129,6 @@ describe("THE run/queue projection", () => {
     assert.equal(card.directive, "run");
     assert.equal(card.startedAt, instantOffsetOf(0));
     assert.equal(card.endedAt, undefined);
-    // The member version is the control fence; the span fold only moves the display revision.
     assert.deepEqual(card.controls?.basis, { state: "present", value: { lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 7 } });
     assert.notEqual(Number(card.revision), 7);
     assert.deepEqual(card.browsers, []);
@@ -154,7 +151,6 @@ describe("THE run/queue projection", () => {
     });
     assert.equal(w.projection.buildDashboardDayWire(DAY).workerCards[0].browsers.length, 0);
 
-    // Closing a historical span cannot create a physical session either.
     w.writer.emit({
       t: "span.ended", kind: "browser", ts: w.clock.now().toISOString(), workflow: "person-lookup",
       workerId: "person-lookup-worker-1", spanPath, parentSpanPath: "worker/person-lookup/person-lookup-worker-1",
@@ -298,7 +294,6 @@ describe("THE run/queue projection", () => {
 
 
 
-  /** A raw stream line as ANOTHER process would append it — no writer, no apply. */
   function rawQueuedLineOf(w: DashboardWorld, seed: number, workflow: string): string {
     return JSON.stringify({
       t: "run.queued", kind: "run", pid: 777,
@@ -320,12 +315,10 @@ describe("THE run/queue projection", () => {
 
   it("folds each line exactly once — its own emissions included — and an idle tick changes nothing", async () => {
     const w = await world();
-    queuedEventOf(w, { seed: 1 }); // the harness writer already ticked the tail once
+    queuedEventOf(w, { seed: 1 });
     w.projection.ingestFromTimeline();
     w.projection.ingestFromTimeline();
     assert.equal(w.projection.health().state, "live");
-    // A refold would either throw `run.queued replayed` (degrading) or bump
-    // the event count; exactly-once means neither happened.
     assert.equal(w.projection.runFold(uuidOf(1))?.eventCount, 1);
   });
 
@@ -379,8 +372,6 @@ describe("THE run/queue projection", () => {
     w.projection.ingestFromTimeline();
     assert.equal(w.projection.logHealth().state, "degraded");
     assert.match(w.projection.logHealth().lastError ?? "", /timeline ingest failed/);
-    // The line is real history on disk, so recovery cannot succeed either —
-    // it refuses the same line by name instead of quietly reading past it.
     w.projection.ingestFromTimeline();
     assert.equal(w.projection.logHealth().state, "degraded");
     assert.match(w.projection.logHealth().lastError ?? "", /timeline rebuild failed/);
@@ -409,11 +400,10 @@ describe("THE run/queue projection", () => {
 
   it("emits count-neutral patches and count-bearing snapshots on the right events", async () => {
     const w = await folded.world();
-    queuedEventOf(w, { seed: 1 }); // new run: snapshot
+    queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
-    claimEventOf(w, 1); // canonical queued -> running: snapshot
-    taskEventsOf(w, 1, "searching"); // still running: patch
-    // Each timeline batch also publishes its runs' log notice ahead of the authority publication.
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, "searching");
     const kinds = w.changes.map(({ kind }) => kind);
     assert.deepEqual(kinds, ["runs", "snapshot", "runs", "snapshot", "runs", "patch"]);
     const patch = w.changes[5];

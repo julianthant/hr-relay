@@ -75,7 +75,7 @@ function screenshotFor(clock: Clock, sessionId: BrowserSessionId) {
 async function fixture(rows: number, workflowId: string = descriptor.id) {
   const active = workflowId === descriptor.id ? descriptor : heldDescriptor(workflowId);
   const clock = manualClock(new Date(NOW));
-  const opened = await openBoundDatabaseFixture("parked-read-check", clock, undefined, undefined, undefined, undefined, profileFixtures.create);
+  const opened = await openBoundDatabaseFixture("parked-read-check", clock, { profileFixture: profileFixtures.create });
   disposers.push(() => opened.close());
   const logs = bindFixtureLogFiles(opened.database, opened.profile);
   disposers.push(() => logs.close());

@@ -28,7 +28,9 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `preview.ts` builds and serves a seeded dashboard in temporary storage and owns cleanup of its optional ref worktree. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/seeds/` | `scenarios.ts` seeds `empty`, `everyday`, `needs-you`, and `signed-out` in a fresh temporary store. `signed-out` creates no person. Everyday and needs-you record write-free workflows, including Person Lookup, as real headless runs, index each run's display name, and record notifications through the inbox. `seed-profile.ts` creates the synthetic sign-up. Run samples live in a read-only history archive. |
-| `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, child-process fixture path references (`path-references.ts`), shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns the full-suite runner command and its result schema. |
+| `scripts/profiles/` | `seed-copy.ts` plans sample history and live sessions. `seed-run.ts` builds each synthetic run, its events and any parked write. |
+| `scripts/proof/` | `accounts-upgrade-receipt.ts` runs the copy session and writes the receipt. `accounts-upgrade-proof.ts` checks admission, password changes and restoration. |
+| `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), affected-test planning (`affected-tests.ts` and its Git import graph in `import-graph.ts`), duration-balanced CI file selection, child-process fixture path references (`path-references.ts`), shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns the full-suite runner command and its result schema. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes and runs the past-cap affected tests on each push to `development`. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the full plan on each push to `staging` or operator dispatch. `staging.yml` and `production.yml` run the portable plan; staging releases require a green staging full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification, and disposable profile clones: `prelogin-rehearsal.ts` copies and rebinds one, and `disposable-clone-settings.ts` rebases its settings paths so it can be signed in. |
 | `src/` | Application source enters through `cli.ts` and `dashboard/app/main.tsx`. |
@@ -59,6 +61,14 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/models/dashboard/run-detail.ts` composes the Run Detail response and exposes the timeline, identity gate, parked write, captures, filing attempts and Logs schemas in `src/models/dashboard/run-detail/`.
 
+`src/models/fields/registry.ts` combines identity and name fields with the contact, position and employment fields in `contact-fields.ts`, `position-fields.ts` and `employment-fields.ts`.
+
+In `src/models/intake/`, `mapping.ts` uses `mapping-snapshot.ts` for fingerprints and `binding-resolution.ts` for saved bindings. `validate.ts` uses `row-cells.ts` to assemble each row before workflow validation and duplicate detection. `manifest.ts` shares valid rows and rerun schemas through `manifest-rerun.ts`.
+
+In `src/models/ocr/`, `form-spec.ts` supplies form definitions and checks to `form-registry.ts`. `extraction.ts` uses `record-admission.ts` to check and normalize answers. `review.ts` uses `operator-record.ts` for added records and corrections.
+
+`src/models/preflight/preflight.ts` serializes refreshes and handles command replay. `runner-execution.ts` applies deadlines and collects observations. `report.ts` checks capabilities and builds the report.
+
 `src/models/ocr/review-record.ts` owns canonical record fields and operator-added source provenance shared by review revisions, OCR commands and approved members; the leaf schema keeps workbook reference models independent of review graph initialization.
 
 `src/models/run/display-name.ts` owns the browser-safe run display-name schema; command and run records share that leaf.
@@ -70,7 +80,7 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 `src/models/dashboard/workbook-library.ts` owns spreadsheet catalogue and action wire shapes.
 `src/backend/storage/sqlite/workbook-library.ts` names the `WorkbookLibrary` repository interface used by the authority.
 `src/models/dashboard/run-outputs.ts` owns intended workbook and worksheet ZIP output facts shared by retained plans and Confirm.
-`src/backend/storage/sqlite/workbook-library-repository.ts` owns catalogue and content revision checks, action receipts, Sync key witnesses and per-workflow last-used source selections. `src/backend/storage/sqlite/workbook-library-upgrade.ts` captures each workbook version a nonterminal run started with before migration 59 removes old snapshots and payloads, stores those versions through migration 61 in the immutable `workbook_run_versions` table, reads those copies back and admits a carried run's write only at the promoted revision. `src/backend/storage/sqlite/workbook-migrations.ts` defines the library's schema migrations and forward conversions, including migration 38's `workbook_payloads`: each distinct workbook is stored once as canonical JSON addressed by its sha256, and the library, creation, named-version and snapshot rows name it by `workbookDigest`. `src/backend/storage/sqlite/workbook-storage-shared.ts` holds the storage helpers used by the repository and migrations. `src/models/config/authority-schema-versions.ts` owns the authority application id and schema-version lists; SQLite migrations re-export those bindings. `src/models/config/authority.ts` owns the authority table registry and upgrade-record schemas. `src/backend/storage/sqlite/migrations.ts` owns the build-envelope schema version and the migration statements.
+`src/backend/storage/sqlite/workbook-library-repository.ts` owns catalogue and content revision checks, action receipts, Sync key witnesses and per-workflow last-used source selections. `src/backend/storage/sqlite/workbook-library-upgrade.ts` captures each workbook version a nonterminal run started with before migration 59 removes old snapshots and payloads, stores those versions through migration 61 in the immutable `workbook_run_versions` table, reads those copies back and admits a carried run's write only at the promoted revision. `src/backend/storage/sqlite/workbook-migrations.ts` defines the library's schema migrations and forward conversions, including migration 38's `workbook_payloads`: each distinct workbook is stored once as canonical JSON addressed by its sha256, and the library, creation, named-version and snapshot rows name it by `workbookDigest`. `src/backend/storage/sqlite/workbook-storage-shared.ts` holds the storage helpers used by the repository and migrations. `src/models/config/authority-schema-versions.ts` owns the authority application id and schema-version lists; SQLite migrations re-export those bindings. `src/models/config/authority.ts` owns the authority table registry and exposes the upgrade and run records from `authority-records.ts`. `src/backend/storage/sqlite/migrations.ts` owns the build-envelope schema version and the migration statements.
 
 `src/models/profiles/profile-identity.ts` owns the derived name/initials runtime shape.
 `src/backend/storage/configuration/protected-settings-upgrade.ts` owns stopped source authentication and
@@ -228,7 +238,10 @@ Paths in this table are relative to `src/backend/`.
 | `src/dashboard/surfaces/shell/` | Import `hub-shell.tsx` for the loaded dashboard shell and its navigation, account, and assistant controls. |
 | `src/dashboard/assets/` and `src/dashboard/public/` | Bundled assets and static public files. The Logs preview lives under `public/logs-preview/`. |
 | `src/models/` | Browser-safe schemas, contracts, and API shapes. System and workflow task contracts live under `systems/` and `workflows/`; canonical fields and the shared spreadsheet field catalog live under `fields/`. `fields/registry.ts` owns the canonical field table. `fields/field-match.ts` resolves normalized labels and aliases to canonical field IDs. `fields/field-definition.ts` seals entries, `fields/field-coercers.ts` owns shared coercers, and `fields/header.ts` owns header normalization and the SSN schema. `failures/error-origins.ts` owns the closed constructor-bound cause vocabulary and its value-free serializer shared by backend events and browser reports. `failures/error-catalog.ts` owns task-code normalization for durable failures and their served recovery declarations. It is the sole importer of the five private error row fragments for assistant and ChatGPT, profile and Duo, storage and workbooks, runs and workers, and remaining task codes. |
-| `src/models/dashboard/` | Import the served wire schema from its resource module, such as `projection.ts` for day projections, `notification-wire.ts` for notification rows and their projections, or `run-detail.ts` for detail. |
+| `src/models/dashboard/` | Import the served wire schema from its resource module, such as `projection.ts` for day projections, `notification-wire.ts` for notification rows and their projections, or `run-detail.ts` for detail. Queue fields, members and surfaces live in `queue-fields.ts`, `queue-members.ts` and `queue-surface.ts`. Worker cards use `worker-card.ts` and notification rows use `notification-row.ts`. |
+| `src/models/dashboard/activity.ts` | Report and selection schemas compose `activity-totals.ts`, `activity-workflows.ts` and `activity-usage.ts`. The ordered checks live in `activity-run-checks.ts` and `activity-breakdown-checks.ts`. |
+| `src/models/dashboard/explorer.ts` | The Explorer document composes `explorer-task.ts`, `explorer-node.ts` and `explorer-workflow.ts`. |
+| `src/models/dashboard/assistant.ts` | The public Assistant wire uses `assistant/messages.ts` for inference and `assistant/vocabulary.ts` for text and failure codes. History, reply content and delivery live in `assistant/conversation-history.ts`, `assistant/reply-parts.ts` and `assistant/message-delivery.ts`. |
 | `src/models/intake/` | Import `wire.ts` for intake HTTP contracts, `session.ts` for retained session facts, and `manifest.ts` for durable and terminal manifest schemas. |
 | `src/rules/intake/` | `manifest-build.ts` owns manifest assembly, rerun comparison, and enqueue readiness. `row-validation-identity.ts` derives rejection IDs and input hashes. `manifest-row-issues.ts` checks the row and totals invariants shared by both manifest schemas. |
 | `src/models/run/` | Import `record.ts` for authoritative run state or `summary.ts` for read-side run facts. |
@@ -246,9 +259,13 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/dashboard/queue-revision.ts` | Applies a heartbeat's row revision to a held Queue row: revision, update time, pause control and action versions. The client applies `advance-queue-revision` day patches with it. |
 | `src/models/dashboard/queue-parent.ts` | Queue visibility classification shared by native summaries, projections and browser consumers. Queue surfaces carry one nullable parent fact; stored run shapes remain scheduling authority. |
 | `src/models/dashboard/activity.ts` | Activity report, volume, AS1 report selection, and AP1 population, browse and export schemas. |
-| `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |
+| `src/rules/kronos/` | `timecard-range.ts` parses date ranges and checks grid coverage before `separation-timecard.ts` derives punches and pay codes. |
+| `src/rules/notifications/` | `notification-triggers.ts` validates events and projections. `notification-content.ts` derives message content and deduplication keys. |
+| `src/rules/preflight/` | `preflight-expectations.ts` defines check selection and blocking capabilities. `preflight-semantics.ts` validates reports and `preflight-registry-audit.ts` checks the runtime registry against those expectations. |
+| `src/rules/redaction/` | `redaction-schemas.ts` defines diagnostic input and output shapes. `redaction.ts` applies the transform policy and sanitizes debug text. |
+| `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-calendar.ts` resolves local dates and formats instants in the reporting zone. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |
 | `src/models/workflows/person-lookup/result.ts` | Person Lookup terminal result schema shared by its definition, retained CRM proof and OCR outcome fold. |
-| `src/models/config/` | Settings grammar, isolation shape, and immutable configuration snapshots. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
+| `src/models/config/` | Import settings and snapshots from `schema.ts`, `settings.ts` and `secrets.ts`. Their private modules separate route and path fields in `config-fields.ts`, leaf edits in `settings-patch.ts` and protected reads in `secret-source.ts`. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
 | `src/models/config/dashboard-workflow-sources.ts` | Closed source policy for public, Assistant-only, and hidden dashboard workflows. Its startup parser checks source values against the workflow declarations. |
 | `src/models/workflow/review-spec.ts` | Strict step-owned Explorer page, line, field-source and branch-label declarations. `src/models/dashboard/explorer-review-spec.ts` owns their generated wire shape. |
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
@@ -265,7 +282,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/storage/restore-eligibility.ts` | Whether one verified backup is restorable: its schema must be one automatic restore opens, the current authority must be inspectable and the backup must prove the current person. `backend/storage/sqlite/storage-doctor.ts` asks it per candidate. |
 | `src/rules/storage/upgrade-journal.ts` | Authority schema upgrade journal: the state derived from the `database_upgrades` rows and the transition table each writer checks before it appends `baseline` or `settled`. |
 | `src/rules/` | Import pure decisions from their owner, such as `runs/run-status.ts` for status or `time/clock.ts` for time. |
-| `src/rules/commands/` | Parse command requests through `parse-command.ts`. Import schemas for composition and type inference, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-records.ts` holds records and results shared across families, and `command-effects.ts` classifies command effects. |
+| `src/rules/commands/` | Parse command requests through `parse-command.ts`. Import schemas for composition and type inference, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-actions.ts` lists actions by family, and `command-effects.ts` classifies their effects. `command-results.ts` validates results and `command-records.ts` checks their audit records. |
 | `src/rules/separations/` | Import Separations rules and shared schemas through `index.ts`. |
 | `src/rules/separations/separation-dates.ts` | Separation planning, timecard windows, and date reconciliation. |
 | `src/rules/time/separation-calendar.ts` | Separation date format validation, UTC calendar arithmetic, and Pacific calendar days. |
@@ -378,16 +395,21 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/` | Repository invariants enter through the Vitest architecture project and `npm run test:architecture`. |
 | `tests/architecture/app/` | Environment ownership and secure runner admission enter through `secrets-single-source.test.ts`. `runner-source-discovery.test.ts` covers the package-declared executable closure. |
 | `tests/architecture/dashboard/` | Dashboard contracts include `dashboard-wire-boundary.test.ts` for the browser import and schema boundary. |
-| `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. |
+| `tests/architecture/logs/` | Log privacy and diagnostics are checked through `redaction-surface-scan.test.ts` and `terminal-failures.test.ts`. The scan uses `redaction-egress.ts`, `redaction-custody.ts` and `notification-trigger-events.ts` for origin checks and canary inputs. |
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
 | `tests/architecture/logs/helpers/redaction-surface-audit/` | The redaction audit uses private schema, custody, settings, census and canary modules. Catalogs own declarations for Assistant, workbook and intake, command results, Run Detail, run start, Queue and stream, workflow definitions, operator administration, reporting, run evidence, and notifications. The notification catalog derives publication origins. The Assistant plugin registry test uses the schema walker directly. |
-| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. `control-command-single-path.test.ts` checks the command journal and transaction path. `control-command-audit-reads.test.ts` exercises the allowed audit-read exceptions. |
-| `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
+| `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. `command-settlement.ts` checks dashboard dispatch and readback for the command-result guard. `control-command-single-path.test.ts` checks the command journal and transaction path. `control-command-audit-reads.test.ts` exercises the allowed audit-read exceptions. |
+| `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. `timer-registration.ts` traces recurring timers. The runtime helpers resolve environment strings and bindings in `environment-strings.ts` and `environment-scope.ts` and check composition in `runtime-binding-syntax.ts`. |
 | `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. `module-imports.ts` resolves module imports. `fixture-capabilities.ts` and `child-entrypoint.ts` check shared test resources and child launches. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. `descriptor-bundle.ts` checks import closures and `descriptor-specimens.ts` builds test descriptors. `boundary-schema-fixtures.ts` gathers run, storage and write fixtures for the strict schema guard. |
+| `tests/backend/accounts/` | `chatgpt-account-service.authority.integration.test.ts` covers account authority across restarts and reads under writer locks. |
+| `tests/backend/assistant/` | `service.actions.integration.test.ts` covers session starts, proposals and replay. It shares `assistant-service-world.ts` with `service.m1.integration.test.ts`. |
+| `tests/backend/assistant/scenarios/` | `chains.ts` includes execution and retry cases from `chain-execution.ts`. Both use `chain-steps.ts` to build plans and read replies. |
 | `tests/backend/profiles/` | `profile-session.integration.test.ts` covers the profile lifecycle and exact file reads. `profile-session.authority.integration.test.ts` covers restart, operation locks and cross-process authority. Both suites use the native logout fixture in `profile-session-fixture.ts`. |
+| `tests/backend/systems/sharepoint/driver/` | `sharepoint-form.ts` simulates the sign-in form for `interpreter.test.ts`. |
+| `tests/backend/workbooks/` | `workbook-library-service.general-sync.integration.test.ts` covers General Sync and key conflicts. `master-workbook.ts` opens test databases and registers cleanup for databases and temporary directories after each test. |
 | `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.
@@ -423,10 +445,21 @@ tests live under `tests/backend/runtime/workers/`, and backup, doctor, and resto
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 
+In `tests/backend/runtime/`, `execution/run-executor.control-descriptors.ts` defines the control-node
+workflows and `writes/write-sequencer.stale-authority.ts` supplies stale settlement reads.
+`workers/worker-loop.parent-workflow.integration.test.ts` covers delegated work and session parking.
+`workers/worker-pool.exit-settlement.test.ts` covers pending and failed exit settlement.
+
 In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
 worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
 and failures during frame changes.
+
+Under `tests/backend/systems/`, the New Kronos interpreter suite uses
+`new-kronos/driver/interpreter-locators.ts` for masked fields and locator behavior.
+UCPath keeps Person Org fixtures and page checks in `ucpath/driver/person-org-harness.ts`
+and `ucpath/driver/person-org-page-state.ts`. Its session suite uses `ucpath/session-fixture.ts`
+for browser setup and `ucpath/session-login-failures.ts` for sign-in failure cases.
 
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
@@ -435,13 +468,25 @@ and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-i
 
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
 
+Under `tests/support/helpers/`, `admission-fixture.ts` owns profile lifetimes and `fixture-onboarding.ts` handles sign-up.
+`assistant-scenario.ts` runs turns with `assistant-scenario-provider.ts` and `assistant-scenario-runtime.ts`.
+In `backend/`, `dashboard-harness.ts` combines `dashboard-authority.ts`, `dashboard-run-seeds.ts` and `dashboard-evidence-seeds.ts`.
+`command-kernel-harness.ts` uses `command-kernel-plans.ts` for descriptors and plans.
+`authority-accounting-world.ts` owns database setup. `authority-accounting-records.ts` builds fixture rows.
+`authority-accounting-mutations.ts` and `authority-accounting-assistant.ts` supply the table mutations.
+
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
+`tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.
+`tests/support/helpers/credential-retention-proof.ts` validates child-process evidence for credential retention tests.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,
 launch imports and content-addressed loading; `guards-and-tests.md` owns its cache contract.
 `tests/support/helpers/backend/runtime-lifetime.ts` owns temporary kernel listeners for tests;
 `tests/support/helpers/backend/public-profile-shell.ts` owns fresh public-profile roots and the canonical signup/Duo request sequence shared by shell and first-run completion proofs.
 `tests/support/helpers/backend/served-assistant.ts` owns the signed-in dashboard fixture shared by the Assistant composition suites. `compose.assistant-ucpath-check.integration.test.ts` proves the served Assistant reads the settled job row. `compose.assistant.integration.test.ts` covers served read tools, stale revisions, model preference, readiness refusals and the scoped DOM globals; `compose.assistant-watch`, `compose.assistant-session`, `compose.assistant-edits` and `compose.assistant-workbook-undo` hold the run watch and chain, session and card, applied edit and undo suites. `compose.assistant-harness.ts` seeds the read run and measures provider budgets for them, and `compose.assistant-dom.ts` mounts React in a JSDOM that restores the globals it saved.
+`tests/backend/runs/lifecycle/run-record-service.terminalization-and-replay.integration.test.ts` covers terminal settlement, renaming and command replay.
+`tests/backend/runs/lifecycle/run-result.step-omission.test.ts` covers terminal dependencies for omitted steps.
+`tests/backend/runs/provenance/task-provenance.person-lookup-collection.test.ts` covers recorded batches, dependency checkpoints and transitive skip evidence.
 `tests/backend/runs/lifecycle/run-record-service.write-parking.integration.test.ts` owns write-park journal and event atomicity.
 `tests/backend/runs/queries/intake-command-result.integration.test.ts` owns settled intake command readback. It shares the intake surface harness,
 `tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
@@ -487,7 +532,8 @@ in `config/runtime-isolation.json`; test fixtures are separate from that operato
 
 - Per-workflow served activation follows the workflow briefs. The [source policy](../../config/dashboard-workflow-sources.json) lists current served, hidden, and Assistant-only entries.
 
-Person Lookup folds UCPath/CRM identity and employment facts in `rules/matching/person-lookup.ts`.
+Person Lookup resolves UCPath and CRM identities in `rules/matching/person-lookup-identity.ts`
+and derives employment outcomes in `rules/matching/person-lookup.ts`.
 `rules/matching/ucpath-person.ts` owns shared appointment preference. CRM discovery and exact
 selected-record verification live in the CRM driver and their corresponding system tasks.
 

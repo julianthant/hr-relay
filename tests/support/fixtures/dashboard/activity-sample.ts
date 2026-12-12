@@ -19,7 +19,6 @@ export const ACTIVITY_SAMPLE_STATES = [
 ] as const;
 export type ActivitySampleState = typeof ACTIVITY_SAMPLE_STATES[number]["id"];
 
-// Synthetic records exist only in the temporary producer. Views receive the same summary contract later.
 const records = [5, 8, 7, 6, 9, 9].flatMap((count, day) => Array.from({ length: count }, (_, index) => ({
   day: `2026-09-${21 + day}`,
   instant: `2026-09-${21 + day}T${String(16 + index % 6).padStart(2, "0")}:00:00.000Z`,
@@ -94,7 +93,6 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
   const completed = count("completed");
   const failed = count("failed");
   const terminal = rows.filter(row => row.status === "completed" || row.status === "failed");
-  // Duration tiles use the successful population, like the workflow averages.
   const successful = rows.filter(row => row.status === "completed");
   const measured = scenario === "incomplete" ? [] : successful.flatMap(row => row.duration === null ? [] : [row.duration]);
   const skeleton = buildActivityVolumeBoundarySkeleton(range, "America/Los_Angeles");
@@ -127,10 +125,8 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
   } };
 }
 
-/** The mock harness's report hook: the sample report for the `activityPreview` scenario, with export refused like a preview. */
-export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, _sources, enabled) => {
+export const useActivitySampleReport: ActivityReportHook = (...[, range, , , enabled]) => {
   const [scenario] = useViewState("activityPreview", "normal");
-  // A refused range is not sampled: the view shows its own notice.
   const data = useMemo(() => activitySample(enabled ? range : ACTIVITY_SAMPLE_RANGE, scenario), [enabled, range, scenario]);
   const exportCsv = useCallback(async () => { throw new Error("CSV export is unavailable in this preview."); }, []);
   return useMemo(() => ({ data, pending: false, exportReady: true, notice: "", exportCsv }), [data, exportCsv]);

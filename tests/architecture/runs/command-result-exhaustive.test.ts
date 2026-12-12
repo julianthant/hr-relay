@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
+import { expressionPath, findNodes, callSites, methodNamed, isDescendant, hasCheckedSingleSettlement, hasOrderedBulkSettlement, hasRequiredReadbackSettlement, isRunBindingDelegation } from "./command-settlement.js";
 
 const SCAN_ROOT = "src/dashboard";
 const OUTCOME_FIXTURES = "tests/architecture/runs/fixtures/command-result";
@@ -12,12 +13,10 @@ const FIXTURE = "tests/architecture/runs/fixtures/command-result-unhandled-confl
 const FIXTURE_UNFOLDED = "tests/architecture/runs/fixtures/command-result-unfolded-dispatch.ts";
 const FIXTURE_PARTIAL_FOLD = "tests/architecture/runs/fixtures/command-result-partial-fold.ts";
 
-
 const EXEMPT = new Set([
   "src/dashboard/app/commands/command-result.ts",
   "src/dashboard/client/commands.ts",
 ]);
-
 
 const COMMAND_EXECUTOR = "src/dashboard/app/commands/command-executor.ts";
 const DASHBOARD_CLIENT_ADAPTER = "src/dashboard/client/index.ts";
@@ -41,7 +40,6 @@ function sourceFiles(root: string): readonly string[] {
   return found;
 }
 
-
 function decidesSettlementAlone(text: string, source?: ts.SourceFile, checker?: ts.TypeChecker, canonical?: ts.Type): boolean {
   const parsed = source ?? ts.createSourceFile("fixture.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const arms = new Map<ts.Symbol | string, Set<string>>();
@@ -54,14 +52,19 @@ function decidesSettlementAlone(text: string, source?: ts.SourceFile, checker?: 
       && ts.isIdentifier(declaration.initializer)) return receiverSymbol(declaration.initializer, seen) ?? symbol;
     return symbol;
   }
+  function canonicalReceiver(expression: ts.Expression): boolean {
+    if (checker === undefined) return true;
+    const type = checker.getTypeAtLocation(expression);
+    return type !== undefined && canonical !== undefined
+      && !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never))
+      && checker.isTypeAssignableTo(type, canonical);
+  }
   function visit(node: ts.Node) {
     if (ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(node.operatorToken.kind)) {
       const access = ts.isPropertyAccessExpression(node.left) ? node.left : ts.isPropertyAccessExpression(node.right) ? node.right : undefined;
       const literal = ts.isStringLiteralLike(node.right) ? node.right : ts.isStringLiteralLike(node.left) ? node.left : undefined;
       if (access?.name.text === "state" && literal !== undefined && ["rejected", "conflict"].includes(literal.text)) {
-        const type = checker?.getTypeAtLocation(access.expression);
-        if (checker === undefined || (type !== undefined && canonical !== undefined
-          && !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) && checker.isTypeAssignableTo(type, canonical))) {
+        if (canonicalReceiver(access.expression)) {
           const key = receiverSymbol(access.expression) ?? access.expression.getText(parsed);
           const found = arms.get(key) ?? new Set<string>();
           found.add(literal.text); arms.set(key, found);
@@ -108,7 +111,6 @@ function canonicalDecision(path: string): boolean {
   return decidesSettlementAlone(source!.text, source, checker, canonical);
 }
 
-
 function canonicalOutcomeDecision(path: string): boolean {
   const { program, checker, outcome } = commandContext();
   const source = program.getSourceFile(resolve(REPO_ROOT, path));
@@ -129,11 +131,9 @@ function decidesOutcomeAlone(source: ts.SourceFile, checker: ts.TypeChecker, can
   });
 }
 
-
 function isExecuteCommandCall(node: ts.CallExpression): boolean {
   return ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "executeCommand";
 }
-
 
 function isSettleCommandResultCall(node: ts.CallExpression): boolean {
   const callee = node.expression;
@@ -169,157 +169,6 @@ function foldsFewerCommandsThanItPosts(path: string, text: string): boolean {
   return settles < posts;
 }
 
-function expressionPath(expression: ts.Expression): string | undefined {
-  if (ts.isIdentifier(expression)) return expression.text;
-  if (expression.kind === ts.SyntaxKind.ThisKeyword) return "this";
-  if (!ts.isPropertyAccessExpression(expression)) return undefined;
-  const parent = expressionPath(expression.expression);
-  return parent === undefined ? undefined : `${parent}.${expression.name.text}`;
-}
-
-function findNodes<T extends ts.Node>(root: ts.Node, isMatch: (node: ts.Node) => node is T): T[] {
-  const found: T[] = [];
-  const visit = (node: ts.Node): void => {
-    if (isMatch(node)) found.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(root);
-  return found;
-}
-
-function callSites(root: ts.Node, path: string): ts.CallExpression[] {
-  return findNodes(root, (node): node is ts.CallExpression => ts.isCallExpression(node) && expressionPath(node.expression) === path);
-}
-
-function callHasArguments(call: ts.CallExpression, args: readonly string[]): boolean {
-  return call.arguments.length === args.length && args.every((arg, index) => call.arguments[index]?.getText() === arg);
-}
-
-function methodNamed(root: ts.Node, name: string): ts.MethodDeclaration | undefined {
-  return findNodes(root, (node): node is ts.MethodDeclaration => ts.isMethodDeclaration(node)
-    && ts.isIdentifier(node.name) && node.name.text === name)[0];
-}
-
-function propertyValue(expression: ts.Expression | undefined, name: string): ts.Expression | undefined {
-  if (expression === undefined || !ts.isObjectLiteralExpression(expression)) return undefined;
-  const property = expression.properties.find((entry) => ts.isPropertyAssignment(entry)
-    && ((ts.isIdentifier(entry.name) || ts.isStringLiteralLike(entry.name)) && entry.name.text === name));
-  return property !== undefined && ts.isPropertyAssignment(property) ? property.initializer : undefined;
-}
-
-function returnKind(statement: ts.ReturnStatement): string | undefined {
-  if (statement.expression === undefined) return undefined;
-  const kind = propertyValue(statement.expression, "kind");
-  return kind !== undefined && ts.isStringLiteralLike(kind) ? kind.text : undefined;
-}
-
-function isDescendant(node: ts.Node, ancestor: ts.Node): boolean {
-  for (let current: ts.Node | undefined = node; current !== undefined; current = current.parent) {
-    if (current === ancestor) return true;
-  }
-  return false;
-}
-
-function hasCheckedSingleSettlement(dispatch: ts.Node): boolean {
-  const calls = callSites(dispatch, "options.scope.client.executeCommand");
-  return calls.length === 1 && calls.every((call) => {
-    if (!callHasArguments(call, ["request"]) || !ts.isAwaitExpression(call.parent)) return false;
-    const checked = call.parent.parent;
-    if (!ts.isCallExpression(checked) || expressionPath(checked.expression) !== "checkedCommandResult"
-      || checked.arguments[0]?.getText() !== "request" || checked.arguments[1] !== call.parent) return false;
-    const settled = checked.parent;
-    return ts.isCallExpression(settled) && expressionPath(settled.expression) === "this.settle"
-      && callHasArguments(settled, ["request", checked.getText(), "options"])
-      && ts.isAwaitExpression(settled.parent);
-  });
-}
-
-function hasOrderedBulkSettlement(dispatch: ts.Node): boolean {
-  const calls = callSites(dispatch, "options.scope.client.executeBulkCommand");
-  if (calls.length !== 1) return false;
-  const call = calls[0];
-  if (!callHasArguments(call, ["request"]) || !ts.isAwaitExpression(call.parent)) return false;
-  const checked = call.parent.parent;
-  if (!ts.isCallExpression(checked) || expressionPath(checked.expression) !== "checkedBulkCommandResult"
-    || checked.arguments[0]?.getText() !== "request" || checked.arguments[1] !== call.parent) return false;
-  const reply = findNodes(dispatch, (node): node is ts.VariableDeclaration => ts.isVariableDeclaration(node)
-    && ts.isIdentifier(node.name) && node.name.text === "reply" && node.initializer === checked)[0];
-  if (reply === undefined) return false;
-  return findNodes(dispatch, (node): node is ts.ForOfStatement => ts.isForOfStatement(node)).some((loop) => {
-    if (!ts.isVariableDeclarationList(loop.initializer) || !ts.isCallExpression(loop.expression)
-      || expressionPath(loop.expression.expression) !== "commands.entries" || loop.expression.arguments.length !== 0) return false;
-    const binding = loop.initializer.declarations[0]?.name;
-    if (binding === undefined || !ts.isArrayBindingPattern(binding)) return false;
-    const index = binding.elements[0];
-    const command = binding.elements[1];
-    if (index === undefined || command === undefined || !ts.isBindingElement(index) || !ts.isBindingElement(command)
-      || !ts.isIdentifier(index.name) || !ts.isIdentifier(command.name)) return false;
-    const indexName = index.name.text;
-    const commandName = command.name.text;
-    const child = findNodes(loop.statement, (node): node is ts.VariableDeclaration => ts.isVariableDeclaration(node)
-      && ts.isIdentifier(node.name) && node.name.text === "child" && node.initializer !== undefined
-      && ts.isElementAccessExpression(node.initializer) && expressionPath(node.initializer.expression) === "reply.results"
-      && node.initializer.argumentExpression?.getText() === indexName)[0];
-    if (child === undefined) return false;
-    return callSites(loop.statement, "outcomes.push").some((push) => {
-      const result = push.arguments[0];
-      if (result === undefined || !ts.isConditionalExpression(result)
-        || result.condition.getText() !== `${child.name.getText()} === undefined`) return false;
-      const refusal = result.whenTrue;
-      const settled = result.whenFalse;
-      if (!ts.isCallExpression(refusal) || expressionPath(refusal.expression) !== "this.refuse"
-        || !callHasArguments(refusal, [`${commandName}.commandId`, '"not-attempted"'])
-        || !ts.isAwaitExpression(settled) || !ts.isCallExpression(settled.expression)
-        || expressionPath(settled.expression.expression) !== "this.settle") return false;
-      return callHasArguments(settled.expression, [commandName, child.name.getText(), "options"]);
-    });
-  });
-}
-
-function isStateComparison(expression: ts.Expression, state: string): expression is ts.BinaryExpression {
-  return ts.isBinaryExpression(expression)
-    && expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-    && expressionPath(expression.left) === "readback.state"
-    && ts.isStringLiteralLike(expression.right) && expression.right.text === state;
-}
-
-function hasRequiredReadbackSettlement(settle: ts.Node): boolean {
-  const readbacks = callSites(settle, "options.readback");
-  const awaitedReadback = readbacks.find((call) => callHasArguments(call, ["request", "reply", "options.scope"])
-    && ts.isAwaitExpression(call.parent)
-    && ts.isVariableDeclaration(call.parent.parent)
-    && ts.isIdentifier(call.parent.parent.name) && call.parent.parent.name.text === "readback");
-  if (readbacks.length !== 1 || awaitedReadback === undefined) return false;
-  const declaration = awaitedReadback.parent.parent;
-  if (!ts.isVariableDeclaration(declaration) || !ts.isVariableStatement(declaration.parent.parent)) return false;
-  const statement = declaration.parent.parent;
-  const tryBlocks = findNodes(settle, (node): node is ts.TryStatement => ts.isTryStatement(node)
-    && isDescendant(statement, node.tryBlock));
-  if (tryBlocks.length !== 1 || statement.parent !== tryBlocks[0].tryBlock) return false;
-  const readbackBlock = tryBlocks[0].tryBlock;
-  const branches = readbackBlock.statements.filter((node): node is ts.IfStatement => ts.isIfStatement(node));
-  const matched = branches.filter((node) => isStateComparison(node.expression, "matched"));
-  const conflicts = branches.filter((node) => isStateComparison(node.expression, "conflict"));
-  if (matched.length !== 1 || conflicts.length !== 1) return false;
-  const matchedBranch = matched[0];
-  const conflictBranch = conflicts[0];
-  const statements = readbackBlock.statements;
-  if (statements.indexOf(matchedBranch) <= statements.indexOf(statement)
-    || statements.indexOf(conflictBranch) <= statements.indexOf(statement)) return false;
-  const returns = findNodes(settle, (node): node is ts.ReturnStatement => ts.isReturnStatement(node));
-  const confirmed = returns.filter((statement) => returnKind(statement) === "confirmed");
-  const conflictReturns = findNodes(conflictBranch.thenStatement, (node): node is ts.ReturnStatement => ts.isReturnStatement(node))
-    .filter((statement) => returnKind(statement) === "conflict");
-  const readbackReturns = findNodes(readbackBlock, (node): node is ts.ReturnStatement => ts.isReturnStatement(node));
-  const uncertain = readbackReturns.filter((statement) => returnKind(statement) === "uncertain");
-  return confirmed.length === 1 && isDescendant(confirmed[0], matchedBranch.thenStatement)
-    && propertyValue(confirmed[0].expression, "readback")?.getText() === "readback.evidence"
-    && conflictReturns.length === 1 && isDescendant(conflictReturns[0], conflictBranch.thenStatement)
-    && propertyValue(conflictReturns[0].expression, "readback")?.getText() === "readback.evidence"
-    && uncertain.length === 1 && !isDescendant(uncertain[0], matchedBranch.thenStatement)
-    && !isDescendant(uncertain[0], conflictBranch.thenStatement);
-}
-
 function isCommandDispatchCall(node: ts.Node): node is ts.CallExpression {
   if (!ts.isCallExpression(node)) return false;
   const member = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text
@@ -339,33 +188,6 @@ function hasOnlyOwnedDispatchCalls(path: string, source: ts.SourceFile): boolean
         && (callPath === "options.scope.client.executeCommand" || callPath === "options.scope.client.executeBulkCommand")
       : path === DASHBOARD_CLIENT_ADAPTER && callPath === "commands.executeCommand";
   });
-}
-
-function isRunBindingDelegation(source: ts.SourceFile): boolean {
-  const submit = methodNamed(source, "submit");
-  const binding = submit?.parameters[1];
-  const bindingType = binding?.type;
-  if (submit === undefined || binding === undefined || !ts.isIdentifier(binding.name)
-    || bindingType === undefined || !ts.isTypeReferenceNode(bindingType) || !ts.isIdentifier(bindingType.typeName)
-    || bindingType.typeName.text !== "DashboardCommandBinding") return false;
-  const options = findNodes(submit, (node): node is ts.VariableDeclaration => ts.isVariableDeclaration(node)
-    && ts.isIdentifier(node.name) && node.name.text === "options" && node.initializer !== undefined
-    && ts.isObjectLiteralExpression(node.initializer))[0];
-  if (options === undefined || options.initializer === undefined || !ts.isObjectLiteralExpression(options.initializer)) return false;
-  const scope = propertyValue(options.initializer, "scope");
-  if (scope === undefined || expressionPath(scope) !== "binding.scope") return false;
-  const readback = propertyValue(options.initializer, "readback");
-  if (readback === undefined || !ts.isArrowFunction(readback)
-    || !callSites(readback, "verifyRunLaunchReadback").some((call) => callHasArguments(call, ["client", "request", "reply", "plan"]))) return false;
-  const hasRetainedLookup = callSites(submit, "binding.executor.retainedAttempts").length === 1;
-  const delegated = findNodes(submit, (node): node is ts.ConditionalExpression => ts.isConditionalExpression(node)).some((choice) => {
-    if (choice.condition.getText() !== "retained === undefined" || !ts.isCallExpression(choice.whenTrue)
-      || !ts.isCallExpression(choice.whenFalse) || expressionPath(choice.whenTrue.expression) !== "binding.executor.execute"
-      || expressionPath(choice.whenFalse.expression) !== "binding.executor.replay") return false;
-    return callHasArguments(choice.whenTrue, ["command", "options"])
-      && callHasArguments(choice.whenFalse, ["command.commandId", "options"]);
-  });
-  return hasRetainedLookup && delegated;
 }
 
 function parseSource(path: string, text = readFileSync(join(REPO_ROOT, path), "utf8")): ts.SourceFile {
@@ -400,12 +222,11 @@ describe("command-result-exhaustive", () => {
   it("the walker SEES the pattern it forbids (negative control)", () => {
     const violating = readFileSync(join(REPO_ROOT, FIXTURE), "utf8");
     expect(decidesSettlementAlone(violating)).toBe(true);
-    // And a module that names both arms in one condition is clean, so the
-    // guard cannot be satisfied by a walker that answers `true` for everything.
+
     expect(decidesSettlementAlone(
       'if (result.state === "conflict" || result.state === "rejected") report(result.message);',
     )).toBe(false);
-    // The negated early-return form is exhaustive too, and must read clean.
+
     expect(decidesSettlementAlone(
       'if (result.state !== "conflict" && result.state !== "rejected") return null;',
     )).toBe(false);
@@ -468,19 +289,17 @@ describe("command-result-exhaustive", () => {
   });
 
   it("the call-site walker sees its own violations (negative control)", () => {
-    // No import of the fold at all: every posted command falls straight
-    // through to the success path.
+
     expect(foldsFewerCommandsThanItPosts(
       FIXTURE_UNFOLDED,
       readFileSync(join(REPO_ROOT, FIXTURE_UNFOLDED), "utf8"),
     )).toBe(true);
-    // A REAL import of the fold, called on only ONE of two dispatches — the
-    // shape the import-only check could not see.
+
     expect(foldsFewerCommandsThanItPosts(
       FIXTURE_PARTIAL_FOLD,
       readFileSync(join(REPO_ROOT, FIXTURE_PARTIAL_FOLD), "utf8"),
     )).toBe(true);
-    // A type import and comment mention cannot settle a posted command.
+
     expect(foldsFewerCommandsThanItPosts(
       "fixture.ts",
       'import type { CommandSettlement } from "../app/command-result.js";\n'
@@ -489,32 +308,31 @@ describe("command-result-exhaustive", () => {
       + '  void client.executeCommand(r);\n'
       + '}\n',
     )).toBe(true);
-    // A module that posts twice and folds both is clean, so the walker
-    // cannot be satisfied by one that answers `true` for everything.
+
     expect(foldsFewerCommandsThanItPosts(
       "fixture.ts",
       'import { settleCommandResult } from "../app/command-result.js";\n'
       + 'client.executeCommand(a).then((r) => { if (settleCommandResult(r).kind === "refused") stop(); });\n'
       + 'client.executeCommand(b).then((r) => { settleCommandResult(r); });',
     )).toBe(false);
-    // Passing settleCommandResult directly as a .then callback settles the command.
+
     expect(foldsFewerCommandsThanItPosts(
       "fixture.ts",
       'import { settleCommandResult } from "../app/command-result.js";\n'
       + 'client.executeCommand(a).then(settleCommandResult);\n',
     )).toBe(false);
-    // Passing an un-settled callback to .then leaves the command unhandled (negative control).
+
     expect(foldsFewerCommandsThanItPosts(
       "fixture.ts",
       'client.executeCommand(a).then((res) => console.log(res));\n',
     )).toBe(true);
-    // Passing settleCommandResult as second (rejection) argument to .then leaves the fulfillment unhandled (negative control).
+
     expect(foldsFewerCommandsThanItPosts(
       "fixture.ts",
       'import { settleCommandResult } from "../app/command-result.js";\n'
       + 'client.executeCommand(a).then(() => toastSuccess(), settleCommandResult);\n',
     )).toBe(true);
-    // And a module that posts nothing is out of this arm's scope entirely.
+
     expect(foldsFewerCommandsThanItPosts("fixture.ts", "export const NOTHING_IS_POSTED = 1;")).toBe(false);
   });
 

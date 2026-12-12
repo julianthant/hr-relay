@@ -17,24 +17,7 @@ import { HASH_A } from "../../fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { happySessionHarness, ManualScheduler, openAuthorityHarness, recordingEmitter, recordingLogger, sessionManagerFor } from "../phase1f-executor-harness.js";
 
-
-
-
-
-export function createCapabilityWiringTestWorld() {
-  const disposers: (() => void | Promise<void>)[] = [];
-
-  const SIGNAL = new AbortController().signal;
-
-  const SCENARIO = ScenarioIdSchema.parse("ocr/capability-wiring-happy");
-
-  const FIXTURE_BYTES = new TextEncoder().encode("executor capability wiring fixture bytes");
-
-  const PAYLOAD = {
-    schemaHash: FingerprintSchema.parse(HASH_A),
-    value: { page: "wiring-fixture" },
-  };
-
+function fixtureInputs() {
   const FixtureInput = z.strictObject({ name: z.string().min(1) });
 
   const FixtureCanonicalInput = defineCanonicalInput(
@@ -64,7 +47,10 @@ export function createCapabilityWiringTestWorld() {
       scenarios: [`${id}/happy`],
     } as const;
   }
+  return { FixtureInput, descriptorMeta };
+}
 
+function refusalContracts(SCENARIO: ReturnType<typeof ScenarioIdSchema.parse>, { FixtureInput }: ReturnType<typeof fixtureInputs>) {
   const FixtureOutput = z.strictObject({ value: z.string().min(1) });
   const PublicationApprovalSchema = z.strictObject({ approved: z.boolean() });
 
@@ -97,14 +83,17 @@ export function createCapabilityWiringTestWorld() {
     provenance: { default: "live" },
     example: { value: "fixture" },
   });
+  return { providersOnlyContract, artifactsOnlyContract, FixtureOutput, PublicationApprovalSchema };
+}
 
+function wiredCapability(SCENARIO: ReturnType<typeof ScenarioIdSchema.parse>, { FixtureInput }: ReturnType<typeof fixtureInputs>) {
   const WiredOutput = z.strictObject({
     providerState: z.string().min(1),
     artifactSha: z.string().min(1),
     artifactBytes: z.number().int().nonnegative(),
   });
 
-  const wiredContract = defineTaskContract({
+  return defineTaskContract({
     id: taskId("ocr/extract-form-page"),
     title: "Wired capability fixture",
     effect: "read",
@@ -119,35 +108,36 @@ export function createCapabilityWiringTestWorld() {
     provenance: { default: "live" },
     example: { providerState: "produced", artifactSha: HASH_A, artifactBytes: 1 },
   });
+}
 
-  async function byteLength(stream: AsyncIterable<unknown>): Promise<number> {
-    let total = 0;
-    for await (const chunk of stream) {
-      if (!(chunk instanceof Uint8Array)) throw new Error("artifact stream yielded a non-byte chunk");
-      total += chunk.byteLength;
-    }
-    return total;
+async function byteLength(stream: AsyncIterable<unknown>): Promise<number> {
+  let total = 0;
+  for await (const chunk of stream) {
+    if (!(chunk instanceof Uint8Array)) throw new Error("artifact stream yielded a non-byte chunk");
+    total += chunk.byteLength;
   }
+  return total;
+}
 
-  function fixtureDescriptor(id: string, code: string, contract:
-    | typeof providersOnlyContract
-    | typeof artifactsOnlyContract
-    | typeof wiredContract) {
-    const fixtureFlow = flow(FixtureInput)
-      .step("extract", contract, {
-        dependsOn: [],
-        replay: "checkpoint",
-        bind: ({ input }) => ({ name: input.name }),
-      })
-      .build({
-        schema: z.strictObject({ done: z.boolean() }),
-        dependsOn: ["extract"],
-        derive: () => ({ done: true }),
-      });
-    return defineWorkflowDescriptor({ ...descriptorMeta(id, code), flow: fixtureFlow });
-  }
+function fixtureDescriptor({ FixtureInput, descriptorMeta }: ReturnType<typeof fixtureInputs>, id: string, code: string, contract:
+  | ReturnType<typeof refusalContracts>["providersOnlyContract"]
+  | ReturnType<typeof refusalContracts>["artifactsOnlyContract"]
+  | ReturnType<typeof wiredCapability>) {
+  const fixtureFlow = flow(FixtureInput)
+    .step("extract", contract, {
+      dependsOn: [],
+      replay: "checkpoint",
+      bind: ({ input }) => ({ name: input.name }),
+    })
+    .build({
+      schema: z.strictObject({ done: z.boolean() }),
+      dependsOn: ["extract"],
+      derive: () => ({ done: true }),
+    });
+  return defineWorkflowDescriptor({ ...descriptorMeta(id, code), flow: fixtureFlow });
+}
 
-  /** `extract` is a dry-run publication boundary; input name "invalid-bound" binds an invalid command. */
+function publicationFlows({ FixtureInput, descriptorMeta }: ReturnType<typeof fixtureInputs>, { providersOnlyContract, PublicationApprovalSchema }: ReturnType<typeof refusalContracts>) {
   function publicationDescriptor(id: string, code: string, replay: "checkpoint" | "always-rerun" = "checkpoint") {
     const fixtureFlow = flow(FixtureInput)
       .step("extract", providersOnlyContract, {
@@ -165,7 +155,6 @@ export function createCapabilityWiringTestWorld() {
     return defineWorkflowDescriptor({ ...descriptorMeta(id, code), flow: fixtureFlow });
   }
 
-  /** `extract` is a dry-run publication boundary with `after` behind it; `approval` parks before `tail`. Each node binds its own id as `name`. */
   function publicationGateDescriptor(id: string, code: string, replay: "checkpoint" | "always-rerun" = "checkpoint") {
     const fixtureFlow = flow(FixtureInput)
       .step("read", providersOnlyContract, { dependsOn: [], replay: "checkpoint", bind: () => ({ name: "read" }) })
@@ -180,75 +169,97 @@ export function createCapabilityWiringTestWorld() {
       });
     return defineWorkflowDescriptor({ ...descriptorMeta(id, code), flow: fixtureFlow });
   }
+  return { publicationDescriptor, publicationGateDescriptor };
+}
 
-  function queuedRunFor(descriptor: AnyWorkflowDescriptor) {
-    return {
-      ...QUEUED_RUN,
-      envelope: {
-        ...QUEUED_RUN.envelope,
-        workflow: descriptor.id,
-        traceId: TraceIdSchema.parse(`${descriptor.code}-170000-2222`),
-        contractFingerprint: descriptor.contractFingerprint,
-        resolvedInstance: {},
+function queuedRunFor(descriptor: AnyWorkflowDescriptor) {
+  return {
+    ...QUEUED_RUN,
+    envelope: {
+      ...QUEUED_RUN.envelope,
+      workflow: descriptor.id,
+      traceId: TraceIdSchema.parse(`${descriptor.code}-170000-2222`),
+      contractFingerprint: descriptor.contractFingerprint,
+      resolvedInstance: {},
+    },
+    input: {
+      raw: { name: "Sampleworker, Casefixture" },
+      parsed: {
+        schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
+        value: { name: "Sampleworker, Casefixture" },
+        protectedBindings: [],
       },
-      input: {
-        raw: { name: "Sampleworker, Casefixture" },
-        parsed: {
-          schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
-          value: { name: "Sampleworker, Casefixture" },
-          protectedBindings: [],
-        },
-        ingressSchemaHash: HASH_A,
-      },
-    };
-  }
+      ingressSchemaHash: HASH_A,
+    },
+  };
+}
 
-  async function wiringHarness(
-    descriptor: AnyWorkflowDescriptor,
-    stores: ReturnType<typeof defineTaskStoreRegistry>,
-    seams?: Readonly<{ providers?: RunProviderWiring; artifacts?: ContentAddressedArtifactWriter }>,
-  ) {
-    const authority = await openAuthorityHarness();
-    disposers.push(authority.dispose);
-    const sessions = happySessionHarness();
-    const emitter = recordingEmitter();
-    const deps: RunExecutorDependencies = {
-      lifecycle: testRunLifecycle(authority.database, authority.clock),
-      descriptor,
-      stores,
-      authority: authority.database,
-      sessions: await sessionManagerFor(sessions, authority.clock),
-      emitter: emitter.emitter,
-      clock: authority.clock,
-      ids: sequentialIdFactory("e"),
-      scheduler: new ManualScheduler(authority.clock, 0),
-      taskDeadlineMs: 60_000,
-      log: recordingLogger().log,
-      ...(seams?.providers === undefined ? {} : { providers: seams.providers }),
-      ...(seams?.artifacts === undefined ? {} : { artifacts: seams.artifacts }),
-    };
-    return { authority, emitter, deps };
-  }
+async function wiringHarness(
+  disposers: (() => void | Promise<void>)[],
+  descriptor: AnyWorkflowDescriptor,
+  stores: ReturnType<typeof defineTaskStoreRegistry>,
+  seams?: Readonly<{ providers?: RunProviderWiring; artifacts?: ContentAddressedArtifactWriter }>,
+) {
+  const authority = await openAuthorityHarness();
+  disposers.push(authority.dispose);
+  const sessions = happySessionHarness();
+  const emitter = recordingEmitter();
+  const deps: RunExecutorDependencies = {
+    lifecycle: testRunLifecycle(authority.database, authority.clock),
+    descriptor,
+    stores,
+    authority: authority.database,
+    sessions: await sessionManagerFor(sessions, authority.clock),
+    emitter: emitter.emitter,
+    clock: authority.clock,
+    ids: sequentialIdFactory("e"),
+    scheduler: new ManualScheduler(authority.clock, 0),
+    taskDeadlineMs: 60_000,
+    log: recordingLogger().log,
+    ...(seams?.providers === undefined ? {} : { providers: seams.providers }),
+    ...(seams?.artifacts === undefined ? {} : { artifacts: seams.artifacts }),
+  };
+  return { authority, emitter, deps };
+}
 
-  function claim(authority: Pick<Awaited<ReturnType<typeof openAuthorityHarness>>, "database" | "clock" | "path">, descriptor: AnyWorkflowDescriptor, commandId = sequentialIdFactory("c").uuid()): {
-    run: RunRecord;
-    claim: { workerId: string; claimGeneration: number };
-  } {
-    const { database, clock, path } = authority;
-    const ports = testWorkerPorts(database, clock, { path, descriptor, poolIndex: 1 });
-    const slot = database.authority.workerSlots.list(descriptor.id).find(candidate => candidate.poolIndex === 1);
-    if (slot === undefined) throw new Error("fixture native worker slot absent");
-    const claimed = ports.claimNext({ commandId, workflow: descriptor.id, workerId: slot.workerId });
-    if (claimed.state !== "applied") throw new Error(`claim outcome was ${claimed.state}`);
-    return { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration } };
-  }
+function claim(authority: Pick<Awaited<ReturnType<typeof openAuthorityHarness>>, "database" | "clock" | "path">, descriptor: AnyWorkflowDescriptor, commandId = sequentialIdFactory("c").uuid()): {
+  run: RunRecord;
+  claim: { workerId: string; claimGeneration: number };
+} {
+  const { database, clock, path } = authority;
+  const ports = testWorkerPorts(database, clock, { path, descriptor, poolIndex: 1 });
+  const slot = database.authority.workerSlots.list(descriptor.id).find(candidate => candidate.poolIndex === 1);
+  if (slot === undefined) throw new Error("fixture native worker slot absent");
+  const claimed = ports.claimNext({ commandId, workflow: descriptor.id, workerId: slot.workerId });
+  if (claimed.state !== "applied") throw new Error(`claim outcome was ${claimed.state}`);
+  return { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration } };
+}
+
+export function createCapabilityWiringTestWorld() {
+  const disposers: (() => void | Promise<void>)[] = [];
+
+  const SIGNAL = new AbortController().signal;
+
+  const SCENARIO = ScenarioIdSchema.parse("ocr/capability-wiring-happy");
+
+  const FIXTURE_BYTES = new TextEncoder().encode("executor capability wiring fixture bytes");
+
+  const PAYLOAD = {
+    schemaHash: FingerprintSchema.parse(HASH_A),
+    value: { page: "wiring-fixture" },
+  };
+  const inputs = fixtureInputs();
+  const contracts = refusalContracts(SCENARIO, inputs);
+  const wiredContract = wiredCapability(SCENARIO, inputs);
   const cleanup = async () => {
     for (const dispose of disposers.splice(0)) await dispose();
   };
-  return { disposers, SIGNAL, SCENARIO, FIXTURE_BYTES, PAYLOAD, FixtureOutput, providersOnlyContract, artifactsOnlyContract, wiredContract, byteLength, fixtureDescriptor, publicationDescriptor, publicationGateDescriptor, PublicationApprovalSchema, queuedRunFor, wiringHarness, claim, cleanup };
+  return { disposers, SIGNAL, SCENARIO, FIXTURE_BYTES, PAYLOAD, ...contracts, wiredContract, byteLength, fixtureDescriptor: fixtureDescriptor.bind(undefined, inputs),
+    ...publicationFlows(inputs, contracts), queuedRunFor, wiringHarness: wiringHarness.bind(undefined, disposers), claim, cleanup };
 }
 
-export function createWiredCapabilityTask(wiredContract: ReturnType<typeof createCapabilityWiringTestWorld>["wiredContract"], FIXTURE_BYTES: Uint8Array, PAYLOAD: ReturnType<typeof createCapabilityWiringTestWorld>["PAYLOAD"], byteLength: (stream: AsyncIterable<unknown>) => Promise<number>, observed: () => { artifactSha?: string; artifactBytes?: number; providerState?: string }) {
+export function createWiredCapabilityTask({ wiredContract, FIXTURE_BYTES, PAYLOAD, byteLength }: Pick<ReturnType<typeof createCapabilityWiringTestWorld>,
+  "wiredContract" | "FIXTURE_BYTES" | "PAYLOAD" | "byteLength">, observed: () => { artifactSha?: string; artifactBytes?: number; providerState?: string }) {
   return defineTask(wiredContract, {
   sessions: [],
   async run({ ctx }) {

@@ -23,47 +23,70 @@ export const PICKED_RUN_STATES = ["running", "pausing", "paused", "resuming", "p
 export const PICKED_SAFETY_STATES = ["captures", "before-after", "pre-submit-failed", "post-submit-unknown", "post-submit-proved", "dry-run"] as const;
 export type PickedRunState = (typeof PICKED_RUN_STATES)[number] | (typeof PICKED_SAFETY_STATES)[number];
 
-export function pickedRunWorld(state: PickedRunState) {
+function pickedStatus(state: PickedRunState) {
+  const paused = state === "paused" || state === "pause-all";
+  const pending = state === "pausing" || state === "quitting";
+  const terminal = ["after-crash", "captures", "before-after", "pre-submit-failed", "post-submit-proved", "dry-run"].includes(state);
+  const unknownWrite = state === "post-submit-unknown";
+  const status = state === "after-crash" || state === "pre-submit-failed" || state === "post-submit-proved" ? "failed"
+    : unknownWrite ? "blocked" : terminal ? "done" : state === "resuming" ? "queued" : "running";
+  return { paused, pending, terminal, unknownWrite, status } as const;
+}
+
+function pickedControls(state: PickedRunState, rowRevision: number, { paused, pending, terminal, unknownWrite }: ReturnType<typeof pickedStatus>) {
+  const pauseControl = { state: terminal || unknownWrite ? "unavailable" as const : paused ? "paused" as const : pending ? "pause-pending" as const : "running" as const,
+    expectedVersion: PositiveIntSchema.parse(rowRevision), ...(terminal || unknownWrite ? {} : { command: paused || pending ? "resume" as const : "pause" as const }) };
+  const interrupt = state === "quitting" ? { action: "pause" as const, step: "finish-write" as const }
+    : pending ? { action: "pause" as const, step: "cancel" as const } : undefined;
+  const interruptLabel = servedInterruptLabel(interrupt);
+  return { pauseControl, interrupt, interruptLabel };
+}
+
+function pickedMessage(state: PickedRunState, interruptLabel: string | undefined, { paused, unknownWrite, terminal }: ReturnType<typeof pickedStatus>) {
+  return state === "after-crash" ? "Relay closed during Searching. Rerun continues after authenticated completed steps."
+      : interruptLabel ?? (paused ? "Pause recorded. Resume to continue." : unknownWrite ? "Write outcome unknown. Check UCPath without submitting again."
+        : terminal ? "Recorded workflow result" : "Searching UCPath");
+}
+
+function pickedPipeline(pipeline: (typeof FIXTURE_DAY_WIRE.queueSurfaces)[number]["pipeline"], safety: boolean, categoryKey: string,
+  { status, unknownWrite }: ReturnType<typeof pickedStatus>) {
+  return safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" : status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : pipeline.map(stage => ({ ...stage, state: status === "failed" && stage.state === "active" ? "failed" : stage.state }));
+}
+
+function pickedRow(state: PickedRunState, flags: ReturnType<typeof pickedStatus>) {
   const original = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.runningRun);
   if (original === undefined) throw new Error("picked running fixture missing");
   const safety = PICKED_SAFETY_STATES.some(candidate => candidate === state);
   const nodeId = safety ? TERMINATION_NODE : "searching", categoryKey = safety ? UCPATH_TRANSACTION_STEP.key : "searching";
-  const paused = state === "paused" || state === "pause-all";
-  const pending = state === "pausing" || state === "quitting";
-  const terminal = state === "after-crash" || state === "captures" || state === "before-after" || state === "pre-submit-failed" || state === "post-submit-proved" || state === "dry-run";
-  const unknownWrite = state === "post-submit-unknown";
-  const status = state === "after-crash" || state === "pre-submit-failed" || state === "post-submit-proved" ? "failed"
-    : unknownWrite ? "blocked" : terminal ? "done" : state === "resuming" ? "queued" : "running";
-  const pauseControl = { state: terminal || unknownWrite ? "unavailable" as const : paused ? "paused" as const : pending ? "pause-pending" as const : "running" as const,
-    expectedVersion: PositiveIntSchema.parse(original.rowRevision), ...(terminal || unknownWrite ? {} : { command: paused || pending ? "resume" as const : "pause" as const }) };
-  const interrupt = state === "quitting" ? { action: "pause" as const, step: "finish-write" as const }
-    : pending ? { action: "pause" as const, step: "cancel" as const } : undefined;
-  const interruptLabel = servedInterruptLabel(interrupt);
+  const { status, paused, pending, unknownWrite, terminal } = flags;
+  const { pauseControl, interrupt, interruptLabel } = pickedControls(state, original.rowRevision, flags);
   const row = QueueSurfaceWireSchema.parse({ ...original, ...(safety ? { workflowId: separationsDescriptor.id, descriptorHash: separationsDescriptor.contractFingerprint, traceId: "sp-095200-0002" } : {}), status, pauseControl, dryRun: state === "dry-run",
     ...(paused || pending ? { pause: { origin: "operator", state: paused ? "paused" : "requested", commandId: uuidOf(963), requestedAt: FIXTURE_NOW, ...(paused ? { pausedAt: FIXTURE_NOW } : {}) } } : {}),
     ...(interrupt === undefined ? {} : { interrupt }),
-    pipeline: safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" : status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : original.pipeline.map(stage => ({ ...stage, state: status === "failed" && stage.state === "active" ? "failed" : stage.state })),
+    pipeline: pickedPipeline(original.pipeline, safety, categoryKey, flags),
     endedAt: terminal ? { state: "present", value: FIXTURE_NOW } : { state: "absent", reason: "The run is not terminal." },
-    liveMessage: { state: "present", value: state === "after-crash" ? "Relay closed during Searching. Rerun continues after authenticated completed steps."
-      : interruptLabel ?? (paused ? "Pause recorded. Resume to continue." : unknownWrite ? "Write outcome unknown. Check UCPath without submitting again."
-        : terminal ? "Recorded workflow result" : "Searching UCPath") },
+    liveMessage: { state: "present", value: pickedMessage(state, interruptLabel, flags) },
     actions: queueRowActions(STANDARD_WORKFLOW_ACTIONS, { status, rowRevision: original.rowRevision, pauseControl,
       ...(state === "after-crash" ? { recoverySource: "failed", crashed: true } : {}), dryRun: state === "dry-run", isChild: false, parkedWrite: unknownWrite,
       memberCount: 0, isMember: false, named: false, hasReviewPanel: false }) });
-  const statusCounts = [{ status, count: 1 }];
-  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, descriptorHash: FIXTURE_START_PICKER_DESCRIPTOR_HASH, queueSurfaces: [row], attemptHistory: [{ runId: row.runId, startedAt: row.startedAt, endedAt: row.endedAt }],
-    monthCounts: [{ day: FIXTURE_DAY_WIRE.day, count: 1 }], workflowCounts: [{ workflowId: row.workflowId, count: 1, statusCounts }], statusCounts,
-    workerCards: [], workerPools: [], workerAuthority: { state: "present", members: [] } });
-  const native = (order: number) => ({ eventId: uuidOf(970 + order), order, runId: row.runId, attempt: row.attempt,
-    traceId: row.traceId, nodeId, spanPath: `${row.traceId}/${nodeId}#1` });
-  const sessionId = uuidOf(964);
+  return { row, nodeId, categoryKey };
+}
+
+function screenshotBytes() {
   const image = new PNG({ width: 850, height: 300 });
   for (let pixel = 0; pixel < image.data.length; pixel += 4) {
     const y = Math.floor(pixel / 4 / image.width);
     image.data[pixel] = y < 30 ? 35 : 245; image.data[pixel + 1] = y < 30 ? 60 : 246;
     image.data[pixel + 2] = y < 30 ? 95 : 248; image.data[pixel + 3] = 255;
   }
-  const bytes = PNG.sync.write(image);
+  return PNG.sync.write(image);
+}
+
+function pickedEvidence(state: PickedRunState, { row, nodeId }: ReturnType<typeof pickedRow>) {
+  const native = (order: number) => ({ eventId: uuidOf(970 + order), order, runId: row.runId, attempt: row.attempt,
+    traceId: row.traceId, nodeId, spanPath: `${row.traceId}/${nodeId}#1` });
+  const sessionId = uuidOf(964);
+  const bytes = screenshotBytes();
   const shot = (order: number, boundary: "step" | "before-submit" | "after-submit") => {
     const bundleId = uuidOf(980 + order), artifactId = uuidOf(990 + order);
     const note = { native: native(order), noteId: uuidOf(1000 + order), runId: row.runId, sequence: order,
@@ -92,6 +115,19 @@ export function pickedRunWorld(state: PickedRunState) {
     workflowId: row.workflowId, nodeId, native: native(6), failureId: uuidOf(965), fingerprint: "a".repeat(64), code: "BROWSER_SCREENSHOT_CAPTURE_FAILED", summary: "Screenshot capture unavailable.", transient: false,
     writeState: "verified", subject: { state: "absent", reason: "Fictional fixture" }, causeChain: [{ code: "BROWSER_SCREENSHOT_CAPTURE_FAILED", summary: "Screenshot capture unavailable.", role: "primary", transient: false }],
     remediation: [{ kind: "operator-action", message: "Review recorded evidence." }], sameFingerprintSeen: 1, diagnosticBundle: { state: "absent", reason: "No diagnostic bundle" }, occurredAt: FIXTURE_NOW } } });
+  return { native, capturePair, captures, logs, captureSection, failureSection, bytes };
+}
+
+export function pickedRunWorld(state: PickedRunState) {
+  const flags = pickedStatus(state);
+  const { status, paused, pending, unknownWrite, terminal } = flags;
+  const picked = pickedRow(state, flags);
+  const { row, nodeId, categoryKey } = picked;
+  const statusCounts = [{ status, count: 1 }];
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, descriptorHash: FIXTURE_START_PICKER_DESCRIPTOR_HASH, queueSurfaces: [row], attemptHistory: [{ runId: row.runId, startedAt: row.startedAt, endedAt: row.endedAt }],
+    monthCounts: [{ day: FIXTURE_DAY_WIRE.day, count: 1 }], workflowCounts: [{ workflowId: row.workflowId, count: 1, statusCounts }], statusCounts,
+    workerCards: [], workerPools: [], workerAuthority: { state: "present", members: [] } });
+  const { native, capturePair, captures, logs, captureSection, failureSection, bytes } = pickedEvidence(state, picked);
   const timelineState = status === "failed" ? "failed" : terminal ? "done" : unknownWrite ? "blocked" : "active";
   const detail = RunDetailWireSchema.parse({ runId: row.runId, rowRevision: row.rowRevision, panelKind: "run",
     header: { runId: row.runId, traceId: row.traceId, workflowId: row.workflowId, title: row.title, status, attempt: row.attempt },

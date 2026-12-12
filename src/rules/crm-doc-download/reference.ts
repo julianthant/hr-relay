@@ -28,6 +28,34 @@ export function crmDocumentReferenceKeys(value: z.input<typeof CrmDocumentRecord
   return [...new Set(records.flatMap(emails))];
 }
 
+type Matches = Map<string, { candidate: Candidate; values: Reference["snapshot"]["rows"][number]["matches"][number]["values"] }>;
+
+function collectMatches(source: Source, key: string, candidates: Matches) {
+  const { snapshot } = source.reference;
+  const retained = snapshot.rows.find(row => row.key === key);
+  if (retained === undefined) throw new Error("CRM document reference key is missing");
+  for (const match of retained.matches) {
+    const worksheet = snapshot.worksheets.find(sheet => sheet.sheetId === match.sheetId);
+    if (worksheet === undefined || typeof match.values.email !== "string" || match.values.email.toLowerCase() !== key) {
+      throw new Error("CRM document reference row membership is invalid");
+    }
+    const values = match.values;
+    const row: CapturedRow = {
+      referenceDigest: source.referenceDigest, worksheetId: match.sheetId, worksheetName: worksheet.name, rowId: match.rowId,
+      names: {
+        legalName: { firstName: values.firstName ?? null, lastName: values.lastName ?? null, middleName: values.middleName ?? null },
+        livedName: CRM_DOCUMENT_ROSTER_FIELDS.slice(4).every(field => values[field] === null) ? null : {
+          firstName: values["roster.livedFirstName"] ?? null, lastName: values["roster.livedLastName"] ?? null,
+          middleName: values["roster.livedMiddleName"] ?? null,
+        },
+      },
+    };
+    const membership = JSON.stringify([source.referenceDigest, row.worksheetId, row.rowId]);
+    if (candidates.has(membership)) throw new Error("CRM document reference repeats a worksheet row");
+    candidates.set(membership, { candidate: { key, referenceDigest: source.referenceDigest, row }, values });
+  }
+}
+
 export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsSchema>, sourcesValue: readonly Source[]) {
   const records = CrmDocumentRecordsSchema.parse(value).records;
   const sources = sourcesValue.map(source => ({
@@ -48,33 +76,9 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
     }
   }
   return records.map(record => {
-    const candidates = new Map<string, { candidate: Candidate; values: Reference["snapshot"]["rows"][number]["matches"][number]["values"] }>();
+    const candidates: Matches = new Map();
     for (const source of sources) {
-      const { snapshot } = source.reference;
-      for (const key of emails(record)) {
-        const retained = snapshot.rows.find(row => row.key === key);
-        if (retained === undefined) throw new Error("CRM document reference key is missing");
-        for (const match of retained.matches) {
-          const worksheet = snapshot.worksheets.find(sheet => sheet.sheetId === match.sheetId);
-          if (worksheet === undefined || typeof match.values.email !== "string" || match.values.email.toLowerCase() !== key) {
-            throw new Error("CRM document reference row membership is invalid");
-          }
-          const values = match.values;
-          const row: CapturedRow = {
-            referenceDigest: source.referenceDigest, worksheetId: match.sheetId, worksheetName: worksheet.name, rowId: match.rowId,
-            names: {
-              legalName: { firstName: values.firstName ?? null, lastName: values.lastName ?? null, middleName: values.middleName ?? null },
-              livedName: CRM_DOCUMENT_ROSTER_FIELDS.slice(4).every(field => values[field] === null) ? null : {
-                firstName: values["roster.livedFirstName"] ?? null, lastName: values["roster.livedLastName"] ?? null,
-                middleName: values["roster.livedMiddleName"] ?? null,
-              },
-            },
-          };
-          const membership = JSON.stringify([source.referenceDigest, row.worksheetId, row.rowId]);
-          if (candidates.has(membership)) throw new Error("CRM document reference repeats a worksheet row");
-          candidates.set(membership, { candidate: { key, referenceDigest: source.referenceDigest, row }, values });
-        }
-      }
+      for (const key of emails(record)) collectMatches(source, key, candidates);
     }
     const matches = [...candidates.values()];
     const resolved = resolveWorksheetRows(matches, ({ candidate, values }) => ({ key: candidate.key, values }));

@@ -30,6 +30,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/assistant-function-fixtures.ts` | synthetic assistant function descriptors and recording call owners |
 | `helpers/assistant-m1-history-fixture.ts` | in-memory SQLite with the prepared M1 history and M2 proposal owners over their candidate statements |
 | `helpers/assistant-scenario.ts` | scripted assistant conversations over seeded history with synthetic provider requests and token budgets |
+| `helpers/assistant-scenario-provider.ts` | scripted provider replies and request budgets |
+| `helpers/assistant-scenario-runtime.ts` | scenario stores, tools and command effects |
 | `helpers/assistant-session-claims.ts` | in-memory session claims with the durable once-only rules, and the real session owner over fake plan, submit and run ports |
 | `helpers/assistant-typed-proposals.ts` | the typed-proposal owner over the real M2 store with fake plan, submit and run ports |
 | `fixtures/person-lookup-presentation.ts` | fictional served Person Lookup presentation evidence |
@@ -114,11 +116,19 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/exact-file-metadata.ts` | deferred Linux filesystem metadata overrides that inject exact high IDs into real file operations; restore before fixture cleanup |
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
 | `helpers/admission-fixture.ts` | admission fixture |
+| `helpers/fixture-onboarding.ts` | synthetic profile onboarding and sign-in |
 | `helpers/credential-keychain-fake.ts` | process-local fake keychain and child custody snapshots |
+| `helpers/credential-retention-proof.ts` | validates child proof messages and selects logout scenarios |
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
 | `helpers/backend/dashboard-harness.ts` | dashboard harness |
+| `helpers/backend/dashboard-authority.ts` | in-memory dashboard authority and worker state |
+| `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
+| `helpers/backend/dashboard-evidence-seeds.ts` | failures, receipts and notifications |
+| `helpers/backend/authority-accounting-assistant.ts` | assistant table mutations |
+| `helpers/backend/authority-accounting-mutations.ts` | ordered authority mutation cases |
+| `helpers/backend/authority-accounting-records.ts` | synthetic authority rows |
 | `processes/credential-source-retention-worker.ts` | finite inherited-worker/current and controller/stopped source-close faults; fake keychain before backend imports; parent awaits actual child close |
 | `processes/duo-credential-worker.ts` | canonical Duo reservation concurrency and real process-loss recovery; verifies the fake keychain before backend imports |
 | `processes/chatgpt-credential-worker.ts` | inherited-lifetime ChatGPT transaction exclusion; requires the fake keychain |
@@ -154,6 +164,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dashboard/profiles/fixture-notifications-setup.ts` | fixture notifications profile setup |
 | `helpers/dashboard/profiles/fixture-profile-setup.ts` | fixture profile profile setup |
 | `helpers/dashboard/profiles/fixture-queue-routes-setup.ts` | fixture queue routes profile setup |
+| `helpers/dashboard/profiles/fixture-queue-seeds.ts` | queue rows and worker cards for dashboard profiles |
 | `helpers/dashboard/profiles/fixture-queue-setup.ts` | fixture queue profile setup |
 | `helpers/dashboard/profiles/fixture-run-captures-setup.ts` | fixture run captures profile setup |
 | `helpers/dashboard/profiles/fixture-settings-routes-setup.ts` | fixture settings routes profile setup |
@@ -254,6 +265,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/storage/admission-child-fixtures.ts` | admission child fixtures |
 | `helpers/backend/preflight-port-fixtures.ts` | preflight port fixtures |
 | `helpers/backend/command-kernel-harness.ts` | command kernel harness |
+| `helpers/backend/command-kernel-plans.ts` | kernel descriptors, start plans and command fixtures |
 
 | `processes/profile-onboarding-abort-worker.ts` | Owned-controller canonical abort crash-prefix cases in `backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts` |
 

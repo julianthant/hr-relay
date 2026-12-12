@@ -8,7 +8,6 @@ import { appendLogPage } from "../../../../src/dashboard/surfaces/run-detail/log
 type PanelReads = Pick<DashboardClient, "runDetail" | "runSection">;
 const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"];
 
-/** The `run-panel` value the server would stream for the run, built from the same reads a fixture client answers. */
 export async function readRunPanel(client: PanelReads, runId: string): Promise<Extract<RunPanel, { state: "available" }>> {
   const signal = new AbortController().signal;
   const detail = await client.runDetail(runId, signal);
@@ -26,13 +25,13 @@ export async function readRunPanel(client: PanelReads, runId: string): Promise<E
   return { state: "available", detail, logs, sections };
 }
 
-/** Streams the run's panel into the store, as the server's `change` row would. */
-export async function serveRunPanel(rows: RowStoreWriter, client: PanelReads, runId: string, panel?: RunPanel, rowRevision?: (runId: string) => number | undefined): Promise<void> {
+export async function serveRunPanel(rows: RowStoreWriter, client: PanelReads, runId: string, {
+  panel, rowRevision,
+}: { panel?: RunPanel | undefined; rowRevision?: (runId: string) => number | undefined } = {}): Promise<void> {
   rows.open(runId);
   rows.apply([{ model: "run-panel", key: runId as never, value: panel ?? await readRunPanel(client, runId) }], rowRevision);
 }
 
-/** The `notification-status` row the server sends with every snapshot, for an observer that is ready. */
 export function serveReadyNotificationStatus(rows: RowStoreWriter | undefined): void {
   rows?.apply([{ model: "notification-status", key: ActorIdSchema.parse("local-operator"), value: { state: "available", value: { state: "ready", pending: 0 } } }]);
 }
@@ -43,8 +42,6 @@ export function serveNotificationList(rows: RowStoreWriter | undefined, notices:
 
 type DaySubscription = ReturnType<DashboardClient["subscribeDay"]>;
 
-/** The subscription a fake `subscribeDay` returns: streams the open run's panel into `input.rows`, now and on each `select`.
- * A panel the fixture client cannot read is streamed as the refusal the server would send. */
 export function streamingRunPanel(input: Parameters<DashboardClient["subscribeDay"]>[0], client: PanelReads): DaySubscription {
   const stream = (run: string | undefined): void => {
     input.rows?.open(run);

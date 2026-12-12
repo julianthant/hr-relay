@@ -1,6 +1,3 @@
-/** Spreadsheets fixtures for the state gallery: an in-page library server that answers the workbook reads and the library actions, so the
- * real page, adapter and wire validation run unchanged. The library lives in memory and each action changes it the way the backend does:
- * one revision up, the new state returned as the action's result. Browser-safe. */
 import { DateOnlySchema, IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryImportRequestSchema, projectWorkbookCompatibility, workbookLocalImportLibraryId, type WorkbookLibraryAction, type WorkbookLibraryEntry,
@@ -15,7 +12,6 @@ const at = (day: number) => IsoInstantSchema.parse(`2026-09-${String(day).padSta
 
 export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";
 export type SheetsOpenRead = "answer" | "never" | "fail";
-/** What the page's next library action comes back as. `lost` is a change whose answer never reached the page and is not on record. */
 export type SheetsAction = "applied" | "refused" | "lost";
 export type SheetsSave = "applied" | "refused";
 export type SheetsSeed = "mixed" | "few" | "none" | "no-match";
@@ -25,16 +21,13 @@ export interface SheetsStoryServerOptions {
   readonly catalog?: SheetsCatalogRead;
   readonly open?: SheetsOpenRead;
   readonly action?: SheetsAction;
-  /** A sync, whatever `action` says, that the library could not complete. */
   readonly sync?: "fail";
   readonly save?: SheetsSave;
-  /** A clone or a SharePoint import the library refuses. */
   readonly add?: "refused";
 }
 
 export interface SheetsStoryServer {
   readonly client: DashboardClient;
-  /** Every library action the page sent. */
   readonly actions: readonly WorkbookLibraryAction[];
 }
 
@@ -45,7 +38,6 @@ interface Seed {
   readonly pinned?: boolean;
   readonly sharePoint?: boolean;
   readonly mapped?: boolean;
-  /** Worksheets with the same headers; only the first is mapped. */
   readonly sheets?: number;
   readonly contentRevision?: number;
   readonly rows?: number;
@@ -101,11 +93,11 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const refusal = (code: string, message: string, status = 422): Response => json({ state: "error", code, message, retryable: false }, status);
 const never = (): Promise<Response> => new Promise<Response>(() => undefined);
 
-export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): SheetsStoryServer {
+function sheetsState(options: SheetsStoryServerOptions) {
   const { seed = "mixed", catalog = "answer", open = "answer", action = "applied", save = "applied" } = options;
   const libraries = new Map<string, Library>(SEEDS[seed].map((item, index) => [item.id, libraryOf(item, index)]));
   const actions: WorkbookLibraryAction[] = [];
-  let catalogReads = 0;
+
   let created = 0;
 
   const entries = (): WorkbookLibraryEntry[] => [...libraries.values()].map(library => library.entry);
@@ -129,101 +121,135 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
     return library;
   };
 
-  const apply = (library: Library, change: WorkbookLibraryAction["change"], request: WorkbookLibraryAction): WorkbookLibraryState => {
-    const { entry } = library;
-    const state: WorkbookLibraryState = { ...entry.state, revision: request.expectedRevision + 1 };
-    let next: WorkbookLibraryEntry = { ...entry, state };
-    switch (change.kind) {
-      case "pin": case "unpin": next = { ...next, state: { ...state, pinned: change.kind === "pin" } }; break;
-      case "set-tags": next = { ...next, state: { ...state, tags: [...change.tags] } }; break;
-      case "rename": next = { ...next, name: change.name }; break;
-      case "link": next = { ...next, metadata: { ...entry.metadata, sharePoint: { url: change.url, verifiedAt: at(21) } } }; break;
-      case "unlink": { const { sync: _sync, ...rest } = next; next = { ...rest, metadata: { ...entry.metadata, sharePoint: null } }; break; }
-      case "sync": next = { ...next, sync: { state: "idle", lastFinishedAt: at(22), lastResult: "ok" } }; break;
-      case "remove": next = { ...next, state: { ...state, removed: true } }; break;
-      default: break;
-    }
-    library.entry = next;
-    if (change.kind === "remove") libraries.delete(entry.libraryId);
-    return next.state;
-  };
+  return { options, catalog, open, action, save, libraries, actions, catalogReads: 0, entries, compatibility, saved, summary, addLibrary };
+}
 
+type SheetsState = ReturnType<typeof sheetsState>;
+
+export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): SheetsStoryServer {
+  const state = sheetsState(options);
+  const { actions } = state;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
     const { pathname } = new URL(url);
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (pathname === "/api/v1/workbooks/catalog") {
-      catalogReads += 1;
-      if (catalog === "never") return never();
-      if (catalog === "fail" || (catalog === "fail-once" && catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Couldn't read the library.", 500);
-      return json(entries());
+    const catalog = catalogResponse(state, pathname);
+    if (catalog) return catalog;
+    if (method === "POST") {
+      const added = addWorkbook(state, pathname, body);
+      if (added) return added;
     }
-    if (pathname === "/api/v1/workbooks/compatibility") return catalog === "never" ? never() : json(compatibility());
-    if (pathname === "/api/v1/workbooks/types") return json([TYPE]);
-    if (pathname === "/api/v1/workbooks/list") return json([...libraries.values()].map(summary));
-    if (pathname === "/api/v1/workbooks/import" && method === "POST") {
-      const request = WorkbookLibraryImportRequestSchema.parse(body);
-      if ('workbook' in request) {
-        if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
-        const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);
-        const original = id === undefined ? undefined : libraries.get(id);
-        if (original) return json({ workbook: saved(original) });
-        const library = addLibrary(request.workbook.name, undefined, id);
-        const { entry } = library;
-        library.workbook = { ...request.workbook, libraryId: entry.libraryId };
-        library.entry = { ...entry, state: { ...entry.state, tags: request.tags ?? [] },
-          rowCount: request.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
-          worksheets: request.workbook.sheets.map(({ id, name }) => ({ id, name })) };
-        return json({ workbook: saved(library) });
-      }
-      if (options.add === "refused") return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The downloaded file is not a supported workbook.");
-      const library = addLibrary(request.name);
-      return json({ workbook: saved(library) });
-    }
-    if (pathname === "/api/v1/workbooks" && method === "POST") {
-      const { workbook } = body as { workbook: EditableWorkbookWire };
-      if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
-      const library = addLibrary(workbook.name);
-      library.workbook = { ...workbook, libraryId: library.entry.libraryId };
-      return json(saved(library));
-    }
-    const clone = /^\/api\/v1\/workbooks\/([^/]+)\/clone$/u.exec(pathname);
-    if (clone !== null && method === "POST") {
-      const source = libraries.get(decodeURIComponent(clone[1]));
-      if (source === undefined || options.add === "refused") return refusal("WORKBOOK_NOT_FOUND", "That spreadsheet is no longer in the library.", 404);
-      return json({ workbook: saved(addLibrary(WorkbookCloneRequestSchema.parse(body).name, source)) });
-    }
-    const status = /^\/api\/v1\/workbooks\/([^/]+)\/library-actions\/([^/]+)$/u.exec(pathname);
-    if (status !== null) return json({ state: "absent" });
-    const act = /^\/api\/v1\/workbooks\/([^/]+)\/library-actions$/u.exec(pathname);
-    if (act !== null && method === "POST") {
-      const library = libraries.get(decodeURIComponent(act[1]));
-      const request = WorkbookLibraryActionSchema.parse(body);
-      actions.push(request);
-      if (library === undefined || action === "refused" || (options.sync === "fail" && request.change.kind === "sync")) return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The change was refused.");
-      if (action === "lost") throw new TypeError("Failed to fetch");
-      const result = apply(library, request.change, request);
-      return json({ libraryId: library.entry.libraryId, at: at(23), action: request, result });
-    }
-    const write = /^\/api\/v1\/workbooks\/([^/]+)\/(save|copy-mapping)$/u.exec(pathname);
-    if (write !== null && method === "POST") {
-      const library = libraries.get(decodeURIComponent(write[1]));
-      if (library === undefined || save === "refused") return refusal("WORKBOOK_VERSION_CONFLICT", "This spreadsheet changed elsewhere.", 409);
-      const request = body as { expectedVersion: number; workbook?: EditableWorkbookWire; worksheetId?: string };
-      const workbook = request.workbook ?? encodeEditableWorkbook(copyColumnMapping(decodeEditableWorkbook(saved(library).workbook), request.worksheetId ?? ""));
-      library.workbook = workbook;
-      library.entry = { ...library.entry, version: request.expectedVersion + 1, updatedAt: at(24),
-        state: { ...library.entry.state, revision: library.entry.state.revision + 1 } };
-      return json(saved(library));
-    }
-    const read = /^\/api\/v1\/workbooks\/([^/]+)$/u.exec(pathname);
-    if (read !== null && method === "GET") {
-      if (open === "never") return never();
-      const library = libraries.get(decodeURIComponent(read[1]));
-      if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Couldn't open the spreadsheet.", 500);
-      return json(saved(library));
-    }
-    return json({ code: "NOT_SERVED" }, 404);
+    return workbookResponse(state, pathname, method, body);
   };
   return { client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), actions };
+}
+
+function apply(libraries: Map<string, Library>, library: Library, change: WorkbookLibraryAction["change"], request: WorkbookLibraryAction): WorkbookLibraryState {
+  const { entry } = library;
+  const state: WorkbookLibraryState = { ...entry.state, revision: request.expectedRevision + 1 };
+  let next: WorkbookLibraryEntry = { ...entry, state };
+  switch (change.kind) {
+    case "pin": case "unpin": next = { ...next, state: { ...state, pinned: change.kind === "pin" } }; break;
+    case "set-tags": next = { ...next, state: { ...state, tags: [...change.tags] } }; break;
+    case "rename": next = { ...next, name: change.name }; break;
+    case "link": next = { ...next, metadata: { ...entry.metadata, sharePoint: { url: change.url, verifiedAt: at(21) } } }; break;
+    case "unlink": { const { sync: _sync, ...rest } = next; next = { ...rest, metadata: { ...entry.metadata, sharePoint: null } }; break; }
+    case "sync": next = { ...next, sync: { state: "idle", lastFinishedAt: at(22), lastResult: "ok" } }; break;
+    case "remove": next = { ...next, state: { ...state, removed: true } }; break;
+    default: break;
+  }
+  library.entry = next;
+  if (change.kind === "remove") libraries.delete(entry.libraryId);
+  return next.state;
+}
+
+function catalogResponse(state: SheetsState, pathname: string) {
+  const { catalog, entries, compatibility, libraries, summary } = state;
+  if (pathname === "/api/v1/workbooks/catalog") {
+    state.catalogReads += 1;
+    if (catalog === "never") return never();
+    if (catalog === "fail" || (catalog === "fail-once" && state.catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Couldn't read the library.", 500);
+    return json(entries());
+  }
+  if (pathname === "/api/v1/workbooks/compatibility") return catalog === "never" ? never() : json(compatibility());
+  if (pathname === "/api/v1/workbooks/types") return json([TYPE]);
+  if (pathname === "/api/v1/workbooks/list") return json([...libraries.values()].map(summary));
+  return undefined;
+}
+
+function addWorkbook(state: SheetsState, pathname: string, body: unknown) {
+  const { options, libraries, addLibrary, saved } = state;
+  if (pathname === "/api/v1/workbooks/import") {
+    const request = WorkbookLibraryImportRequestSchema.parse(body);
+    if ('workbook' in request) {
+      if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
+      const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);
+      const original = id === undefined ? undefined : libraries.get(id);
+      if (original) return json({ workbook: saved(original) });
+      const library = addLibrary(request.workbook.name, undefined, id);
+      const { entry } = library;
+      library.workbook = { ...request.workbook, libraryId: entry.libraryId };
+      library.entry = { ...entry, state: { ...entry.state, tags: request.tags ?? [] },
+        rowCount: request.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
+        worksheets: request.workbook.sheets.map(({ id, name }) => ({ id, name })) };
+      return json({ workbook: saved(library) });
+    }
+    if (options.add === "refused") return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The downloaded file is not a supported workbook.");
+    const library = addLibrary(request.name);
+    return json({ workbook: saved(library) });
+  }
+  if (pathname === "/api/v1/workbooks") {
+    const { workbook } = body as { workbook: EditableWorkbookWire };
+    if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
+    const library = addLibrary(workbook.name);
+    library.workbook = { ...workbook, libraryId: library.entry.libraryId };
+    return json(saved(library));
+  }
+  const clone = /^\/api\/v1\/workbooks\/([^/]+)\/clone$/u.exec(pathname);
+  if (clone !== null) {
+    const source = libraries.get(decodeURIComponent(clone[1]));
+    if (source === undefined || options.add === "refused") return refusal("WORKBOOK_NOT_FOUND", "That spreadsheet is no longer in the library.", 404);
+    return json({ workbook: saved(addLibrary(WorkbookCloneRequestSchema.parse(body).name, source)) });
+  }
+  return undefined;
+}
+
+function workbookResponse(state: SheetsState, pathname: string, method: string, body: unknown) {
+  const { libraries, actions, action, options } = state;
+  const status = /^\/api\/v1\/workbooks\/([^/]+)\/library-actions\/([^/]+)$/u.exec(pathname);
+  if (status !== null) return json({ state: "absent" });
+  const act = /^\/api\/v1\/workbooks\/([^/]+)\/library-actions$/u.exec(pathname);
+  if (act !== null && method === "POST") {
+    const library = libraries.get(decodeURIComponent(act[1]));
+    const request = WorkbookLibraryActionSchema.parse(body);
+    actions.push(request);
+    if (library === undefined || action === "refused" || (options.sync === "fail" && request.change.kind === "sync")) return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The change was refused.");
+    if (action === "lost") throw new TypeError("Failed to fetch");
+    const result = apply(libraries, library, request.change, request);
+    return json({ libraryId: library.entry.libraryId, at: at(23), action: request, result });
+  }
+  return workbookContent(state, pathname, method, body);
+}
+
+function workbookContent(state: SheetsState, pathname: string, method: string, body: unknown) {
+  const { libraries, save, saved, open } = state;
+  const write = /^\/api\/v1\/workbooks\/([^/]+)\/(save|copy-mapping)$/u.exec(pathname);
+  if (write !== null && method === "POST") {
+    const library = libraries.get(decodeURIComponent(write[1]));
+    if (library === undefined || save === "refused") return refusal("WORKBOOK_VERSION_CONFLICT", "This spreadsheet changed elsewhere.", 409);
+    const request = body as { expectedVersion: number; workbook?: EditableWorkbookWire; worksheetId?: string };
+    const workbook = request.workbook ?? encodeEditableWorkbook(copyColumnMapping(decodeEditableWorkbook(saved(library).workbook), request.worksheetId ?? ""));
+    library.workbook = workbook;
+    library.entry = { ...library.entry, version: request.expectedVersion + 1, updatedAt: at(24),
+      state: { ...library.entry.state, revision: library.entry.state.revision + 1 } };
+    return json(saved(library));
+  }
+  const read = /^\/api\/v1\/workbooks\/([^/]+)$/u.exec(pathname);
+  if (read !== null && method === "GET") {
+    if (open === "never") return never();
+    const library = libraries.get(decodeURIComponent(read[1]));
+    if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Couldn't open the spreadsheet.", 500);
+    return json(saved(library));
+  }
+  return json({ code: "NOT_SERVED" }, 404);
 }

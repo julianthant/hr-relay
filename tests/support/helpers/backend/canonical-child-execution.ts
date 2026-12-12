@@ -28,16 +28,18 @@ import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER 
 import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js";
 import { testAdmittedWorker, testWorkerLifetime } from "../../fixtures/run-lifecycle-fixtures.js";
 
-export function canonicalChildExecution(deps: RunExecutorDependencies, database: AuthorityDatabase, path: string,
+interface ChildOptions {
   resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined,
   checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
     diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
-    resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>) {
+    resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>;
+}
+
+function childServices(deps: RunExecutorDependencies, database: AuthorityDatabase, { resolve, options }: ChildOptions) {
   const { clock } = deps;
-  const poolIndex = options?.poolIndex ?? 1;
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
   const lifecycle = new RunRecordService({ database, clock, ids: deps.ids, resolveDescriptor: resolve,
     publishQueued: (run, publication) => {
@@ -61,13 +63,15 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     admission: { admitAndRelease: (context, plan) => lifecycle.admitDelegation(context, plan) },
     ...(options?.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
     resolveTarget: id => { const target = resolve(id); assert.ok(target); return target; } });
+  return { lifecycle, kernel, childRuns };
+}
+
+function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabase, path: string, { resolve, options }: ChildOptions) {
+  const { clock } = deps;
+  const poolIndex = options?.poolIndex ?? 1;
   let initialBinding = true;
   let home: Readonly<{ workerId: string; workflow: string; ordinal: number; createdAt: string; path: string }> | undefined;
-  async function step(root: RunRecord, signal: AbortSignal) {
-    let stage: "prepare" | "claim" | "execute" = "prepare";
-    try {
-    signal.throwIfAborted();
-    await deps.sessions.closeAll("parked");
+  return (root: RunRecord) => {
     if (initialBinding) {
       deps.sessions.releaseRunConfigFingerprint();
       initialBinding = false;
@@ -90,34 +94,48 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
     assert.equal(owner.member.retiredAt, null);
     assert.equal(realpathSync(path), home.path);
     assert.equal(database.backup.getSourceDatabaseIdentity(), AuthorityDatabase.stopped.sourceDatabaseIdentity(boundProfileAdmission(home.path).upgrade.authorityBackupExpectedSource()));
-    stage = "claim";
-    const next = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: owner.workerId,
-      runtimeConfig: { generation: runtime.generation,
-        settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint,
-        configFingerprint: runtime.configFingerprint } });
-    assert.ok(next.state === "applied" || next.state === "applied-already", JSON.stringify(next));
-    assert.ok("run" in next);
-    const run = next.run, execution = resolve(run.envelope.workflow);
-    assert.ok(execution);
-    deps.sessions.configureExecution(execution.id, deps.stores);
-    const claim = { workerId: owner.workerId, claimGeneration: run.claimGeneration };
-    stage = "execute";
-    const outcome = await withBoundRunConfigFingerprint(deps.sessions, FingerprintSchema.parse(run.envelope.configFingerprint),
-      () => executeClaimedRun({ ...deps, lifecycle: workerRunLifecyclePort(lifecycle), descriptor: execution, childRuns,
-        ...options?.resources?.(lifecycle, run),
-        ...(checkpointPublication === undefined ? {} : { publishCheckpoint: checkpointPublication(lifecycle, run, resolve) }) },
-        { run, claim, signal }), run.envelope.browserMode, { runId: run.envelope.runId,
-        descriptorFingerprint: run.envelope.contractFingerprint,
-        ...(run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: run.envelope.captureBrowserScreenshots }) });
-    return { run, claim, outcome };
+    return { descriptor, owner, runtime };
+  };
+}
+
+function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: ReturnType<typeof childServices>, prepare: ReturnType<typeof workerBinding>, { resolve, checkpointPublication, options }: ChildOptions) {
+  return async function step(root: RunRecord, signal: AbortSignal) {
+    let stage: "prepare" | "claim" | "execute" = "prepare";
+    try {
+      signal.throwIfAborted();
+      await deps.sessions.closeAll("parked");
+      const { descriptor, owner, runtime } = prepare(root);
+      stage = "claim";
+      const next = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: owner.workerId,
+        runtimeConfig: { generation: runtime.generation,
+          settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint,
+          configFingerprint: runtime.configFingerprint } });
+      assert.ok(next.state === "applied" || next.state === "applied-already", JSON.stringify(next));
+      assert.ok("run" in next);
+      const run = next.run, execution = resolve(run.envelope.workflow);
+      assert.ok(execution);
+      deps.sessions.configureExecution(execution.id, deps.stores);
+      const claim = { workerId: owner.workerId, claimGeneration: run.claimGeneration };
+      stage = "execute";
+      const outcome = await withBoundRunConfigFingerprint(deps.sessions, FingerprintSchema.parse(run.envelope.configFingerprint),
+        () => executeClaimedRun({ ...deps, lifecycle: workerRunLifecyclePort(lifecycle), descriptor: execution, childRuns,
+          ...options?.resources?.(lifecycle, run),
+          ...(checkpointPublication === undefined ? {} : { publishCheckpoint: checkpointPublication(lifecycle, run, resolve) }) },
+          { run, claim, signal }), run.envelope.browserMode, { runId: run.envelope.runId,
+          descriptorFingerprint: run.envelope.contractFingerprint,
+          ...(run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: run.envelope.captureBrowserScreenshots }) });
+      return { run, claim, outcome };
     } catch (error) {
       const kind = error instanceof Error ? "ERROR" : error === null ? "NULL" : error === undefined ? "UNDEFINED" : "OTHER";
       throw new AggregateError([error, new Error(JSON.stringify({ stage, kind }))], "canonical child fixture failed", { cause: error });
     }
-  }
+  };
+}
+
+function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies["clock"], kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
   return {
-    kernel, lifecycle, childRuns, step, plans,
+    plans,
     start(descriptor: AnyWorkflowDescriptor, input: unknown, startOptions: Readonly<{ dryRun: boolean; protectedSubmissionBindings?: readonly ProtectedInputBinding[];
       workbookReferences?: readonly z.infer<typeof WorkbookActiveSelectionSchema>[]; selectedStepKeys?: readonly string[];
       stepOmissions?: readonly Readonly<{ workflow?: string; step: string; facts: Readonly<Record<string, unknown>> }>[]; rerunSource?: unknown; warningAcknowledgment?: string }>) {
@@ -145,6 +163,15 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
       assert.ok(run);
       return run;
     },
+  };
+}
+
+export function canonicalChildExecution(deps: RunExecutorDependencies, database: AuthorityDatabase, path: string,
+  configuration: ChildOptions | ChildOptions["resolve"]) {
+  const input = typeof configuration === "function" ? { resolve: configuration } : configuration;
+  const services = childServices(deps, database, input);
+  const step = childStep(deps, services, workerBinding(deps, database, path, input), input);
+  return { ...services, step, ...childPlans(database, deps.clock, services.kernel, input),
     async execute(root: RunRecord, signal: AbortSignal) {
       const outcomes: Awaited<ReturnType<typeof executeClaimedRun>>[] = [];
       for (;;) {

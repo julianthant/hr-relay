@@ -27,7 +27,7 @@ export function openStore(): RowStoreWriter {
 export function serveRows(rows: RowStore, client: Parameters<typeof serveRunPanel>[1], runId: string, panel?: RunPanel) {
   const writer = writers.get(rows);
   assert.ok(writer, "the binding's row store was not made by the fixture");
-  return serveRunPanel(writer, client, runId, panel);
+  return serveRunPanel(writer, client, runId, { panel });
 }
 export function commandBindingFixture() {
   const client = clientFor(() => { throw new Error("unprovided Logs fixture read"); });

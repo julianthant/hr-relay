@@ -17,16 +17,7 @@ type SeparationReceiptResult = "verified-done" | "partial" | "done-with-warnings
 const hex = (digit: string) => digit.repeat(64);
 const pdfInput = EmergencyContactInputSchema.extend({ onbaseFiling: EmergencyContactInputSchema.shape.onbaseFiling.default("skip") });
 
-/** The real typed-proposal owner over the real M2 store and fake plan/submit/run ports; `submit` runs the effect hook before its effect, like the command kernel.
- * Like the real planner, each fake plan binds its own capture instant into the canonical input (and so its input fingerprint); `knobs` change config and workbook bindings. */
-export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch">, at: string) {
-  const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
-  const receipts = new Map<string, RunEvidenceReceipt>();
-  const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure;
-    beforePreflight?: () => Promise<void>; previewTitle?: string } =
-    { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
-  const clock = manualClock(new Date(at));
-  let plans = 0;
+function proposalRuns(runs: Map<string, unknown>, receipts: Map<string, RunEvidenceReceipt>) {
   const run = (dryRun?: boolean) => { const runId = randomUUID(); runs.set(runId, personLookupQueuedRun({ runId, itemId: randomUUID(), dryRun })); return RunRecordSchema.parse(runs.get(runId)); };
   const publishSeparationReceipt = (run: RunRecord, receiptResult: SeparationReceiptResult = "verified-done") => {
     const { envelope: { runId, workflow, attempt, traceId, contractFingerprint, configFingerprint }, lifecycle } = run;
@@ -53,9 +44,12 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     if (terminal !== undefined && receiptResult !== null) publishSeparationReceipt(separation, receiptResult);
     return separation;
   };
-  const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
-    workflowChoices: () => DESCRIPTORS,
-    plans: { plan(input) {
+  return { run, separation };
+}
+
+function proposalPlans(inputs: Map<string, PlannedInputs>, clock: ReturnType<typeof manualClock>, knobs: { workbookVersion: number; configFingerprint: string; previewTitle?: string }, at: string): AssistantTypedProposalPorts["plans"] {
+  let plans = 0;
+  return { plan(input) {
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean;
         rerunSource?: unknown; workbookReferences?: unknown };
       const startPlanId = randomUUID(), capturedAt = clock.now().toISOString();
@@ -70,7 +64,20 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
         ...(request.rerunSource === undefined ? {} : { rerun: request.rerunSource }),
         planned: request.submissions.map(entry => ({ logicalKey: `k${String(++plans)}`, title: knobs.previewTitle ?? (request.workflowId === "separations" && typeof entry === "object"
           && entry !== null && "documentNumber" in entry ? String(entry.documentNumber) : `Lookup ${String(plans)}`), matchKey: `m${String(plans)}` })) } as unknown as StartPlanWire;
-    } },
+  } };
+}
+
+export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch">, at: string) {
+  const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
+  const receipts = new Map<string, RunEvidenceReceipt>();
+  const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure;
+    beforePreflight?: () => Promise<void>; previewTitle?: string } =
+    { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
+  const clock = manualClock(new Date(at));
+  const { run, separation } = proposalRuns(runs, receipts);
+  const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
+    workflowChoices: () => DESCRIPTORS,
+    plans: proposalPlans(inputs, clock, knobs, at),
     plannedInputs: startPlanId => inputs.get(startPlanId),
     runs: { read: runId => ({ state: "present" as const, run: RunRecordSchema.parse(runs.get(runId)), disposition: "live" as const }) },
     guard: {

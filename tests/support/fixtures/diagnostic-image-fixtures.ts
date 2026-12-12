@@ -2,7 +2,6 @@ import { deflateSync } from "node:zlib";
 
 
 
-/** A 16x12 baseline (SOF0) JPEG written by macOS ImageIO through `sips`. */
 export const BASELINE_JPEG_BASE64 = [
   "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKAC",
   "AAQAAAABAAAAEKADAAQAAAABAAAADAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZ",
@@ -18,14 +17,12 @@ export const BASELINE_JPEG_BASE64 = [
   "D+T9xXvnhvwlony/uK7PHrxjxf7zc+U+jD4+4791v0/rc//Z",
 ].join("");
 
-/** A 10x14 8-bit truecolour PNG written by `sips`; carries sRGB + eXIf. */
 export const TRUECOLOUR_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAOCAIAAACZwRr8AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAAB",
   "AAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAACqADAAQAAAABAAAADgAAAADO+B41AAAAHklEQVQYGWP8r8HwnEEE",
   "F2Jh4GfAA0alsQYOTYMFAC4pCvME7i4mAAAAAElFTkSuQmCC",
 ].join("");
 
-/** A 16x12 single-component (greyscale) baseline JPEG. */
 export const GRAYSCALE_JPEG_BASE64 = [
   "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwg",
   "IyYnKSopGR8tMC0oMCUoKSj/wAALCAAMABABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgED",
@@ -35,7 +32,6 @@ export const GRAYSCALE_JPEG_BASE64 = [
   "K//Z",
 ].join("");
 
-/** A 16x12 four-component JPEG carrying an Adobe APP14 marker (inverted CMYK). */
 export const CMYK_JPEG_BASE64 = [
   "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwAGBAUGBQQGBgUGBwcGCAoQCgoJCQoUDg8MEBcUGBgXFBYWGh0lHxobIxwWFiAsICMm",
   "JykqKRkfLTAtKDAlKCko/8AAFAgADAAQBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//E",
@@ -46,7 +42,6 @@ export const CMYK_JPEG_BASE64 = [
   "2Q==",
 ].join("");
 
-/** A 16x12 PROGRESSIVE (SOF2) JPEG — `/DCTDecode` renders nothing from this. */
 export const PROGRESSIVE_JPEG_BASE64 = [
   "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwg",
   "IyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo",
@@ -58,38 +53,32 @@ export const PROGRESSIVE_JPEG_BASE64 = [
   "If/aAAgBAgEBPxCx/8QAFxABAAMAAAAAAAAAAAAAAAAAACExwf/aAAgBAQABPxCnCnCCwX//2Q==",
 ].join("");
 
-/** A 16x12 truecolour-with-alpha PNG (colour type 6). */
 export const RGBA_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAABr5z2BAAAAJElEQVR4nGNkYDjxX4DhBwO5mIVBlIEiwDJqAMNoGDAMgjAA",
   "ABRgElT5zBd/AAAAAElFTkSuQmCC",
 ].join("");
 
-/** A 16x12 indexed-colour PNG (colour type 3, bit depth 4). */
 export const PALETTE_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMBAMAAACZySCyAAAAMFBMVEXQ0mDQqGCIyIRI0qQQ0sAwqLDQfmCIfoRIfqQQfsDQ",
   "P2CIP4SwC3BIP6QQP8AwC7CuPLETAAAAR0lEQVR4nEWLiwnAIAxEn8EBupTTdpoOoHSCNgNoI9FA7zg47pMM+gWIwq3QsumD",
   "S/jAJQTyaer8E2Fsk8pB9WrdsTfuaxOYq28fjDIBcA0AAAAASUVORK5CYII=",
 ].join("");
 
-/** A 16x12 greyscale PNG at bit depth 16. */
 export const SIXTEEN_BIT_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMEAAAAAAeHL4eAAAAGElEQVR4nGMUmMSAFzDhl2YYVQAFlAcUAA2PALoT7izLAAAA",
   "AElFTkSuQmCC",
 ].join("");
 
-/** A 16x12 truecolour PNG carrying a tRNS transparency chunk. */
 export const TRNS_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAABnRSTlMAAAAAAMj7GU0TAAAAH0lEQVR4nGNkYDghwPCDeMTC",
   "IMpAEmAZ1UAEGA6hBADxmBFVlfsvMwAAAABJRU5ErkJggg==",
 ].join("");
 
-/** A 4x4 truecolour PNG with Adam7 interlacing (interlace method 1). */
 export const INTERLACED_PNG_BASE64 = [
   "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAFRlDm/AAAAN0lEQVR42g3EsQGAIAADwZ9EtEPsQLuga2WwDChXHLBhOni3",
   "b0TNSm7xCyrSaY1oQg7lcp7k+wE6UA4p2/W62wAAAABJRU5ErkJggg==",
 ].join("");
 
-/** Decodes a fixture to the exact bytes the encoder wrote. */
 export function fixtureBytes(base64: string): Uint8Array {
   return Uint8Array.from(Buffer.from(base64, "base64"));
 }
@@ -114,7 +103,6 @@ function pngChunk(type: string, data: Uint8Array): Buffer {
   return Buffer.concat([length, typeBytes, data, crc]);
 }
 
-
 export function syntheticDashboardPngBytes(): Uint8Array {
   const width = 1280;
   const height = 720;
@@ -124,19 +112,7 @@ export function syntheticDashboardPngBytes(): Uint8Array {
     const row = y * scanlineLength;
     raw[row] = 0;
     for (let x = 0; x < width; x += 1) {
-      const rgb = y < 72
-        ? [34, 38, 44]
-        : x < 240
-          ? [246, 242, 235]
-          : y < 142
-            ? [231, 226, 217]
-            : x >= 278 && x < 614 && y >= 180 && y < 324
-              ? [214, 225, 218]
-              : x >= 644 && x < 980 && y >= 180 && y < 324
-                ? [232, 219, 212]
-                : x >= 278 && x < 980 && y >= 356 && y < 590
-                  ? [223, 224, 226]
-                  : [252, 250, 246];
+      const rgb = dashboardPixel(x, y);
       const pixel = row + 1 + x * 3;
       raw[pixel] = rgb[0];
       raw[pixel + 1] = rgb[1];
@@ -156,4 +132,16 @@ export function syntheticDashboardPngBytes(): Uint8Array {
     pngChunk("IEND", Buffer.alloc(0)),
   ]);
   return Uint8Array.from(png);
+}
+
+function dashboardPixel(x: number, y: number) {
+  if (y < 72) return [34, 38, 44];
+  if (x < 240) return [246, 242, 235];
+  if (y < 142) return [231, 226, 217];
+  if (y >= 180 && y < 324) {
+    if (x >= 278 && x < 614) return [214, 225, 218];
+    if (x >= 644 && x < 980) return [232, 219, 212];
+  }
+  if (x >= 278 && x < 980 && y >= 356 && y < 590) return [223, 224, 226];
+  return [252, 250, 246];
 }

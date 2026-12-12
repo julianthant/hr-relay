@@ -30,8 +30,6 @@ function pathText(path: readonly Segment[]): string {
 }
 
 const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
-  // These relocated pure modules expose in-process repository and schema-walk
-  // shapes. Durable event and validation values retain their own schemas.
   "src/models/events/timeline.ts:TimelineRepository",
   "src/models/validation/contract-boundary.ts:ContractSchemaLeaf",
   "src/models/validation/proof-shape.ts:ProofShapeField",
@@ -39,28 +37,18 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/validation/rerun-values.ts:RerunMappingView",
   "src/models/validation/schema-path.ts:ResolvedSchemaPath",
   "src/models/validation/schema-path.ts:SchemaPathFailure",
-  // In-process transaction/reader methods, not wire data. Their values and receipts are strict schemas.
-  // In-process credential authority port: methods consume and return schema-derived data.
   "src/models/config/credential-store.ts:CredentialStore",
   "src/backend/app/composition/runtime-composition.ts:RebuildRuntimeStart",
-  // The dashboard composition seam handed to the CLI (1g): a process-lifetime
-  // handle (port + stop), operational like RebuildRuntimeStart, not wire data.
   "src/backend/app/composition/runtime-composition.ts:RunningDashboard",
-  // The injected subscription function and disposer remain in-process and cannot be schema-described.
   "src/backend/app/composition/runtime-composition.ts:RuntimeShutdownSignals",
   "src/rules/validation/canonical-json.ts:JsonObject",
   "src/rules/time/clock.ts:Clock",
   "src/rules/time/clock.ts:TestClock",
-  // The id source is injected exactly like the clock, and for the same reason:
-  // a value the caller cannot pin makes a durable record unassertable.
   "src/rules/identity/identifiers.ts:IdFactory",
   "src/models/preflight/preflight.ts:BuildPreflightReportInput",
-  // The deadline scheduler is an injected process-timer surface: it carries
-  // callbacks and cancellation functions, never durable or wire data.
   "src/models/preflight/preflight.ts:PreflightDeadlineHandle",
   "src/models/preflight/preflight.ts:PreflightDeadlineScheduler",
   "src/models/preflight/preflight.ts:PreflightRunner",
-  // In-process admission capability consumes a strict retained preflight report.
   "src/rules/preflight/preflight-admission.ts:PreflightAdmission",
   "src/models/preflight/preflight.ts:PreflightRunnerContext",
 
@@ -104,7 +92,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/task/write-safety.ts:WriteSafety",
   "src/rules/identity/ids.ts:LiteralTaskId",
   "src/models/sessions/session.ts:SessionNeed",
-  // Graph bind, choose and resolve functions are generic in-process values; crossing data uses strict schemas.
   "src/models/workflow/canonical-input.ts:CanonicalInputSchema",
 
   "src/models/config/test-data.ts:TestDataLocalInputEntry",
@@ -128,12 +115,10 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/workflow/graph.ts:ExternalGateNode",
   "src/models/workflow/graph.ts:AnyGateNode",
   "src/models/workflow/graph.ts:RuntimeFlowNode",
-  // Fan-out plans are generic in-process values; their durable manifests are schema-bound.
   "src/models/workflow/delegation.ts:PlannedChild",
   "src/models/workflow/delegation.ts:DelegationPlan",
   "src/models/workflow/delegation.ts:DelegationFanOutRequest",
   "src/models/workflow/delegation.ts:DelegationJoin",
-  // Completion programs carry in-process derivation functions; crossing values remain schema-bound.
   "src/models/workflow/completion.ts:NamedPredicate",
   "src/models/workflow/completion.ts:PerRecordStage",
   "src/models/workflow/completion.ts:PerDocumentStage",
@@ -144,16 +129,12 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/workflow/completion.ts:CompletionProgram",
   "src/models/workflow/completion.ts:CompletionRevealKey",
   "src/models/workflow/completion.ts:SealedCompletionProgram",
-  // Checkpoint load results are generic over the producing output schema.
   "src/models/workflow/checkpoint.ts:CheckpointLoad",
   "src/models/workflow/checkpoint.ts:ReplayedCheckpoint",
   "src/models/workflow/checkpoint.ts:FreshnessWalkInput",
-  // Canonical fields carry coercion functions and their own schema, so no static data schema describes them.
   "src/models/fields/registry.ts:CanonicalField",
   "src/models/fields/cell-coercion.ts:CellLocation",
-  // Intake projections carry a live schema and lookup function; their durable representation is schema-bound.
   "src/models/intake/projection.ts:IntakeProjection",
-  // Validation inputs carry derivation functions and are consumed in-process.
   "src/models/intake/validate.ts:IntakeValidationInput",
   "src/models/intake/validate.ts:ValidatedRow",
   "src/models/intake/validate.ts:IntakeValidationResult",
@@ -161,7 +142,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/intake/enqueue.ts:IntakeEnqueueSessionView",
   "src/models/intake/enqueue.ts:IntakeEnqueuePlan",
   "src/models/intake/enqueue.ts:IntakeEnqueuePlanInput",
-  // Omission declarations carry producer functions and plans use Maps; crossing values have strict schemas.
   "src/models/workflow/step-omission.ts:StepOmissionProduceContext",
   "src/models/workflow/step-omission.ts:StepManualDeclaration",
   "src/models/workflow/step-omission.ts:StepOmissionSpec",
@@ -170,7 +150,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/workflow/step-omission.ts:StepOmissionPlan",
   "src/models/workflow/step-omission.ts:StepOmissionCascadeRow",
 
-  // Configuration derivation, version policy, and in-process credential and host adapters.
   "src/models/config/authority-schema-versions.ts:SupportedStoppedAuthoritySchemaVersion",
   "src/models/config/authority-schema-versions.ts:UpgradeableAuthoritySchemaVersion",
   "src/models/config/authority-schema-versions.ts:OpenableAuthoritySchemaVersion",
@@ -184,12 +163,11 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/config/dashboard-workflow-sources.ts:WorkflowSourcePolicy",
   "src/models/config/define-runtime-isolation.ts:RuntimeIsolation",
   "src/backend/app/config/launch-workspace.ts:ApplicationDataHostFacts",
-  // Catalog keys and derived display values, plus inputs to in-process projections.
   "src/models/dashboard/assistant/attachments.ts:AssistantAttachmentMediaType",
   "src/models/dashboard/assistant/proposals.ts:AssistantToolTier",
-  "src/models/dashboard/assistant/shared.ts:AssistantFailureCode",
+  "src/models/dashboard/assistant/vocabulary.ts:AssistantFailureCode",
   "src/models/dashboard/explorer-review-spec.ts:ExplorerSpecGate",
-  "src/models/dashboard/projection.ts:QueueRecordMember",
+  "src/models/dashboard/queue-members.ts:QueueRecordMember",
   "src/models/dashboard/subscription.ts:NotificationArrival",
   "src/models/dashboard/workbook-library.ts:WorkflowWorkbookRequirementInput",
   "src/models/dashboard/workbook-library.ts:WorkflowWorkbookSelectionInput",
@@ -206,7 +184,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/fields/workbook-fields.ts:SpreadsheetField",
   "src/models/notifications/notifications.ts:NotificationPark",
   "src/models/notifications/notifications.ts:NotificationStandingSources",
-  // Operation arguments, rule results, and aliases of existing command, profile, and run schemas.
   "src/models/profiles/profile.ts:ProfileDetailsChange",
   "src/models/profiles/profile.ts:ProfileDetailsPatch",
   "src/models/profiles/profile.ts:ProfileDetailsRefusalCode",
@@ -231,7 +208,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/rules/write-safety/write-transitions.ts:WriteEventType",
   "src/rules/write-safety/write-transitions.ts:WriteRefusal",
   "src/rules/write-safety/write-transitions.ts:WriteTransition",
-  // Route dependencies, request adapters, and Hono composition types.
   "src/backend/transports/http/routes/activity-types.ts:ActivityRouteDeps",
   "src/backend/transports/http/routes/api-types.ts:DashboardAppDeps",
   "src/backend/transports/http/routes/api-types.ts:DashboardApp",
@@ -252,7 +228,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/backend/transports/http/routes/verified-byte-response.ts:VerifiedByteRouteProfile",
   "src/backend/transports/http/routes/verified-byte-response.ts:VerifiedByteResponseInput",
   "src/backend/transports/http/routes/workbooks.ts:WorkbooksRouteDeps",
-  // Browser adapter ports and their in-process arguments and results.
   "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransferInput",
   "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransferResult",
   "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransport",
@@ -263,7 +238,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathObservations",
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathRefusalCode",
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathDriver",
-  // In-process workflow registration, derived views, and ingress preparation.
   "src/models/workflow/dry-run.ts:DryRunBinding",
   "src/models/workflow/dry-run.ts:DryRunScope",
   "src/models/workflow/graph.ts:ChildRunIdentityContext",
@@ -281,8 +255,6 @@ const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowRoleView",
 ]);
 
-// These four existing pure implementations inspect Zod internals or freeze a
-// generic result; their assertions do not admit unschematized boundary data.
 const ZOD_INTROSPECTION_IMPLEMENTATIONS = new Set([
   "src/models/validation/canonical-input-schema.ts",
   "src/models/validation/contract-boundary.ts",
@@ -291,26 +263,21 @@ const ZOD_INTROSPECTION_IMPLEMENTATIONS = new Set([
 ]);
 
 const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
-  // Lossless query collection precedes strict parsing; facet keys are fixed by the projection.
   ["src/backend/transports/http/routes/search-schema.ts", ["Record<string, unknown>", "Record<string, unknown>", "key as keyof typeof raw"]],
-  // HTTP failure projection reads metadata; settings reads keep decoded JSON unknown until validation.
   ["src/backend/transports/http/routes/failure-status.ts", ["Record<string, unknown>"]],
   ["src/backend/transports/http/routes/preflight-reads.ts", ["JSON.parse(raw) as unknown"]], ["src/backend/transports/http/routes/settings-preflight.ts", ["JSON.parse(text) as unknown"]],
-  // An unavailable optional history service returns an explicit refusal.
   ["src/backend/transports/http/routes/storage.ts", [
     'ClearRunHistoryResultSchema.parse(deps.runHistory?.clear(request) ?? { state: "refused", commandId: request.commandId, reason: "unavailable" })',
     'ClearRunHistoryResultSchema.parse(deps.runHistory?.check(request) ?? { state: "refused", commandId: request.commandId, reason: "unavailable" })',
   ]],
   ["src/models/dashboard/activity.ts", ["key as keyof typeof reportIdentity"]],
-  // These vocabularies come from local constants or existing schema options.
   ["src/models/dashboard/assistant/attachments.ts", [
     "Object.keys(ASSISTANT_ATTACHMENT_TYPES) as [AssistantAttachmentMediaType, ...AssistantAttachmentMediaType[]]",
   ]],
-  ["src/models/dashboard/assistant/shared.ts", ["Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]"]],
-  ["src/models/dashboard/notification-wire.ts", [
+  ["src/models/dashboard/assistant/vocabulary.ts", ["Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]"]],
+  ["src/models/dashboard/notification-row.ts", [
     "NotificationTriggerEventSchema.options.map(option => option.shape.kind.value) as [string, ...string[]]",
   ]],
-  // These provider response arms retain extension fields during replay.
   ["src/models/dashboard/assistant/messages.ts", [
     'z.object({ type: z.literal("output_text"), text: z.string().min(1).max(8000) })',
     'z.object({ type: z.literal("summary_text"), text: z.string().max(32_000) })',
@@ -319,17 +286,14 @@ const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
     'z.object({ type: z.literal("reasoning"), id: z.string().min(1).max(256), status: z.literal("completed").optional(),'
       + ' summary: z.array(z.object({ type: z.literal("summary_text"), text: z.string().max(32_000) }).passthrough()).max(32), })',
   ].flatMap(object => [object, `${object}.passthrough()`])],
-  // Missing sparse origins use the caller-authenticated event identity.
   ["src/models/events/data-observation-origin.ts", [
     "DataObservationOriginSchema.parse(stored ?? { runId: identity.runId, attempt: identity.attempt, spanPath: identity.spanPath,"
       + " nodeId: identity.nodeId, taskId: identity.taskId, field: point.field, path: [...path], })",
   ]],
-  // Diagnostic probes classify a subset of response fields without admitting the response.
   ["src/models/events/debug-report.ts", [
     'z.object({ state: z.enum(["error", "failed", "refused", "rejected", "conflict", "unknown", "uncertain", "unavailable"]), code: z.string().optional() })',
     'z.object({ state: z.literal("signed-out"), remoteRevocation: z.literal("unconfirmed") })',
   ]],
-  // Catalog lookup and native error dispatch preserve the relationship between known keys and values.
   ["src/models/failures/error-catalog.ts", [
     "Object.keys(ERROR_CATALOG) as [ErrorCatalogCode, ...ErrorCatalogCode[]]",
     "Object.freeze({ code, parameters: entry.parameters.parse(parameters) }) as ErrorCatalogFailure<Code>",
@@ -339,7 +303,6 @@ const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
   ["src/models/failures/error-origins.ts", [
     "code as OriginCode", "origin as (error: Error) => ErrorOriginSelection", "constructor as ErrorConstructor", "cause.errors as readonly unknown[]",
   ]],
-  // Workflow schema introspection and shape construction operate on Zod definitions.
   ["src/models/workflow/step-omission.ts", [
     "check as z.core.$ZodCheckMinLengthDef", "check as z.core.$ZodCheckMaxLengthDef", "check as z.core.$ZodCheckLengthEqualsDef",
     "check as z.core.$ZodCheckStringFormatDef", "check as z.core.$ZodCheckNumberFormatDef", "check as z.core.$ZodCheckGreaterThanDef",
