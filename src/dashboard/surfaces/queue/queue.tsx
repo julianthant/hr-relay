@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { FileText } from "lucide-react";
 import { Button, EmptyState, dsBorder, dsIcon, dsRadius, dsSize, dsSurface, dsText } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { DashboardActionHandler } from "../shared/actions/actions.js";
 import { dayLabel } from "../shared/status/format.js";

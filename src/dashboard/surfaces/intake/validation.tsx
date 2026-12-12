@@ -24,7 +24,7 @@ import {
   Well,
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   correctionEditorLabel,
   correctionText,

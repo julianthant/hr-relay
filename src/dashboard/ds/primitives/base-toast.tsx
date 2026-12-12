@@ -1,7 +1,7 @@
 import { dsLayer } from "../theme/tokens.js"
 import * as React from "react"
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
-import { cn } from "../../lib/utils.js"
+import { cn } from "../../lib/class-names.js"
 
 import { Button } from "./primitives-core.js"
 import { OctagonAlertIcon, XIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react"

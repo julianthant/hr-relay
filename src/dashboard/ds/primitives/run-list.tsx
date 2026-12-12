@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { DsBodyScope } from "./primitives-layout.js";
 import { Switch } from "./primitives-form.js";
 import { Skeleton } from "./primitives-core.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 
 const TITLE = "text-[length:var(--ds-row-title)] font-normal leading-[var(--ds-row-title-lh)] text-[color:var(--ds-fg)]";
 const NOTE = "mt-[var(--ds-row-gap)] truncate text-[length:var(--ds-row-desc)] font-normal leading-[var(--ds-row-desc-lh)] text-[color:var(--ds-fg-secondary)]";

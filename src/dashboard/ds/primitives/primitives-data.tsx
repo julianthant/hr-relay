@@ -1,7 +1,7 @@
 import { Button as HeroButton, ProgressBar as HeroProgressBar } from "@heroui/react";
 import { useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown, GripVertical } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { IconButton } from "./primitives-core.js";
 import { ShadcnTable, ShadcnTableBody, ShadcnTableCell, ShadcnTableHead, ShadcnTableHeader, ShadcnTableRow } from "./shadcn-table.js";
 import { dsFocus, dsIcon, dsLayer, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
