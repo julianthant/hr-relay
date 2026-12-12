@@ -40,23 +40,6 @@ function field(row: unknown, column: string) {
   return value;
 }
 
-export function referenceLookups<T>(read: () => T) {
-  const command = vi.spyOn(commands, "commandFromRow");
-  const native = vi.spyOn(records, "nativeOrdinaryRecordFromRow");
-  try {
-    const expected = read();
-    const selected = command.mock.calls.map(([row]) => field(row, "id"));
-    const repeated = command.mock.results.flatMap(result => {
-      assert.ok(result.type === "return");
-      const value = result.value;
-      assert.ok("kind" in value && value.kind === "run-lifecycle");
-      return value.operation === "delegation-invocation" || value.operation === "pause" ? [] : [value.commandId];
-    });
-    const audits = new Set(native.mock.calls.flatMap(([table, row]) => table === "command_audits" ? [field(row, "command_id")] : []));
-    return { expected, first: { commands: selected, audits: [...audits] }, second: { commands: repeated, audits: [] } };
-  } finally { native.mockRestore(); command.mockRestore(); }
-}
-
 function commandBudget(row: unknown) {
   assert.ok(row && typeof row === "object");
   return { row, counts: { request_json: 1, outcome_json: Reflect.get(row, "outcome_json") === null ? 0 : 1 } };

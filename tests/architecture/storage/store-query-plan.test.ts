@@ -214,7 +214,7 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
       if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
     }
     auditStartupReads(fixture.profile.path, ids.length);
-    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, { decodeRunRow: true, sql: "" }),
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, "decode-run-row"),
       /unexpected decode of unattributed/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
       raw.exec("SELECT payload_json FROM run_failures");

@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import assert from "node:assert/strict";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
@@ -60,4 +61,47 @@ export function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJou
     }),
     invocations: manifests.map(manifest => journal.findDelegationInvocation(manifest.manifestId)),
   };
+}
+
+export function fixtureCommands(database: DatabaseSync, runs: readonly LookupRun[], retryIds: readonly string[],
+  manifests: readonly { manifestId: string }[]) {
+  const invocation = database.prepare(`SELECT id FROM commands WHERE family='run-lifecycle'
+    AND json_extract(request_json,'$.operation')='delegation-invocation'
+    AND json_extract(request_json,'$.request.manifestId')=?`);
+  const invocations = manifests.map(manifest => {
+    const id = invocation.get(manifest.manifestId)?.id;
+    assert.ok(typeof id === "string");
+    return id;
+  });
+  const retries = database.prepare(`SELECT id FROM commands WHERE family='run-lifecycle'
+    AND json_extract(request_json,'$.operation')='delegation-retry'
+    AND json_extract(request_json,'$.request.sourceCommandId') IN (SELECT value FROM json_each(?))
+    AND json_extract(request_json,'$.request.continuationOwner.runId') IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(retryIds), JSON.stringify(runs.map(run => run.envelope.runId)));
+  const commands = retries.map(row => {
+    assert.ok(typeof row.id === "string");
+    return row.id;
+  });
+  const pause = database.prepare("SELECT id FROM commands WHERE id=?");
+  const pauses = commands.map(id => lifecycleCommandId("delegation-manual-pause", id)).filter(id => pause.get(id) !== undefined);
+  return { commands, pauses, invocations };
+}
+
+export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: ReturnType<typeof fixtureCommands>) {
+  const repeated = [...fixture.commands];
+  const cached = [...fixture.pauses, ...fixture.invocations];
+  const audits = new Set<string>(fixture.pauses);
+  for (const run of expected.runs) {
+    for (const audit of [run.resume, run.continuation]) {
+      if (audit === undefined) continue;
+      repeated.push(audit.request.commandId);
+      audits.add(audit.request.commandId);
+    }
+    for (const command of [run.origin, run.gate, run.cancellation, run.owner, ...run.refreshes, ...run.admissions]) {
+      if (command !== undefined) repeated.push(command.commandId);
+    }
+    for (const command of run.invocations) cached.push(command.commandId);
+  }
+  assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
+  return { first: { commands: [...repeated, ...cached], audits: [...audits] }, second: { commands: repeated, audits: [] } };
 }

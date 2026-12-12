@@ -45,11 +45,17 @@ function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<
 
 type StartupFault = { name?: string; replace?: string; sql: string };
 
-function observeRowDecodes() {
+function observeRowDecodes(decodeRunRow = false) {
   const decoded = vi.spyOn(JSON, "parse");
   const run = runRows.runRecordFromRow, ordinary = records.nativeOrdinaryRecordFromRow;
-  const runs = vi.spyOn(runRows, "runRecordFromRow").mockImplementation(row =>
-    checkRowDecode(decoded.mock.calls, { row, counts: { envelope_json: 1, lifecycle_json: 1 } }, () => run(row)));
+  const runs = vi.spyOn(runRows, "runRecordFromRow").mockImplementation(row => {
+    if (decodeRunRow) {
+      const copy: unknown = JSON.parse(JSON.stringify(row));
+      assert.ok(copy && typeof copy === "object");
+      decodeRunRow = false;
+    }
+    return checkRowDecode(decoded.mock.calls, { row, counts: { envelope_json: 1, lifecycle_json: 1 } }, () => run(row));
+  });
   const decode = vi.spyOn(records, "nativeOrdinaryRecordFromRow").mockImplementation((table, row, version) => {
     if (table !== "run_failures" && table !== "run_receipts") return ordinary(table, row, version);
     return checkRowDecode(decoded.mock.calls, pageBudget(table, row), () => ordinary(table, row, version));
@@ -85,10 +91,10 @@ function startupChecks(reads: readonly Read[]) {
   };
 }
 
-function observeReads(repeat = false, fault?: StartupFault) {
+function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false) {
   const prepareRead = createReadPreparer({ DatabaseSync, constants });
   const reads: Read[] = [];
-  const rows = observeRowDecodes();
+  const rows = observeRowDecodes(decodeRunRow);
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
@@ -145,25 +151,52 @@ function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: num
   assert.equal(observed.count("run_receipts").queries, 1 + indexed, "run_receipts scan budget");
 }
 
-export function auditStartupReads(path: string, rows: number, extra?: StartupFault | ((raw: DatabaseSync) => void)) {
+function startupColumns(raw: DatabaseSync, ready: boolean) {
+  const fixed = (sql: string, counts: Record<string, number>) => raw.prepare(sql).all().map(row => ({ row, counts }));
+  const settings = fixed("SELECT payload_json FROM settings", { payload_json: 2 });
+  const snapshots = fixed("SELECT payload_json FROM settings_snapshots", { payload_json: 3 });
+  const commands = raw.prepare("SELECT family, request_json FROM commands").all().map(row => ({
+    row, counts: { request_json: row.family === "settings-initialization" ? 4 : 2 },
+  }));
+  const auditPayloads = fixed(`SELECT outcome_json FROM commands WHERE outcome_json IS NOT NULL
+    UNION SELECT payload_json FROM command_audits`, { outcome_json: 1 });
+  const facts = raw.prepare("SELECT kind, payload_json FROM run_state_facts").all().map(row => ({
+    row, counts: { payload_json: ready && row.kind === "admitted" ? 2 : 1 },
+  }));
+  const search = ready ? raw.prepare("SELECT * FROM run_search").all().map(row => ({
+    row, counts: { metadata_json: 2, systems_json: 2, declaration_json: row.declaration_json === null ? 0 : 3,
+      actor_source_json: row.actor_source_json === null ? 0 : 3 },
+  })) : [];
+  return [
+    ...settings, ...snapshots, ...commands, ...auditPayloads, ...facts, ...search,
+    ...fixed("SELECT payload_json FROM database_upgrades", { payload_json: 1 }),
+    ...fixed("SELECT payload_json FROM worker_pools", { payload_json: 1 }),
+    ...fixed("SELECT payload_json FROM run_evidence", { payload_json: 1 }),
+    ...fixed("SELECT payload_json, terminal_run_json FROM run_results", { payload_json: 1, terminal_run_json: 2 }),
+    ...fixed("SELECT payload_json, publications_json FROM notifications", { payload_json: 2, publications_json: 2 }),
+    ...fixed("SELECT payload_json FROM notification_states", { payload_json: 2 }),
+  ];
+}
+
+export function auditStartupReads(path: string, rows: number, extra?: StartupFault | "decode-run-row" | ((raw: DatabaseSync) => void)) {
   using raw = new DatabaseSync(path, { readOnly: true });
   raw.exec("BEGIN");
   const ready = raw.prepare("SELECT search_state FROM database_states WHERE id=1").get()?.search_state === "ready";
   const stored = raw.prepare(`SELECT runs.envelope_json, runs.lifecycle_json, f.payload_json, f.resolution_json, r.payload_json AS receipt_json
     FROM runs JOIN run_failures f ON runs.id=f.run_id JOIN run_receipts r ON runs.id=r.run_id`).all();
   assert.equal(stored.length, rows);
-  const observed = observeReads(false, typeof extra === "function" ? undefined : extra);
+  const columns = startupColumns(raw, ready);
+  const observed = observeReads(false, typeof extra === "object" ? extra : undefined, extra === "decode-run-row");
   const { decoded } = observed;
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
     if (typeof extra === "function") extra(raw);
-    else if (extra && !extra.name && !extra.replace) raw.prepare(extra.sql).all();
+    else if (typeof extra === "object" && !extra.name && !extra.replace) raw.prepare(extra.sql).all();
     checkStartupBudget(observed, rows, ready);
-    const columns = new Set(stored.flatMap(row => Object.values(row)));
-    checkColumnDecodes(decoded.mock.calls.filter(([text]) => columns.has(text)), stored.map(row => ({
+    checkColumnDecodes(decoded.mock.calls, [...columns, ...stored.map(row => ({
       row, counts: { envelope_json: ready ? 4 : 3, lifecycle_json: ready ? 4 : 3,
         payload_json: ready ? 3 : 2, resolution_json: 2, receipt_json: 1 },
-    })));
+    }))]);
     for (const row of stored) {
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.lifecycle_json).length, ready ? 4 : 3, "run and owner decodes");
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.payload_json).length, ready ? 3 : 2, "failure and owner decodes");

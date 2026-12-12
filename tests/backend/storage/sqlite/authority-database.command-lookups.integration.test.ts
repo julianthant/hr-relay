@@ -1,8 +1,8 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
-import { measureJournal, referenceLookups } from "../../../support/helpers/backend/sqlite-column-decodes.js";
-import { lookupRead, recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
+import { measureJournal } from "../../../support/helpers/backend/sqlite-column-decodes.js";
+import { fixtureCommands, lookupBudget, lookupRead, recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
 import { observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -106,7 +106,8 @@ async function settledRetriedDelegation() {
   const manifests = f.database.authority.delegationManifests.listByParentRun(parent.envelope.runId);
   assert.ok(manifests.length > 0);
   assert.ok(f.database.authority.lifecycleJournal.listDelegationRefreshes(parent.envelope.runId).length >= 3);
-  return { f, runs, manifests, retryIds };
+  using raw = new DatabaseSync(f.path, { readOnly: true });
+  return { f, runs, manifests, retryIds, fixture: fixtureCommands(raw, runs, retryIds, manifests) };
 }
 
 function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
@@ -254,10 +255,10 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
 }
 
 it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
-  const { f, runs, manifests, retryIds } = await settledRetriedDelegation();
+  const { f, runs, manifests, retryIds, fixture } = await settledRetriedDelegation();
   const journal = f.database.authority.lifecycleJournal;
-  const reference = referenceLookups(() => lookupRead(journal, runs, manifests, retryIds));
-  const { expected } = reference;
+  const expected = lookupRead(journal, runs, manifests, retryIds);
+  const reference = lookupBudget(expected, fixture);
   f.database.dashboard.summaryWorkflows();
   const observed = observeLookups(2);
   try {
@@ -285,19 +286,19 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
     assert.deepEqual(commandFromRow(row), invocation);
     return result;
   };
-  const duplicate = referenceLookups(repeated);
-  assert.deepEqual(duplicate.expected, expected);
+  const duplicate = repeated();
+  assert.deepEqual(duplicate, expected);
   const control = observeLookups();
   try {
     f.database.withAuthorityReadSnapshot(() => {
       f.database.dashboard.summaryWorkflows();
-      assert.throws(() => control.read(repeated, duplicate.first), /selected command decoders/u);
+      assert.throws(() => control.read(repeated, lookupBudget(duplicate, fixture).first), /selected command decoders/u);
     });
   } finally { control.restore(); }
 });
 
 it("reads archived and current lifecycle commands through the attached history in archive-then-native order", async () => {
-  const { f, runs: archivedRuns, manifests, retryIds } = await settledRetriedDelegation();
+  const { f, runs: archivedRuns, manifests, retryIds, fixture } = await settledRetriedDelegation();
   const backups = new AuthorityBackupService(f.profile.admission, f.database.backup, { directory: join(f.stateRoot, "backups", "authority") }, f.clock);
   const report = await backups.request({ trigger: "schema-migration", requiredGeneration: f.database.getMeta().authorityGeneration });
   const manifest = report.manifests[0]; assert.ok(manifest);
@@ -316,8 +317,8 @@ it("reads archived and current lifecycle commands through the attached history i
   const history = copy.database.history.dashboardHistory();
   const runs = [...archivedRuns, current];
   const journal = history.authority.lifecycleJournal;
-  const reference = referenceLookups(() => lookupRead(journal, runs, manifests, retryIds));
-  const { expected } = reference;
+  const expected = lookupRead(journal, runs, manifests, retryIds);
+  const reference = lookupBudget(expected, fixture);
   assert.ok(expected.runs.some(run => run.refreshes.length > 0) && expected.invocations.every(command => command !== undefined));
   assert.ok(expected.runs.at(-1)?.resume !== undefined);
   history.dashboard.summaryWorkflows();
