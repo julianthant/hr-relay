@@ -12,15 +12,11 @@ import { createOcrReviewWorld } from "./ocr-review-world.js";
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
-export function createEcRetryWorld() {
-  const world = createOcrReviewWorld();
-  return { cleanup: world.cleanup, async fixture(options: { failure?: "unknown"; dryRun?: boolean } = {}) {
-  const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
+function retryDriver(facts: readonly { employeeName: string }[], options: { failure?: "unknown" }) {
   let remainingFailures = 1;
   let ticks = Date.parse(fixture.page.observedAt);
   const persistence = new Map<string, ReturnType<typeof createDeterministicContactPersistence>>();
-  const filing = await onbaseFilingFixture(2);
-  const sessions = sessionFactoryHarness({ onbase: filing.session(() => f.clock), ucpath: (): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> => {
+  const ucpath = (): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> => {
     const base = createDeterministicUcpathPersonOrgDriver();
     let activeEid: string | undefined;
     let active: ReturnType<typeof createDeterministicUcpathPersonOrgDriver> | undefined;
@@ -55,7 +51,15 @@ export function createEcRetryWorld() {
       saveEmergencyContact: (input, capability) => forSubject(input).saveEmergencyContact(input, capability),
       read: id => id === UCPATH_CONTACT_DISPLAYED_NAME && active !== undefined ? active.read(id) : base.read(id),
     };
-  }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
+  };
+  return { persistence, ucpath };
+}
+
+async function retryFixture(world: ReturnType<typeof createOcrReviewWorld>, options: { failure?: "unknown"; dryRun?: boolean }) {
+  const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
+  const { persistence, ucpath } = retryDriver(facts, options);
+  const filing = await onbaseFilingFixture(2);
+  const sessions = sessionFactoryHarness({ onbase: filing.session(() => f.clock), ucpath, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
   const member = composeWorkflowModule(compileWorkflow(emergencyContactMemberWorkflow), taskStoreRegistry.stores);
   const f = await world.fixture({ coordinator: true, member, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: true, dryRun: options.dryRun, sessions, documentBytes: filing.bytes, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
   assert.equal(persistence.size, 0);
@@ -65,5 +69,11 @@ export function createEcRetryWorld() {
   }
   assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
   return { ...f, member, persistence, facts, filing };
+}
+
+export function createEcRetryWorld() {
+  const world = createOcrReviewWorld();
+  return { cleanup: world.cleanup, async fixture(options: { failure?: "unknown"; dryRun?: boolean } = {}) {
+    return retryFixture(world, options);
   } };
 }

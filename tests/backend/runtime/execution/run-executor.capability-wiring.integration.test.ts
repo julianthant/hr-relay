@@ -29,7 +29,7 @@ const artifactsOnlyTask = defineTask(artifactsOnlyContract, {
   },
 });
 
-const _wiredTask = createWiredCapabilityTask(wiredContract, FIXTURE_BYTES, PAYLOAD, byteLength, () => observed);
+const _wiredTask = createWiredCapabilityTask({ wiredContract, FIXTURE_BYTES, PAYLOAD, byteLength }, () => observed);
 
 const providersDescriptor = fixtureDescriptor("wiring-refusal-providers", "wp", providersOnlyContract);
 const artifactsDescriptor = fixtureDescriptor("wiring-refusal-artifacts", "wa", artifactsOnlyContract);
@@ -52,7 +52,6 @@ function terminalFailure(database: AuthorityDatabase) {
   return failure;
 }
 
-/* ── the arms ────────────────────────────────────────────────────────────── */
 
 describe("executor capability wiring refusals", () => {
   it("refuses a providers-declaring contract when the composition wires no admitted client", async () => {

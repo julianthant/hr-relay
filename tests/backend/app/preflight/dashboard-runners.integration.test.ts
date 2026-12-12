@@ -191,7 +191,6 @@ afterEach(_afterEachFixture0);
       NEVER_DEADLINE_SCHEDULER,
     ), /frontend inspection failed/);
 
-    // The real probe keeps its refusal when the response it refuses cannot be released.
     const unreleasable = [
       new ReadableStream<Uint8Array>({ cancel() { throw new Error("fixture cancel refused"); } }),
       new ReadableStream<Uint8Array>({ start(controller) { controller.error(new Error("fixture transfer reset")); } }),
@@ -433,7 +432,7 @@ afterEach(_afterEachFixture0);
       if (address === null || typeof address === "string") throw new Error("test server exposed no TCP address");
       const root = mkdtempSync(join(tmpdir(), "hrauto-dashboard-preflight-large-vite-"));
       roots.push(root);
-      const runner = preflightPortRunner(root, address.port, OWNER_NONCE, FINGERPRINT, CLOCK, createDashboardPreflightRunners);
+      const runner = preflightPortRunner({ root, frontendPort: address.port, OWNER_NONCE, FINGERPRINT, CLOCK }, createDashboardPreflightRunners);
       if (runner === undefined) throw new Error("dashboard preflight omitted ports.available");
 
       const observation = await executePreflightRunner(runner, new AbortController().signal, CLOCK, PASSIVE_DEADLINE_SCHEDULER);
@@ -458,7 +457,7 @@ afterEach(_afterEachFixture0);
       if (address === null || typeof address === "string") throw new Error("test server exposed no TCP address");
       const root = mkdtempSync(join(tmpdir(), "hrauto-dashboard-preflight-foreign-vite-"));
       roots.push(root);
-      const runner = preflightPortRunner(root, address.port, OWNER_NONCE, FINGERPRINT, CLOCK, createDashboardPreflightRunners);
+      const runner = preflightPortRunner({ root, frontendPort: address.port, OWNER_NONCE, FINGERPRINT, CLOCK }, createDashboardPreflightRunners);
       if (runner === undefined) throw new Error("dashboard preflight omitted ports.available");
 
       const observation = await executePreflightRunner(runner, new AbortController().signal, CLOCK, PASSIVE_DEADLINE_SCHEDULER);
@@ -485,7 +484,7 @@ afterEach(_afterEachFixture0);
       if (address === null || typeof address === "string") throw new Error("test server exposed no TCP address");
       const root = mkdtempSync(join(tmpdir(), "hrauto-dashboard-preflight-wrong-launcher-"));
       roots.push(root);
-      const runner = preflightPortRunner(root, address.port, OWNER_NONCE, FINGERPRINT, CLOCK, createDashboardPreflightRunners);
+      const runner = preflightPortRunner({ root, frontendPort: address.port, OWNER_NONCE, FINGERPRINT, CLOCK }, createDashboardPreflightRunners);
       if (runner === undefined) throw new Error("dashboard preflight omitted ports.available");
 
       const observation = await executePreflightRunner(runner, new AbortController().signal, CLOCK, PASSIVE_DEADLINE_SCHEDULER);

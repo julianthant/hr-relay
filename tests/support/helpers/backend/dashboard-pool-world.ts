@@ -46,79 +46,120 @@ export interface ControlHarness {
   readonly lifecycle: RunRecordService;
 }
 
+const NOW = "2026-08-26T09:00:00.000Z";
+const WORKFLOW = WorkflowIdSchema.parse("person-lookup");
+const WORKER_1 = WorkerIdSchema.parse("person-lookup-worker-1");
+
+function poolPreflight(database: AuthorityDatabase, holdPreflight?: boolean) {
+  let preflightsEntered = 0;
+  const heldPreflights: (() => void)[] = [];
+  const preflight = { entered: () => preflightsEntered, release: () => { for (const release of heldPreflights.splice(0)) release(); } };
+  const workerPreflight = holdPreflight !== true ? undefined : {
+    currentScope: () => { const active = database.authority.runtimeConfig.get(); assert.ok(active);
+      return PreflightAdmissionScopeSchema.parse({ configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint,
+        descriptorFingerprint: "a".repeat(64), requestedCapabilities: ["executor.run"] }); },
+    admission: {
+      prepare: (_scope: unknown, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+        preflightsEntered += 1; heldPreflights.push(resolve);
+        signal.addEventListener("abort", () => { reject(signal.reason instanceof Error ? signal.reason : new Error("preflight aborted")); }, { once: true });
+      }),
+      assertReady: () => undefined,
+    },
+  };
+  return { preflight, workerPreflight };
+}
+
+function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness, "database" | "lifecycle" | "clock" | "workers">, intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors">) {
+  return createCommandKernel({
+    lifecycle, appVersion: "0.1.0",
+    configIdentity: (() => { const active = database.authority.runtimeConfig.get(); assert.ok(active); return { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId }; })(),
+    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    authority: { withAuthorityTransaction: work => database.withAuthorityTransaction(work) },
+    clock, ids: sequentialIdFactory("b"),
+    descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => String(descriptor.id) === workflowId) },
+    writeResolution: { recheck: () => { throw new Error("unused in this suite"); }, resolveAbsent: () => { throw new Error("unused in this suite"); } },
+    ...intake,
+    workerRuntime: { pool: workers.seam },
+    settings: { validateRequest: () => undefined, commitPrivate: () => undefined,
+      reconcileReplay: () => { throw new Error("worker-pool fixture has no persisted settings replay authority"); },
+      applyOrdinary: command => ({ state: "applied", revision: command.target.expectedRevision + 1, settingsFingerprint: derivePersistedSettingsFingerprint({}), settings: {} }) },
+  });
+}
+
+async function openControlHarness(cleanups: (() => Promise<void> | void)[], behavior: Partial<ScriptedWorkerBehavior> = {},
+  real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
+  options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void;
+    intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
+  const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
+  const clock = manualClock(new Date(NOW));
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
+    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  cleanups.push(async () => { database.close(); await profile.close(); });
+  seedSyntheticRuntimeConfig(database);
+  const scheduler = new ManualScheduler(clock, 0);
+  const children: ScriptedWorkerChild[] = [], spawnRequests: WorkerSpawnRequest[] = [], faults: Error[] = [], settled: string[] = [];
+  const detachedStartupFailures: Error[] = [], startupPending: boolean[] = [];
+  const changes: WorkerMemberView[] = [];
+  const spawnChild = scriptedWorkerSpawner(children, behavior);
+  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
+  const lock = profile.lifetime;
+  assert.ok(lock instanceof RuntimeLifetimeLock);
+  const realProcess = real?.(lock);
+  const { preflight, workerPreflight } = poolPreflight(database, options.holdPreflight);
+  const workers = composeWorkerPool({
+    admission: profile.admission, sessionGeneration: 1, profileRoot: join(root, "browsers"), database, clock, scheduler, maxWorkers: options.maxWorkers ?? 4,
+    ids: sequentialIdFactory("a"), lifecycle,
+    launch: realProcess?.launch ?? { environment: {}, command: "/usr/bin/fake-worker-node", prefixArgs: Object.freeze(["--import", "tsx", "src/cli.ts"]), cwd: root },
+    spawn: request => { spawnRequests.push(request); return realProcess === undefined ? spawnChild(request) : realProcess.spawn(request); },
+    settleExit: member => {
+      settled.push(member.workerId);
+      reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database, lifecycle, clock, workerId: member.workerId, lock });
+    },
+    onChange: view => { changes.push(view); },
+    onFault: error => { faults.push(error); },
+    onStopChannelClosed: options.onStopChannelClosed,
+    ...(workerPreflight === undefined ? {} : { preflight: workerPreflight }),
+  });
+  cleanups.push(async () => { await workers.pool.stopAll("shutdown"); });
+  const kernel = poolKernel({ database, lifecycle, clock, workers }, options.intake);
+  return { database, admission: profile.admission, profileRoot: join(root, "browsers"), stateRoot: root, lifecycle, clock, scheduler, kernel, workers, children, spawnRequests, faults, detachedStartupFailures, startupPending, preflight, settled, changes };
+}
+
+const settleMicrotasks = async (turns = 4): Promise<void> => {
+  for (let turn = 0; turn < turns; turn += 1) await new Promise(resolve => { setImmediate(resolve); });
+};
+
+function view(harness: ControlHarness, workerId: string = WORKER_1): WorkerMemberView {
+  const found = harness.workers.pool.snapshot().find(entry => entry.member.workerId === workerId);
+  assert.ok(found, `no pool member ${workerId}`);
+  return found;
+}
+
+function waitForWorkerExit(h: ControlHarness, workerId: string = WORKER_1) {
+  return vi.waitFor(() => {
+    const worker = view(h, workerId);
+    assert.equal(worker.state, "exited");
+    assert.equal(worker.exit?.settlement, "settled", "worker exit did not settle");
+  }, { timeout: 5_000 });
+}
+
+function memberTarget(harness: ControlHarness, workerId: string = WORKER_1) {
+  const current = view(harness, workerId);
+  return { workflowId: WORKFLOW, workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
+}
+
+function launchCommands(harness: ControlHarness) {
+  const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority,
+    nextRosterSize: harness.workers.nextRosterSize, ensureRunning: harness.workers.ensureRunning,
+    own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
+    startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });
+  const service = createDashboardCommandService({ kernel: harness.kernel, projection: { ingestAuthority: () => {}, refreshRun: () => {} }, startWorkerCapacity: capacity });
+  return Object.freeze({ ...service, startupPending: capacity.startupPending });
+}
+
 export function createDashboardPoolTestWorld() {
-  const NOW = "2026-08-26T09:00:00.000Z";
-  const WORKFLOW = WorkflowIdSchema.parse("person-lookup");
-  const WORKER_1 = WorkerIdSchema.parse("person-lookup-worker-1");
   const MEMBER_1: WorkerPoolMember = WorkerPoolMemberSchema.parse({ workflowId: WORKFLOW, poolIndex: 1, ordinal: 1, workerId: WORKER_1 });
   const cleanups: (() => Promise<void> | void)[] = [];
-
-  async function openControlHarness(behavior: Partial<ScriptedWorkerBehavior> = {},
-    real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
-    options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void;
-      intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
-    const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
-    const clock = manualClock(new Date(NOW));
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(profile.admission));
-    cleanups.push(async () => { database.close(); await profile.close(); });
-    seedSyntheticRuntimeConfig(database);
-    const scheduler = new ManualScheduler(clock, 0);
-    const children: ScriptedWorkerChild[] = [], spawnRequests: WorkerSpawnRequest[] = [], faults: Error[] = [], settled: string[] = [];
-    const detachedStartupFailures: Error[] = [], startupPending: boolean[] = [];
-    const changes: WorkerMemberView[] = [];
-    const spawnChild = scriptedWorkerSpawner(children, behavior);
-    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
-    const lock = profile.lifetime;
-    assert.ok(lock instanceof RuntimeLifetimeLock);
-    const realProcess = real?.(lock);
-    let preflightsEntered = 0;
-    const heldPreflights: (() => void)[] = [];
-    const preflight = { entered: () => preflightsEntered, release: () => { for (const release of heldPreflights.splice(0)) release(); } };
-    const workerPreflight = options.holdPreflight !== true ? undefined : {
-      currentScope: () => { const active = database.authority.runtimeConfig.get(); assert.ok(active);
-        return PreflightAdmissionScopeSchema.parse({ configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint,
-          descriptorFingerprint: "a".repeat(64), requestedCapabilities: ["executor.run"] }); },
-      admission: {
-        prepare: (_scope: unknown, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-          preflightsEntered += 1; heldPreflights.push(resolve);
-          signal.addEventListener("abort", () => { reject(signal.reason instanceof Error ? signal.reason : new Error("preflight aborted")); }, { once: true });
-        }),
-        assertReady: () => undefined,
-      },
-    };
-    const workers = composeWorkerPool({
-      admission: profile.admission, sessionGeneration: 1, profileRoot: join(root, "browsers"), database, clock, scheduler, maxWorkers: options.maxWorkers ?? 4,
-      ids: sequentialIdFactory("a"), lifecycle,
-      launch: realProcess?.launch ?? { environment: {}, command: "/usr/bin/fake-worker-node", prefixArgs: Object.freeze(["--import", "tsx", "src/cli.ts"]), cwd: root },
-      spawn: request => { spawnRequests.push(request); return realProcess === undefined ? spawnChild(request) : realProcess.spawn(request); },
-      settleExit: member => {
-        settled.push(member.workerId);
-        reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database, lifecycle, clock, workerId: member.workerId, lock });
-      },
-      onChange: view => { changes.push(view); },
-      onFault: error => { faults.push(error); },
-      onStopChannelClosed: options.onStopChannelClosed,
-      ...(workerPreflight === undefined ? {} : { preflight: workerPreflight }),
-    });
-    cleanups.push(async () => { await workers.pool.stopAll("shutdown"); });
-    const kernel = createCommandKernel({
-      lifecycle, appVersion: "0.1.0",
-      configIdentity: (() => { const active = database.authority.runtimeConfig.get(); assert.ok(active); return { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId }; })(),
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
-      authority: { withAuthorityTransaction: work => database.withAuthorityTransaction(work) },
-      clock, ids: sequentialIdFactory("b"),
-      descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => String(descriptor.id) === workflowId) },
-      writeResolution: { recheck: () => { throw new Error("unused in this suite"); }, resolveAbsent: () => { throw new Error("unused in this suite"); } },
-      ...options.intake,
-      workerRuntime: { pool: workers.seam },
-      settings: { validateRequest: () => undefined, commitPrivate: () => undefined,
-        reconcileReplay: () => { throw new Error("worker-pool fixture has no persisted settings replay authority"); },
-        applyOrdinary: command => ({ state: "applied", revision: command.target.expectedRevision + 1, settingsFingerprint: derivePersistedSettingsFingerprint({}), settings: {} }) },
-    });
-    return { database, admission: profile.admission, profileRoot: join(root, "browsers"), stateRoot: root, lifecycle, clock, scheduler, kernel, workers, children, spawnRequests, faults, detachedStartupFailures, startupPending, preflight, settled, changes };
-  }
-
   let commandSequence = 0;
   function nextCommandId(): string {
     commandSequence += 1;
@@ -128,29 +169,6 @@ export function createDashboardPoolTestWorld() {
 
   function envelope(harness: ControlHarness, commandId = nextCommandId()) {
     return { commandId, requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser" } as const;
-  }
-
-  const settleMicrotasks = async (turns = 4): Promise<void> => {
-    for (let turn = 0; turn < turns; turn += 1) await new Promise(resolve => { setImmediate(resolve); });
-  };
-
-  function view(harness: ControlHarness, workerId: string = WORKER_1): WorkerMemberView {
-    const found = harness.workers.pool.snapshot().find(entry => entry.member.workerId === workerId);
-    assert.ok(found, `no pool member ${workerId}`);
-    return found;
-  }
-
-  function waitForWorkerExit(h: ControlHarness, workerId: string = WORKER_1) {
-    return vi.waitFor(() => {
-      const worker = view(h, workerId);
-      assert.equal(worker.state, "exited");
-      assert.equal(worker.exit?.settlement, "settled", "worker exit did not settle");
-    }, { timeout: 5_000 });
-  }
-
-  function memberTarget(harness: ControlHarness, workerId: string = WORKER_1) {
-    const current = view(harness, workerId);
-    return { workflowId: WORKFLOW, workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
   }
 
   async function planWorkers(harness: ControlHarness, desiredWorkers: number, workflowId: string = WORKFLOW) {
@@ -176,19 +194,10 @@ export function createDashboardPoolTestWorld() {
     return { plan, request };
   }
 
-  function launchCommands(harness: ControlHarness) {
-    const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority,
-      nextRosterSize: harness.workers.nextRosterSize, ensureRunning: harness.workers.ensureRunning,
-      own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
-      startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });
-    const service = createDashboardCommandService({ kernel: harness.kernel, projection: { ingestAuthority: () => {}, refreshRun: () => {} }, startWorkerCapacity: capacity });
-    return Object.freeze({ ...service, startupPending: capacity.startupPending });
-  }
-
   const cleanup = async () => {
     const failures: unknown[] = [];
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { failures.push(error); } }
     if (failures.length > 0) throw new AggregateError(failures, "pool fixture cleanup failed");
   };
-  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness, nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
+  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness: openControlHarness.bind(undefined, cleanups), nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
 }

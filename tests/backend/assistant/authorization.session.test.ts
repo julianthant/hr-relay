@@ -68,15 +68,15 @@ it("starts an exact UCPath read from opaque input references and refuses malform
 it("keeps saving workflows proposed in ask mode, even as a dry run, and outside full access unless Settings allows it", async () => {
   const ask = sessionAuthorizationFixture();
   await assert.rejects(ask.start(turn(ask.owner), "separations", ["4502"]), refused);
-  await assert.rejects(ask.start(turn(ask.owner), "separations", ["4502"], "full-access"), refused);
-  await assert.rejects(ask.start(turn(ask.owner), "onboarding", ["4502"], "full-access"), refused);
+  await assert.rejects(ask.start(turn(ask.owner), "separations", ["4502"], { mode: "full-access" }), refused);
+  await assert.rejects(ask.start(turn(ask.owner), "onboarding", ["4502"], { mode: "full-access" }), refused);
   await assert.rejects(ask.start(turn(ask.owner), "unregistered-workflow", ["4502"]), refused);
   assert.equal(ask.submitted.length + ask.claims.all().length + ask.plans.length, 0);
   const full = sessionAuthorizationFixture({ fullAccess: true });
-  await full.start(turn(full.owner), "separations", ["4502"], "full-access");
+  await full.start(turn(full.owner), "separations", ["4502"], { mode: "full-access" });
   assert.equal(full.plans[0]?.dryRun, true);
   assert.equal(full.claims.all()[0]?.claim.dryRun, true);
-  await full.start(turn(full.owner), "person-lookup", ["10000001"], "full-access");
+  await full.start(turn(full.owner), "person-lookup", ["10000001"], { mode: "full-access" });
   assert.equal(full.plans[1]?.dryRun, false);
   assert.equal(AssistantSessionClaimSchema.safeParse({ ...full.claims.all()[0]?.claim, approvalMode: "ask" }).success, false);
 });
@@ -126,7 +126,7 @@ for (const fault of ["none", "turn retired", "full access off before planning", 
     const prepare = held(), waiting = held(), effect = held();
     const s = sessionAuthorizationFixture({ fullAccess: true, beforePrepare: () => prepare.promise, beforeEffect: () => { waiting.release(); return effect.promise; } });
     let retired = false;
-    const started = s.start(turn(s.owner), "separations", ["4502"], "full-access", () => { if (retired) throw new Error("assistant-turn-retired"); });
+    const started = s.start(turn(s.owner), "separations", ["4502"], { mode: "full-access", assertCurrent: () => { if (retired) throw new Error("assistant-turn-retired"); } });
     if (fault === "full access off before planning") s.setFullAccess(false);
     prepare.release();
     if (fault !== "full access off before planning") {

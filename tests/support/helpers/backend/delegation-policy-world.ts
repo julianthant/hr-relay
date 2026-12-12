@@ -68,8 +68,7 @@ export async function createDelegationFixture(world: ReturnType<typeof createRun
     assert.notEqual(changed.configSnapshotId, active.configSnapshotId);
     return changed;
   };
-  const execution = canonicalChildExecution(h.deps, database, path, id => modules.find(module => module.descriptor.id === id)?.descriptor,
-    undefined, { resources: (_reader, run) => { observeExecution?.(run); return {}; } });
+  const execution = canonicalChildExecution(h.deps, database, path, { resolve: id => modules.find(module => module.descriptor.id === id)?.descriptor, options: { resources: (_reader, run) => { observeExecution?.(run); return {}; } } });
   const root = execution.start(compiled.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false,
     ...(protectedChild === undefined ? {} : { protectedSubmissionBindings: [{ kind: "test-data-local", sourceId: UUID_4,
       inputPath: "emplId", name: "personLookupCanaryEid" }] }) });

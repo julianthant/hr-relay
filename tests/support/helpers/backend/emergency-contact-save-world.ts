@@ -148,8 +148,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const resolve = (id: string) => id === contactSaveMember.descriptor.id ? contactSaveMember.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;
-  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts }, database, path, resolve,
-    undefined, { workbooks, resources: (_reader, run) => ({ providers: {
+  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts }, database, path, { resolve, options: { workbooks, resources: (_reader, run) => ({ providers: {
       configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID }, adapters: {
         "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
           providerCalls++;
@@ -163,7 +162,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
           references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
             readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
       },
-    } }) });
+    } }) } });
   const prior = options.priorWrite === undefined ? undefined : seedUnknownContactWrite(database, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), desired) }, clock.now().toISOString(), options.priorWrite === "parked");
   const member = (recordId: string = approved.record.recordId, sourcePage: number | null = options.sourcePage === undefined ? 2 : options.sourcePage) => ({ ...approved, record: { ...approved.record, recordId }, document: filing.document, sourcePage, onbaseFiling: options.onbaseFiling ?? "file" });
   const run = execution.start(contactSaveMember.descriptor, member(), { dryRun: options.dryRun ?? false,

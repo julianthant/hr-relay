@@ -16,13 +16,32 @@ export interface RealChildRecord {
   readonly child: ChildProcess;
 }
 
-/** The production worker runtime over the pool's IPC with fixture browser sessions; a barrier directory holds its UCPath searches (see the process). */
 export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-"): WorkerCliLaunchSpec {
   return { environment: credentialKeychainTestEnvironment(process.env), command: process.execPath, cwd: process.cwd(),
     prefixArgs: Object.freeze(["--import", testProcessImport(), join(process.cwd(), "tests", "support", "processes", "fixture-pool-worker.ts"), String(lifetime.port), barrier]) };
 }
 
-/** Real worker processes (the IPC stub) spawned through the production spawner and its lifetime transfer. */
+function required<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`the proof expected ${what} to exist`);
+  return value;
+}
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function waitFor(predicate: () => boolean, what: string, diagnostics: () => string, timeoutMs = 20_000): Promise<void> {
+  const deadline = systemClock.monotonicMs() + scaledMs(timeoutMs);
+  while (!predicate()) {
+    if (systemClock.monotonicMs() > deadline) throw new Error(`timed out after ${String(scaledMs(timeoutMs))}ms waiting for ${what}\n${diagnostics()}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
 export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => void, releaseAdmissionFixture: (root: string) => void) {
   const PL = WorkflowIdSchema.parse("person-lookup");
   const STUB_CLI_PATH = join(process.cwd(), "tests", "support", "processes", "worker-stub-cli.ts");
@@ -30,11 +49,6 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
   const roots: string[] = [];
   const cleanups: (() => Promise<void> | void)[] = [];
   const liveRealChildren: ChildProcess[] = [];
-
-  function required<T>(value: T | undefined, what: string): T {
-    if (value === undefined) throw new Error(`the proof expected ${what} to exist`);
-    return value;
-  }
 
   let commandSequence = 0;
   function nextCommandId(): string {
@@ -64,24 +78,7 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
     };
   }
 
-  function pidAlive(pid: number): boolean {
-    try { process.kill(pid, 0); return true; }
-    catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-      throw error;
-    }
-  }
-
-  async function waitFor(predicate: () => boolean, what: string, diagnostics: () => string, timeoutMs = 20_000): Promise<void> {
-    const deadline = systemClock.monotonicMs() + scaledMs(timeoutMs);
-    while (!predicate()) {
-      if (systemClock.monotonicMs() > deadline) throw new Error(`timed out after ${String(scaledMs(timeoutMs))}ms waiting for ${what}\n${diagnostics()}`);
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-  }
-
   const cleanup = async () => {
-    // Every stage runs despite failures so children are killed and roots released.
     const errors: unknown[] = [];
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { errors.push(error); } }
     for (const child of liveRealChildren.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");

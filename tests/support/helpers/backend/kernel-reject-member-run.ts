@@ -11,12 +11,14 @@ export function kernelRejectMemberRecord<Input>(
     };
     readonly input: Input;
   },
-  parentRunId: string,
-  runId: string,
-  itemKey: string,
-  traceId: string,
-  edgeId: string,
-  now: string,
+  { parentRunId, runId, itemKey, traceId, edgeId, now }: {
+    parentRunId: string;
+    runId: string;
+    itemKey: string;
+    traceId: string;
+    edgeId: string;
+    now: string;
+  },
 ) {
   return {
     envelope: {

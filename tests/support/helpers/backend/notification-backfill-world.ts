@@ -14,7 +14,7 @@ export function createNotificationBackfillTestWorld(profileFixture: () => Promis
 
   async function world() {
     const clock = manualClock(new Date(NOW));
-    const opened = await openBoundDatabaseFixture("backfill-gap-test", clock, undefined, undefined, undefined, undefined, profileFixture);
+    const opened = await openBoundDatabaseFixture("backfill-gap-test", clock, { profileFixture });
     disposers.push(async () => await opened.close());
     const database = opened.database;
     const inbox = createNotificationInbox({

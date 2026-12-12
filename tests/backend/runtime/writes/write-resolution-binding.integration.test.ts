@@ -110,7 +110,7 @@ afterEach(async () => {
 
 
 async function repositories() {
-  const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), undefined, undefined, undefined, undefined, profileFixtures.create);
+  const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), { profileFixture: profileFixtures.create });
   disposers.push(async () => await opened.close());
   return opened.database.authority;
 }
@@ -483,7 +483,6 @@ describe("write-resolution binding — what a parked write may survive", () => {
     assert.equal(key.detail.includes(WRITE_FIXTURE_EID), false);
     assert.ok(key.detail.includes(WRITE_FIXTURE_KEY_DIGEST.slice(0, 12)));
     assert.ok(key.detail.includes("same external transaction"));
-    // `requireWriteResolutionBinding` hands the caller the transaction node.
     const required = requireWriteResolutionBinding({
       arm: "operator-confirmed-absent",
       descriptor: writeFixtureDescriptorAfterUnrelatedEdit,
@@ -502,14 +501,12 @@ describe("write-resolution binding — what a parked write may survive", () => {
       binding.checks.find((check) => check.check === "permanent-key-identity")?.rederiveFailure?.category,
       "key-drift",
     );
-    // The message names the arm, BOTH fingerprints, and safe references for both keys.
     assert.ok(binding.message.includes("operator-confirmed-absent"));
     assert.ok(binding.message.includes(writeFixtureDescriptor.contractFingerprint.slice(0, 12)));
     assert.ok(binding.message.includes(WRITE_FIXTURE_MOVED_FINGERPRINT.slice(0, 12)));
     assert.equal(binding.message.includes(WRITE_FIXTURE_KEY), false);
     assert.equal(binding.message.includes(WRITE_FIXTURE_MOVED_EID), false);
     assert.ok(binding.message.includes(WRITE_FIXTURE_KEY_DIGEST.slice(0, 12)), "the fenced digest must be named");
-    // The whole table is rendered: what held, what moved, what could not run.
     assert.ok(binding.message.includes("[held]  transaction-node"));
     assert.ok(binding.message.includes("[MOVED] permanent-key-identity"));
     assert.ok(binding.message.includes("[skip]  binding-proof-identity"));
