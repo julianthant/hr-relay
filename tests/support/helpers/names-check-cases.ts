@@ -1,4 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../../scripts/ci/names-check.ts", import.meta.url));
@@ -70,4 +73,48 @@ export const nameCases: readonly NameCase[] = [
 
 export function runNamesCheck(args: readonly string[], cwd?: string) {
   return spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+}
+
+export function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], { cwd, encoding: "utf8" });
+}
+
+export function initRepo(root: string): void {
+  git(root, ["init", "-q", "-b", "main"]);
+  git(root, ["config", "user.email", "names-check@example.com"]);
+  git(root, ["config", "user.name", "names-check"]);
+  git(root, ["commit", "--allow-empty", "-q", "-m", "init"]);
+}
+
+export const ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json";
+export const explorer = "src/backend/runs/queries/explorer.ts";
+export const draftArgs = ["--issue", "2706", "--draft", "pr-body.md", "--owned", "src/owned.ts", "--owned", ceilings];
+
+export function commitFiles(root: string, files: Record<string, unknown>): void {
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), typeof data === "string" ? data : JSON.stringify(data));
+  }
+  git(root, ["add", "."]);
+  git(root, ["commit", "-qm", "fixture"]);
+}
+
+export function withTask(check: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "names-check-draft-"));
+  try {
+    initRepo(root);
+    commitFiles(root, { [ceilings]: { files: { [explorer]: 735, "src/other.ts": 410 } } });
+    git(root, ["branch", "task/dashboard-speed/list-page-cost"]);
+    commitFiles(root, { "base-only.ts": "export {};" });
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["checkout", "-q", "task/dashboard-speed/list-page-cost"]);
+    check(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+export function draftResult(root: string, body: string, owned: string[] = []) {
+  writeFileSync(join(root, "pr-body.md"), body);
+  return runNamesCheck([...draftArgs, ...owned.flatMap(path => ["--owned", path])], root);
 }
