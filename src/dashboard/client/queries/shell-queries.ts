@@ -38,7 +38,14 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
     },
 
     async bootstrap(): Promise<FrontendBootstrapWire> {
-      return parseBootstrapInChunks("GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap"));
+      const controller = new AbortController();
+      const body = await transport.requestJson("/api/v1/bootstrap", { signal: controller.signal });
+      try {
+        return await parseBootstrapInChunks("GET /api/v1/bootstrap", body);
+      } catch (error) {
+        controller.abort();
+        throw error;
+      }
     },
 
     async environment(): Promise<DashboardEnvironment> {
