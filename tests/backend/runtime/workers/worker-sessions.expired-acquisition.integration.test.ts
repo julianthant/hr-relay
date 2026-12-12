@@ -19,6 +19,7 @@ it.each(["successful start report", "failed start report"] as const)(
     const scheduler = new ManualScheduler(clock);
     const events: WorkerSessionEvent[] = [];
     const trace: string[] = [];
+    const receivers = new Set<unknown>();
     const closeProofs = () => events.filter(event => event.type === "browser-session:close" && event.reason === "poisoned").length;
     const manager = new WorkerSessionManager({
       workerId: world.WORKER_ID,
@@ -43,7 +44,15 @@ it.each(["successful start report", "failed start report"] as const)(
           } };
         },
       },
+      onObservation() { receivers.add(this); },
+      onFailure() { receivers.add(this); },
+      onParking() { receivers.add(this); },
+      onActivity() {
+        receivers.add(this);
+        return () => undefined;
+      },
       onEvent(event) {
+        receivers.add(this);
         events.push(event);
         if (failStartReport && event.type === "browser-session:start" && harness.opens() === 1) {
           throw new Error("injected start report failure");
@@ -77,6 +86,9 @@ it.each(["successful start report", "failed start report"] as const)(
         `open ${failStartReport ? "without" : "with"} downloads (close proofs: 1)`,
         "next lease (close proofs: 1)",
       ]);
+      await manager.closeAll("parked");
+      assert.equal(receivers.size, 1);
+      assert.ok(receivers.has(manager));
     } finally {
       finishLogin.resolve();
       await manager.closeAll("worker-stop");

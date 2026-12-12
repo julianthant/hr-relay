@@ -11,7 +11,8 @@ import type { createOperatorProjection } from "./queue.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import { createTrustReadDependencies, resolveDashboardRunReceipt } from "./trust.js";
-import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { bindRunDetailReadLane } from "../../../runs/queries/run-detail/read-lane.js";
+import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
 
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";

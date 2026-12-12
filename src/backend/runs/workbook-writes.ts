@@ -109,7 +109,7 @@ function writeRow(context: WriteContext, copy?: Copy): WorkbookOperationReceipt 
     return previous.receipt;
   }
   const { source, selection, expectedVersion } = writeSelection(context, reference, copy);
-  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, source, reference.value.snapshot.libraryId, operationId,
+  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, { source, libraryId: reference.value.snapshot.libraryId, operationId },
     { kind: "patch", key: command.key, values, expectedVersion, selection });
   appendReceipt(repositories, run, receipt);
   return receipt;

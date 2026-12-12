@@ -1,25 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync,globSync,mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism,tmpdir } from "node:os";
 import { dirname,join,relative } from "node:path";
 import ts from "typescript";
 import { describe,it } from "vitest";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { projectOwnershipViolations } from "../../../scripts/test/project-policy.js";
 import vitestConfig,{
-REBUILD_ARCHITECTURE_TEST_EXCLUDE,
-REBUILD_ARCHITECTURE_TEST_INCLUDE,
+REBUILD_ARCHITECTURE_TEST_EXCLUDE, REBUILD_ARCHITECTURE_TEST_INCLUDE,
 REBUILD_COVERAGE_EXCLUSIONS,
 REBUILD_COVERAGE_FLOORS,
-REBUILD_INTEGRATION_TEST_EXCLUDE,
-REBUILD_INTEGRATION_TEST_INCLUDE,
-REBUILD_PERF_TEST_EXCLUDE,
-REBUILD_PERF_TEST_INCLUDE,
+REBUILD_INTEGRATION_TEST_EXCLUDE, REBUILD_INTEGRATION_TEST_INCLUDE,
+REBUILD_PERF_TEST_EXCLUDE, REBUILD_PERF_TEST_INCLUDE,
 REBUILD_TEST_PROJECTS,
 REBUILD_TEST_REPORTERS,
-REBUILD_UNIT_TEST_EXCLUDE,
-REBUILD_UNIT_TEST_INCLUDE,
+REBUILD_UNIT_TEST_EXCLUDE, REBUILD_UNIT_TEST_INCLUDE,
 nativeRunExcludes,
 } from "../../../vitest.config.js";
 import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
@@ -92,10 +88,14 @@ function configuredTestProjects(config: unknown): readonly TestProjectDefinition
   if (!isRecord(config) || !isRecord(config.test) || !isUnknownArray(config.test.projects)) {
     throw new Error("vitest config must expose a static projects array");
   }
+  assert.equal(config.test.maxWorkers, Math.min(4, availableParallelism()));
   return config.test.projects.map((project, index) => {
     if (!isRecord(project) || !isRecord(project.test) || typeof project.test.name !== "string") {
       throw new Error(`vitest project ${String(index)} must declare name, include, and exclude`);
     }
+    assert.deepEqual(project.test.execArgv, ["--no-experimental-webstorage"]);
+    assert.equal(project.test.pool, "forks");
+    assert.equal(project.test.isolate, true);
     return {
       name: project.test.name,
       include: stringArray(project.test.include, `vitest project ${String(index)} include`),
@@ -423,10 +423,10 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/execution/run-execution-walk.ts",
       "src/backend/runtime/execution/run-execution-write.ts",
       "src/backend/runtime/execution/run-failure.ts",
-      "src/backend/runtime/workers/worker-loop.ts",
-      "src/backend/runtime/workers/worker-sessions.ts",
+      ...["worker-loop", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
+        .map(file => `src/backend/runtime/workers/${file}.ts`),
       "src/**/*recovery*.ts",
-      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+      ...["write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
         .map((file) => `src/backend/runtime/writes/${file}.ts`),
       ...[
         "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",

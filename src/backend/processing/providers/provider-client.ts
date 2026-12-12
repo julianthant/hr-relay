@@ -25,7 +25,11 @@ export interface ProviderClientDependencies {
   readonly observe?: (event: Readonly<{ requestId?: string; capability: ProviderCapabilityId; state: string }>) => void;
 }
 
-export function createProviderClient<C extends ProviderCapabilityId>(capabilityInput: C, deps: ProviderClientDependencies): ProviderClient<C> {
+function unavailable(code: "aborted" | "timeout" | "adapter-unavailable", message: string) {
+  return ProviderResponseEnvelopeSchema.parse({ state: "unavailable", reason: { code, message } });
+}
+
+function admittedProvider(capabilityInput: ProviderCapabilityId, deps: ProviderClientDependencies) {
   const capability = ProviderCapabilityIdSchema.parse(capabilityInput);
   ProviderExecutionIdentitySchema.parse(deps.execution);
   const snapshot = ConfigSnapshotRecordSchema.parse(deps.configSnapshot);
@@ -38,13 +42,23 @@ export function createProviderClient<C extends ProviderCapabilityId>(capabilityI
     const policy = z.strictObject({ kind: z.literal("chatgpt-subscription-only"), timeoutMs: z.number().int().positive().max(120_000) }).safeParse(ocrPolicy);
     if (!policy.success) throw new Error("OCR provider policy not connected");
   }
+  return { capability, snapshot, ocrPolicy };
+}
+
+function invocationTimeout(capability: ProviderCapabilityId, snapshot: z.output<typeof ConfigSnapshotRecordSchema>,
+  ocrPolicy: ChatGptOcrAdapter["policy"] | undefined) {
+  if (capability === "ocr.extract") return z.number().int().positive().parse(ocrPolicy?.timeoutMs);
+  if (capability === "workbooks.library" || capability === "ocr.approved-snapshot" || capability === "ocr.review") return snapshot.config.timeouts.taskMs;
+  return providerInvocationConfig(snapshot.config, capability).timeoutMs;
+}
+
+export function createProviderClient<C extends ProviderCapabilityId>(capabilityInput: C, deps: ProviderClientDependencies): ProviderClient<C> {
+  const { capability, snapshot, ocrPolicy } = admittedProvider(capabilityInput, deps);
   const usedIds = new Set<string>();
   return Object.freeze({
     capability: capabilityInput,
     async call(payload: z.output<typeof ProviderRequestEnvelopeSchema>["payload"]) {
       const request = ProviderRequestEnvelopeSchema.parse({ capability, payload });
-      const unavailable = (code: "aborted" | "timeout" | "adapter-unavailable", message: string) =>
-        ProviderResponseEnvelopeSchema.parse({ state: "unavailable", reason: { code, message } });
       if (capability === "ocr.extract" && ocrPolicy === undefined) {
         deps.observe?.({ capability, state: "adapter-unavailable" });
         return unavailable("adapter-unavailable", "OCR provider not connected");
@@ -60,8 +74,7 @@ export function createProviderClient<C extends ProviderCapabilityId>(capabilityI
       const adapter = deps.adapters[capability];
       if (adapter === undefined) return publish(unavailable("adapter-unavailable", "Provider adapter is unavailable."));
       if (adapter.capability !== capability) throw new Error("provider-adapter-capability-mismatch");
-      const deadlineMonotonicMs = deps.clock.monotonicMs() + (capability === "ocr.extract" ? z.number().int().positive().parse(ocrPolicy?.timeoutMs)
-        : capability === "workbooks.library" || capability === "ocr.approved-snapshot" || capability === "ocr.review" ? snapshot.config.timeouts.taskMs : providerInvocationConfig(snapshot.config, capability).timeoutMs);
+      const deadlineMonotonicMs = deps.clock.monotonicMs() + invocationTimeout(capability, snapshot, ocrPolicy);
       const controller = new AbortController();
       let interrupt: (code: "aborted" | "timeout") => void = () => { throw new Error("provider-interruption-uninitialized"); };
       const interrupted = new Promise<z.output<typeof ProviderResponseEnvelopeSchema>>(resolve => {

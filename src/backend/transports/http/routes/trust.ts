@@ -51,9 +51,7 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
       deps.runDetail,
       runId,
       section,
-      cursor,
-      c.req.raw.signal,
-      c.req.header("x-relay-tab"),
+      { cursor, signal: c.req.raw.signal, tab: c.req.header("x-relay-tab") },
     ), 200, { "Content-Type": "application/json" });
   });
 }

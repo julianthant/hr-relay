@@ -33,7 +33,6 @@ describe("a dry run retains transaction preview accounting", () => {
     const h = await harness();
     await h.run({ dryRun: false });
 
-    // The run committed for real, so its terminal record is the derived result.
     const result = h.database.authority.runResults.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(result);
     assert.notEqual(result.resultSchemaHash, PREVIEW_RESULT_SCHEMA_HASH);
@@ -45,14 +44,16 @@ describe("a dry run retains transaction preview accounting", () => {
         { ...terminalRun(h.database), completion: undefined, lifecycle: { state: "running", workerId: WRITE_FIXTURE_WORKER_ID,
           claimedAt: WRITE_FIXTURE_NOW, heartbeatAt: WRITE_FIXTURE_NOW } },
         {
-          kind: "transaction-dry-run-preview",
-          nodeId: WRITE_FIXTURE_NODE_ID,
-          prepare: { schemaHash: "a".repeat(64), value: {} },
-          subject: { state: "unscoped", reviewedReasonId: "unscoped" },
-          observedAt: WRITE_FIXTURE_NOW,
+          preview: {
+            kind: "transaction-dry-run-preview",
+            nodeId: WRITE_FIXTURE_NODE_ID,
+            prepare: { schemaHash: "a".repeat(64), value: {} },
+            subject: { state: "unscoped", reviewedReasonId: "unscoped" },
+            observedAt: WRITE_FIXTURE_NOW,
+          },
+          evidence: [],
+          clock: h.clock,
         },
-        [],
-        h.clock,
       ),
       /is not a dry run; a preview result may not be built for it/,
     );
@@ -81,7 +82,7 @@ describe("a publication preview is built only for a declared publication node", 
   const running = () => RunRecordSchema.parse({ ...writeFixtureQueuedRun({ dryRun: true }), claimGeneration: 1, version: 2,
     lifecycle: { state: "running", workerId: WRITE_FIXTURE_WORKER_ID, claimedAt: WRITE_FIXTURE_NOW, heartbeatAt: WRITE_FIXTURE_NOW } });
   const build = (steps: unknown, delegating = false) =>
-    buildRunPreviewResult(descriptor(delegating), running(), steps, [], manualClock(new Date(WRITE_FIXTURE_NOW)));
+    buildRunPreviewResult(descriptor(delegating), running(), { preview: steps, evidence: [], clock: manualClock(new Date(WRITE_FIXTURE_NOW)) });
   const read = { nodeId: "read", state: "unavailable", reason: "requires-unsubmitted-output" };
   const publication = { nodeId: "save", state: "publication-preview" };
 

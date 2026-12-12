@@ -164,8 +164,8 @@ export function resolve(deps: RunWorkbookServiceDeps, repositories: AuthorityRep
     rejectCommandRequest(command, "invalid-state", "The live workbook row changed. Reload its row choice.");
   }
   if (original.operation.source.kind !== "run" && original.operation.source.kind !== "run-reference") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, original.operation.source, original.libraryId,
-    deriveStableUuid("run-workbook-row-resolution", command.commandId), { kind: "patch", key: change.key, values: change.values,
+  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, { source: original.operation.source, libraryId: original.libraryId,
+    operationId: deriveStableUuid("run-workbook-row-resolution", command.commandId) }, { kind: "patch", key: change.key, values: change.values,
       expectedVersion: live.version, selection: { ...command.payload, expectedVersion: live.version },
       resolves: { operationId: original.operation.operationId, receiptDigest: command.target.receiptDigest } });
   if (receipt.state !== "applied") rejectCommandRequest(command, "invalid-state", "The selected row cannot accept the captured change; operator-owned cells remain protected.");

@@ -96,7 +96,6 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     const settledEvidence = {
       descriptor, run: settled.run, result,
     };
-    // Seed the issued bytes independently of the public store's lookup so the baseline reaches the reopen step.
     const laterReceipt = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: laterCheckpoints, writes: [write],
       readReusedWrite: () => write,
     }).receipt;
@@ -236,7 +235,7 @@ function reusedWriteReceipt() {
   const { record: result } = buildRunResult(descriptor, {
     ...sourceFields, envelope, version: completion.expectedVersion,
     lifecycle: { state: "running", workerId: completion.claim.workerId, claimedAt: source.createdAt, heartbeatAt: observedAt },
-  }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), manualClock(new Date(observedAt)));
+  }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), { clock: manualClock(new Date(observedAt)) });
   const run = RunRecordSchema.parse({
     ...source, envelope, lifecycle: { state: "terminal", outcome: "done", endedAt: observedAt }, updatedAt: observedAt,
     completion: { ...completion, authorizedAt: observedAt, resultDigest: result.resultDigest },

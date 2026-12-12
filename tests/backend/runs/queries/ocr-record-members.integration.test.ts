@@ -222,7 +222,6 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   const generation = database.getMeta().authorityGeneration;
   projection.onChange(change => database.withAuthorityTransaction(() => { publications.push(change.kind); }));
   projection.ingestFromTimeline();
-  // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
   assert.deepEqual(publications, ["runs"]);
   assert.equal(database.getMeta().authorityGeneration, generation);
   const wire = projection.buildDashboardDayWire(clock.todayLocal());
@@ -240,7 +239,6 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   assert.equal(isQueueTopLevel(childRow), false);
   assert.deepEqual(parentRow.linkedRuns, []);
   assert.equal(parentRow.panelKind, "review");
-  // The waiting OCR child's records open its review from the host row.
   assert.ok(parentRow.recordMembers?.members.every(member => member.kind === "record" && member.record.runId === childRow.runId
     && member.target.runId === childRow.runId && member.target.section === "review"));
   const hostRecords = parentRow.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind);
@@ -513,7 +511,7 @@ it("reads a completed host's member links from the retained approval field", asy
   const f = await world.fixture({ record: true, parent });
   const repositories = f.database.authority;
   const host = repositories.runs.get(f.parentRun.envelope.runId); assert.ok(host);
-  const read = (value: { approvedSnapshot: null } | Record<string, never>) => readQueueRecordMembers({
+  const read = (value: { approvedSnapshot: null } | Record<string, never>) => readQueueRecordMembers({ repositories: {
     ...repositories, dependencies: { ...repositories.dependencies, groups: (id, selection) => {
       const groups = repositories.dependencies.groups(id, selection);
       return id !== host.envelope.runId ? groups : groups.map(entry => ({ ...entry, group: { ...entry.group,
@@ -523,7 +521,7 @@ it("reads a completed host's member links from the retained approval field", asy
           return { ...member, terminal: { ...terminal, result: { ...terminal.result, result: { ...terminal.result.result, value } } } };
         }) } }));
     } },
-  }, f.canonical.lifecycle, host, [f.run], f.resolve);
+  }, reader: f.canonical.lifecycle }, host, [f.run], f.resolve);
   const expected = readOcrQueueMembers(repositories, f.canonical.lifecycle, f.run.envelope.runId, f.resolve);
   assert.ok(expected?.members.some(member => member.kind === "record"));
   assert.deepEqual(read({ approvedSnapshot: null }), expected);

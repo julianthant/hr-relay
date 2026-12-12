@@ -183,7 +183,7 @@ it.each([
         }
         return { state: 'resolved', nodeId: checkpoint.nodeId, checkpoint };
       });
-      const built = buildRunResult(descriptor, running.run, evidence, clock);
+      const built = buildRunResult(descriptor, running.run, evidence, { clock });
       return database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
         kind: 'done', runId, workflowId: descriptor.id, attempt: built.record.attempt, descriptorVersion: descriptor.version,
         contractFingerprint: descriptor.contractFingerprint, expectedVersion: running.run.version, claim, authorizedAt: now,

@@ -42,7 +42,7 @@ export function liveRunWorkbookReference(repository: WorkbookLibraryRepository, 
 export function retainedRunWorkbookRows(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue, options: RowOptions = {}) {
   const { normalizeKey = (key: string) => key, lookupKeyField } = options;
   const current = parseCurrentRunWorkbookReference(bound);
-  if (current !== undefined) return { reference: current, ...verifyCurrentWorkbookReference(repository, current, "retained", normalizeKey, lookupKeyField) };
+  if (current !== undefined) return { reference: current, ...verifyCurrentWorkbookReference(repository, current, "retained", { normalizeKey, lookupKeyField }) };
   const { retained, reference } = carriedReference(repository, bound);
   const { request, snapshot } = reference;
   return { reference, ...readReferenceRows({ workbook: retained.workbook, request, snapshot, mode: "retained", normalizeKey, lookupKeyField }) };

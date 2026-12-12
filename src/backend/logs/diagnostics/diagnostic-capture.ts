@@ -1,5 +1,4 @@
 
-// Prepare the bundle ID before writing the failure; persist its foreign-key reference in the same transaction.
 import { z } from "zod";
 import type { DiagnosticArtifactWriter, StagedDiagnosticArtifact } from "../../../workflow-kit/artifacts.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -34,7 +33,6 @@ export interface DiagnosticAttachmentSource {
   readonly kind: DiagnosticAttachmentKind;
   readonly mediaType: string;
   readonly bytes: Uint8Array;
-  /** Only a screenshot may be `restricted`; every other arm is redacted text. */
   readonly sensitivity: "redacted" | "restricted";
   readonly width?: number;
   readonly height?: number;
@@ -43,13 +41,10 @@ export interface DiagnosticAttachmentSource {
 export interface DiagnosticCaptureRequest {
   readonly trigger: DiagnosticCaptureTrigger;
   readonly runId: string;
-  /** Mandatory for every trigger but `operator-request`. */
   readonly failureId?: string;
-  /** Mandatory for `operator-request`, forbidden otherwise. */
   readonly requestedBy?: string;
   readonly configFingerprint: string;
   readonly descriptorFingerprint: string;
-  // Unclassified diagnostic fields retain a warning rather than silently acquiring a classification.
   readonly fields: unknown;
   readonly attachments: readonly DiagnosticAttachmentSource[];
 
@@ -92,103 +87,104 @@ function assertAttachmentShape(source: DiagnosticAttachmentSource): void {
   }
 }
 
-export function createDiagnosticCaptureService(
-  dependencies: DiagnosticCaptureDependencies,
-): DiagnosticCaptureService {
-  const prepared = new WeakMap<object, { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle }>();
-  const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: boolean) => {
-    const failures: unknown[] = [];
-    for (const stage of stages) {
-      if (unpublishedOnly && stage.published) continue;
-      try { stage.dispose(); } catch (error) { failures.push(error); }
-    }
-    if (failures.length > 0) throw new AggregateError(failures, "diagnostic-stage-disposal-failed");
-  };
-  const discard = (bundle: DiagnosticBundle) => {
-    const owner = prepared.get(bundle);
-    if (owner === undefined || JSON.stringify(owner.bundle) !== JSON.stringify(bundle)) throw new Error("diagnostic-preparation-owner-mismatch");
-    dispose(owner.stages, true);
-  };
-  const persist = (bundleInput: unknown): DiagnosticBundle => {
-    const bundle = DiagnosticBundleSchema.parse(bundleInput);
-    const owner = typeof bundleInput === "object" && bundleInput !== null ? prepared.get(bundleInput) : undefined;
-    if (owner === undefined) {
-      const saved = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-      if (saved !== undefined && JSON.stringify(saved) === JSON.stringify(bundle)) return dependencies.authority.diagnosticBundles.insert(bundle).record;
-      if (bundle.attachments.length > 0) throw new Error("diagnostic-preparation-not-owned");
-      return dependencies.authority.diagnosticBundles.insert(bundle).record;
-    }
-    if (JSON.stringify(owner.bundle) !== JSON.stringify(bundle)) throw new Error("diagnostic-preparation-owner-mismatch");
-    if (owner.settled !== undefined) {
-      const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-      if (JSON.stringify(stored) !== JSON.stringify(owner.settled)) throw new Error("diagnostic-settlement-replay-mismatch");
-      dispose(owner.stages, false);
-      return owner.settled;
-    }
-    try {
-      return dependencies.authority.diagnosticBundles.insertPrepared(bundle, {
-        publish: () => {
-          const attachments = bundle.attachments.map((attachment, index) => {
-            const stage = owner.stages[index];
-            if (stage === undefined) throw new Error("diagnostic-stage-membership-mismatch");
-            const ref = stage.publish();
-            return DiagnosticAttachmentSchema.parse({ ...attachment, artifactId: ref.id });
-          });
-          return DiagnosticBundleSchema.parse({ ...bundle, attachments,
-            contentDigest: deriveDiagnosticContentDigest({ runId: bundle.runId, origin: bundle.origin,
-              capturedAt: bundle.createdAt, configFingerprint: bundle.configFingerprint,
-              descriptorFingerprint: bundle.descriptorFingerprint, redaction: bundle.redaction, attachments,
-              ...(bundle.operation === undefined ? {} : { operation: bundle.operation }) }) });
-        },
-        committed: () => {
-          const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-          if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
-          owner.settled = stored;
-          dispose(owner.stages, false);
-        },
-      }).record;
-    } catch (error) {
-      try { dispose(owner.stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: cleanup }); }
-      throw error;
-    }
-  };
+type Preparations = WeakMap<object, { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle }>;
 
-  const prepare = async (request: DiagnosticCaptureRequest): Promise<DiagnosticBundle> => {
-    const origin = diagnosticOriginOfTrigger({
-      trigger: request.trigger,
-      ...(request.failureId === undefined ? {} : { failureId: request.failureId }),
-      ...(request.requestedBy === undefined ? {} : { requestedBy: request.requestedBy }),
-    });
-    const capturedAt = IsoInstantSchema.parse(dependencies.clock.now().toISOString());
-    // Keep the capture's original classified values with its provenance.
-    const redaction = assertDiagnosticExportSafe(redactDiagnosticFields(request.fields));
+const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: boolean) => {
+  const failures: unknown[] = [];
+  for (const stage of stages) {
+    if (unpublishedOnly && stage.published) continue;
+    try { stage.dispose(); } catch (error) { failures.push(error); }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, "diagnostic-stage-disposal-failed");
+};
 
-    let bundleBytes = 0;
-    for (const source of request.attachments) {
-      assertAttachmentShape(source);
-      if (source.bytes.byteLength > (source.kind === "screenshot" ? 10 : 1) * 1024 * 1024) throw new Error("diagnostic-attachment-size-exceeded");
-      bundleBytes += source.bytes.byteLength;
-    }
-    if (bundleBytes > 50 * 1024 * 1024) throw new Error("diagnostic-bundle-size-exceeded");
-    const stages: StagedDiagnosticArtifact[] = [];
-    const retention = planDiagnosticRetention({ capturedAt, request: request.retention ?? { kind: "ordinary" },
-      ...(dependencies.retentionDays === undefined ? {} : { retentionDays: dependencies.retentionDays }) });
-    const attachments: z.infer<typeof DiagnosticAttachmentSchema>[] = [];
-    try {
+function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Preparations, bundleInput: unknown): DiagnosticBundle {
+  const bundle = DiagnosticBundleSchema.parse(bundleInput);
+  const owner = typeof bundleInput === "object" && bundleInput !== null ? prepared.get(bundleInput) : undefined;
+  if (owner === undefined) {
+    const saved = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
+    if (saved !== undefined && JSON.stringify(saved) === JSON.stringify(bundle)) return dependencies.authority.diagnosticBundles.insert(bundle).record;
+    if (bundle.attachments.length > 0) throw new Error("diagnostic-preparation-not-owned");
+    return dependencies.authority.diagnosticBundles.insert(bundle).record;
+  }
+  if (JSON.stringify(owner.bundle) !== JSON.stringify(bundle)) throw new Error("diagnostic-preparation-owner-mismatch");
+  if (owner.settled !== undefined) {
+    const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
+    if (JSON.stringify(stored) !== JSON.stringify(owner.settled)) throw new Error("diagnostic-settlement-replay-mismatch");
+    dispose(owner.stages, false);
+    return owner.settled;
+  }
+  try {
+    return dependencies.authority.diagnosticBundles.insertPrepared(bundle, {
+      publish: () => {
+        const attachments = bundle.attachments.map((attachment, index) => {
+          const stage = owner.stages[index];
+          if (stage === undefined) throw new Error("diagnostic-stage-membership-mismatch");
+          const ref = stage.publish();
+          return DiagnosticAttachmentSchema.parse({ ...attachment, artifactId: ref.id });
+        });
+        return DiagnosticBundleSchema.parse({ ...bundle, attachments,
+          contentDigest: deriveDiagnosticContentDigest({ runId: bundle.runId, origin: bundle.origin,
+            capturedAt: bundle.createdAt, configFingerprint: bundle.configFingerprint,
+            descriptorFingerprint: bundle.descriptorFingerprint, redaction: bundle.redaction, attachments,
+            ...(bundle.operation === undefined ? {} : { operation: bundle.operation }) }) });
+      },
+      committed: () => {
+        const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
+        if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
+        owner.settled = stored;
+        dispose(owner.stages, false);
+      },
+    }).record;
+  } catch (error) {
+    try { dispose(owner.stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: cleanup }); }
+    throw error;
+  }
+}
+
+function assertBundleSize(request: DiagnosticCaptureRequest) {
+  let bundleBytes = 0;
+  for (const source of request.attachments) {
+    assertAttachmentShape(source);
+    if (source.bytes.byteLength > (source.kind === "screenshot" ? 10 : 1) * 1024 * 1024) throw new Error("diagnostic-attachment-size-exceeded");
+    bundleBytes += source.bytes.byteLength;
+  }
+  if (bundleBytes > 50 * 1024 * 1024) throw new Error("diagnostic-bundle-size-exceeded");
+}
+
+function stagedAttachment(source: DiagnosticAttachmentSource, stage: StagedDiagnosticArtifact) {
+  const ref = stage.ref;
+  return DiagnosticAttachmentSchema.parse({
+    kind: source.kind,
+    artifactId: ref.id,
+    mediaType: source.mediaType,
+    byteLength: ref.bytes,
+    digest: ref.sha256,
+    sensitivity: source.sensitivity,
+    ...(source.kind === "screenshot" ? { width: source.width, height: source.height } : {}),
+  });
+}
+
+async function prepareBundle(dependencies: DiagnosticCaptureDependencies, prepared: Preparations, request: DiagnosticCaptureRequest): Promise<DiagnosticBundle> {
+  const origin = diagnosticOriginOfTrigger({
+    trigger: request.trigger,
+    ...(request.failureId === undefined ? {} : { failureId: request.failureId }),
+    ...(request.requestedBy === undefined ? {} : { requestedBy: request.requestedBy }),
+  });
+  const capturedAt = IsoInstantSchema.parse(dependencies.clock.now().toISOString());
+  const redaction = assertDiagnosticExportSafe(redactDiagnosticFields(request.fields));
+
+  assertBundleSize(request);
+  const stages: StagedDiagnosticArtifact[] = [];
+  const retention = planDiagnosticRetention({ capturedAt, request: request.retention ?? { kind: "ordinary" },
+    ...(dependencies.retentionDays === undefined ? {} : { retentionDays: dependencies.retentionDays }) });
+  const attachments: z.infer<typeof DiagnosticAttachmentSchema>[] = [];
+  try {
     for (const source of request.attachments) {
       assertAttachmentShape(source);
       const stage = await dependencies.artifacts.stageDiagnostic(source.bytes, { mediaType: source.mediaType }, retention.kind);
       stages.push(stage);
-      const ref = stage.ref;
-      attachments.push(DiagnosticAttachmentSchema.parse({
-        kind: source.kind,
-        artifactId: ref.id,
-        mediaType: source.mediaType,
-        byteLength: ref.bytes,
-        digest: ref.sha256,
-        sensitivity: source.sensitivity,
-        ...(source.kind === "screenshot" ? { width: source.width, height: source.height } : {}),
-      }));
+      attachments.push(stagedAttachment(source, stage));
     }
 
     const bundle = DiagnosticBundleSchema.parse({
@@ -213,12 +209,23 @@ export function createDiagnosticCaptureService(
     });
     prepared.set(bundle, { bundle: DiagnosticBundleSchema.parse(bundle), stages });
     return bundle;
-    } catch (error) {
-      try { dispose(stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-preparation-failed", { cause: cleanup }); }
-      throw error;
-    }
-  };
+  } catch (error) {
+    try { dispose(stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-preparation-failed", { cause: cleanup }); }
+    throw error;
+  }
+}
 
+export function createDiagnosticCaptureService(
+  dependencies: DiagnosticCaptureDependencies,
+): DiagnosticCaptureService {
+  const prepared: Preparations = new WeakMap();
+  const prepare = (request: DiagnosticCaptureRequest) => prepareBundle(dependencies, prepared, request);
+  const persist = (bundle: unknown) => persistBundle(dependencies, prepared, bundle);
+  const discard = (bundle: DiagnosticBundle) => {
+    const owner = prepared.get(bundle);
+    if (owner === undefined || JSON.stringify(owner.bundle) !== JSON.stringify(bundle)) throw new Error("diagnostic-preparation-owner-mismatch");
+    dispose(owner.stages, true);
+  };
   return Object.freeze({
     prepare,
     persist,

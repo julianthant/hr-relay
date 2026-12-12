@@ -389,7 +389,7 @@ export function terminalizeDone(context: SeedContext, run: RunRecord, now = run.
       { state: "resolved", nodeId: "active-status", checkpoint },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
     ],
-    context.clock,
+    { clock: context.clock },
   );
   const result = built.record;
   context.database.runLifecycle.terminalizeSuccess({

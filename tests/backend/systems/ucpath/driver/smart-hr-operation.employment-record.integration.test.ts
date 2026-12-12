@@ -7,6 +7,7 @@ import { ucpathElementById } from "../../../../../src/backend/systems/ucpath/dri
 import { ucpathTerminationFilingPresence, ucpathTerminationVerdict } from "../../../../../src/backend/systems/ucpath/termination-verdict.js";
 import {
   UCPATH_SMART_HR_CONTINUE_BUTTON, UCPATH_SMART_HR_LAST_DATE_WORKED_INPUT,
+  UCPATH_SMART_HR_CREATE_TRANSACTION_BUTTON, UCPATH_SMART_HR_TERMINATION_STAGED,
   UCPATH_SMART_HR_REASON_CODE_SELECT, UcpathTerminationTargetSchema,
 } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { IsoInstantSchema, type ElementId } from "../../../../../src/rules/identity/ids.js";
@@ -84,6 +85,12 @@ describe("actual termination staging employment record", () => {
     assert.equal(w.events.includes("fill:#HR_TBH_WRK_JOB_EFFDT"), false);
     assert.equal(w.events.includes(`click:${selector(UCPATH_SMART_HR_CONTINUE_BUTTON)}`), true);
     assert.equal(w.events.includes("fill:#HR_TBH_WRK_EMPL_RCD_CHAR"), false);
+    assert.deepEqual(w.events.filter(event => event.startsWith("click:")), [
+      `click:${selector(UCPATH_SMART_HR_CREATE_TRANSACTION_BUTTON)}`,
+      `click:${selector(UCPATH_SMART_HR_CONTINUE_BUTTON)}`,
+    ]);
+    assert.equal(staging.stagedPageState, UCPATH_SMART_HR_TERMINATION_STAGED);
+    assert.equal(staging.transactionIdDisplay, "NEW");
   });
 
   it("refuses a different derived effective date before Continue without filling it", async () => {

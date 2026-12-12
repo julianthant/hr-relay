@@ -13,7 +13,6 @@ import { capturedInstantClock } from "../../../rules/time/clock.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
 import { runSpanPath } from "../../logs/span-emitter.js";
 
-/** Built loosely, then proven strict by the `CommandResultSchema`/audit parses. */
 export type TargetReference = Readonly<Record<string, unknown>>;
 
 export interface VersionChange {
@@ -55,7 +54,6 @@ export interface PlannedRunInsert {
   readonly parsedInput: unknown;
 }
 
-/** Everything the runs of one fan-out share, stamped once for all of them. */
 export interface FanOutEnvelope {
   readonly commandId: string;
   readonly actorId: string;
@@ -73,30 +71,117 @@ export interface FanOutEnvelope {
   readonly shape: RunShape;
   readonly priority: RunPriority;
   readonly dryRun: boolean;
-  // Optional for non-dashboard enqueue paths with retained compatibility inputs.
   readonly browserMode?: BrowserPresentationMode;
   readonly captureBrowserScreenshots?: boolean;
 
   readonly stepOmissions?: StepOmissions;
   readonly ingressSchemaHash: string;
-  // Stamp the app build at enqueue so application-scope version changes can identify affected runs.
   readonly appVersion: string;
 
   readonly session: Readonly<{ sessionId: string; origin: RunSessionOrigin }>;
 }
 
-/** A refusal must abort the caller's outer authority transaction. */
 export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal) => never;
+
+interface FanOutContext {
+  repositories: AuthorityRepositories;
+  lifecycle: RunRecordService;
+  refuse: FanOutRefusal;
+  descriptor: AnyWorkflowDescriptor;
+  envelope: FanOutEnvelope;
+  now: string;
+  origin: string;
+  affectedTargets: TargetReference[];
+  versionChanges: VersionChange[];
+}
+
+function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges }: FanOutContext,
+  entry: PlannedRunInsert) {
+  const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
+  const gateCorrection = envelope.sourceBound?.source.gateCorrection;
+  const supersede = descriptor.enqueue === "supersede-active" || gateCorrection !== undefined;
+  const correctionLabel = gateCorrection === undefined ? undefined
+    : descriptor.gateCorrections?.find(entry => entry.gateId === gateCorrection.gateId && entry.inputField === gateCorrection.inputField)?.label;
+  if (descriptor.enqueue === "reject-active" && !supersede && active.length > 0) {
+    refuse(
+      `${envelope.workflow} item ${entry.itemId} (${entry.matchKey}) already has an active run `
+      + `(${active[0].envelope.traceId}); nothing from ${origin} was started`,
+    );
+  }
+  if (!supersede) return;
+  for (const activeRun of active) {
+    const outcome = lifecycle.transition({
+      commandId: lifecycleCommandId("operator-supersede", { commandId: envelope.commandId, runId: activeRun.envelope.runId }),
+      runId: activeRun.envelope.runId,
+      expectedVersion: activeRun.version,
+      lifecycle: { state: "terminal", outcome: "superseded", endedAt: now },
+    });
+    requireApplied(outcome, `superseding run ${activeRun.envelope.runId}`);
+    if (correctionLabel !== undefined && "run" in outcome) {
+      createNoteTimelineWriter({ repository: repositories.timelineEvents, clock: capturedInstantClock(now) }).emitRunLog({
+        workflow: activeRun.envelope.workflow, level: "step", message: `Replaced: Relay is looking up the ${correctionLabel} you entered.`,
+        address: { runId: activeRun.envelope.runId, attempt: activeRun.envelope.attempt, traceId: activeRun.envelope.traceId,
+          spanPath: runSpanPath(activeRun.envelope.traceId) },
+      }, outcome.run);
+    }
+    affectedTargets.push(runTarget(activeRun.envelope.runId));
+    versionChanges.push({
+      target: runTarget(activeRun.envelope.runId),
+      before: activeRun.version,
+      after: activeRun.version + 1,
+    });
+  }
+}
+
+function enqueueMember(context: FanOutContext, entry: PlannedRunInsert, runs: RunRecord[], runtimeConfig: ReturnType<typeof RuntimeConfigClaimTokenSchema.parse>) {
+  const { repositories, lifecycle, refuse, descriptor, envelope, affectedTargets, versionChanges } = context;
+  const create = CreateRunRequestSchema.parse(Object.fromEntries(Object.entries({
+    commandId: lifecycleCommandId("operator-create", { commandId: envelope.commandId, entry: runs.length }),
+    code: descriptor.code, matchKey: entry.matchKey, workflow: envelope.workflow,
+    descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
+    requestedInstance: envelope.requestedInstance, resolvedInstance: envelope.resolvedInstance,
+    configFingerprint: envelope.configFingerprint, configSnapshotId: envelope.configSnapshotId,
+    shape: envelope.shape, priority: envelope.priority, dryRun: envelope.dryRun, recovery: envelope.recovery,
+    browserMode: envelope.browserMode, captureBrowserScreenshots: envelope.captureBrowserScreenshots,
+    stepOmissions: envelope.stepOmissions, sourceBound: envelope.sourceBound, continuation: envelope.continuation,
+    retryOf: entry.retryOf, appVersion: envelope.appVersion, sessionId: envelope.session.sessionId,
+    input: { raw: entry.rawInput, parsed: entry.parsedInput, ingressSchemaHash: envelope.ingressSchemaHash,
+      ...(entry.workbookReferences === undefined ? {} : { workbookReferences: entry.workbookReferences }) },
+    runtimeConfig,
+  }).filter(([, value]) => value !== undefined)));
+  const publication = { title: entry.title, ...(entry.subtitle === undefined ? {} : { subtitle: entry.subtitle }), actorId: envelope.actorId };
+  const outcome = lifecycle.create(create, publication);
+  if (outcome.state === "refused") refuse("run lifecycle refused", outcome.refusal);
+  const record = requireLifecycleApplied(outcome);
+  const related: RelatedRunChange[] = [];
+  for (const child of lifecycle.continueDelegations(record, envelope.commandId, related)) {
+    const current = repositories.runs.get(child.envelope.runId);
+    if (current === undefined) throw new Error("run-fan-out-result-unavailable");
+    affectedTargets.push(runTarget(child.envelope.runId));
+    versionChanges.push({ target: runTarget(child.envelope.runId), before: 0, after: current.version });
+  }
+  const final = repositories.runs.get(record.envelope.runId);
+  if (final === undefined) throw new Error("run-fan-out-result-unavailable");
+  runs.push(final);
+  affectedTargets.push(runTarget(record.envelope.runId));
+  versionChanges.push({ target: runTarget(record.envelope.runId), before: 0, after: final.version });
+  for (const change of related) {
+    const previous = versionChanges.findIndex(row => row.target.family === "run" && row.target.runId === change.runId);
+    if (previous < 0) {
+      affectedTargets.push(runTarget(change.runId));
+      versionChanges.push({ target: runTarget(change.runId), before: change.before, after: change.after });
+    } else versionChanges[previous] = { ...versionChanges[previous], after: change.after };
+  }
+}
 
 export function fanOutQueuedRuns(
   repositories: AuthorityRepositories,
   lifecycle: RunRecordService,
   refuse: FanOutRefusal,
-  descriptor: AnyWorkflowDescriptor,
-  envelope: FanOutEnvelope,
-  planned: readonly PlannedRunInsert[],
-  now: string,
-  origin: string,
+  { descriptor, envelope, planned, now, origin }: Pick<FanOutContext, "descriptor" | "now" | "origin"> & {
+    envelope: FanOutEnvelope;
+    planned: readonly PlannedRunInsert[];
+  },
 ): Readonly<{ affectedTargets: readonly TargetReference[]; versionChanges: readonly VersionChange[]; runs: readonly RunRecord[] }> {
   if (envelope.relaunch !== undefined) refuse("archive relaunch is retired", { reason: "invalid-state" });
   const runs: RunRecord[] = [];
@@ -122,83 +207,10 @@ export function fanOutQueuedRuns(
       `${origin} proposed session id ${envelope.session.sessionId}, which already exists; refusing to adopt it`,
     );
   }
+  const context = { repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges };
   for (const entry of planned) {
-    // An authority read error here aborts the whole fan-out — never "continue
-    // and enqueue anyway" (ref dashboard-surfaces  Enqueue).
-    const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
-    // The kernel has just checked a gate correction's active set equals its reviewed supersede targets.
-    const gateCorrection = envelope.sourceBound?.source.gateCorrection;
-    const supersede = descriptor.enqueue === "supersede-active" || gateCorrection !== undefined;
-    const correctionLabel = gateCorrection === undefined ? undefined
-      : descriptor.gateCorrections?.find(entry => entry.gateId === gateCorrection.gateId && entry.inputField === gateCorrection.inputField)?.label;
-    if (descriptor.enqueue === "reject-active" && !supersede && active.length > 0) {
-      refuse(
-        `${envelope.workflow} item ${entry.itemId} (${entry.matchKey}) already has an active run `
-        + `(${active[0].envelope.traceId}); nothing from ${origin} was started`,
-      );
-    }
-    if (supersede) {
-      for (const activeRun of active) {
-        const outcome = lifecycle.transition({
-          commandId: lifecycleCommandId("operator-supersede", { commandId: envelope.commandId, runId: activeRun.envelope.runId }),
-          runId: activeRun.envelope.runId,
-          expectedVersion: activeRun.version,
-          lifecycle: { state: "terminal", outcome: "superseded", endedAt: now },
-        });
-        requireApplied(outcome, `superseding run ${activeRun.envelope.runId}`);
-        if (correctionLabel !== undefined && "run" in outcome) {
-          createNoteTimelineWriter({ repository: repositories.timelineEvents, clock: capturedInstantClock(now) }).emitRunLog({
-            workflow: activeRun.envelope.workflow, level: "step", message: `Replaced: Relay is looking up the ${correctionLabel} you entered.`,
-            address: { runId: activeRun.envelope.runId, attempt: activeRun.envelope.attempt, traceId: activeRun.envelope.traceId,
-              spanPath: runSpanPath(activeRun.envelope.traceId) },
-          }, outcome.run);
-        }
-        affectedTargets.push(runTarget(activeRun.envelope.runId));
-        versionChanges.push({
-          target: runTarget(activeRun.envelope.runId),
-          before: activeRun.version,
-          after: activeRun.version + 1,
-        });
-      }
-    }
-
-    const create = CreateRunRequestSchema.parse(Object.fromEntries(Object.entries({
-      commandId: lifecycleCommandId("operator-create", { commandId: envelope.commandId, entry: runs.length }),
-      code: descriptor.code, matchKey: entry.matchKey, workflow: envelope.workflow,
-      descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
-      requestedInstance: envelope.requestedInstance, resolvedInstance: envelope.resolvedInstance,
-      configFingerprint: envelope.configFingerprint, configSnapshotId: envelope.configSnapshotId,
-      shape: envelope.shape, priority: envelope.priority, dryRun: envelope.dryRun, recovery: envelope.recovery,
-      browserMode: envelope.browserMode, captureBrowserScreenshots: envelope.captureBrowserScreenshots,
-      stepOmissions: envelope.stepOmissions, sourceBound: envelope.sourceBound, continuation: envelope.continuation,
-      retryOf: entry.retryOf, appVersion: envelope.appVersion, sessionId: envelope.session.sessionId,
-      input: { raw: entry.rawInput, parsed: entry.parsedInput, ingressSchemaHash: envelope.ingressSchemaHash,
-        ...(entry.workbookReferences === undefined ? {} : { workbookReferences: entry.workbookReferences }) },
-      runtimeConfig,
-    }).filter(([, value]) => value !== undefined)));
-    const publication = { title: entry.title, ...(entry.subtitle === undefined ? {} : { subtitle: entry.subtitle }), actorId: envelope.actorId };
-    const outcome = lifecycle.create(create, publication);
-    if (outcome.state === "refused") refuse("run lifecycle refused", outcome.refusal);
-    const record = requireLifecycleApplied(outcome);
-    const related: RelatedRunChange[] = [];
-    for (const child of lifecycle.continueDelegations(record, envelope.commandId, related)) {
-      const current = repositories.runs.get(child.envelope.runId);
-      if (current === undefined) throw new Error("run-fan-out-result-unavailable");
-      affectedTargets.push(runTarget(child.envelope.runId));
-      versionChanges.push({ target: runTarget(child.envelope.runId), before: 0, after: current.version });
-    }
-    const final = repositories.runs.get(record.envelope.runId);
-    if (final === undefined) throw new Error("run-fan-out-result-unavailable");
-    runs.push(final);
-    affectedTargets.push(runTarget(record.envelope.runId));
-    versionChanges.push({ target: runTarget(record.envelope.runId), before: 0, after: final.version });
-    for (const change of related) {
-      const previous = versionChanges.findIndex(row => row.target.family === "run" && row.target.runId === change.runId);
-      if (previous < 0) {
-        affectedTargets.push(runTarget(change.runId));
-        versionChanges.push({ target: runTarget(change.runId), before: change.before, after: change.after });
-      } else versionChanges[previous] = { ...versionChanges[previous], after: change.after };
-    }
+    supersedeActive(context, entry);
+    enqueueMember(context, entry, runs, runtimeConfig);
   }
   return Object.freeze({ affectedTargets, versionChanges, runs });
 }
