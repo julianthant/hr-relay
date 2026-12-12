@@ -1,7 +1,7 @@
+import { benchGit, listenBench } from "./profile-launch.js";
 import { strictEqual } from "node:assert";
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -44,17 +44,6 @@ async function stalled<T>(work: () => Promise<T>): Promise<{ result: T; wallMs: 
   await delay(2);
   histogram.disable();
   return { result, wallMs, stallMs: histogram.max / 1e6 };
-}
-
-function listen(server: Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address === null || typeof address === "string") reject(new Error("queue-day-bench-listen"));
-      else resolve(address.port);
-    });
-  });
 }
 
 async function measure(workspace: string, lockPort: number, requestedDay: string | undefined): Promise<Run> {
@@ -168,7 +157,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
             registerShellRoutes(app, { bootstrap: {} as Parameters<typeof registerShellRoutes>[1]["bootstrap"],
               search: {} as Parameters<typeof registerShellRoutes>[1]["search"], hub });
             const server = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
-            const port = await listen(server);
+            const port = await listenBench(server);
             try {
               const get: Run["get"] = [], sse: Run["sse"] = [];
               let bodyBytes = 0, failedResponses = 0;
@@ -266,7 +255,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     const runs: Run[] = [];
     for (let index = 0; index < count; index++) runs.push(await measure(workspace, 0, day));
     const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
-      commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), host: { cpus: availableParallelism(), loadavg: loadavg() },
+      commit: benchGit(), host: { cpus: availableParallelism(), loadavg: loadavg() },
       summary: summarize(runs), runs };
     const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
     writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });

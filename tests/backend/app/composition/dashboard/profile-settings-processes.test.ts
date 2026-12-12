@@ -33,11 +33,13 @@ function fixture() {
   const child = scriptedChild();
   vi.mocked(fork).mockReset().mockReturnValue(child.child);
   let profileOpen = true;
-  const settings = createProfileSettingsProcesses(
-    { profileBinding: { installationId: randomUUID(), profileId: randomUUID() } },
-    { port: 12345, share: async () => undefined, observeOwnedChildClosure() {}, assertOwnedChildClosed() {} },
-    1, { primaryDisplay: null }, () => { if (!profileOpen) throw new Error("profile-session-stale"); },
-  );
+  const settings = createProfileSettingsProcesses({
+    admission: { profileBinding: { installationId: randomUUID(), profileId: randomUUID() } },
+    lifetime: { port: 12345, share: async () => undefined, observeOwnedChildClosure() {}, assertOwnedChildClosed() {} },
+    profileEpoch: 1,
+    hostFacts: { primaryDisplay: null },
+    assertCurrent: () => { if (!profileOpen) throw new Error("profile-session-stale"); },
+  });
   return { ...child, settings,
     beginClosurePreparation() { profileOpen = false; },
   };
