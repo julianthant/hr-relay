@@ -65,7 +65,7 @@ async function fixture(workerCount = 1) {
     });
     const sequencer = createWriteSequencer({ ...h.deps, lifecycle: testRunLifecycle(connection, clock), stores, authority: connection,
       sessions, scheduler, operator: "local-operator" });
-    const execution = canonicalChildExecution({ ...h.deps, stores, authority: connection, sessions, scheduler, ids: { uuid: randomUUID }, writeSequencer: sequencer }, connection, path, resolve, undefined, { poolIndex,
+    const execution = canonicalChildExecution({ ...h.deps, stores, authority: connection, sessions, scheduler, ids: { uuid: randomUUID }, writeSequencer: sequencer }, connection, path, { resolve, options: { poolIndex,
       resources: (_reader, run) => {
         if (run.envelope.workflow === childCrashWrite.descriptor.id) {
           const { eid } = childCrashWrite.descriptor.input.parse(run.input.parsed.value);
@@ -75,7 +75,7 @@ async function fixture(workerCount = 1) {
             idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${eid}|fixture-termination`) } });
         }
         return {};
-      } });
+      } } });
     workers.push({ connection, driver, execution, logs, workerId: admitted.workerId });
   }
   const [home] = workers; assert.ok(home);

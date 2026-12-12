@@ -45,10 +45,8 @@ function settledRun(w: DashboardWorld, identity: (w: DashboardWorld) => void): v
   runEndedEventOf(w, 1, "done", { workflow: WORKFLOW });
 }
 
-/** A supplied Employee ID: the comparison requires no approval, so the executor records the gate as a condition-false skip. */
-const suppliedEid = (w: DashboardWorld) => taskEventsOf(w, 1, GATE_NODE, "skipped", "condition-false");
+const suppliedEid = (w: DashboardWorld) => taskEventsOf(w, 1, GATE_NODE, { outcome: "skipped", notRunReason: "condition-false" });
 
-/** The name-only gate: the operator answered the identity approval. */
 function nameOnlyGate(w: DashboardWorld): void {
   w.authority.putGateResult({ runId: RUN_ID, gateId: GATE_NODE, nodeId: GATE_NODE, commandId: uuidOf(77), expectedVersion: 4,
     resolvedBy: "local-operator", resolvedAt: RESOLVED_AT, checkpointFingerprint: HASH,
@@ -64,7 +62,6 @@ function stageOf(detail: ReturnType<typeof detailOf>, label: string) {
   return { state: stage.state, members: stage.members.map(member => [member.label, member.state]) };
 }
 
-/** Every served event belongs to a served stage member, as the Logs panel and the assistant require. */
 function assertEventsOwned(detail: ReturnType<typeof detailOf>): void {
   const members = new Set(detail.timeline.steps?.flatMap(step => step.members.map(member => member.nodeId)));
   for (const event of detail.timeline.events) assert.ok(members.has(event.native?.nodeId), `event for ${String(event.native?.nodeId)} has no served stage member`);
@@ -97,8 +94,8 @@ describe("the served run timeline lists only the sub-steps that apply to the run
     const w = await world();
     queuedEventOf(w, { seed: 1, workflow: WORKFLOW, lifecycle: TERMINAL_DONE, version: 5 });
     taskEventsOf(w, 1, NAME_SEARCH_NODE, "done");
-    taskEventsOf(w, 1, JOB_SUMMARY_NODE, "skipped", "branch-not-selected");
-    taskEventsOf(w, 1, EMPLOYMENT_NODE, "skipped", "condition-false");
+    taskEventsOf(w, 1, JOB_SUMMARY_NODE, { outcome: "skipped", notRunReason: "branch-not-selected" });
+    taskEventsOf(w, 1, EMPLOYMENT_NODE, { outcome: "skipped", notRunReason: "condition-false" });
     runEndedEventOf(w, 1, "done", { workflow: WORKFLOW });
 
     const detail = detailOf(w, [
@@ -112,8 +109,8 @@ describe("the served run timeline lists only the sub-steps that apply to the run
   it("still lists a sub-step the operator supplied or omitted", async () => {
     const w = await world();
     queuedEventOf(w, { seed: 1, workflow: WORKFLOW, lifecycle: TERMINAL_DONE, version: 5 });
-    taskEventsOf(w, 1, JOB_SUMMARY_NODE, "skipped", "operator-asserted");
-    taskEventsOf(w, 1, EMPLOYMENT_NODE, "skipped", "step-omitted");
+    taskEventsOf(w, 1, JOB_SUMMARY_NODE, { outcome: "skipped", notRunReason: "operator-asserted" });
+    taskEventsOf(w, 1, EMPLOYMENT_NODE, { outcome: "skipped", notRunReason: "step-omitted" });
     taskEventsOf(w, 1, DEPARTMENT_NODE, "done");
     runEndedEventOf(w, 1, "done", { workflow: WORKFLOW });
 

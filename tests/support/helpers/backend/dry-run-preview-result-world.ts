@@ -20,14 +20,65 @@ interface Harness {
   readonly world: WriteFixtureWorld;
   readonly emitter: ReturnType<typeof recordingTimelineEmitter>;
   readonly scheduler: ManualScheduler;
-  /** Messages of every timeline emit the repository refused, such as a span opened twice. */
   readonly emitRefusals: readonly string[];
   readonly run: (options?: Readonly<{ dryRun?: boolean; probe?: unknown }>) => Promise<void>;
-  /** Runs the worker loop over already queued runs until `stopSignal` aborts. */
   readonly loop: (stopSignal?: AbortSignal) => ReturnType<typeof runWorkerLoop>;
 }
 
+function previewRuntime(database: AuthorityDatabase, clock: TestClock) {
+  const world = createWriteFixtureWorld();
+  const stores = buildWriteFixtureRegistry(world);
+  const sessions = writeFixtureSessions(world);
+  const scheduler = new ManualScheduler(clock);
+  const ids = sequentialIdFactory("c");
+  const log = recordingLogger().log;
+  const emitter = recordingTimelineEmitter(database, clock);
+  const emitRefusals: string[] = [];
+  const watchedEmitter: typeof emitter.emitter = { emit(event) {
+    try { emitter.emitter.emit(event); } catch (error) { emitRefusals.push(error instanceof Error ? error.message : String(error)); throw error; }
+  } };
 
+  return { world, stores, sessions, scheduler, ids, log, emitter, emitRefusals, watchedEmitter };
+}
+
+function previewLoop(runtime: ReturnType<typeof previewRuntime>, database: AuthorityDatabase, clock: TestClock, descriptor: typeof writeFixtureDescriptor) {
+  const { stores, sessions, scheduler, ids, log, watchedEmitter } = runtime;
+  return (stopSignal: AbortSignal | undefined, workerPorts: ReturnType<typeof testWorkerPorts>) => runWorkerLoop({
+    ...workerPorts,
+    workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
+    workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+    descriptor,
+    stores,
+    authority: database,
+    sessionFactory: sessions.factory,
+    browserScreenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } },
+    emitter: watchedEmitter,
+    clock,
+    ids,
+    scheduler,
+    taskDeadlineMs: 60_000,
+    sessionAcquireMs: 20_000,
+    duoCeremony: duoCeremonyGatesOver(database, clock, scheduler),
+    heartbeatIntervalMs: 600_000,
+    idleRepollMs: 1_000,
+    log,
+    stopSignal: stopSignal ?? new AbortController().signal,
+    exitWhenIdle: stopSignal === undefined,
+    writeSequencerFor: (manager) => createWriteSequencer({
+      lifecycle: testRunLifecycle(database, clock),
+      stores,
+      authority: database,
+      sessions: manager,
+      emitter: watchedEmitter,
+      clock,
+      ids,
+      scheduler,
+      taskDeadlineMs: 60_000,
+      operator: "local-operator",
+      log
+    }),
+  });
+}
 
 export function createDryRunPreviewResultTestWorld() {
   const roots: string[] = [];
@@ -49,55 +100,11 @@ export function createDryRunPreviewResultTestWorld() {
     );
     openDatabases.push(database);
 
-    const world = createWriteFixtureWorld();
-    const stores = buildWriteFixtureRegistry(world);
-    const sessions = writeFixtureSessions(world);
-    const scheduler = new ManualScheduler(clock);
-    const ids = sequentialIdFactory("c");
-    const log = recordingLogger().log;
-    const emitter = recordingTimelineEmitter(database, clock);
-    const emitRefusals: string[] = [];
-    const watchedEmitter: typeof emitter.emitter = { emit(event) {
-      try { emitter.emitter.emit(event); } catch (error) { emitRefusals.push(error instanceof Error ? error.message : String(error)); throw error; }
-    } };
-
+    const runtime = previewRuntime(database, clock);
+    const { world, scheduler, emitter, emitRefusals } = runtime;
     const ports = () => testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
-    const loop = (stopSignal?: AbortSignal, workerPorts = ports()) => runWorkerLoop({
-      ...workerPorts,
-      workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
-      workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
-      descriptor,
-      stores,
-      authority: database,
-      sessionFactory: sessions.factory,
-      browserScreenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } },
-      emitter: watchedEmitter,
-      clock,
-      ids,
-      scheduler,
-      taskDeadlineMs: 60_000,
-      sessionAcquireMs: 20_000,
-      duoCeremony: duoCeremonyGatesOver(database, clock, scheduler),
-      heartbeatIntervalMs: 600_000,
-      idleRepollMs: 1_000,
-      log,
-      stopSignal: stopSignal ?? new AbortController().signal,
-      exitWhenIdle: stopSignal === undefined,
-      writeSequencerFor: (manager) => createWriteSequencer({
-        lifecycle: testRunLifecycle(database, clock),
-        stores,
-        authority: database,
-        sessions: manager,
-        emitter: watchedEmitter,
-        clock,
-        ids,
-        scheduler,
-        taskDeadlineMs: 60_000,
-        operator: "local-operator",
-        log
-      }),
-    });
-
+    const execute = previewLoop(runtime, database, clock, descriptor);
+    const loop = (stopSignal?: AbortSignal, workerPorts = ports()) => execute(stopSignal, workerPorts);
     const run = async (options: Readonly<{ dryRun?: boolean; probe?: unknown }> = {}): Promise<void> => {
       const workerPorts = ports();
       assert.equal(database.authority.runs.enqueue(writeFixtureQueuedRun({ dryRun: options.dryRun ?? true })).state, "inserted");

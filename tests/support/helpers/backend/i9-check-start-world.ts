@@ -111,7 +111,7 @@ export function createI9CheckStartWorld() {
     const runWorkbooks = createRunWorkbookService({ database, clock }), readRefusals = new Set<string>();
     const projector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
     const resolve = (id: string) => (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
-    const canonical = canonicalChildExecution({ ...harness.deps, artifacts, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) }, database, path, resolve, createOcrCheckpointPublication, { workbooks: library,
+    const canonical = canonicalChildExecution({ ...harness.deps, artifacts, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) }, database, path, { resolve, checkpointPublication: createOcrCheckpointPublication, options: { workbooks: library,
       resources: (reader, run) => ({ artifactProjector: { projectOutbox: (...args) => { projections.push(args[0]); return projector.projectOutbox(...args); } }, providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
         adapters: { "ocr.review": createOcrReviewAdapter({ reader: createApprovedOcrRecordReader({ database, reader, run, resolveDescriptor: resolve, assertCurrent: () => admission.assertProfileRuntime() }), clock }),
           "workbooks.library": countPublishes(createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
@@ -136,7 +136,7 @@ export function createI9CheckStartWorld() {
               return runWorkbooks.read(run, request);
             } } })),
         } } }),
-    });
+    } });
     function countPublishes(adapter: ReturnType<typeof createWorkbookLibraryAdapter>) {
       return { ...adapter, invoke: (...args: Parameters<typeof adapter.invoke>) => {
         if (![WorkbookReferenceReadRequestSchema, ReadReferenceFieldsRequestSchema].some(schema => deriveSchemaHash(schema, "output") === args[0].payload.schemaHash)) publishCalls.push(args[0].capability);

@@ -33,7 +33,7 @@ describe("worker card data the Sessions panel reads", () => {
     queuedEventOf(w, { seed: 1, descriptor: personLookupDescriptor });
     claimEventOf(w, 1);
     taskEventsOf(w, 1, "active-status", "done");
-    taskEventsOf(w, 1, "crm-dates", "skipped", "condition-false");
+    taskEventsOf(w, 1, "crm-dates", { outcome: "skipped", notRunReason: "condition-false" });
     endRun(w, 1, "done");
     w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId }));
     const stepStartedAt = w.clock.now().toISOString();
@@ -103,7 +103,6 @@ describe("worker card data the Sessions panel reads", () => {
       seed(w);
       w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId }));
       const day = w.projection.buildDashboardDayWire(DAY);
-      // A retired workflow's run serves no timeline at all, so no-steps-recorded is not reachable from a worker card.
       assert.deepEqual(day.workerCards[0]?.timeline, reason === "no-steps-recorded" ? undefined : { state: "unavailable", reason }, reason);
     }
     const fresh = await world({ descriptors: { resolve: () => personLookupDescriptor } });

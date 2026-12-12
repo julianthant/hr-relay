@@ -7,7 +7,6 @@ import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { runRecordOf, type SeedRunInput } from "./dashboard-harness.js";
 
-
 export function insertMeasuredSearchRun(database: AuthorityDatabase, input: SeedRunInput & { authorityPath: string; actorId?: string; runInput?: RunRecord["input"] }): RunRecord {
   const base = runRecordOf({
     ...input,
@@ -39,6 +38,10 @@ export function insertMeasuredSearchRun(database: AuthorityDatabase, input: Seed
   database.authority.runs.enqueue(queued);
   if (input.actorId !== undefined) database.authority.runStateFacts.admit(queued.envelope.runId,
     { kind: "admitted", actorId: ActorIdSchema.parse(input.actorId), title: input.title ?? null, subtitle: null });
+  return parkSearchRun(database, queued);
+}
+
+function parkSearchRun(database: AuthorityDatabase, queued: RunRecord): RunRecord {
   const now = new Date(Date.parse(queued.envelope.enqueuedAt)).toISOString();
   const workerId = database.authority.workerSlots.list("separations").find(slot => slot.poolIndex === 1 && slot.retiredAt === null)?.workerId;
   if (workerId === undefined) throw new Error("search fixture worker admission missing");

@@ -18,7 +18,6 @@ afterAll(() => profiles.close());
 const { executorHarness, SIGNAL, cleanup } = createRunExecutorTestWorld(profiles.create);
 afterEach(cleanup);
 
-/** The worker heartbeat renews the claim on its own timer, so it can land while the join's diagnostics flush is awaited. */
 function heartbeatDuringFlush(database: AuthorityDatabase, clock: Clock, workflow: string) {
   let renewals = 0;
   const failures: unknown[] = [];
@@ -41,8 +40,7 @@ it("joins settled children when a claim heartbeat renews the parent during the s
   const harness = await executorHarness({ descriptor: plan1Parent.descriptor, stores: plan1Stores });
   const { database, path, clock } = harness.authority;
   const heartbeat = heartbeatDuringFlush(database, clock, plan1Parent.descriptor.id);
-  const canonical = canonicalChildExecution(harness.deps, database, path, id => plan1Workflows.find(workflow => workflow.descriptor.id === id)?.descriptor,
-    undefined, { diagnostics: heartbeat.diagnostics });
+  const canonical = canonicalChildExecution(harness.deps, database, path, { resolve: id => plan1Workflows.find(workflow => workflow.descriptor.id === id)?.descriptor, options: { diagnostics: heartbeat.diagnostics } });
   const root = canonical.start(plan1Parent.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
 
   const outcome = await canonical.execute(root, SIGNAL);
@@ -58,13 +56,11 @@ it("reaches the review gate after a worker exit interrupts a claimed child and t
   const harness = await executorHarness({ descriptor: childSettledReviewRoot.descriptor, stores: plan1Stores });
   const { database, path, clock, profile } = harness.authority;
   const heartbeat = heartbeatDuringFlush(database, clock, childSettledReviewRoot.descriptor.id);
-  const canonical = canonicalChildExecution(harness.deps, database, path, id => childSettledReviewModules.modules.find(module => module.descriptor.id === id)?.descriptor,
-    undefined, { diagnostics: heartbeat.diagnostics });
+  const canonical = canonicalChildExecution(harness.deps, database, path, { resolve: id => childSettledReviewModules.modules.find(module => module.descriptor.id === id)?.descriptor, options: { diagnostics: heartbeat.diagnostics } });
   const root = canonical.start(childSettledReviewRoot.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false });
   assert.equal((await canonical.step(root, SIGNAL)).outcome.state, "yielded-delegation");
   const [child] = database.authority.runs.listChildren(root.envelope.runId);
   assert.ok(child?.lifecycle.state === "queued");
-  // A worker claims the child and exits before settling it; recovery then fails that claim, as the copy's crashed lookups were.
   const crashed = testAdmittedWorker(database, clock, { path, workflow: child.envelope.workflow, poolIndex: 1, browserSystems: workflowProjections(plan1Leaf.descriptor).systems });
   const claimed = database.authority.runs.claimNext({ workflow: child.envelope.workflow, workerId: crashed.workerId, now: clock.now().toISOString() });
   assert.ok(claimed.state === "claimed");

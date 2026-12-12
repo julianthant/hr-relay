@@ -88,7 +88,6 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       rosterSheets?: "agreeing" | "conflicting" | "unusable-name";
       rerunAfterRosterChoice?: boolean;
       onHarness?: (harness: Awaited<ReturnType<typeof world.executorHarness>>) => void;
-      /** Extra library spreadsheets the Emergency Contact parent picks as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
       checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
       const actorId = options.actorId ?? "local-operator";
       if (options.reviewedPages !== undefined) assert.equal(options.reviewedPages.length, options.pageCount);
@@ -192,9 +191,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         return settled;
       } };
       const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
-      const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => { harness.deps.emitter.emit(event); options.onSpan?.(event); } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, resolve,
-        options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
-        { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+      const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => { harness.deps.emitter.emit(event); options.onSpan?.(event); } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve, checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication, options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
           resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
           const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
           return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
@@ -204,7 +201,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
             reader: options.approvedReader === undefined
               ? createApprovedOcrRecordReader({database,run,reader,resolveDescriptor:resolve,assertCurrent:()=>admission.assertProfileRuntime()})
               : options.approvedReader({database,run,reader,resolveDescriptor:resolve,assertCurrent:()=>admission.assertProfileRuntime()}),
-          }) } } }; } });
+          }) } } }; } } });
       const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader,
         assertCurrent: () => admission.assertProfileRuntime() });
       if (options.adoptExisting === true) {
@@ -328,7 +325,6 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         }
         return { run: database.authority.runs.get(parentRun.envelope.runId), outcomes };
       };
-      // holdPages: stop once the OCR run has queued its page runs, before any page is claimed.
       const executeToPages = async () => {
         const outcomes: Awaited<ReturnType<typeof canonical.execute>>["outcomes"] = [];
         const pagesQueued = () => {

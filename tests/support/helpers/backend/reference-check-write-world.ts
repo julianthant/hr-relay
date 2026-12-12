@@ -34,11 +34,9 @@ import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
 import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
-/** The queue row's own cancel descriptor, as the run's row actions serve it. */
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
-/** Runs a writing workflow through the real start plan, start command, write sequencer and executor against real library spreadsheets. */
 export function createReferenceCheckWriteWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
@@ -59,12 +57,11 @@ export function createReferenceCheckWriteWorld() {
       operator: "local-operator", log: h.deps.log });
     const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
       ...(artifacts === undefined ? {} : { artifacts }) };
-    const execution = canonicalChildExecution(deps, database, path, resolve, undefined, { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
+    const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
       resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
         adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
           references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
-            readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) });
-    /** Saves one library spreadsheet; `rows` follow the header row, so the first data row is sheet row 2. */
+            readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
@@ -83,7 +80,6 @@ export function createReferenceCheckWriteWorld() {
     const current = (run: RunRecord) => { const stored = database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
     const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
       requestedAt: clock.now().toISOString(), requestedBy: "local-operator", ...request }));
-    /** Answers the parked reference review as the dashboard does: the card's "continue" arm, translated by the served gate-arm answer path, then applied. */
     const continueAnyway = (run: RunRecord) => {
       const answer = GateArmAnswerRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
         family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId: referenceGateId(current(run)), expectedVersion: current(run).version }, payload: { arm: "continue" } });
@@ -91,7 +87,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(resolution.state === "accepted", JSON.stringify(resolution));
       return execution.kernel.execute(resolution.request);
     };
-    /** Approves the parked `identity-approval` gate on the evidence the run's comparison stored, as the operator's one-click approval does. */
     const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
       const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
       assert.ok(comparison);
@@ -105,7 +100,6 @@ export function createReferenceCheckWriteWorld() {
       using logs = bindFixtureLogFiles(database, h.authority.profile, true);
       return logs.reader.page({ runId: run.envelope.runId });
     };
-    /** The check's observed Logs lines, in the order the run recorded them. */
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
       && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);

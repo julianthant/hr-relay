@@ -454,6 +454,13 @@ and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-i
 
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
 
+Under `tests/support/helpers/`, `admission-fixture.ts` owns profile lifetimes and `fixture-onboarding.ts` handles sign-up.
+`assistant-scenario.ts` runs turns with `assistant-scenario-provider.ts` and `assistant-scenario-runtime.ts`.
+In `backend/`, `dashboard-harness.ts` combines `dashboard-authority.ts`, `dashboard-run-seeds.ts` and `dashboard-evidence-seeds.ts`.
+`command-kernel-harness.ts` uses `command-kernel-plans.ts` for descriptors and plans.
+`authority-accounting-world.ts` owns database setup. `authority-accounting-records.ts` builds fixture rows.
+`authority-accounting-mutations.ts` and `authority-accounting-assistant.ts` supply the table mutations.
+
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
 `tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.
