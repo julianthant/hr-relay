@@ -578,6 +578,12 @@ it("renders only the affected Queue days at a peer heartbeat and updates full mo
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[2], keys[0]]);
   render.mockClear();
+  if (renewed.state !== "renewed") throw new Error("expected a renewed claim");
+  expect(peer.authority.runs.advanceRevision({ runId: run.envelope.runId, expectedVersion: renewed.run.version,
+    now: new Date(systemClock.nowMs() + 2_000).toISOString() }).state).toBe("applied");
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[4], keys[0], keys[1]]);
+  render.mockClear();
   peer.withAuthorityTransaction(repos => { admitFixtureSlot(repos, "person-lookup", 2, systemClock.now().toISOString()); });
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([...keys].sort());
