@@ -29,7 +29,6 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
   const basis = scenarioId === "preview" && selection ? `${scenarioId}:${selection.row.updatedAt}:${selection.row.status}` : scenarioId;
   const steps = edited?.basis === basis ? edited.steps : scenario.steps;
   const timeline = edited?.basis === basis ? edited.timeline : scenario.timeline;
-  // A fixture has no server: answering records a preview answer on the decision, and the lookup preview continues past its approval.
   const answerSteps = (current: typeof edited, id: string, optionId: string, label: string, answeredInput?: string) => (current?.basis === basis ? current.steps : scenario.steps).map(step => ({ ...step, entries: step.entries.map(entry => entry.id !== id || entry.kind !== "decision" ? entry
     : { ...entry, decision: { ...withoutServed(entry.decision), ...(answeredInput ? { answeredInput } : {}), answered: { optionId, label, at: PREVIEW_ANSWERED_AT, actor: { kind: "person" as const, name: "Alex Rivera" } } } }) }));
   const decide: LogDecisionHandler = (id, option, answer) => {
@@ -43,16 +42,17 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
     });
   };
   const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ? current.timeline : scenario.timeline, steps: answerSteps(current, id, "cancel-run", "Cancel run") }));
-  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />} title={scenarioId === "preview" && preview ? preview.subject : scenarioId === "selected" && selected ? selected.title : scenario.subject} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} headerActions={scenarioId === "preview" || scenarioId === "selected" ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined} rerun={scenarioId === "preview" || scenarioId === "selected" ? rerunAction(selection, onAction) : undefined} />;
+  const memberControls = scenarioId === "preview" || scenarioId === "selected";
+  return <LogPanel key={basis} title={scenarioId === "preview" && preview ? preview.subject : scenarioId === "selected" && selected ? selected.title : scenario.subject} steps={steps} timeline={timeline} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} 
+    header={{ status: selection === undefined ? undefined : <RunStateChips row={selection.row} />, runActions: memberControls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined, rerun: memberControls ? rerunAction(selection, onAction) : undefined }}
+    body={{ initialStepId: scenarioId === "preview" ? preview?.initialStepId : undefined }} />;
 }
 
-/** A fixture has no clock; the preview answer carries a fixed instant. */
 const PREVIEW_ANSWERED_AT = IsoInstantSchema.parse("2026-08-03T16:41:05.000Z");
 
 const withoutServed = ({ served: _served, ...rest }: LogDecision): LogDecision => rest;
 
 
-/** The preview always offers both member controls; they send the row's own pause and cancel when it serves them. */
 function PreviewMemberControls({ selection, onAction }: { selection: LogSelection; onAction?: DashboardActionHandler }) {
   const [confirming, setConfirming] = useState(false);
   const { row } = selection;

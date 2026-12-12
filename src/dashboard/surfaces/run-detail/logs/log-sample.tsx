@@ -1,49 +1,90 @@
-import { previewStageState, type DryRunPreviewStage } from "./dry-run-preview-model.js";
-import { useCallback, useMemo } from "react";
-import { ArrowLeft, RotateCcw } from "lucide-react";
-import { LogActionButton } from "./log-action-button.js";
-import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
-import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
+import { useMemo, type ReactNode } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
-import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
-import { Badge, Banner, Button, Panel, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
+import { Banner, FailureNotice } from "../../../ds/ui.js";
+import type { RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
-import { LogPanel } from "../log-panel.js";
-import { linkedRunEntries } from "../linked-runs-model.js";
-import type { LinkedRunWire } from "../../queue/queue-model.js";
-import type { LogDecisionHandler } from "./log-feed.js";
-import { isCancelOption } from "./log-decision-model.js";
-import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
-import { rerunAction, type LogSelection } from "./log-selection-model.js";
-import { pauseTimeline, runStatusTimeline } from "./log-timeline-model.js";
-import { withoutRepeatedFacts } from "./log-feed-model.js";
-import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
-import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
-import { RunStateChips, StartedByLine } from "../run-state-chips.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { queueRowTitle } from "../../queue/queue-model.js";
-import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
-import { elapsedSecondsBetween } from "../../shared/status/format.js";
-import { formatDuration, formatTimeWithSeconds } from "../../../lib/date-format.js";
-import { useServedView } from "../../../state/served-clock.js";
+import { queueRowTitle, type LinkedRunWire } from "../../queue/queue-model.js";
+import { LogPanel, type LogPanelBody, type LogPanelHeader } from "../log-panel.js";
+import { StartedByLine } from "../run-state-chips.js";
 import { RunReview } from "../review/review.js";
 import { ReviewDialog } from "../review/review-dialog.js";
-import { UcpathFoundTransactions } from "./log-decision.js";
-import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
+import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
+import { dryRunPreviewShown, reviewSectionAvailable, useRunCommands, useRunLinks, useRunLogData, type DryRunPreview, type RunCommands, type RunDetail, type RunResource } from "./log-sample-model.js";
+import { DuoWaitTime, RunActionControls, RunFeedback, RunStatus, RunToolbar } from "./log-sample-parts.js";
+import type { LogSelection } from "./log-selection-model.js";
+import { UcpathFoundTransactions } from "./ucpath-found-transactions.js";
 
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
+type LogData = ReturnType<typeof useRunLogData>;
 
-function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
-  if (action.kind !== "command") return action;
-  const { confirm: _confirm, ...direct } = action;
-  return direct;
+const logsReadFailedTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
+const logsUnavailableTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
+
+function placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }: {
+  failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"]; unavailableTitle: string;
+}): ReactNode {
+  if (failureMissing) return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${unavailableTitle}: this run or step no longer exists.`} /></div>;
+  if (snapshot !== undefined) return undefined;
+  if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
+  if (state === "failed") return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={retryable === false && error !== undefined ? error : "Couldn't load logs."} /></div>;
+  return undefined;
 }
 
-function DuoWaitTime({ since, nowIso }: { since: string; nowIso: string }) {
-  const elapsed = useServedView(nowIso, now => formatDuration(Math.max(0, elapsedSecondsBetween(since, now))));
-  return <span className="mt-0.5 block text-ui-warning">Duo · {elapsed}</span>;
+function timeNoteFor(duoWait: LogData["duoWait"], waitStepId: string | undefined, nowIso: string) {
+  return (id: string): ReactNode => duoWait !== undefined && id === waitStepId ? <DuoWaitTime since={duoWait.since} nowIso={nowIso} /> : undefined;
+}
+
+function afterStepFor({ findings, runId, checking, onUcpathDecision, lastStepId, preview }: {
+  findings: LogData["projection"]["ucpathFindings"]; runId: string; checking: boolean; onUcpathDecision: RunResource["onUcpathDecision"]; lastStepId: string | undefined; preview: DryRunPreview | undefined;
+}) {
+  return (id: string): ReactNode => {
+    const showFindings = findings?.stepId === id;
+    const shownPreview = id === lastStepId && dryRunPreviewShown(preview) ? preview : undefined;
+    if (!showFindings && shownPreview === undefined) return undefined;
+    return <>{showFindings && findings !== undefined ? <div className="col-start-2 mt-4 min-w-0"><UcpathFoundTransactions key={`${runId}:${findings.stepId}`} attemptLabel={findings.attemptLabel}
+      presentation={checking ? { state: "checking" } : findings.presentation}
+      onDecision={onUcpathDecision} /></div> : undefined}
+      {shownPreview !== undefined ? <div className="col-start-2 mt-4 min-w-0"><DryRunPreviewRegion preview={shownPreview} /></div> : undefined}</>;
+  };
+}
+
+type HeaderInput = Readonly<{
+  selection: LogSelection; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts: RunDetail["filingAttempts"] | undefined; failedTitle: string;
+  links: Pick<LogPanelHeader, "linkedRuns" | "rerun" | "records">; retry: Pick<RunCommands, "retry" | "batchRetry" | "retryEnabled" | "retryRun">;
+  resource: Pick<RunResource, "snapshot" | "command" | "replay" | "state" | "onChildRetry" | "onBatchMemberRetry">;
+}>;
+
+function headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links, retry, resource }: HeaderInput): LogPanelHeader {
+  const { row } = selection;
+  const { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } = resource;
+  return {
+    status: <RunStatus row={row} />,
+    subtitle: <StartedByLine surface={row} wrap className="mt-0.5" />,
+    toolbar: <RunToolbar runId={row.runId} parentRun={row.parent} onOpenLinked={onOpenLinked} filingAttempts={filingAttempts} />,
+    linkedRuns: links.linkedRuns, onOpenLinkedRun: onOpenLinked, rerun: links.rerun, records: links.records,
+    runActions: <RunActionControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} detail={snapshot?.detail}
+      retry={{ action: retry.retry, batch: retry.batchRetry, enabled: retry.retryEnabled, run: retry.retryRun, onChild: onChildRetry, onBatchMember: onBatchMemberRetry }}
+      feedback={<RunFeedback command={command} replay={replay} state={state} snapshot={snapshot} failedTitle={failedTitle} />} />,
+  };
+}
+
+type BodyInput = Readonly<{
+  setupProblem: string | undefined; content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined;
+  findings: LogData["projection"]["ucpathFindings"]; runId: string; checking: boolean; onUcpathDecision: RunResource["onUcpathDecision"];
+  lastStepId: string | undefined; preview: DryRunPreview | undefined; duoWait: LogData["duoWait"]; waitStepId: string | undefined; updatedAt: string;
+}>;
+
+function bodyOf(input: BodyInput): LogPanelBody {
+  const { setupProblem, content, searchNotes, initialStepId, lastStepId, preview } = input;
+  return {
+    navigation: setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined,
+    content, searchNotes, initialStepId,
+    afterStep: afterStepFor(input),
+    timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.updatedAt),
+    trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
+  };
 }
 
 export function LogSample({ selection, initialStepId, confirm, ...navigation }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
@@ -51,98 +92,28 @@ export function LogSample({ selection, initialStepId, confirm, ...navigation }: 
 }
 
 function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
-  const client = useDashboardClient();
-  const runId = selection.row.runId;
-  const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, runId), [client, runId]);
-  const binding = useDashboardCommandBinding();
-  const resource = useRunWiring(client, selection, binding, confirm);
-  const logsReadFailedTitle = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
-  const logsUnavailableTitle = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
-  const projection = useMemo<ReturnType<typeof projectRunLogs>>(() => {
-    if (resource.snapshot === undefined) return { steps: [], timeline: [] };
-    const logs = projectRunLogs(resource.snapshot, client);
-    const { pauseControl, interrupt, status } = selection.row;
-    return { ...logs, steps: withoutRepeatedFacts(logs.steps), timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status, resource.snapshot.detail.decision?.type) };
-  }, [resource.snapshot, client, selection.row]);
-  const startup = selection.row.notStarting;
-  const setupProblem = startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
-  const duoWait = setupProblem === undefined && selection.row.operatorWait.state === "present" ? selection.row.operatorWait : undefined;
-  const claimed = selection.row.status === "running" || selection.row.status === "awaiting-approval";
-  const shown = useMemo((): ClaimedLogView => {
-    if (resource.snapshot === undefined || !claimed && duoWait === undefined) return projection;
-    const view = claimedLogView(projection, { time: formatTimeWithSeconds(selection.row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) });
-    return { ...view, timeline: runStatusTimeline(view.timeline, selection.row.status, undefined) };
-  }, [resource.snapshot, claimed, duoWait, projection, selection.row.updatedAt, selection.row.status]);
-  const timeNote = useCallback((id: string) => duoWait !== undefined && id === shown.waitStepId ? <DuoWaitTime since={duoWait.since} nowIso={selection.row.updatedAt} /> : undefined, [duoWait, shown.waitStepId, selection.row.updatedAt]);
-  const failureMissing = resource.snapshot !== undefined && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
-  const preview = resource.snapshot?.logs.dryRunPreview;
+  const data = useRunLogData(selection, confirm, initialStepId);
+  const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
+  const { snapshot, command, replay, state, retryable, error, onChildRetry, onBatchMemberRetry, onUcpathDecision } = resource;
+  const commands = useRunCommands({ selection, resource, binding: data.binding, onAction });
+  const { retry, batchRetry, retryEnabled, retryRun } = commands;
+  const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
+  const filingAttempts = snapshot?.detail.filingAttempts;
+  const failedTitle = logsReadFailedTitle();
+  const unavailableTitle = logsUnavailableTitle();
+  const { runId, updatedAt } = selection.row;
   const lastStepId = projection.steps.at(-1)?.id;
-  const previewRegion = useMemo(() => preview?.state === "available" ? <FullDryRunPreview
-    stages={preview.stages.map(stage => ({ ...stage, state: previewStageState(stage) }))}
-    facts={preview.stages.flatMap(stage => stage.sample === undefined ? [] : [{ label: stage.label, value: stage.sample.value, sample: true }])} />
-    : preview?.state === "unavailable" && preview.reason !== "preview-not-completed" ? <Banner tone="warning" title="Dry-run preview unavailable">{preview.reason === "preview-result-unreadable" ? "The result could not be read." : "Preview is unavailable."}</Banner> : undefined, [preview]);
-  const emptyPreview = lastStepId === undefined && previewRegion !== undefined ? <div className="mt-4 min-w-0">{previewRegion}</div> : undefined;
-  const reviewAvailable = resource.snapshot?.detail.availableSections.includes("review") === true;
-  const batchRetry = batchMemberRetryAction(selection.row);
-  const retry = selection.row.parent === null || resource.snapshot?.detail.childRetry !== undefined ? undefined : selection.row.actions.find(action => action.kind === "command" && action.command === "retry");
-  const retryEnabled = resource.state === "loaded" && binding?.authority.dayState.day.state === "loaded"
-    && (resource.command === undefined || resource.command.state === "refused") && onAction !== undefined;
-  const target = useMemo(() => ({ runId: selection.row.runId, expectedVersion: selection.row.rowRevision }), [selection.row.runId, selection.row.rowRevision]);
-  const cancel = selection.row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  const cancelRun = cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
-  const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
-    if (option.send.via !== "row-action") { resource.onDecision?.(id, option, answer); return; }
-    const key = option.send.actionKey;
-    const action = selection.row.actions.find(candidate => candidate.key === key);
-    if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  }, [resource, selection.row.actions, onAction, target]);
-  const feedback = useMemo(() => resource.command ? <><Badge tone="neutral">{resource.command.state === "pending" ? "Pending" : resource.command.feedback}</Badge>{resource.replay && <Button size="sm" onClick={resource.replay}>Replay exact decision</Button>}</> : resource.state === "failed" && resource.snapshot !== undefined ? <FailureNotice sentence={`${logsReadFailedTitle}: Relay could not refresh these logs.`} /> : resource.state === "loading" && resource.snapshot ? <Badge tone="neutral">Refreshing</Badge> : <>{resource.snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral">{message}</Badge>)}</>, [resource.command, resource.replay, resource.state, resource.snapshot, logsReadFailedTitle]);
-  const content = useMemo(() => failureMissing ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${logsUnavailableTitle}: this run or step no longer exists.`} /></div> : resource.snapshot === undefined ? resource.state === "loading" ? <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></> : resource.state === "failed" ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={resource.retryable === false && resource.error !== undefined ? resource.error : "Couldn't load logs."} /></div> : undefined : undefined, [failureMissing, logsUnavailableTitle, resource.snapshot, resource.state, resource.retryable, resource.error]);
-  const afterStep = useCallback((id: string) => {
-    const findings = projection.ucpathFindings;
-    const showFindings = findings?.stepId === id;
-    const showPreview = id === lastStepId && previewRegion !== undefined;
-    if (!showFindings && !showPreview) return undefined;
-    return <>{showFindings && findings !== undefined ? <div className="col-start-2 mt-4 min-w-0"><UcpathFoundTransactions key={`${selection.row.runId}:${findings.stepId}`} attemptLabel={findings.attemptLabel}
-      presentation={resource.command?.state === "pending" ? { state: "checking" } : findings.presentation}
-      onDecision={resource.onUcpathDecision} /></div> : undefined}
-      {showPreview ? <div className="col-start-2 mt-4 min-w-0">{previewRegion}</div> : undefined}</>;
-  }, [projection.ucpathFindings, selection.row.runId, resource.command?.state, resource.onUcpathDecision, lastStepId, previewRegion]);
-  const retryRun = useCallback(() => {
-    if (retry !== undefined) void onAction?.(retry, { runId: selection.row.runId, expectedVersion: selection.row.rowRevision });
-  }, [retry,onAction,selection.row.runId,selection.row.rowRevision]);
-  const linkedRuns = useMemo(() => linkedRunEntries(selection.row), [selection.row]);
-  const recordCount = resource.snapshot?.detail.ocrRecordCount;
-  const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);
-  const records = useMemo(() => reviewAvailable && recordCount !== undefined && onReview !== undefined ? { count: recordCount, open: onReview } : undefined, [reviewAvailable, recordCount, onReview]);
-  const filingAttempts = resource.snapshot?.detail.filingAttempts;
-  const status = useMemo(() => <>{selection.row.workflowUnavailable === true
-    && <span className="text-caption text-ui-muted">{UNAVAILABLE_WORKFLOW_LABEL}</span>}<RunStateChips row={selection.row} /></>, [selection.row]);
-  const parentRun = selection.row.parent;
-  const toolbar = useMemo(() => <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`} aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`} className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
-    {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={selection.row.runId} />}</>, [parentRun, onOpenLinked, filingAttempts, selection.row.runId]);
-  const runActions = useMemo(() => <>
-    <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retryEnabled} />
-    {resource.snapshot?.detail.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}
-    {resource.snapshot?.detail.childRetry !== undefined && <IconButton size="md" label={resource.snapshot.detail.childRetry.label}
-      icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onChildRetry === undefined} onClick={resource.onChildRetry} />}
-    {batchRetry !== undefined && <IconButton size="md" label={batchRetry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onBatchMemberRetry === undefined} onClick={resource.onBatchMemberRetry} />}
-    {retry !== undefined && onAction !== undefined && <IconButton size="md" label={retry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={!retryEnabled} onClick={retryRun} />}
-    {feedback}
-  </>, [selection, filingAttempts, resource.snapshot, resource.onChildRetry, resource.onBatchMemberRetry, batchRetry, retry, onAction, retryEnabled, retryRun, feedback]);
-  return <><LogPanel initialStepId={resource.snapshot !== undefined && !failureMissing ? initialStepId : undefined} title={resource.snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline} onDecision={resource.onDecision === undefined ? undefined : decide} onCancelRun={cancelRun}
-    status={status} subtitle={<StartedByLine surface={selection.row} wrap className="mt-0.5" />} navigation={setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined}
-    toolbar={toolbar} linkedRuns={linkedRuns} onOpenLinkedRun={onOpenLinked} headerActions={runActions} rerun={rerun} records={records}
-    content={content} searchNotes={searchNotes}
-    afterStep={afterStep} timeNote={timeNote} trailingContent={emptyPreview} />
-    {reviewAvailable && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }} subject={selection.workflowLabel}><RunReview selection={selection} focus={reviewFocus} /></ReviewDialog>}</>;
-}
-
-export function FullDryRunPreview({ stages, facts }: { stages: readonly DryRunPreviewStage[]; facts: readonly { label: string; value: string; sample?: boolean }[] }) {
-  const applicable = stages.filter(stage => stage.state !== "skipped");
-  const exercised = applicable.filter(stage => stage.state === "exercised" || stage.state === "not-clicked" || stage.state === "done").length;
-  return <Panel variant="card" role="region" aria-label="Full dry-run preview" className="max-w-[560px] overflow-hidden">
-    <header className="flex items-center justify-between gap-3 border-b border-ui-stroke px-4 py-3"><h4 className="m-0 text-control font-medium">Dry run result</h4><span className="text-caption text-ui-muted">{exercised} of {applicable.length} steps exercised</span></header>
-    <dl className="m-0 divide-y divide-ui-stroke">{facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{fact.label}</dt><dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted"><span className="tabular-nums">{fact.value}</span>{fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}</dd></div>)}{stages.filter(stage => stage.state !== "exercised").map(stage => <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt><dd className="m-0"><Badge tone={stage.state === "unavailable" ? "warning" : "neutral"}>{stage.state === "not-clicked" ? "Not clicked" : stage.state === "done" ? "Done" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}</Badge></dd></div>)}</dl>
-  </Panel>;
+  const preview = snapshot?.logs.dryRunPreview;
+  const checking = command?.state === "pending";
+  const findings = projection.ucpathFindings;
+  const shownStepId = snapshot !== undefined && !failureMissing ? initialStepId : undefined;
+  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun },
+    resource: { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } }),
+  [selection, onAction, onOpenLinked, filingAttempts, snapshot, command, replay, state, onChildRetry, onBatchMemberRetry, retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
+  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }), [failureMissing, unavailableTitle, snapshot, state, retryable, error]);
+  const body = useMemo(() => bodyOf({ setupProblem, content, searchNotes, initialStepId: shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt }),
+    [setupProblem, content, searchNotes, shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
+  return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline}
+    onDecision={resource.onDecision === undefined ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
+    {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }} subject={selection.workflowLabel}><RunReview selection={selection} focus={reviewFocus} /></ReviewDialog>}</>;
 }

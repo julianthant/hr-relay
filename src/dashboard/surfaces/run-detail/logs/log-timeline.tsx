@@ -23,27 +23,29 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
   </div>;
 }
 
+function TimelineCell({ stage, align, panel, onJump }: { stage: LogTimelineStage; align: "start" | "end"; panel: HTMLElement | null; onJump: (stepId: string) => void }) {
+  const style = LOG_TIMELINE_STYLES[stage.state];
+  const label = stage.statusLabel ?? style.label;
+  const target = stage.stepId;
+  const aria = `${stage.label} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
+  const body = <>
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}><span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} /><span data-one-line className="truncate">{stage.label}</span></span>
+    <span aria-hidden className={cn("block h-2.5 w-full rounded-sm", style.bar, stage.state === "completed" && "group-hover:brightness-90 group-focus-visible:brightness-90")} />
+    {stage.state !== "pending" && (stage.state !== "completed" || stage.durationLabel !== undefined) && <span className={cn("text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>{stage.state === "completed" ? stage.durationLabel : label}</span>}
+  </>;
+  const cls = "group flex w-full min-w-0 flex-col gap-1 rounded-sm bg-transparent px-0.5 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info";
+  return <li className="min-w-0">
+    <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined ? <button type="button" aria-label={aria} onClick={() => onJump(target)} className={cn(cls, "cursor-pointer border-0")}>{body}</button>
+      : <div aria-label={aria} role="group" tabIndex={0} className={cls}>{body}</div>}</Tooltip>
+  </li>;
+}
+
 export function LogTimeline({ stages, onJump }: { stages: readonly LogTimelineStage[]; onJump: (stepId: string) => void }) {
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;
   return <nav ref={setPanel} aria-label="Run timeline" className="shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2">
     <ol className="m-0 grid auto-cols-fr grid-flow-col list-none gap-1 p-0">
-      {stages.map((stage, index) => {
-        const style = LOG_TIMELINE_STYLES[stage.state];
-        const label = stage.statusLabel ?? style.label;
-        const target = stage.stepId;
-        const aria = `${stage.label} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
-        const body = <>
-          <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}><span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} /><span data-one-line className="truncate">{stage.label}</span></span>
-          <span aria-hidden className={cn("block h-2.5 w-full rounded-sm", style.bar, stage.state === "completed" && "group-hover:brightness-90 group-focus-visible:brightness-90")} />
-          {stage.state !== "pending" && (stage.state !== "completed" || stage.durationLabel !== undefined) && <span className={cn("text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>{stage.state === "completed" ? stage.durationLabel : label}</span>}
-        </>;
-        const cls = "group flex w-full min-w-0 flex-col gap-1 rounded-sm bg-transparent px-0.5 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info";
-        return <li key={stage.id} className="min-w-0">
-          <Tooltip side="bottom" align={index >= stages.length - 2 ? "end" : "start"} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined ? <button type="button" aria-label={aria} onClick={() => onJump(target)} className={cn(cls, "cursor-pointer border-0")}>{body}</button>
-            : <div aria-label={aria} role="group" tabIndex={0} className={cls}>{body}</div>}</Tooltip>
-        </li>;
-      })}
+      {stages.map((stage, index) => <TimelineCell key={stage.id} stage={stage} align={index >= stages.length - 2 ? "end" : "start"} panel={panel} onJump={onJump} />)}
     </ol>
   </nav>;
 }

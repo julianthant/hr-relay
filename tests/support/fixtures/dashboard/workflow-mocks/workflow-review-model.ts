@@ -109,12 +109,13 @@ export function mockReviewProps({ run, sourcePages, approvalError, onChange, onA
 }): RecordReviewProps {
   const records = reviewRecords(run), originals = seedReviewRecords(run), readOnly = reviewIsReadOnly(run);
   return { runId: run.id, subject: run.subject, readOnly, discarded: run.discarded === true,
-    selectedCount: records.filter(reviewCanApprove).length, approvalError, onApprove, onDiscard, onRestore,
+    approval: { selectedCount: records.filter(reviewCanApprove).length, error: approvalError },
     cards: records.map(record => ({ record, name: reviewName(record), original: originals.find(item => item.id === record.id),
       pages: sourcePages?.[record.id] ?? [], approvalError: reviewApprovalError(record),
       ...(readOnly ? { disposition: { tone: run.approved ? "success" as const : "neutral" as const,
         label: run.discarded ? "Discarded" : record.selected ? "Approved" : "Excluded" } } : {}) })),
-    onEditField: (recordId, key, value) => onChange(records.map(record => record.id === recordId ? editReviewRecord(record, key, value) : record)),
-    onChange: updated => onChange(records.map(record => record.id === updated.id ? { ...record, ...updated } : record)),
+    actions: { onApprove, onDiscard, onRestore,
+      onEditField: (recordId, key, value) => onChange(records.map(record => record.id === recordId ? editReviewRecord(record, key, value) : record)),
+      onChange: updated => onChange(records.map(record => record.id === updated.id ? { ...record, ...updated } : record)) },
   };
 }

@@ -15,7 +15,7 @@ import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/ru
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
-import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
+import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -69,12 +69,13 @@ interface PanelProps {
   rerun?: { label: string; run: () => void };
 }
 
-function PanelStory({ steps, timeline, operator, ...rest }: PanelProps) {
+function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, headerActions, linkedRuns, rerun, navigation, content, trailingContent, timeNote, initialStepId }: PanelProps) {
+  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={noop}
+    header={{ status, subtitle, toolbar, linkedRuns, runActions: headerActions, rerun }} body={{ navigation, content, trailingContent, timeNote, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
     <div className="dashboard-log-column">
-      {operator === undefined ? <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={noop} {...rest} />
-        : <OperatorLabelContext.Provider value={operator}><LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={noop} {...rest} /></OperatorLabelContext.Provider>}
+      {operator === undefined ? logPanel : <OperatorLabelContext.Provider value={operator}>{logPanel}</OperatorLabelContext.Provider>}
     </div>
   </div></main></StoryFrame>;
 }
@@ -238,18 +239,18 @@ const preview = (state: DryRunState): Story => {
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 
-const reviewStory = (title: string, cards: RecordReviewProps["cards"], extra: Partial<Parameters<typeof RecordReview>[0]> = {}): Story => ({
+const reviewStory = (title: string, cards: RecordReviewProps["cards"], { approvalError, settled = false }: { approvalError?: string; settled?: boolean } = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
   render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan">
-    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={false} discarded={false} selectedCount={cards.length}
-      onApprove={noop} onDiscard={noop} onEditField={noop} onCommit={noop} onChange={noop} {...extra} />
+    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} approval={{ selectedCount: cards.length, error: approvalError }}
+      actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
   </ReviewDialog></StoryFrame>,
 });
 const REVIEW = {
   ready: reviewStory("Records ready to approve", REVIEW_CARDS.ready),
   unconfirmed: reviewStory("A record whose person is not confirmed", REVIEW_CARDS.unconfirmed, { approvalError: "Resolve the selected records before approval." }),
   "needs-review": reviewStory("A record with a field that needs review", REVIEW_CARDS["needs-review"], { approvalError: "Resolve the selected records before approval." }),
-  approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { readOnly: true, onApprove: undefined, onDiscard: undefined }),
+  approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
 

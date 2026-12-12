@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const props: RecordReviewProps = { runId: 'run', subject: 'Scan.pdf', readOnly: false, discarded: false, selectedCount: 1, onApprove: () => {}, onDiscard: () => {},
+const props: RecordReviewProps = { runId: 'run', subject: 'Scan.pdf', readOnly: false, discarded: false, approval: { selectedCount: 1 }, actions: { onApprove: () => {}, onDiscard: () => {} },
   cards: [{ name: 'Jordan Lee', pages: [{ page: 1, imageUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }],
     record: { id: 'r1', page: 1, kind: 'oath', selected: true, warnings: [], fields: [{ key: 'firstName', label: 'First name', value: 'Jordan' }] } }] };
 

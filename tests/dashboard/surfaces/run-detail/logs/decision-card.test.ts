@@ -22,12 +22,12 @@ describe("DecisionCard", () => {
     const calls: string[] = [];
     const props = { title: "Did the termination save in UCPath?", onConfirm: () => calls.push("confirm"), onCancel: () => calls.push("stop"),
       children: createElement("input", { "aria-label": "Transaction number" }) };
-    const view = await draw({ ...props, confirmDisabled: true });
+    const view = await draw({ ...props, confirm: { disabled: true } });
     const input = view.querySelector("input")!;
     const enter = () => act(async () => { input.form!.requestSubmit(); });
     await enter();
     assert.deepEqual(calls, []);
-    await draw({ ...props, confirmDisabled: false });
+    await draw({ ...props, confirm: { disabled: false } });
     await enter();
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     const stop = [...view.querySelectorAll("button")].find(button => button.textContent === "Cancel run")!;

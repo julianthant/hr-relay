@@ -5,9 +5,7 @@ export type ReviewRecordView = Readonly<{
   id: string; page: number; kind: OcrFormType | "contact" | "verify" | "separation";
   fields: readonly ReviewField[]; selected: boolean; unknown?: boolean;
   warnings: readonly string[];
-  /** Why the record's identity is not confirmed; absent when it is. */
   unconfirmed?: string;
-  /** What keeps this record from approval, one short line each. */
   blockers?: readonly string[];
   i9Section?: 1 | 2; manualEntry?: boolean; sourcePageCount?: number;
 }>;
@@ -15,24 +13,29 @@ export const REVIEW_RELATIONSHIPS = ["Parent", "Sibling", "Spouse", "Domestic Pa
 
 export type ReviewSourcePage = Readonly<{ page: number; imageUrl: string; identity?: string; label?: string }>;
 
-export interface RecordReviewProps {
-  readonly runId: string;
-  readonly subject: string;
-  readonly cards: readonly { record: ReviewRecordView; name: string; original?: ReviewRecordView; pages: readonly ReviewSourcePage[];
-    disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string }[];
-  readonly readOnly: boolean;
-  readonly discarded: boolean;
-  readonly selectedCount: number;
-  readonly disabled?: boolean;
-  readonly actionsDisabled?: boolean;
-  readonly approvalError?: string;
-  readonly focusId?: string;
+export type RecordReviewCard = Readonly<{ record: ReviewRecordView; name: string; original?: ReviewRecordView; pages: readonly ReviewSourcePage[];
+  disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string }>;
+
+export interface RecordReviewActions {
   readonly onEditField?: (recordId: string, key: string, value: string) => void;
   readonly onCommit?: () => void;
   readonly onChange?: (record: ReviewRecordView) => void;
   readonly onApprove?: () => void;
   readonly onDiscard?: () => void;
   readonly onRestore?: () => void;
+}
+
+export interface RecordReviewProps {
+  readonly runId: string;
+  readonly subject: string;
+  readonly cards: readonly RecordReviewCard[];
+  readonly readOnly: boolean;
+  readonly discarded: boolean;
+  readonly approval: Readonly<{ selectedCount: number; error?: string }>;
+  readonly disabled?: boolean;
+  readonly actionsDisabled?: boolean;
+  readonly focusId?: string;
+  readonly actions?: RecordReviewActions;
 }
 
 export function reviewFieldGroups(record: ReviewRecordView): readonly { title: string; fields: readonly ReviewField[] }[] {
@@ -59,4 +62,8 @@ export function reviewFieldBlocks(fields: readonly ReviewField[]): readonly (rea
 export function reviewFieldPresentation(field: ReviewField): { wide: boolean; multiline: boolean } {
   const multiline = /\b(?:notes|comments|instructions|additional information)\b/iu.test(field.label);
   return { wide: multiline || /\b(?:street|address|email|title|citizenship)\b/iu.test(field.label), multiline };
+}
+
+export function reviewPageChange(record: ReviewRecordView, readOnly: boolean, onChange?: (record: ReviewRecordView) => void): ((page: number) => void) | undefined {
+  return record.manualEntry && !readOnly && record.kind !== "i9" ? (page: number) => onChange?.({ ...record, page }) : undefined;
 }

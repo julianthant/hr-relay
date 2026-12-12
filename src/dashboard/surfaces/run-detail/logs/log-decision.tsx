@@ -1,13 +1,12 @@
-import type { UcpathFoundPresentation, UcpathFoundDecision } from "./ucpath-found-model.js";
 import { SkeletonText } from "../../shared/loading/loading.js";
-import { useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { Check, ImageOff } from "lucide-react";
-import { Badge, Table, THead, TBody, TR, TH, TD, Button, DateInput, Field, Input } from "../../../ds/ui.js";
+import { Table, THead, TBody, TR, TH, TD, DateInput, Field, Input } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice } from "./decision-card.js";
-import { answeredOutcome, choiceOptions, decisionAnswerValid, recommendedOption, ServedDraftsContext, TYPED_ROW, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
+import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
 import "./log-presentation.css";
@@ -55,87 +54,55 @@ function DecisionBody({ decision, fieldLabel }: { decision: LogDecision; fieldLa
   </>;
 }
 
-function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
-  const choices = choiceOptions(served);
-  const drafts = useContext(ServedDraftsContext);
-  const draftKey = JSON.stringify(served);
-  const [selected, setSelected] = useState(() => drafts?.get(draftKey)?.selected ?? recommendedOption(served)?.id);
-  const [answers, setAnswers] = useState(() => drafts?.get(draftKey)?.answers ?? {});
-  useEffect(() => { drafts?.set(draftKey, { selected, answers }); }, [drafts, draftKey, selected, answers]);
-  const option = choices.find(candidate => candidate.id === selected) ?? recommendedOption(served);
-  const answer = option === undefined ? {} : answers[option.id] ?? (option.input?.kind === "text" && option.input.prefill !== undefined ? { text: option.input.prefill } : {});
-  const disabled = onAnswer === undefined;
-  const pick = option?.input?.kind === "candidate";
-  const named = choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date");
-  const context = decisionContext(decision, served);
-  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state}>
+const decisionHeader = (decision: LogDecision) => ({ tone: decision.state === "failed" ? "danger" as const : undefined, badge: decision.state === "held" ? "Held" : undefined });
+
+const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
+  choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
+
+function DecisionFrame({ decision, answeredKind, children }: { decision: LogDecision; answeredKind?: string; children: ReactNode }) {
+  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={answeredKind}>
     {decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-    <DecisionCard title={decision.title} context={context} tone={decision.state === "failed" ? "danger" : undefined} badge={decision.state === "held" ? "Held" : undefined} inline={pick}
-      noConfirm={option === undefined && decision.state === "failed"} confirmLabel={named ? option.label : "Confirm"} confirmDisabled={disabled || option === undefined || !decisionAnswerValid(option, answer)}
-      onConfirm={() => { if (option !== undefined && decisionAnswerValid(option, answer)) onAnswer?.(option, answer); }} onCancel={onCancel}>
-      <DecisionBody decision={decision} />
-      {choices.length > 1 && option !== undefined && served.choiceLabel !== undefined && <DecisionChoice label={served.choiceLabel} value={option.id} disabled={disabled} onChange={setSelected}
-        options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />}
-      {option !== undefined && <OptionInput option={option} answer={answer} disabled={disabled} setAnswer={next => setAnswers({ ...answers, [option.id]: next })} />}
-    </DecisionCard>
+    {children}
   </div>;
+}
+
+function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+  const { choices, option, answer, select, setAnswer } = useServedDraft(served);
+  const disabled = onAnswer === undefined;
+  const valid = option !== undefined && decisionAnswerValid(option, answer);
+  return <DecisionFrame decision={decision}>
+    <DecisionCard title={decision.title} context={decisionContext(decision, served)} header={decisionHeader(decision)} inline={option?.input?.kind === "candidate"}
+      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid }}
+      onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
+      <DecisionBody decision={decision} />
+      {choices.length > 1 && option !== undefined && served.choiceLabel !== undefined && <DecisionChoice label={served.choiceLabel} value={option.id} disabled={disabled} onChange={select}
+        options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />}
+      {option !== undefined && <OptionInput option={option} answer={answer} disabled={disabled} setAnswer={setAnswer} />}
+    </DecisionCard>
+  </DecisionFrame>;
+}
+
+function AnsweredDecision({ decision, answered }: { decision: LogDecision; answered: NonNullable<LogDecision["answered"]> }) {
+  const line = answeredLine({ ...decision, answered });
+  const fieldLabel = decision.field?.label === "Approving employee" ? (line.kind === "rejected" ? "Rejected" : "Approved") : undefined;
+  return <DecisionFrame decision={decision} answeredKind={line.kind}>
+    <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} header={decisionHeader(decision)} answered={line}>
+      <DecisionBody decision={decision} fieldLabel={fieldLabel} />
+    </DecisionCard>
+  </DecisionFrame>;
+}
+
+function PreviewDecision({ decision }: { decision: LogDecision }) {
+  const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
+  return <DecisionFrame decision={decision}>
+    <DecisionCard title={decision.title} context={context} header={decisionHeader(decision)} preview>
+      {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : <DecisionBody decision={decision} />}
+    </DecisionCard>
+  </DecisionFrame>;
 }
 
 export function LogDecisionBlock({ decision, onAnswer, onCancel }: { decision: LogDecision; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
-  if (decision.answered) {
-    const line = answeredLine({ ...decision, answered: decision.answered });
-    const fieldLabel = decision.field?.label === "Approving employee" ? (line.kind === "rejected" ? "Rejected" : "Approved") : undefined;
-    return <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={line.kind}>
-      {decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-      <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} tone={decision.state === "failed" ? "danger" : undefined} badge={decision.state === "held" ? "Held" : undefined} answered={line}>
-        <DecisionBody decision={decision} fieldLabel={fieldLabel} />
-      </DecisionCard>
-    </div>;
-  }
+  if (decision.answered) return <AnsweredDecision decision={decision} answered={decision.answered} />;
   if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} onAnswer={onAnswer} onCancel={onCancel} />;
-  const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
-  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state}>
-    {decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-    <DecisionCard title={decision.title} context={context} tone={decision.state === "failed" ? "danger" : undefined} badge={decision.state === "held" ? "Held" : undefined} preview>
-      {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : <DecisionBody decision={decision} />}
-    </DecisionCard>
-  </div>;
-}
-
-export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision }: {
-  attemptLabel: string;
-  presentation: UcpathFoundPresentation;
-  onDecision?: (decision: UcpathFoundDecision) => void;
-}) {
-  const [selected, setSelected] = useState("");
-  const [transaction, setTransaction] = useState("");
-  const found = presentation.state === "found" ? presentation : undefined;
-  const row = found?.rows.find(candidate => candidate.transactionNumber === selected);
-  const submitted = found?.authoritative === true && row?.match === "exact" && row.detailVerified;
-  const absent = found?.complete === true && found.authoritative && found.rows.every(candidate => candidate.match === "different" && candidate.detailVerified);
-  const busy = presentation.state === "checking" || presentation.state === "loading";
-  const uncertain = found && (!found.complete || !found.authoritative || found.rows.some(candidate => candidate.match === "ambiguous" || !candidate.detailVerified));
-  const checkAgain = () => onDecision?.({ kind: "check-again", ...(transaction.trim() ? { transactionNumber: transaction.trim() } : {}) });
-  return <div className="flex min-w-0 flex-col gap-3" aria-label="UCPath found transactions">
-    <DecisionCard title="Did this submit reach UCPath?" context={`${attemptLabel}. Relay won’t submit it again.`}
-      confirmLabel={submitted && row ? `Submitted as ${row.transactionNumber}` : "Submitted"} confirmDisabled={!submitted || busy || !onDecision}
-      onConfirm={() => { if (row && submitted) onDecision?.({ kind: "submitted", transactionNumber: row.transactionNumber }); }}
-      extra={<>
-        <Button type="button" variant="secondary" disabled={!absent || busy || !onDecision} onClick={() => { if (absent) onDecision?.({ kind: "not-submitted" }); }}>Not submitted</Button>
-        <Button type="button" variant="secondary" disabled={busy || !onDecision} onClick={checkAgain}>Check again</Button>
-      </>}>
-      {busy && <p role="status" className="m-0 text-body text-ui-secondary">{presentation.state === "loading" ? "Reading transactions" : "Checking again"}</p>}
-      {presentation.state === "unavailable" && <p className="m-0 text-body text-ui-secondary">Confirmation couldn’t be read. Check again.</p>}
-      {found && <>
-        <div className="flex items-center justify-between gap-4"><h4 className="m-0 text-control font-semibold">Found in UCPath</h4><span className="text-caption text-ui-muted">{found.complete ? "Complete list" : "Partial list"}{!found.authoritative && " · authority unverified"}</span></div>
-        {uncertain && <p className="m-0 text-body text-ui-warning">{!found.complete ? "The list is incomplete. Check again or look up a transaction." : !found.authoritative ? "The list is unverified. Check again." : "These transactions need verification. Check again or look up a transaction."}</p>}
-        <Table label="Transactions found in UCPath"><THead><TR><TH><span className="sr-only">Select</span></TH><TH>Transaction</TH><TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead><TBody>{found.rows.map(candidate => <TR key={candidate.transactionNumber}>
-          <TD><input type="radio" name="found-transaction" aria-label={`Select transaction ${candidate.transactionNumber}`} checked={selected === candidate.transactionNumber} disabled={!found.authoritative || candidate.match !== "exact" || !candidate.detailVerified || !onDecision} onChange={() => setSelected(candidate.transactionNumber)} /></TD>
-          <TD className="tabular-nums">{candidate.transactionNumber}</TD><TD className="tabular-nums">{candidate.person}<span className="block text-caption text-ui-muted">{candidate.employeeId}</span></TD><TD>{candidate.transactionType}<span className="block text-caption text-ui-muted">Effective {candidate.effectiveDate}</span></TD><TD className="tabular-nums">{candidate.submittedAt}</TD><TD>{candidate.match === "exact" && candidate.detailVerified ? <Badge tone="success">Exact</Badge> : candidate.match === "different" ? "Different action" : candidate.detailVerified ? "Possible" : "Detail unverified"}</TD>
-        </TR>)}</TBody></Table>
-        {found.rows.length === 0 && <p className="m-0 text-body text-ui-secondary">{found.complete && found.authoritative ? "No matching transactions in the complete, authoritative list." : "No transactions loaded; absence is not established."}</p>}
-      </>}
-      {(!found || uncertain || !found.rows.some(candidate => candidate.match === "exact" && candidate.detailVerified)) && <div className="flex items-end gap-2"><Field label="Know the transaction number?"><Input aria-label="Exact transaction number" value={transaction} disabled={busy || !onDecision} onChange={event => setTransaction(event.target.value)} /></Field><Button variant="secondary" disabled={busy || !onDecision || !transaction.trim()} onClick={checkAgain}>Look up</Button></div>}
-    </DecisionCard>
-  </div>;
+  return <PreviewDecision decision={decision} />;
 }

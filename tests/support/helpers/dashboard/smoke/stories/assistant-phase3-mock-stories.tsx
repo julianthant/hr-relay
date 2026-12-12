@@ -1,5 +1,3 @@
-/** Assistant phase 3 mock frames for the operator's pick: evidence in a proposal, a reply with no proof or conflicting proof, the answered line in Logs,
- * the Check in UCPath session chip, watcher toasts and the matching chat lines. Real reply parts, panel CSS, Logs and toasts on synthetic fixtures. */
 import { useEffect, useState } from "react";
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
@@ -31,7 +29,6 @@ function view(state: AssistantSessionView["state"], label: string, meta: string)
   return AssistantSessionViewSchema.parse({ runId: RUN, rowRevision: 1, label, meta, state, stop });
 }
 
-/** Parts in the shipped panel's 480px, dark theme. */
 function reply(title: string, authored: readonly unknown[], session?: AssistantSessionView): Story {
   const parts = AssistantReplyPartsSchema.parse(authored);
   return { title, ready: PANEL, render: () => <StoryFrame>
@@ -44,7 +41,6 @@ function reply(title: string, authored: readonly unknown[], session?: AssistantS
 }
 
 const ask = say(plain("Reply yes to answer 'Saved in UCPath'."));
-// Evidence: the check run's proof, in bullets.
 const EVIDENCE = {
   "bullets": reply("A proposal citing its check run in bullets", [say(plain("Answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain("?")),
     list([plain("UCPath shows "), value("T01234567"), plain(" saved "), value("11/28")], [plain("Proof: "), link("Check in UCPath · 09:31")]), ask]),
@@ -58,7 +54,6 @@ const CONFLICT = {
     list([plain("The run says saved "), value("11/28")], [plain("UCPath shows saved "), value("11/21"), plain(" · "), link("Check in UCPath · 09:31")]), say(plain("Tell me whether to rerun the check or answer anyway."))]),
 };
 
-// The session chip for the Check in UCPath run.
 const CHECK = ["Check in UCPath", "Person Lookup · Sample, Avery"] as const;
 const CHIP = {
   running: reply("Check in UCPath running", [{ kind: "session", runId: RUN, label: "Checking UCPath…", meta: CHECK[1] }], view("running", "Checking UCPath…", CHECK[1])),
@@ -75,17 +70,15 @@ const answered: LogDecision = { ...exampleDecision("parked"),
 };
 function Logs() {
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column" /><div className="dashboard-log-column">
-    <LogPanel title="Sample, Avery" steps={withInlineCaptures(decisionSteps("run-decision-entry", answered))} timeline={logTimelineSample("waiting")} onDecision={noop} onCancelRun={noop} initialStepId="run-decision" />
+    <LogPanel title="Sample, Avery" steps={withInlineCaptures(decisionSteps("run-decision-entry", answered))} timeline={logTimelineSample("waiting")} onDecision={noop} onCancelRun={noop} body={{ initialStepId: "run-decision" }} />
   </div></div></main></StoryFrame>;
 }
 const ANSWERED = { below: { title: "An assistant answer with a link to the check run", ready: "p[data-answered] a", render: () => <Logs /> } satisfies Story };
 
-// Watcher toasts: text only, top centre, like every toast.
 type ToastInput = Parameters<ReturnType<typeof useToasts>["toast"]>[0];
 function ToastOnMount({ toast }: { toast: ToastInput }) {
   const { toast: raise } = useToasts();
   const [mounted, setMounted] = useState(false);
-  // The toast host only hears toasts raised after it has mounted.
   useEffect(() => setMounted(true), []);
   useEffect(() => { if (mounted) raise(toast); }, [raise, toast, mounted]);
   return null;
@@ -97,7 +90,6 @@ const WATCHER = {
   "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you", description: "Sample, Avery · sign in again to continue" }),
 };
 
-// The chat line the watcher leaves behind, with its link to the run.
 const CHAT = {
   finished: reply("The chat line for a finished check", [say(plain("Check in UCPath finished for "), link("Sample, Avery"), plain(": "), value("T01234567"), plain(" saved "), value("11/28"), plain("."))]),
   failed: reply("The chat line for a failed check", [say(plain("Check in UCPath "), { kind: "failure", code: "ASSISTANT_HISTORY_UNAVAILABLE", text: "Failed" }, plain(" for "), link("Sample, Avery"), plain(": UCPath signed this browser out."))]),

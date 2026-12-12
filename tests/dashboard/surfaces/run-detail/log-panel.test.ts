@@ -71,7 +71,7 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.equal(host.querySelector('[aria-label="Run context"]') === null, true);
       assert_m0.equal(host.querySelector('h2')?.textContent, 'Jordan');
       assert_m0.doesNotMatch(host.querySelector('header')?.textContent ?? '', /PL00000001|Attempt #|Elapsed/);
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps, timeline: [], content: createElement_m0('div', null, 'Editable records') }))));
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps, timeline: [], body: { content: createElement_m0('div', null, 'Editable records') } }))));
       assert_m0.equal([...host.querySelectorAll('button')].filter(button => button.textContent === 'Review').length, 0);
     } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
   });
@@ -92,7 +92,7 @@ afterEach_m0(_afterEachFixture1);
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
         title: 'OnBase Emergency Contact', steps: [failure], timeline: [],
-        toolbar: createElement_m0(FilingAttemptLinks, { history, runId: original }),
+        header: { toolbar: createElement_m0(FilingAttemptLinks, { history, runId: original }) },
       }))));
       assert_m0.match(host.textContent ?? '', /OnBase session unavailable/);
       const attempts = host.querySelector<HTMLButtonElement>('header button[aria-haspopup="dialog"]');
@@ -164,7 +164,7 @@ afterEach_m0(_afterEachFixture1);
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host);
     try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, headerActions: createElement_m0('button', null, 'Stop member'), timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, header: { runActions: createElement_m0('button', null, 'Stop member') }, timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
       const labels = [...host.querySelectorAll('header button')].map(button => button.textContent);
       assert_m0.equal(host.querySelector('[aria-label="Run actions"] button')?.textContent, 'Stop member');
       for (const label of ['Review', 'Resolve', 'View failure', 'Stop member']) assert_m0.equal(labels.includes(label), false, label);
@@ -184,7 +184,7 @@ afterEach_m0(_afterEachFixture1);
     }));
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
-        title: 'Jordan', steps: screenshotSteps, timeline: [], searchNotes,
+        title: 'Jordan', steps: screenshotSteps, timeline: [], body: { searchNotes },
       }))));
       const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
       assert_m0(openSearch);
@@ -212,7 +212,7 @@ afterEach_m0(_afterEachFixture1);
     }));
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
-        title: 'Jordan', steps: searchSteps, timeline: [], searchNotes,
+        title: 'Jordan', steps: searchSteps, timeline: [], body: { searchNotes },
       }))));
       const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
       assert_m0(openSearch);
@@ -242,7 +242,7 @@ afterEach_m0(_afterEachFixture1);
     }));
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
-        title: 'Jordan', steps: searchSteps, timeline: [], searchNotes,
+        title: 'Jordan', steps: searchSteps, timeline: [], body: { searchNotes },
       }))));
       const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
       assert_m0(openSearch);

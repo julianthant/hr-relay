@@ -19,14 +19,14 @@ describe("complete workflow presentation mocks", () => {
 
 it("never offers Add record: new records come from running another session", () => {
   const props: RecordReviewProps = { runId: "synthetic-empty", subject: "Synthetic document", cards: [],
-    selectedCount: 0, readOnly: false, discarded: false, onApprove: () => {}, onDiscard: () => {} };
+    approval: { selectedCount: 0 }, readOnly: false, discarded: false, actions: { onApprove: () => {}, onDiscard: () => {} } };
   const markup = renderToStaticMarkup(createElement(RecordReview, props));
   expect(markup).toContain("No records extracted"); expect(markup).toContain("Approve records"); expect(markup).toContain("Discard");
   expect(markup).not.toContain("Add record");
 });
 
 it("keeps an unknown boolean distinct from an observed No in editable and read-only records", () => {
-  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, selectedCount: 0,
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 0 },
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "oath", selected: false, warnings: [],
       fields: [{ key: "employeeSigned", label: "Employee signed", kind: "boolean", value: "" }] } }] };
   const editable = renderToStaticMarkup(createElement(RecordReview, view));
@@ -37,7 +37,7 @@ it("keeps an unknown boolean distinct from an observed No in editable and read-o
 });
 
 it("keeps the include box on a settled card, checked and not editable, and marks only approved cards settled", () => {
-  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: true, discarded: false, selectedCount: 1,
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: true, discarded: false, approval: { selectedCount: 1 },
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "oath", selected: true, warnings: [], fields: [] } }] };
   const approved = renderToStaticMarkup(createElement(RecordReview, view));
   expect(approved).toContain("data-settled");
@@ -47,8 +47,8 @@ it("keeps the include box on a settled card, checked and not editable, and marks
 });
 
 it("marks an unconfirmed card and names each blocking record beside the disabled Approve", () => {
-  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, selectedCount: 0,
-    onApprove: () => {}, approvalError: "Resolve the selected records before approval.",
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 0, error: "Resolve the selected records before approval." },
+    actions: { onApprove: () => {} },
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 3, kind: "emergency-contact", selected: true, warnings: [],
       unconfirmed: "No UCPath match", blockers: ["No UCPath match"], fields: [] } }] };
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
