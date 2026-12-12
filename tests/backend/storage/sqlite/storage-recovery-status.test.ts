@@ -79,8 +79,11 @@ describe("native recovery evidence inventory",()=>{
       expect(f.read().identity).not.toBe(before.identity);
     }
   });
-  it.each(["symlink","hardlink","directory"])("refuses a startup receipt with unsafe shape: %s",shape=>{
+  it.each(["symlink","hardlink","directory"])("refuses replacement of a private startup receipt with a %s",shape=>{
     const f=fixture(),path=join(f.root,".startup-inspection.json"),source=join(f.root,"other");
+    writeFileSync(path,"{}",{mode:0o600});
+    expect(f.read().report).toEqual({state:"clear"});
+    rmSync(path);
     writeFileSync(source,"{}",{mode:0o600});
     if(shape==="symlink")symlinkSync(source,path);else if(shape==="hardlink")linkSync(source,path);else mkdirSync(path);
     expect(f.read().report.state).toBe("unavailable");
@@ -93,7 +96,15 @@ describe("native recovery evidence inventory",()=>{
     expect(f.read().identity).not.toBe(first.identity);expect(f.read().report).toEqual({state:"interrupted",findings:[
       {marker:"authority-restore",state:"interrupted"},{marker:"authority-restore",state:"interrupted"},{marker:"authority-restore",state:"interrupted"}]});
   });
-  it.each([".startup-inspection.json.stray",".startup-inspection-invalid.tmp",".unknown-recovery.json","unowned.sqlite",".restore-not-an-acquisition.sqlite.tmp"])("preserves and refuses unowned evidence without parsing or adopting its bytes: %s",name=>{
+  it.each([".startup-inspection.json.stray",".startup-inspection-invalid.tmp"])("refuses only the lookalike beside a private startup receipt: %s",name=>{
+    const f=fixture(),path=join(f.root,name);
+    writeFileSync(join(f.root,".startup-inspection.json"),"{}",{mode:0o600});
+    expect(f.read().report).toEqual({state:"clear"});
+    writeFileSync(path,"not-json",{mode:0o600});
+    expect(f.read().report).toMatchObject({state:"unavailable",findings:[unowned]});
+    expect(readFileSync(path,"utf8")).toBe("not-json");
+  });
+  it.each([".unknown-recovery.json","unowned.sqlite",".restore-not-an-acquisition.sqlite.tmp"])("preserves and refuses unowned evidence without parsing or adopting its bytes: %s",name=>{
     const f=fixture();const path=join(f.root,name);writeFileSync(path,"not-json",{mode:0o600});
     expect(f.read().report).toMatchObject({state:"unavailable",findings:[{marker:"unowned-recovery-entry",state:"unavailable"}]});
   });
