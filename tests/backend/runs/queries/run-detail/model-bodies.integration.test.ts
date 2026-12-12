@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { CommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { afterAll, afterEach, it } from "vitest";
 import { createOperatorRunDetail, detailDescriptors } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
@@ -13,7 +15,7 @@ import { createModelReplica } from "../../../../../src/backend/storage/sqlite/re
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import type { RunView } from "../../../../../src/backend/storage/sqlite/read-model/run-views.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
-import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { FingerprintSchema } from "../../../../../src/rules/identity/ids.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
@@ -52,7 +54,8 @@ async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
     return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
   } });
   const host = createReadModel(request => replica.request(request));
-  const replica = createModelReplica({ database: source, history: source, runView: { ...runView, highWaterMark: () => 0 }, emit: host.publish });
+  const through = runView.highWaterMark();
+  const replica = createModelReplica({ database: source, history: source, runView: { ...runView, highWaterMark: () => through }, emit: host.publish });
   const key = `run-panel:${id}` as const;
   function current(table?: ChangeEntry["table"]): unknown {
     only = table;
@@ -128,10 +131,13 @@ it("refreshes rendered OCR records from revision and approval keys independently
   const deps = { ...detailDeps(f.database, f.harness.authority.stateRoot, f.clock),
     canonical: { database: f.database, reader: f.canonical.lifecycle, descriptors: { resolve: f.resolve } } };
   const id = f.run.envelope.runId;
-  const current = await pin(f.database, id, { highWaterMark: () => 0, render: () => buildOcrReviewSection(deps, id) });
+  const current = await pin(f.database, id, { highWaterMark: () => 0, render: () => ({
+    detail: buildRunDetail(deps, id), section: buildOcrReviewSection(deps, id),
+  }) });
   const review = (table?: ChangeEntry["table"]) => {
-    const section = RunDetailSectionResponseSchema.parse(current(table));
+    const { detail, section } = z.object({ detail: RunDetailWireSchema, section: RunDetailSectionResponseSchema }).parse(current(table));
     assert.ok(section.section === "review" && section.payload.ocr);
+    assert.equal(detail.ocrRecordCount, section.payload.ocr.revision.records.length);
     return section.payload.ocr;
   };
   const first = review();
@@ -140,6 +146,11 @@ it("refreshes rendered OCR records from revision and approval keys independently
   const discarded = review("ocr_review_revisions");
   assert.equal(discarded.revision.records[1].discarded, true);
   assert.equal(discarded.approvedSnapshots.length, 0);
+  const addition = CommandRequestSchema.parse({ commandId: randomUUID(), requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    source: "dashboard", family: "ocr-review", type: "add-ocr-record", target: { runId: id, expectedRevision: 3 },
+    payload: { pages: [{ pageKind: "emergency-contact", sourcePage: 2 }] } });
+  assert.equal(f.canonical.kernel.execute(addition).state, "applied");
+  assert.equal(review("ocr_review_revisions").revision.records.length, 3);
   const selected = first.revision.records[0].recordId;
   assert.equal(f.canonical.kernel.execute(f.approval([selected])).state, "applied");
   const approved = review("ocr_approved_snapshots");
