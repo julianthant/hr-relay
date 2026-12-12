@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync,readFileSync,realpathSync } from "node:fs";
@@ -7,6 +6,10 @@ import ts from "typescript";
 import { describe,it } from "vitest";
 import { TEST_DATA_CONFIG_PATH,TEST_DATA_LOCAL_CONFIG_PATH,TEST_DATA_LOCAL_EXAMPLE_PATH } from "../../../src/models/config/test-data.js";
 import { gitVisibleFiles,repoRelative,REPO_ROOT } from "../support/helpers/guard-files.js";
+import { childEntrypointBound } from "./child-entrypoint.js";
+import {
+  ancestors, capabilityViolations, DEFERRED_CAPABILITIES, FORBIDDEN_SHARED_IMPORTS, insideDeferredBody, parseSource,
+} from "./fixture-capabilities.js";
 
 function isUnitTest(path: string): boolean {
   return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path)
@@ -42,13 +45,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
 const CROSS_TIER_ROOTS = ["tests", "scripts", "src"];
-const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
-  /src\/backend\/storage\/configuration\/credential-store\.js$/u,
-  /secure-env-bootstrap/u,
-  /^dotenv/u,
-  /^playwright/u,
-  /^node:sqlite$/u,
-];
 const IMPORT_SPECIFIER = /(?:from|import)\s*\(?\s*["']([^"']+)["']/gu;
 
 function sourceFiles(roots: readonly string[]): string[] {
@@ -66,34 +62,6 @@ function importsOf(path: string) {
   return importsFromText(path, readFileSync(join(REPO_ROOT, path), "utf8"));
 }
 
-const DEFERRED_CAPABILITIES = [
-  { importer: "tests/support/helpers/predecessor-profile-credentials.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
-  { importer: "tests/support/helpers/exclusive-session-leases.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/backend/storage-restore-world.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/backend/emergency-contact-retry-world.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/backend/emergency-contact-retry-world.ts", module: "node:sqlite", symbol: "backup" },
-  { importer: "tests/support/helpers/credential-source-retention.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/helpers/credential-source-retention.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: 'tests/support/helpers/backend/dashboard-port-world.ts', module: 'src/backend/storage/configuration/credential-store.js', symbol: 'createCredentialStore' },
-  { importer: "tests/support/helpers/credential-persistence-fixtures.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/helpers/synthetic-database-admission.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/fixtures/integration/separations-run-fixtures.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/integration/settings-runtime-corruption-fixtures.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/integration/storage-recovery-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/admission-fixture.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/helpers/synthetic-storage-admission.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/helpers/backend/dashboard-harness.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/backend/settings-authority-world.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "createCredentialStore" },
-  { importer: "tests/support/fixtures/preflight/corpus.ts", module: "playwright", symbol: "chromium" },
-  { importer: "tests/support/helpers/backend/http-route-harness.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/helpers/assistant-m1-history-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/historical-run-schema.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/older-build-authority.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/historical-flat-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/retained-historical-data.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-  { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
-  { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
-] as const;
 const RETENTION_CASE_IMPORTS = [["credential-source-retention-worker", "startup-upgrade-retention-cases"], ["credential-source-retention-worker", "browser-root-retention"], ["credential-source-retention-worker", "logout-retention-cases"], ["credential-source-retention-worker", "setup-protected-close-retention"], ["credential-source-retention-worker", "source-retention-assertions"], ["logout-retention-cases", "logout-retention-seed"], ["logout-retention-cases", "logout-retention-resume"], ["logout-retention-cases", "logout-retention-faults"], ["logout-retention-seed", "logout-retention-cases"], ["logout-retention-resume", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-fault-hooks"], ["logout-retention-fault-hooks", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-cases"], ["logout-retention-faults", "source-retention-assertions"], ["setup-protected-close-retention", "source-retention-assertions"]].map(([owner, module]) => ({ owner: `tests/support/processes/${owner}.ts`, module: `tests/support/processes/${module}.js` }));
 const RETENTION_CASE_FILES = [...new Set(RETENTION_CASE_IMPORTS.map(({ module }) => module))].map(path => path.split("/").at(-1)?.replace(/\.js$/u, ".ts"));
 const PROCESS_ENTRYPOINTS = [
@@ -126,220 +94,10 @@ const PROCESS_ENTRYPOINTS = [
   { file: "workbook-queue-peer.ts", consumers: ["tests/backend/workbooks/workbook-library-service.master.integration.test.ts"] },
 ] as const;
 
-function parseSource(path: string, text: string) {
-  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-}
-function ancestors(node: ts.Node): ts.Node[] {
-  const found: ts.Node[] = [];
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) found.push(parent);
-  return found;
-}
-function insideDeferredBody(node: ts.Node): boolean {
-  const parents = ancestors(node);
-  const functions = parents.filter(ts.isFunctionLike);
-  if (functions.length === 0) return false;
-  return !functions.some((fn) => {
-    const outer = ancestors(fn);
-    return outer.some((parent) => ts.isCallExpression(parent) || ts.isNewExpression(parent))
-      && !outer.some(ts.isFunctionLike);
-  });
-}
-function capabilityViolations(path: string, text: string): string[] {
-  const source = parseSource(path, text);
-  const failures: string[] = [];
-  function rejectDynamicCapability(node: ts.Node) {
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-      && node.arguments[0] !== undefined && ts.isStringLiteral(node.arguments[0])) {
-      const specifier = node.arguments[0].text;
-      const resolved = specifier.startsWith(".") ? repoRelative(resolve(REPO_ROOT, dirname(path), specifier)) : specifier;
-      if (FORBIDDEN_SHARED_IMPORTS.some((pattern) => pattern.test(resolved) || pattern.test(specifier))) failures.push(`${path}: dynamic capability import`);
-    }
-    ts.forEachChild(node, rejectDynamicCapability);
-  }
-  rejectDynamicCapability(source);
-  for (const declaration of source.statements) {
-    if (!(ts.isImportDeclaration(declaration) || ts.isExportDeclaration(declaration))
-      || declaration.moduleSpecifier === undefined || !ts.isStringLiteral(declaration.moduleSpecifier)) continue;
-    const specifier = declaration.moduleSpecifier.text;
-    const resolved = specifier.startsWith(".") ? repoRelative(resolve(REPO_ROOT, dirname(path), specifier)) : specifier;
-    if (!FORBIDDEN_SHARED_IMPORTS.some((pattern) => pattern.test(resolved) || pattern.test(specifier))) continue;
-    if ((ts.isExportDeclaration(declaration) && declaration.isTypeOnly)
-      || (ts.isImportDeclaration(declaration) && declaration.importClause?.isTypeOnly)) continue;
-    const allowed = DEFERRED_CAPABILITIES.filter((entry) => entry.importer === path && entry.module === resolved);
-    if (allowed.length === 0) { failures.push(`${path} -> ${specifier}`); continue; }
-    if (ts.isExportDeclaration(declaration)) {
-      if (declaration.exportClause !== undefined || resolved === "playwright") failures.push(`${path}: unrecorded capability reexport`);
-      continue;
-    }
-    const clause = declaration.importClause;
-    if (clause?.name !== undefined || clause?.namedBindings === undefined || !ts.isNamedImports(clause.namedBindings)) {
-      failures.push(`${path}: capability must use exact named imports`); continue;
-    }
-    for (const binding of clause.namedBindings.elements) {
-      if (binding.isTypeOnly) continue;
-      const symbol = binding.propertyName?.text ?? binding.name.text;
-      if (!allowed.some((entry) => entry.symbol === symbol)) { failures.push(`${path}: unrecorded ${symbol}`); continue; }
-      const deferredOwners = new Set<string>();
-      function visit(node: ts.Node) {
-        if (ts.isIdentifier(node) && node.text === binding.name.text && node !== binding.name && node !== binding.propertyName
-          && !ancestors(node).some(ts.isTypeNode)) {
-          if (!insideDeferredBody(node)) failures.push(`${path}: eager ${symbol}`);
-          for (const parent of ancestors(node)) {
-            if (ts.isFunctionDeclaration(parent) && parent.name !== undefined) deferredOwners.add(parent.name.text);
-            if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer !== undefined
-              && (ts.isArrowFunction(parent.initializer) || ts.isFunctionExpression(parent.initializer))) deferredOwners.add(parent.name.text);
-          }
-          if (symbol === "chromium") {
-            const call = node.parent;
-            if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)
-              || call.expression.expression.getText(source) !== "vi" || call.expression.name.text !== "spyOn"
-              || call.arguments[0] !== node || call.arguments.length !== 2
-              || !ts.isStringLiteral(call.arguments[1]) || !["launch", "launchPersistentContext"].includes(call.arguments[1].text)) {
-              failures.push(`${path}: chromium must only install launch refusal spies`);
-            }
-          }
-        }
-        ts.forEachChild(node, visit);
-      }
-      visit(source);
-      let added = true;
-      while (added) {
-        added = false;
-        function checkEagerOwner(node: ts.Node) {
-          if (ts.isIdentifier(node) && deferredOwners.has(node.text)
-            && !ancestors(node).some((parent) => ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))
-            && !(ts.isFunctionDeclaration(node.parent) && node.parent.name === node)
-            && !(ts.isVariableDeclaration(node.parent) && node.parent.name === node)
-            && !ancestors(node).some(ts.isTypeNode)) {
-            if (!insideDeferredBody(node)) failures.push(`${path}: eager capability owner ${node.text}`);
-            for (const parent of ancestors(node)) {
-              if (ts.isFunctionDeclaration(parent) && parent.name !== undefined && !deferredOwners.has(parent.name.text)) {
-                deferredOwners.add(parent.name.text); added = true;
-              }
-            }
-          }
-          ts.forEachChild(node, checkEagerOwner);
-        }
-        checkEagerOwner(source);
-      }
-    }
-  }
-  return failures;
-}
 function processImportViolations(path: string, text: string): string[] {
   return importsFromText(path, text).filter(({ resolved }) => resolved.startsWith("tests/support/processes/"))
     .filter(({ resolved }) => !RETENTION_CASE_IMPORTS.some(({ owner, module }) => owner === path && module === resolved))
     .map(({ resolved }) => `${path} -> ${resolved}`);
-}
-
-function childEntrypointBound(path: string, text: string, file: string): boolean {
-  const fileUrlNames = new Set<string>();
-  const inheritedChildNames = new Set<string>();
-  const launcherNames = new Set<string>();
-  let urlShadowed = false;
-  const source = parseSource(path, text);
-  const joinNames = new Set(["join"]);
-  for (const declaration of source.statements) {
-    if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) continue;
-    const clause = declaration.importClause;
-    if (clause?.name?.text === 'URL' || clause?.namedBindings !== undefined
-      && (ts.isNamespaceImport(clause.namedBindings) ? clause.namedBindings.name.text === 'URL'
-        : clause.namedBindings.elements.some(binding => binding.name.text === 'URL'))) urlShadowed = true;
-    const resolved = declaration.moduleSpecifier.text.startsWith(".")
-      ? repoRelative(resolve(REPO_ROOT, dirname(path), declaration.moduleSpecifier.text)) : declaration.moduleSpecifier.text;
-    if (resolved === "scripts/dev/relay.js") {
-      const bindings = clause?.namedBindings;
-      if (bindings !== undefined && ts.isNamedImports(bindings) && !clause?.isTypeOnly) {
-        for (const binding of bindings.elements) {
-          if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === "startRelay") launcherNames.add(binding.name.text);
-        }
-      }
-    }
-    if (resolved === "tests/support/helpers/backend/runtime-lifetime.js") {
-      const bindings = clause?.namedBindings;
-      if (bindings !== undefined && ts.isNamedImports(bindings) && !clause?.isTypeOnly) {
-        for (const binding of bindings.elements) {
-          if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === "runInheritedRuntimeChild") inheritedChildNames.add(binding.name.text);
-        }
-      }
-    }
-    if (declaration.moduleSpecifier.text === 'node:url') {
-      const bindings = declaration.importClause?.namedBindings;
-      if (bindings !== undefined && ts.isNamedImports(bindings)) {
-        for (const binding of bindings.elements) {
-          if (!declaration.importClause?.isTypeOnly && !binding.isTypeOnly && (binding.propertyName ?? binding.name).text === 'fileURLToPath') fileUrlNames.add(binding.name.text);
-        }
-      }
-    }
-    if (declaration.moduleSpecifier.text !== 'node:path') continue;
-    const bindings = declaration.importClause?.namedBindings;
-    if (bindings !== undefined && ts.isNamedImports(bindings)) {
-      for (const binding of bindings.elements) {
-        if ((binding.propertyName ?? binding.name).text === "join") joinNames.add(binding.name.text);
-      }
-    }
-  }
-  const declarations = new Map<string, ts.Expression>();
-  function collect(node: ts.Node) {
-    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node)
-      || ts.isBindingElement(node) || ts.isClassDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node))
-      && node.name !== undefined && ts.isIdentifier(node.name)) {
-      fileUrlNames.delete(node.name.text);
-      inheritedChildNames.delete(node.name.text);
-      launcherNames.delete(node.name.text);
-      if (node.name.text === 'URL') urlShadowed = true;
-    }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) declarations.set(node.name.text, node.initializer);
-    ts.forEachChild(node, collect);
-  }
-  collect(source);
-  function canonicalPath(node: ts.Expression, seen = new Set<string>()): boolean {
-    if (ts.isIdentifier(node) && !seen.has(node.text)) {
-      seen.add(node.text); const initializer = declarations.get(node.text);
-      return initializer !== undefined && canonicalPath(initializer, seen);
-    }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && fileUrlNames.has(node.expression.text)) {
-      const url = node.arguments[0];
-      return !urlShadowed && node.arguments.length === 1 && url !== undefined && ts.isNewExpression(url) && canonicalPath(url);
-    }
-    if (ts.isNewExpression(node) && node.expression.getText(source) === "URL" && node.arguments?.length === 2) {
-      return ts.isStringLiteral(node.arguments[0])
-        && repoRelative(resolve(REPO_ROOT, dirname(path), node.arguments[0].text)) === `tests/support/processes/${file}`
-        && node.arguments[1].getText(source) === "import.meta.url";
-    }
-    if (ts.isCallExpression(node) && joinNames.has(node.expression.getText(source)) && node.arguments[0]?.getText(source) === "process.cwd()") {
-      const parts = node.arguments.slice(1);
-      return parts.length > 0 && parts.every(ts.isStringLiteral) && parts.map((part) => part.text).join("/") === `tests/support/processes/${file}`;
-    }
-    return false;
-  }
-  let bound = false;
-  function visit(node: ts.Node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && launcherNames.has(node.expression.text)) {
-      const options = node.arguments[0];
-      if (options !== undefined && ts.isObjectLiteralExpression(options)) {
-        for (const property of options.properties) {
-          if (ts.isPropertyAssignment(property) && property.name.getText(source) === "backendArguments"
-            && ts.isArrayLiteralExpression(property.initializer) && property.initializer.elements.some(element => canonicalPath(element))) bound = true;
-        }
-      }
-    }
-    if (ts.isPropertyAssignment(node) && node.name.getText(source) === "prefixArgs") {
-      let value = node.initializer;
-      if (ts.isCallExpression(value) && value.expression.getText(source) === "Object.freeze" && value.arguments[0] !== undefined) value = value.arguments[0];
-      if (ts.isArrayLiteralExpression(value) && value.elements.some((element) => canonicalPath(element))) bound = true;
-    }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && inheritedChildNames.has(node.expression.text)
-      && !urlShadowed && node.arguments[1] !== undefined && canonicalPath(node.arguments[1])) bound = true;
-    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ["fork", "Worker", "spawn"].includes(node.expression.getText(source))) {
-      if (node.expression.getText(source) === "spawn") {
-        const args = node.arguments?.[1];
-        if (args !== undefined && ts.isArrayLiteralExpression(args) && args.elements.some((element) => canonicalPath(element))) bound = true;
-      } else if (node.arguments?.[0] !== undefined && canonicalPath(node.arguments[0])) bound = true;
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source); return bound;
 }
 
 function privateSeamViolations(path: string, text: string): string[] {
@@ -529,10 +287,9 @@ describe("test-data ownership", () => {
       }
       for (const { specifier, resolved } of importsOf(path)) {
         if (typeOnly.has(specifier)) continue;
-        if (FORBIDDEN_SHARED_IMPORTS.some((pattern) => pattern.test(resolved) || pattern.test(specifier))) {
-          if (SHARED_RESOURCE_HARNESSES.has(path)) observedResourceHarnesses.add(path);
-          else violations.push(`${path} -> ${specifier}`);
-        }
+        if (!FORBIDDEN_SHARED_IMPORTS.some((pattern) => pattern.test(resolved) || pattern.test(specifier))) continue;
+        if (SHARED_RESOURCE_HARNESSES.has(path)) observedResourceHarnesses.add(path);
+        else violations.push(`${path} -> ${specifier}`);
       }
       const text = readFileSync(join(REPO_ROOT, path), "utf8");
       assert.deepEqual(privateSeamViolations(path, text), [], `${path} names a private seam`);
