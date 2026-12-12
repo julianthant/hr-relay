@@ -13,6 +13,7 @@ afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
 describe("required browser task captures", () => {
   for (const placement of ["finish", "task", "swallowed-failure"] as const) it(`enforces ${placement} capture before a task checkpoint`, async () => {
+    let swallowedCaptureFailure = false;
     const task = defineTask(ucpathDriver, SearchPersonOrg, {
       screenshots: "task",
       sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
@@ -20,7 +21,7 @@ describe("required browser task captures", () => {
         const output = await ctx.driver.searchPersonOrg(input);
         if (placement === "task") await ctx.captureScreenshot();
         if (placement === "swallowed-failure") {
-          try { await ctx.captureScreenshot(); } catch { /* Exercise a swallowed capture failure. */ }
+          try { await ctx.captureScreenshot(); } catch { swallowedCaptureFailure = true; }
         }
         ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
         return output;
@@ -46,6 +47,7 @@ describe("required browser task captures", () => {
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, placement === "swallowed-failure" ? "failed" : "done");
     assert.equal(captures, 1);
+    assert.equal(swallowedCaptureFailure, placement === "swallowed-failure");
     const checkpoint = h.authority.database.authority.runCheckpoints.latest("person-lookup", claimed.run.envelope.itemId, "searching");
     assert.equal(checkpoint === undefined, placement === "swallowed-failure");
   });
