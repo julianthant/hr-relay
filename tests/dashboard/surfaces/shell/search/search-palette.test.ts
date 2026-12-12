@@ -166,7 +166,7 @@ it("clears the active option when a filter removes every match", async () => {
   const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
   assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
   await act(async () => filterButton("Workflows").click());
-  assert.equal(document.querySelector('[role="option"]'), null);
+  assert.equal(document.querySelectorAll('[role="option"]').length, 0);
   assert.equal(input.hasAttribute("aria-activedescendant"), false);
   await act(async () => filterButton("All").click());
   assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
@@ -178,8 +178,8 @@ it("only shows pending run reads on filters that include runs", async () => {
   const pending = () => document.querySelector('[aria-label="Loading runs"]');
   assert.ok(pending());
   await act(async () => filterButton("Workflows").click());
-  assert.equal(pending(), null);
-  assert.equal(document.querySelector('[role="status"]')?.textContent, "No matches");
+  assert.equal(pending() === null, true);
+  assert.equal(document.querySelector('[role="dialog"] [role="status"]')?.textContent, "No matches");
   await act(async () => { document.querySelector('[role="listbox"]')!.dispatchEvent(new Event("scroll")); });
   assert.equal(more.mock.calls.length, 0);
   await act(async () => filterButton("Runs").click());
