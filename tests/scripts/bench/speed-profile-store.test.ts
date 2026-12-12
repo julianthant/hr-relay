@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
+import { prepareBenchProfile } from "../../../scripts/bench/profile-clone.js";
 import { upgradeStages, withLogCopy } from "../../../scripts/bench/speed-profile-store.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 
 vi.mock("../../../scripts/bench/profile-clone.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../scripts/bench/profile-clone.js")>(),
   prepareBenchProfile: vi.fn(),
+  refuseBenchKeychainWrites: vi.fn(),
 }));
 
 const migration = ["admission", "backup-closure", "backup", "migration", "readback"];
@@ -46,7 +48,10 @@ it.each(["relay-bench-seeded-", "relay-bench-run-"])("isolates each log push and
       initial.exec("CREATE TABLE timeline_events(run_id TEXT, message TEXT); INSERT INTO timeline_events VALUES ('target', 'original')");
     } finally { initial.close(); }
     for (let index = 0; index < 2; index++) {
+      vi.mocked(prepareBenchProfile).mockClear();
       await withLogCopy(root, async workspace => {
+        expect(workspace).not.toBe(root);
+        expect(prepareBenchProfile).toHaveBeenCalledExactlyOnceWith(workspace);
         const copy = new DatabaseSync(history(workspace));
         try {
           expect(rows(copy)).toEqual([{ message: "original" }]);
