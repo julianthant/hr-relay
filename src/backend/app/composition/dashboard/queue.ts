@@ -120,7 +120,7 @@ function laneReplica(context: LaneWarmContext): LaneReplica {
 }
 
 function replicaProjection(history: AuthorityDatabase, stateRoot: string, state: Pick<LaneReplica["state"], "facts">,
-  { clock, model }: { clock: Clock; model?: Parameters<ReturnType<QueueViewFactory>>[0]["entities"] }) {
+  { clock, model }: { clock: Clock; model?: Parameters<ReturnType<QueueViewFactory>>[0] }) {
   const reader = new RunRecordService({ database: history, clock, ids: systemIdFactory,
     publishQueued: () => { throw new Error("read-lane-write-refused"); }, resolveDescriptor: id => SERVER_REGISTRY[id]?.descriptor });
   const summaries = { ...composeQueueSummaries(history), activity: () => { throw new Error("read-lane-activity-unserved"); } };
@@ -135,7 +135,7 @@ function replicaProjection(history: AuthorityDatabase, stateRoot: string, state:
     timeline: history.authority.timelineEvents, stateRoot, clock, appVersion: laneAppVersion(),
     descriptorSetHash: LANE_DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(history.authority), queueCapabilities: workflowQueueCapabilities,
     descriptors: readableDescriptors, replica: true,
-    ...(model === undefined ? { reader: source, authority } : queueModelInputs(model, source, authority)),
+    ...(model === undefined ? { reader: source, authority } : queueModelInputs(model.entities, source, authority, model.dependencies)),
   });
 }
 
@@ -156,10 +156,11 @@ function replicaForRead(context: LaneReadContext): LaneReplica {
   return replica;
 }
 
-export const createQueueView: QueueViewFactory = (history, stateRoot) => ({ key, queue, entities, seq }) => {
+export const createQueueView: QueueViewFactory = (history, stateRoot) => model => {
+  const { key, queue, seq } = model;
   const day = LocalDateSchema.parse(key.slice("queue-day:".length).replace(/:rows$/u, ""));
   const facts = queue === undefined ? { workers: [], startupPending: [] } : admitProcessFacts(JSON.parse(queue.facts));
-  const projection = replicaProjection(history, stateRoot, { facts }, { clock: systemClock, model: entities });
+  const projection = replicaProjection(history, stateRoot, { facts }, { clock: systemClock, model });
   const builtAt = systemClock.nowMs();
   const validUntil = history.custody.nextDuoLeaseExpiry(builtAt);
   const value = history.dashboard.withDashboardQueueRead(() => projection.buildLaneDay(day, key.endsWith(":rows") ? true : undefined));

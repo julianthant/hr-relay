@@ -93,7 +93,7 @@ function dayRuns(model: ModelEntities, reader: Projection["reader"], day: string
   return rows.sort((a, b) => a.envelope.runId.localeCompare(b.envelope.runId));
 }
 
-export function queueModelInputs(model: ModelEntities, reader: Projection["reader"], authority: Projection["authority"]) {
+export function queueModelInputs(model: ModelEntities, reader: Projection["reader"], authority: Projection["authority"], dayDependencies = new Set<string>()) {
   const { runs, globals } = model;
   const { summaries } = reader;
   if (summaries === undefined) throw new Error("queue-model-summaries-required");
@@ -105,6 +105,7 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
       const entity = runs.get(id);
       return entity === undefined ? reader.read(id) : { state: "present", disposition: "live", run: entity.run };
     },
+    dayDependencies,
     dayRuns: day => dayRuns(model, reader, day),
   };
   const storedIntent = authority.writeInFlight?.bind(authority);

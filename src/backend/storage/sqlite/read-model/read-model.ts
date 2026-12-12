@@ -32,7 +32,7 @@ interface Host {
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
   readonly pending: Set<(failed?: readonly ViewKey[]) => void>;
-  readonly opens: Map<ViewKey, number>;
+  readonly opens: Map<ViewKey, Set<number>>;
   readonly send: (request: ModelRequest) => void;
 }
 
@@ -69,10 +69,10 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   });
 }
 
-function release(host: Host, key: ViewKey): void {
-  const count = host.opens.get(key) ?? 0;
-  if (count > 1) host.opens.set(key, count - 1);
-  else host.opens.delete(key);
+function release(host: Host, key: ViewKey, token: number): void {
+  const opens = host.opens.get(key);
+  if (!opens?.delete(token)) return;
+  if (opens.size === 0) host.opens.delete(key);
   issue(host, { kind: "model-release", key });
 }
 
@@ -84,15 +84,27 @@ function openRequest(host: Host, key: ViewKey): RequestBody {
 function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
     if (queue !== undefined) host.queue = queue;
-    host.opens.set(key, (host.opens.get(key) ?? 0) + 1);
-    signal.addEventListener("abort", () => { release(host, key); }, { once: true });
+    const token = host.issued + 1;
+    const opens = host.opens.get(key) ?? new Set<number>();
+    opens.add(token);
+    host.opens.set(key, opens);
+    signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
   return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, openRequest(host, key));
 }
 
+function refuseOpens(host: Host, key: ViewKey, acknowledged: number): void {
+  const opens = host.opens.get(key);
+  if (opens === undefined) return;
+  for (const token of opens) if (token <= acknowledged) opens.delete(token);
+  if (opens.size === 0) host.opens.delete(key);
+}
+
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
+  const failed = frame.state === "live" ? frame.failed?.map(failure => failure.key) : undefined;
   if (frame.state === "live") {
+    for (const key of failed ?? []) refuseOpens(host, key, frame.acknowledged);
     host.bodies.apply(frame.removed, frame.views.map(({ key, pinned, bodySeq, ...view }) => ({
       key, pinned, value: Object.freeze({ generation, seq: bodySeq ?? frame.seq, ...view }),
     })));
@@ -103,12 +115,12 @@ function publish(host: Host, frame: ModelFrame): void {
     host.acknowledged = 0;
     host.position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
   }
-  for (const settle of host.pending) settle(frame.state === "live" ? frame.failed : undefined);
+  for (const settle of host.pending) settle(failed);
 }
 
 function reopen(host: Host): void {
-  for (const [key, count] of host.opens) {
-    for (let index = 0; index < count; index += 1) issue(host, openRequest(host, key));
+  for (const [key, opens] of host.opens) {
+    for (let index = 0; index < opens.size; index += 1) issue(host, openRequest(host, key));
   }
 }
 

@@ -342,6 +342,13 @@ export function buildQueueDay(input: DayBuildInput): DayBuild {
     surfaces: rows.surfaces, readRun: id => deps.reader.read(id) });
   const wire = dayWire(input, { rows, attemptHistory, workers, counts });
   const { relationships, runIds, reusable } = rowSources(input, rows, workers.sharedRuns);
+  const dependencies = deps.reader.dayDependencies;
+  if (dependencies !== undefined) {
+    for (const row of rows.surfaces) dependencies.add(`row:${row.runId}`);
+    for (const id of runIds) dependencies.add(`run:${id}`);
+    for (const id of workers.observedWorkers) dependencies.add(`worker:${id}`);
+    for (const row of relationships) dependencies.add(`item:${JSON.stringify([row.workflowId, row.itemId])}`);
+  }
   return { wire, reusable, sources: { relationships, runIds, workerIds: [...workers.observedWorkers],
     month: { from: month.from, to: month.to, counts: wire.monthCounts } } };
 }

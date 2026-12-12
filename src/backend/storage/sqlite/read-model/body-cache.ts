@@ -8,6 +8,20 @@ interface Replacement<Value> {
 
 const MODEL_BODY_LIMIT = 64 * 1024 * 1024;
 
+type Reservations = ReadonlyMap<ViewKey, { readonly size: number; readonly pinned: boolean }>;
+
+function retainedBytes(entries: Reservations, pinned: number, replaced: ReadonlySet<ViewKey>): number {
+  for (const key of replaced) {
+    const held = entries.get(key);
+    if (held?.pinned) pinned -= held.size;
+  }
+  return pinned;
+}
+
+function* pinnedEntries(entries: Reservations) {
+  for (const [key, held] of entries) if (held.pinned) yield { key, size: held.size };
+}
+
 export function createModelBodyCache<Value extends { readonly body: string }>(limit = MODEL_BODY_LIMIT) {
   const entries = new Map<ViewKey, { readonly value: Value; readonly size: number; readonly pinned: boolean }>();
   let bytes = 0, pinnedBytes = 0;
@@ -18,6 +32,8 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
     entries.delete(key);
   };
   return {
+    remainingAfter: (replaced: ReadonlySet<ViewKey>) => limit - retainedBytes(entries, pinnedBytes, replaced),
+    pins: () => pinnedEntries(entries),
     get(key: ViewKey): Value | undefined {
       const held = entries.get(key);
       if (held === undefined) return undefined;
@@ -28,11 +44,7 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
     apply(removed: Iterable<ViewKey>, views: readonly Replacement<Value>[]): ViewKey[] {
       const next = new Map(views.map(({ key, value, pinned }) => [key, { value, pinned, size: Buffer.byteLength(value.body) }]));
       const obsolete = new Set([...removed, ...next.keys()]);
-      let total = pinnedBytes;
-      for (const key of obsolete) {
-        const previous = entries.get(key);
-        if (previous?.pinned) total -= previous.size;
-      }
+      let total = retainedBytes(entries, pinnedBytes, obsolete);
       for (const held of next.values()) if (held.pinned) total += held.size;
       if (total > limit) throw new Error("dashboard-read-model-pinned-body-limit");
       for (const key of obsolete) remove(key);

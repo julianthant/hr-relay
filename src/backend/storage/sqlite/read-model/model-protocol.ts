@@ -16,11 +16,14 @@ const ViewBodySchema = z.strictObject({ key: ViewKeySchema, body: z.string(), pi
   builtAt: z.number().optional(), validUntil: z.number().optional(), partial: z.boolean().optional() });
 export type ViewBody = z.infer<typeof ViewBodySchema>;
 
+const RefusalSchema = z.strictObject({ state: z.literal("refused"), key: ViewKeySchema, code: z.literal("DASHBOARD_READ_MODEL_UNAVAILABLE") });
+export type ViewRefusal = z.infer<typeof RefusalSchema>;
+
 export const ModelFrameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("rebuilding") }),
   z.strictObject({ state: z.literal("degraded") }),
   z.strictObject({ state: z.literal("live"), seq: z.int().nonnegative(), views: z.array(ViewBodySchema), removed: z.array(ViewKeySchema),
-    failed: z.array(ViewKeySchema).optional(), acknowledged: z.int().nonnegative() }),
+    failed: z.array(RefusalSchema).optional(), acknowledged: z.int().nonnegative() }),
 ]);
 export type ModelFrame = z.infer<typeof ModelFrameSchema>;
 
