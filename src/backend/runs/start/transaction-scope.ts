@@ -32,12 +32,17 @@ function checkpointOutput(checkpoint: NonNullable<ReturnType<typeof readRunCheck
   return node?.kind === "transaction" ? JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, checkpoint.output.value, "Transaction continuation", { checkpoint, schemaReader })) : checkpoint.output.value;
 }
 
+function dependencySkipped(context: Context, origin: Source, node: Nodes[number] | undefined) {
+  return (node?.kind === "task" || node?.kind === "gate" && node.resolvedBy === "operator")
+    && node.when !== undefined
+    && !evaluateNodeCondition(node.when, scopeFor(context, { ...origin, reader: undefined }, node.dependsOn));
+}
+
 function gateOutput(context: Context, origin: Source, dependency: string, node: Nodes[number] | undefined) {
   const { repositories, schemaReader } = context;
   const { source } = origin;
   const gate = readContinuationGate(repositories, source.envelope, dependency);
-  if (gate === undefined && (node?.kind === "task" || node?.kind === "gate" && node.resolvedBy === "operator") && node.when !== undefined
-    && !evaluateNodeCondition(node.when, scopeFor(context, { ...origin, reader: undefined }, node.dependsOn))) return undefined;
+  if (gate === undefined && dependencySkipped(context, origin, node)) return undefined;
   if (gate === undefined || node?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) {
     throw new RerunRefusedError("invalid-value", "Saved transaction dependency is unavailable.");
   }

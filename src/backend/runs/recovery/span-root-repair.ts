@@ -9,6 +9,7 @@ import { type Clock, systemClock, localDatePart } from "../../../rules/time/cloc
 import { FingerprintSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { SpanEventWireSchema } from "../../../models/events/types.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
+import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { copyStoppedSpanRoot } from "../../storage/sqlite/log-database-maintenance.js";
@@ -80,20 +81,27 @@ function repairSource(database: RepairDatabase, request: RepairRequest) {
   return { run, plan, session, actorId: session.origin.actorId, consumed: plan.consumedBy };
 }
 
-function requireStartOwner(database: RepairDatabase, request: RepairRequest, { plan, consumed, actorId }: ReturnType<typeof repairSource>) {
-  const command=database.authority.commands.get(consumed.commandId);
-  const audit=database.authority.commandAudits.findByCommand(consumed.commandId);
-  if(command===undefined || command.family!=="start" || command.type!=="start-run"
-    || command.target.startPlanId!==plan.startPlanId || command.target.workflowId!==plan.workflowId
-    || command.target.expectedVersion!==plan.version-1
-    || command.payload.descriptorFingerprint!==plan.descriptorFingerprint || command.payload.configFingerprint!==plan.configFingerprint
-    || command.payload.ingressSchemaHash!==plan.ingressSchemaHash || command.payload.canonicalInputSchemaHash!==plan.canonicalInputSchemaHash
-    || command.payload.inputFingerprint!==plan.inputFingerprint || command.requestedBy!==actorId) {
-    throw new Error(`span root repair run ${request.runId} has no exact settled start command owner`);
-  }
-  if (audit===undefined || !sameJson(audit.request,command) || audit.completedAt!==consumed.consumedAt
-    || audit.result.state!=="applied" || !audit.result.affectedTargets.some(target=>target.family==="run" && target.runId===request.runId) || !audit.versionChanges.some(change=>change.target.family==="run"
-      && change.target.runId===request.runId && change.before===0 && change.after===1)) {
+function matchesStartCommand(command: CommandRequest, { plan, actorId }: ReturnType<typeof repairSource>) {
+  return command.family === "start" && command.type === "start-run"
+    && command.target.startPlanId === plan.startPlanId && command.target.workflowId === plan.workflowId
+    && command.target.expectedVersion === plan.version - 1
+    && command.payload.descriptorFingerprint === plan.descriptorFingerprint
+    && command.payload.configFingerprint === plan.configFingerprint
+    && command.payload.ingressSchemaHash === plan.ingressSchemaHash
+    && command.payload.canonicalInputSchemaHash === plan.canonicalInputSchemaHash
+    && command.payload.inputFingerprint === plan.inputFingerprint && command.requestedBy === actorId;
+}
+
+function requireStartOwner(database: RepairDatabase, request: RepairRequest, source: ReturnType<typeof repairSource>) {
+  const { consumed } = source;
+  const command = database.authority.commands.get(consumed.commandId);
+  const audit = database.authority.commandAudits.findByCommand(consumed.commandId);
+  if (command === undefined || !matchesStartCommand(command, source)
+    || audit === undefined || !sameJson(audit.request, command) || audit.completedAt !== consumed.consumedAt
+    || audit.result.state !== "applied"
+    || !audit.result.affectedTargets.some(target => target.family === "run" && target.runId === request.runId)
+    || !audit.versionChanges.some(change => change.target.family === "run"
+      && change.target.runId === request.runId && change.before === 0 && change.after === 1)) {
     throw new Error(`span root repair run ${request.runId} has no exact settled start command owner`);
   }
 }

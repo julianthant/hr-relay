@@ -58,10 +58,11 @@ function assertStateNodes(run: RunRecord, authority: RunTimelineEvidenceSource["
 }
 
 type VisitNode = (id: string | undefined) => void;
+type VisitIdentity = (value: Readonly<{ runId: string; nodeId: string }> | undefined) => void;
 type Producer = NonNullable<NonNullable<RecordedAction["value"]>["producer"]>;
 
 function visitChildInputs(producer: Extract<Producer, { kind: "child-output" }>, run: RunRecord, node: VisitNode,
-  identity: (value: Readonly<{ runId: string; nodeId: string }> | undefined) => void) {
+  identity: VisitIdentity) {
   for (const input of producer.inputs ?? []) {
     if (input.identity?.runId === run.envelope.runId || input.identities?.some(value => value.runId === run.envelope.runId)) node(input.source.entryId);
     identity(input.identity);
@@ -69,8 +70,17 @@ function visitChildInputs(producer: Extract<Producer, { kind: "child-output" }>,
   }
 }
 
+function visitTransformationInputs(producer: Extract<Producer, { kind: "transformation" }>, node: VisitNode,
+  identity: VisitIdentity) {
+  for (const input of producer.inputs ?? []) {
+    if (input.source.kind === "task-output" || input.source.kind === "child-output") node(input.source.entryId);
+    for (const child of input.childResults ?? []) node(child.source.entryId);
+    for (const upstream of input.identities) identity(upstream);
+  }
+}
+
 function visitAction(value: RecordedAction | undefined, run: RunRecord, node: VisitNode) {
-  const identity = (value: Readonly<{ runId: string; nodeId: string }> | undefined) => {
+  const identity: VisitIdentity = value => {
     if (value?.runId === run.envelope.runId) node(value.nodeId);
   };
   if (value === undefined) return;
@@ -80,11 +90,7 @@ function visitAction(value: RecordedAction | undefined, run: RunRecord, node: Vi
     node(producer.entryId);
     identity(producer.source);
   } else if (producer?.kind === "transformation") {
-    for (const input of producer.inputs ?? []) {
-      if (input.source.kind === "task-output" || input.source.kind === "child-output") node(input.source.entryId);
-      for (const child of input.childResults ?? []) node(child.source.entryId);
-      for (const upstream of input.identities) identity(upstream);
-    }
+    visitTransformationInputs(producer, node, identity);
   } else if (producer?.kind === "child-output") {
     node(producer.entryId);
     identity(producer.source);

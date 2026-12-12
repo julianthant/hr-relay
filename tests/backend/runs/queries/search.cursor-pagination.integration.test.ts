@@ -22,7 +22,7 @@ function resolveMeasuredSearchDescriptor(workflowId: string) {
 
 describe("cross-date search service", () => {
   it("authenticates search cursors and snapshot tokens at one signature comparison", () => {
-    const source = readFileSync(new URL("../../../../src/backend/runs/queries/search.ts", import.meta.url), "utf8");
+    const source = readFileSync(new URL("../../../../src/backend/runs/queries/search-tokens.ts", import.meta.url), "utf8");
     assert.equal([...source.matchAll(/\btimingSafeEqual\s*\(/gu)].length, 1);
   });
 

@@ -1,6 +1,5 @@
 import type { Clock } from "../../../rules/time/clock.js";
 import { FingerprintSchema, NonNegativeIntSchema } from "../../../rules/identity/ids.js";
-import type { RunRecord } from "../../../models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";

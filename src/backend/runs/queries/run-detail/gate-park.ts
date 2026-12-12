@@ -31,7 +31,7 @@ function identityGate(deps: RunDetailQueryDeps, authority: RunRecord) {
 }
 
 function buildIdentityGatePayload(deps: RunDetailQueryDeps, authority: RunRecord): unknown {
-  const read = readIdentityGate(deps, authority);
+  const read = identityGate(deps, authority);
   if (read.state === "missing") return read;
   const { facts } = read;
   const actions = ActionDescriptorWireSchema.array().parse(identityGateActions(facts));
