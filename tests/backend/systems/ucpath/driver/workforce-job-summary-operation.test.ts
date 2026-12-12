@@ -20,15 +20,11 @@ const OBSERVED_AT = "2026-11-17T10:00:00.000Z";
 const NAME = "Rivera Quinn";
 const ACTIVE = { state: "present", value: "Active" } as const;
 
-/** Left frozen row: Org Relationship, Empl Record, Effective Date, Seq. */
 const left = (record: string, date: string, seq = "0") => ["EMP", record, date, seq];
-/** Work Location right row: Position, Description, Company, Dept ID, Department, Location, Business Unit, Supervisor, row header. */
 const location = (position: string, title: string, deptId = "000412", department = "HOUSING/DINING/HOSPITALITY") =>
   [position, title, "UCS", deptId, department, "6840-1", "SDCMP", "Avery Example", ""];
-/** Job Information right row: Job Code, Description, descriptive columns, Expected Job End Date, trailing blanks. */
 const job = (code: string, title: string, endDate: string) => [code, title, "PSS", "Active", "Variable", "17.60", "0.440000", "Nonexempt", endDate, "", ""];
 
-/** Shaped like the live 2026-08-20 grid: STDT 2 rows, then a promotion to STDT 3 effective 03/29/2026; each row's end date is not its effective date. */
 const PROMOTION_DATES = ["01/31/2025", "06/20/2025", "12/21/2025", "03/29/2026", "03/29/2026", "06/12/2026", "06/21/2026"];
 const PROMOTION_TITLES = ["STDT 2", "STDT 2", "STDT 2", "STDT 3", "STDT 3", "STDT 3", "STDT 3"];
 const PROMOTION_END_DATES = ["06/30/2025", "09/21/2025", "06/30/2026", "06/30/2026", "06/30/2026", "06/30/2026", "09/20/2026"];
@@ -116,6 +112,13 @@ describe("pickRowInEffect", () => {
     const picked = pickRowInEffect(pairJobSummaryGrid(tie.workLocation, tie.jobInformation), undefined);
     assert.equal(picked.jobInformation[1], "STDT 2");
   });
+
+  it("picks the later grid row when date and sequence match, regardless of input order", () => {
+    const tie = gridsFor("0", ["03/29/2026", "03/29/2026"], ["STDT 2", "STDT 3"], ["", ""], ["1", "1"]);
+    const tiedRows = pairJobSummaryGrid(tie.workLocation, tie.jobInformation);
+    assert.equal(pickRowInEffect(tiedRows, undefined).jobInformation[1], "STDT 3");
+    assert.equal(pickRowInEffect([...tiedRows].reverse(), undefined).jobInformation[1], "STDT 3");
+  });
 });
 
 describe("deriveWorkforceJobRow", () => {
@@ -169,7 +172,6 @@ function resultRow(rowIndex: number, emplRecord: string, payrollStatus: string):
   return { rowIndex, emplRecord, jobCode: "004920", payrollStatus };
 }
 
-/** A scripted page: each search answers the same outcome, each drill opens the detail listed for that result row. */
 function scriptedPage(outcome: WorkforceJobSummarySearchOutcome, details: readonly WorkforceJobSummaryDetail[]) {
   const calls: string[] = [];
   let open: WorkforceJobSummaryDetail | undefined = outcome.kind === "detail" ? details[0] : undefined;

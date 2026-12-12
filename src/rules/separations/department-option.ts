@@ -1,16 +1,11 @@
-/** Resolving a UCPath department to the EXACT visible text of the Kuali `Department*` option that names it: the 6-digit code is the key, and an unresolvable department refuses by name. */
 import { z } from "zod";
 import type { UcpathJobCell } from "../../models/ui/ucpath-job-summary.js";
 import { KualiDepartmentOptionSchema } from "../../models/ui/kuali-separation-finalization.js";
 
 export const DEPARTMENT_OPTION_REFUSAL_CODES = [
-  /** The UCPath department ID is blank or nonnumeric. */
   "department-code-unreadable",
-  /** No option on the live control carries that dept id. */
   "department-code-not-offered",
-  /** Two or more options carry it, so "the" option does not exist. */
   "department-option-ambiguous",
-  /** An option matched and its text cannot be staged (the blank sentinel, padding, non-ASCII). */
   "department-option-unusable",
 ] as const;
 const DepartmentOptionRefusalCodeSchema = z.enum(DEPARTMENT_OPTION_REFUSAL_CODES);
@@ -18,15 +13,10 @@ const DepartmentOptionRefusalCodeSchema = z.enum(DEPARTMENT_OPTION_REFUSAL_CODES
 const DepartmentOptionResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("resolved"),
-    /** The option's visible text, VERBATIM — the value the driver will select. */
     option: KualiDepartmentOptionSchema,
-    /** The option's own leading code, as the control rendered it. */
     departmentCode: z.string().regex(/^\d+$/u),
-    /** The option's text after `<code> - `, so the two names can be compared by a human. */
     optionDescription: z.string().min(1),
-    /** What UCPath called this department, retained exactly in the identity packet. */
     ucpathDepartment: z.string().min(1),
-    /** How many options the control carried — §3.2's evidence, and the drift signal. */
     observedOptionCount: z.number().int().positive(),
   }),
   z.strictObject({
@@ -37,22 +27,18 @@ const DepartmentOptionResolutionSchema = z.discriminatedUnion("state", [
 ]);
 type DepartmentOptionResolution = z.infer<typeof DepartmentOptionResolutionSchema>;
 
-/** An absent cell renders as its OWN reason, never as a blank: `""` and "the grid rendered this cell empty" are different facts. */
 function cellText(cell: UcpathJobCell): string {
   return cell.state === "present" ? cell.value : `(unreadable: ${cell.reason})`;
 }
 
-/** The leading numeric code of a `"CODE - Name"` option, or `""` when it has none (Kuali's `- - -` sentinel has none, which is why it can never match). */
 export function kualiDepartmentOptionCode(option: string): string {
   return /^\s*(\d+)\s*-/u.exec(option)?.[1] ?? "";
 }
 
-/** The description half of a `"CODE - Name"` option, trimmed; the option text is only ever displayed, so it is not lowercased for matching. */
 export function kualiDepartmentOptionDescription(option: string): string {
   return option.replace(/^\s*\d+\s*-\s*/u, "").trim();
 }
 
-/** Two dept codes name the same department when they are equal as numbers, so a zero-padded code matches its unpadded spelling; this is NOT a fuzzy tier. */
 export function sameDepartmentCode(left: string, right: string): boolean {
   const canonical = (value: string): string | undefined => {
     const trimmed = value.trim();
@@ -64,11 +50,8 @@ export function sameDepartmentCode(left: string, right: string): boolean {
   return a !== undefined && a === b;
 }
 
-/** Resolve the one Kuali `Department*` option this separation must be staged against, against the COMPLETE option list the run read off this document's own control. */
 export function resolveKualiDepartmentOption(input: Readonly<{
-  /** Preserve the department read's absent arm. */
   deptId: UcpathJobCell;
-  /** The UCPath *Department* description cell, with its absent arm. */
   department: UcpathJobCell;
   observedOptions: readonly string[];
 }>): DepartmentOptionResolution {
@@ -94,9 +77,7 @@ export function resolveKualiDepartmentOption(input: Readonly<{
     });
   }
 
-  const matches = input.observedOptions.filter(
-    (option) => sameDepartmentCode(kualiDepartmentOptionCode(option), code),
-  );
+  const matches = input.observedOptions.filter(option => sameDepartmentCode(kualiDepartmentOptionCode(option), code));
   if (matches.length === 0) {
     return DepartmentOptionResolutionSchema.parse({
       state: "refused",
@@ -118,7 +99,12 @@ export function resolveKualiDepartmentOption(input: Readonly<{
     });
   }
 
-  const option = matches[0] ?? "";
+  return resolveMatchedOption(matches[0] ?? "", code, ucpathDepartment, input.observedOptions.length);
+}
+
+function resolveMatchedOption(
+  option: string, code: string, ucpathDepartment: string, observedOptionCount: number,
+): DepartmentOptionResolution {
   const parsed = KualiDepartmentOptionSchema.safeParse(option);
   if (!parsed.success) {
     return DepartmentOptionResolutionSchema.parse({
@@ -146,6 +132,6 @@ export function resolveKualiDepartmentOption(input: Readonly<{
     departmentCode: kualiDepartmentOptionCode(option),
     optionDescription,
     ucpathDepartment,
-    observedOptionCount: input.observedOptions.length,
+    observedOptionCount,
   });
 }

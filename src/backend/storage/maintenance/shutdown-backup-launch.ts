@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import { inspectStoppedStore, storeOwner } from "../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { fsyncPath, writePrivateStage } from "../private-path.js";
@@ -104,6 +105,8 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
+    source.assertUnchanged();
+    inspectStoppedStore(storeOwner(receipt.machine, receipt.profileId), "stop");
     issueStartupReceipt(receipt, source, claim);
   } catch (error) {
     try { source.dispose(); }

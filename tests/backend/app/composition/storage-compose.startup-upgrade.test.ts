@@ -1,3 +1,4 @@
+import { inspectStartupStore } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
@@ -14,6 +15,10 @@ import * as upgrades from "../../../../src/backend/storage/maintenance/upgrade.j
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 
+vi.mock("../../../../src/backend/storage/admission/stopped-store-witness.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/admission/stopped-store-witness.js")>(),
+  inspectStartupStore: vi.fn(),
+}));
 vi.mock("../../../../src/backend/storage/maintenance/upgrade.js", { spy: true });
 
 it.each([false, true])("checks every registered ready person before any upgrade (invalid peer: %s)", async invalidPeer => {
@@ -43,6 +48,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
     return { state: "upgraded", fromSchemaVersion: 8, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" };
   });
   try {
+    const witness = vi.mocked(inspectStartupStore).mockClear();
     const pendingUpgrade = upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
     assert.equal(browserUpgrade.mock.calls.length, 1); assert.deepEqual(events, []);
     browserGate.resolve();
@@ -56,6 +62,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
       await upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
       assert.equal(upgrade.mock.calls.length, before);
     }
+    assert.deepEqual(witness.mock.calls.map(([, id]) => id), invalidPeer ? [first] : [first, second, second]);
     assert.equal(browserUpgrade.mock.calls.length, acquire.mock.calls.length);
   } finally { browserGate.resolve(); upgrade.mockRestore(); inspect.mockRestore(); acquire.mockRestore(); await lifetime.close(); rmSync(workspace, { recursive: true }); }
 });

@@ -1,6 +1,7 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const STORAGE_ERRORS = Object.freeze({
+  STORAGE_STOPPED_STORE_WITNESS_REFUSED: catalogEntry("Relay cannot verify the last saved writes and deleted runs. This person stays signed out.", EmptyParametersSchema),
   STORAGE_AUTOMATIC_BACKUP_FAILED: catalogEntry("The shutdown backup could not be verified, so shutdown was not clean.", EmptyParametersSchema),
   STORAGE_AUTOMATIC_REPAIR_REFUSED: catalogEntry("Saved data could not be repaired. It is kept; they stay signed out.", EmptyParametersSchema),
   STORAGE_PROFILE_UPGRADE_UNRESOLVED_WRITES: catalogEntry("Saved data was not updated; an earlier write is unsettled. They stay signed out.", EmptyParametersSchema),
