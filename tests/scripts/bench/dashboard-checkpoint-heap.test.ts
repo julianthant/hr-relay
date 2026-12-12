@@ -10,6 +10,11 @@ import {
 import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-report.js";
 
 const MiB = 1024 * 1024;
+const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
+function byteProbe(options: Parameters<typeof createHeapProbe>[0]) {
+  const probe = createHeapProbe(options);
+  return { ...probe, ready: (rss: number) => probe.ready(memory(rss)), rss: (rss: number) => probe.rss(memory(rss)) };
+}
 const created: string[] = [];
 const workers: Worker[] = [];
 afterEach(async () => {
@@ -52,14 +57,14 @@ it.each(["statistics unavailable", "ERR_WORKER_NOT_RUNNING"])("refuses a live wo
   const failure = new Error(message);
   const worker = { threadId: 7, threadName: "live", getHeapStatistics: () => Promise.reject(failure) };
   const read = vi.fn(() => readHeapBreakdown([worker])).mockResolvedValueOnce(breakdown(100 * MiB));
-  const probe = createHeapProbe({ directory: "unused", profiled: false, read });
+  const probe = byteProbe({ directory: "unused", profiled: false, read });
   await probe.ready(100 * MiB);
   await expect(probe.rss(120 * MiB)).rejects.toThrow("checkpoint-heap-worker-read-failed");
   expect(() => probe.result()).toThrow("checkpoint-heap-worker-read-failed");
 });
 
 it("refuses an unfinished worker heap read at checkpoint publication", async () => {
-  const probe = createHeapProbe({ directory: "unused", profiled: false, read: () => Promise.resolve(breakdown(MiB)) });
+  const probe = byteProbe({ directory: "unused", profiled: false, read: () => Promise.resolve(breakdown(MiB)) });
   const pending = probe.ready(MiB);
   expect(() => probe.result()).toThrow("checkpoint-heap-read-pending");
   await pending;
@@ -69,7 +74,7 @@ it("refuses an unfinished worker heap read at checkpoint publication", async () 
 it("keeps the breakdown at ready and the one at the highest RSS, reading again only after 16 MiB of growth", async () => {
   const readings = [breakdown(100 * MiB), breakdown(140 * MiB), breakdown(120 * MiB)];
   const read = vi.fn(() => Promise.resolve(readings.shift() ?? breakdown(0)));
-  const probe = createHeapProbe({ directory: "unused", profiled: false, read });
+  const probe = byteProbe({ directory: "unused", profiled: false, read });
   expect(probe.result()).toEqual({ heapReady: undefined, heapPeak: undefined });
   await probe.ready(100 * MiB);
   expect(probe.rss(110 * MiB)).toBeUndefined();
@@ -93,7 +98,7 @@ it.each(["ready", "peak"])("refuses an unanswered %s allocation capture after wo
   const worker = { threadId: 7, threadName: "live", getHeapStatistics: vi.fn(() => Promise.resolve({
     used_heap_size: MiB, total_heap_size: 2 * MiB, external_memory: 0,
   })) };
-  const probe = createHeapProbe({ directory, profiled: true, read: () => readHeapBreakdown([worker]) });
+  const probe = byteProbe({ directory, profiled: true, read: (context, observation) => readHeapBreakdown([worker], undefined, context, observation) });
   const session = connect.mock.contexts[0];
   connect.mockRestore();
   if (!(session instanceof Session)) throw new Error("missing inspector session");
@@ -123,7 +128,7 @@ it.each(["ready", "peak"])("refuses an unanswered %s allocation capture after wo
 it("writes a live heap profile for the main thread and for a worker started after sampling began", async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
   created.push(directory);
-  const probe = createHeapProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
   const worker = new Worker(`
     const { parentPort } = require("node:worker_threads");
     globalThis.kept = Array.from({ length: 200000 }, (_, index) => ({ index, text: "kept-" + index }));

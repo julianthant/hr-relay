@@ -189,15 +189,16 @@ function startCheckpointProbe(directory: string): void {
   let peak = 0, samples = 0, quit: { at: number; epochMs: number; rss: number } | undefined, timer: NodeJS.Timeout | undefined;
   const markReady = () => {
     if (ready !== undefined) return;
-    ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
+    const memory = process.memoryUsage();
+    ready = { epochMs: systemClock.nowMs(), rss: memory.rss };
     peak = ready.rss;
-    void heap.ready(ready.rss);
+    void heap.ready(memory);
     timer = setInterval(() => {
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       if (++samples % rssEverySamples !== 0) return;
-      const rss = process.memoryUsage.rss();
-      peak = Math.max(peak, rss);
-      void heap.rss(rss);
+      const sample = process.memoryUsage();
+      peak = Math.max(peak, sample.rss);
+      void heap.rss(sample);
     }, sampleMs).unref();
   };
   Object.defineProperty(process, "send", { configurable: true, value(...args: unknown[]): unknown {

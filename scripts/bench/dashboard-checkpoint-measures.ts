@@ -53,13 +53,14 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
   const each = (select: (launch: CheckpointLaunch) => number) => launches.map(select);
   const reads = (screen: string, read: ScreenRead["read"]) => launches.flatMap(launch =>
     launch.reads.filter(entry => entry.screen === screen && entry.read === read).map(entry => entry.ms));
+  const streams = launches.flatMap(({ dayStream }) => dayStream === undefined ? [] : [dayStream.responseEpochMs - dayStream.requestEpochMs]);
   const queuePaint = launches.flatMap(launch => launch.reads.filter(entry => entry.screen === "Queue" && entry.read === "first")
     .map(entry => launch.backendReadyMs + entry.ms));
   return [
     { name: "Launch to backend ready", unit: "ms", samples: each(launch => launch.backendReadyMs), target: { p: "p95", limit: 1000 } },
     { name: "Launch to first Queue paint", unit: "ms", samples: queuePaint },
     { name: "First day stream, request to response", unit: "ms",
-      samples: launches.flatMap(({ dayStream }) => dayStream === undefined ? [] : [dayStream.responseEpochMs - dayStream.requestEpochMs]) },
+      samples: streams.length === launches.length ? streams : [] },
     ...screens.flatMap<CheckpointMeasure>(screen => [
       { name: `${screen} first read`, unit: "ms", samples: reads(screen, "first"), target: { p: "p95", limit: 1000 }, ...noted(screen) },
       { name: `${screen} warm read`, unit: "ms", samples: reads(screen, "warm"), target: { p: "p95", limit: 150 }, ...noted(screen) },

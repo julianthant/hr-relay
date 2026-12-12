@@ -117,6 +117,7 @@ its traces list the top inclusive functions on the window's main thread for each
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
 day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
 unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
+If any timed launch lacks that response, the stream aggregate is unmeasured and the command exits 1. Queue paint timings remain available.
 The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
 ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
 must supply a function name, URL, line and column. Names and URLs may be empty strings.
@@ -126,11 +127,12 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
-Successive growth requests have distinct files. The report shows the last requested growth profiles
-with the RSS that triggered them, even when an earlier request finishes later.
+Successive growth requests have distinct files. The command validates every allocation profile before publication.
+The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
-from the ready request. When peak RSS falls between heap reads or first occurs at quit, the report marks
+from the ready request. Each read takes RSS and main-thread counters together before requesting allocation profiles.
+When peak RSS falls between heap reads or first occurs at quit, the report marks
 the peak split unmeasured and shows the last growth breakdown at its own RSS if one exists. A timed
 aggregate needs a peak breakdown from every launch. The finisher CPU profile must contain valid samples.
 Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before

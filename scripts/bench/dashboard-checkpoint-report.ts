@@ -262,7 +262,7 @@ export function laneAttribution(launch: CheckpointLaunch, lane: { name: string; 
 
 type HeapNode = { callFrame: CallFrame; selfSize: number; children: HeapNode[] };
 const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.object({ callFrame: CallFrameSchema, selfSize: z.number(), children: z.array(HeapNodeSchema) }));
-const HeapProfileSchema = z.object({ head: HeapNodeSchema });
+export const HeapProfileSchema = z.object({ head: HeapNodeSchema });
 const MiB = 1024 * 1024;
 const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
 

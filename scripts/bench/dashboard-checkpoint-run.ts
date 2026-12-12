@@ -10,7 +10,7 @@ import { checkpointDataMode, type CheckpointMode } from "./dashboard-checkpoint-
 import { checkpointLaunchKinds, launchInOrder } from "./dashboard-checkpoint-order.js";
 import { runCheckpointPairs } from "./dashboard-checkpoint-pairs.js";
 import {
-  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
+  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, heapAttribution, heapBreakdownList, HeapProfileSchema, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
@@ -56,8 +56,11 @@ function heapSection(profiled: CheckpointLaunch, output: string, files: readonly
   const last = files.findLast(entry => entry.role.startsWith("growth-") && entry.id.endsWith(".heapprofile"));
   const profiles = files.flatMap(entry => {
     const file = heapProfileFile(entry.id);
-    if (file === undefined || (file.moment === "peak" && entry.role !== last?.role)) return [];
-    return [{ ...file, profile: readArtifact(output, entry) }];
+    if (file === undefined) return [];
+    const profile = HeapProfileSchema.safeParse(readArtifact(output, entry));
+    if (!profile.success) throw new Error(`checkpoint-heap-profile-invalid: ${entry.id}`, { cause: profile.error });
+    if (file.moment === "peak" && entry.role !== last?.role) return [];
+    return [{ ...file, profile: profile.data }];
   }).sort((a, b) => moments.indexOf(a.moment) - moments.indexOf(b.moment) || a.thread.localeCompare(b.thread));
   if (!profiles.some(entry => entry.moment === "ready" && entry.thread === "main")) throw new Error("checkpoint-heap-profile-missing");
   const { heapReady, heapPeak, heapGrowth, rssPeakBytes } = profiled.probe;

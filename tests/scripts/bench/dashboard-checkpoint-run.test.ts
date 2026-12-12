@@ -98,13 +98,13 @@ function reply(session: Session, params: Record<string, unknown>, scenario: stri
   else emit();
 }
 
-function read(scenario: string, captures: Ledger, context: CaptureContext) {
+function read(scenario: string, captures: Ledger, context: CaptureContext, observation: NodeJS.MemoryUsage) {
   const getHeapStatistics = () => {
     if (scenario === "statistics") return Promise.reject(new Error("live read failed"));
     if (scenario === "exited") return Promise.reject(Object.assign(new Error("gone"), { code: "ERR_WORKER_NOT_RUNNING" }));
     return Promise.resolve({ used_heap_size: 1, total_heap_size: 2, external_memory: 0 });
   };
-  return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures, context);
+  return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures, context, observation);
 }
 
 function attachWorkers(sessions: Session[], scenario: string) {
@@ -125,9 +125,9 @@ async function reorderedReads(directory: string, profiled: boolean, captures: Le
   const ready = Promise.withResolvers<HeapBreakdown>();
   const read = vi.fn(() => Promise.resolve(breakdown(120, 9))).mockReturnValueOnce(ready.promise);
   const probe = createHeapProbe({ directory, profiled, captures, read });
-  const pending = probe.ready(100 * MiB);
-  await probe.rss(120 * MiB);
-  if (scenario === "between") expect(probe.rss(128 * MiB)).toBeUndefined();
+  const pending = probe.ready(memory(100, 10));
+  await probe.rss(memory(120, 10));
+  if (scenario === "between") expect(probe.rss(memory(128, 10))).toBeUndefined();
   ready.resolve(breakdown(100, 3));
   await pending;
   probe.quit((scenario === "quit peak" ? 132 : 100) * MiB);
@@ -144,7 +144,7 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
     return;
   }
   let reading = scenario === "exited" ? "exited" : "ok";
-  const probe = createHeapProbe({ directory, profiled, captures, read: context => read(reading, captures, context) });
+  const probe = createHeapProbe({ directory, profiled, captures, read: (context, observation) => read(reading, captures, context, observation) });
   if (profiled) attachWorkers(sessions, scenario);
   await probe.ready(memory(100, 10));
   if (["reverse", "empty growth", "snapshot"].includes(scenario)) {
@@ -153,9 +153,9 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
   }
   if (profiled && scenario === "statistics") {
     reading = "statistics";
-    await expect(probe.rss(120 * MiB)).rejects.toThrow("checkpoint-heap-worker-read-failed");
+    await expect(probe.rss(memory(120, 10))).rejects.toThrow("checkpoint-heap-worker-read-failed");
   }
-  if (scenario.endsWith("peak")) await probe.rss(164 * MiB);
+  if (scenario.endsWith("peak")) await probe.rss(memory(164, 20));
   profile?.stopLanes();
   probe.quit(100 * MiB);
   profile?.write();
@@ -164,7 +164,7 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
 async function launch(directory: string, scenario: string) {
   const captures = launchLedger(directory);
   await sample(directory, scenario, captures);
-  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228], ["snapshot", 228]]);
+  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228], ["snapshot", 228], ["empty growth", 228]]);
   const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1,
     rssReadyBytes: 100 * MiB, rssPeakBytes: (peak.get(scenario) ?? 100) * MiB, rssQuitBytes: (scenario === "quit peak" ? 132 : 100) * MiB,
     stalls: [], profileStartEpochMs: 1 };
