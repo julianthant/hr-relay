@@ -104,13 +104,17 @@ function seedSecondMember(f: OcrFixture, live: ReturnType<typeof pieces>) {
     displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
 }
 
+function retryScenario(failedMemberOnly = false): { pages: typeof facts; onbaseFiling: "skip" | "file" } {
+  return failedMemberOnly ? { pages: facts.slice(1), onbaseFiling: "skip" } : { pages: facts, onbaseFiling: "file" };
+}
+
 async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
-  const pages = options.failedMemberOnly ? facts.slice(1) : facts;
+  const { pages, onbaseFiling } = retryScenario(options.failedMemberOnly);
   const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture(pages.length));
   live.filing.next.unavailable = options.filingFailures ?? 0;
   const ids = sequentialIdFactory("b");
   const f = await (startSteps === undefined ? world : starts).fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
-    dryRun, rosterSheets: options.rosterSheets, onbaseFiling: options.failedMemberOnly ? "skip" : "file",
+    dryRun, rosterSheets: options.rosterSheets, onbaseFiling,
     ...(startSteps === undefined ? { reviewedPages: pages } : { startSteps }),
     onHarness: ({ authority }) => {
       live.clock.current = authority.clock;
