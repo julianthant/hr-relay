@@ -160,3 +160,14 @@ it("leaves Enter on a search filter to the button without launching the selected
   assert.equal(onAction.mock.calls.length, 0);
   assert.equal(button.getAttribute("aria-pressed"), "true");
 });
+
+it("clears the active option when a filter removes every match", async () => {
+  await openSearch();
+  const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(document.querySelector('[role="option"]'), null);
+  assert.equal(input.hasAttribute("aria-activedescendant"), false);
+  await act(async () => filterButton("All").click());
+  assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
+});
