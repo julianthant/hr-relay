@@ -49,7 +49,11 @@ it.each([false, true])("proves three startup pages across unrelated commits and 
     expect(keys).toEqual(insert ? [...pages, ...pages] : pages);
     expect(new Set([start, ...sequences]).size).toBe(keys.length + 1);
     expect(rebuild).toHaveBeenNthCalledWith(1, { start, runs });
-    expect(rebuild.mock.results.map(result => result.value)).toEqual(insert ? ["stale", "rebuilt"] : ["rebuilt"]);
+    const outcomes = rebuild.mock.results.map(result => {
+      if (result.type !== "return") throw new Error(`unexpected rebuild result: ${result.type}`);
+      return result.value;
+    });
+    expect(outcomes).toEqual(insert ? ["stale", "rebuilt"] : ["rebuilt"]);
     if (insert) expect(rebuild).toHaveBeenNthCalledWith(2, { start: sequences[2], runs: [added, ...runs] });
   } finally { await world.dispose(); }
 });
