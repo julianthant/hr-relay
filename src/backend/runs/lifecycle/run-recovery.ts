@@ -63,57 +63,11 @@ export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, 
       return refused({ reason: "conflict", currentVersion: run.version });
     }
     const held = runClaim(run);
-    if (held !== undefined) {
-      if (request.claim !== undefined
-        && (request.claim.workerId !== held.workerId
-          || request.claim.claimGeneration !== held.claimGeneration)) {
-        return refused({ reason: "lost" });
-      }
-      if (request.claim === undefined) {
-        return refused({
-          reason: "illegal-transition",
-          from: run.lifecycle.state,
-          to: "queued",
-          message: "a claimed run requires its claim fence",
-        });
-      }
-
-    } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted")) {
-      return refused({
-        reason: "illegal-transition",
-        from: run.lifecycle.state,
-        to: "queued",
-        message: "only an owned or terminal interrupted run may be requeued",
-      });
-    }
+    const denied = requeueRefusal(run, request, held);
+    if (denied !== undefined) return denied;
     const now = dependencies.clock.now().toISOString();
-    let unfinished = repositories.writeIntents.listAttemptingByItem({
-      workflowId: run.envelope.workflow, itemId: run.envelope.itemId,
-    })[0] ?? repositories.writeIntents.listByRun(request.runId).find(intent => intent.status === "parked");
-    if (unfinished !== undefined) {
-      let message = unfinished.status === "parked" ? unfinished.message
-        : `run ${request.runId} has an unfinished attempting write intent ${unfinished.writeIntentId}; recovery must settle it before release`;
-      if (held === undefined || (run.lifecycle.state !== "running" && unfinished.status !== "parked")) return {
-        state: "recovery-required", run, writeIntentId: unfinished.writeIntentId,
-        intentGeneration: unfinished.generation, parked: false, message,
-      };
-      if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
-        unfinished = repositories.writeIntents.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
-          expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown",
-          message: "The write check lost its worker claim; check again to read the target system.",
-          authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-claim-lost"), now });
-        if (unfinished.status !== "parked") throw new Error("write-recheck-park-required");
-        message = unfinished.message;
-      }
-      const parked = port.transitionRun(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
-        claim: { workerId: held.workerId, claimGeneration: held.claimGeneration },
-        lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId,
-          intentGeneration: unfinished.generation, parkedAt: now, code: unfinished.status === "parked" ? unfinished.parkedCode : "unknown", message }, now });
-      if (parked.state !== "applied") return refused({ reason: "lost" });
-      port.recordJournal(repositories, journal.command, journalRun(parked.run));
-      return { state: "recovery-required", run: parked.run, writeIntentId: unfinished.writeIntentId,
-        intentGeneration: unfinished.generation, parked: true, message };
-    }
+    const recovery = parkUnfinished(repositories, port, { run, request, held, now, journal });
+    if (recovery !== undefined) return recovery;
     const result = run.cancelRequested === true && held !== undefined
       ? port.transitionRun(repositories, {
           runId: request.runId,
@@ -143,12 +97,75 @@ export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, 
   });
 }
 
+type RequeueRequest = z.infer<typeof CanonicalRequeueRequestSchema>;
+type Held = ReturnType<typeof runClaim>;
+
+function requeueRefusal(run: RunRecord, request: RequeueRequest, held: Held) {
+  if (held !== undefined) {
+    if (request.claim !== undefined
+      && (request.claim.workerId !== held.workerId
+        || request.claim.claimGeneration !== held.claimGeneration)) {
+      return refused({ reason: "lost" });
+    }
+    if (request.claim === undefined) {
+      return refused({
+        reason: "illegal-transition",
+        from: run.lifecycle.state,
+        to: "queued",
+        message: "a claimed run requires its claim fence",
+      });
+    }
+
+  } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted")) {
+    return refused({
+      reason: "illegal-transition",
+      from: run.lifecycle.state,
+      to: "queued",
+      message: "only an owned or terminal interrupted run may be requeued",
+    });
+  }
+}
+
+function parkUnfinished(repositories: AuthorityRepositories, port: RecoveryPort, context: {
+  run: RunRecord; request: RequeueRequest; held: Held; now: string;
+  journal: Extract<ReturnType<RecoveryPort["inspectJournal"]>, { state: "new" }>;
+}): RunRecoveryOutcome | undefined {
+  const { run, request, held, now, journal } = context;
+  let unfinished = repositories.writeIntents.listAttemptingByItem({
+    workflowId: run.envelope.workflow, itemId: run.envelope.itemId,
+  })[0] ?? repositories.writeIntents.listByRun(request.runId).find(intent => intent.status === "parked");
+  if (unfinished !== undefined) {
+    let message = unfinished.status === "parked" ? unfinished.message
+      : `run ${request.runId} has an unfinished attempting write intent ${unfinished.writeIntentId}; recovery must settle it before release`;
+    if (held === undefined || (run.lifecycle.state !== "running" && unfinished.status !== "parked")) return {
+      state: "recovery-required", run, writeIntentId: unfinished.writeIntentId,
+      intentGeneration: unfinished.generation, parked: false, message,
+    };
+    if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
+      unfinished = repositories.writeIntents.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
+        expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown",
+        message: "The write check lost its worker claim; check again to read the target system.",
+        authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-claim-lost"), now });
+      if (unfinished.status !== "parked") throw new Error("write-recheck-park-required");
+      message = unfinished.message;
+    }
+    const parked = port.transitionRun(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
+      claim: { workerId: held.workerId, claimGeneration: held.claimGeneration },
+      lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId,
+        intentGeneration: unfinished.generation, parkedAt: now, code: unfinished.status === "parked" ? unfinished.parkedCode : "unknown", message }, now });
+    if (parked.state !== "applied") return refused({ reason: "lost" });
+    port.recordJournal(repositories, journal.command, journalRun(parked.run));
+    return { state: "recovery-required", run: parked.run, writeIntentId: unfinished.writeIntentId,
+      intentGeneration: unfinished.generation, parked: true, message };
+  }
+}
+
+type SuccessorRequest = { input: unknown; descriptor: AnyWorkflowDescriptor; publication?: RunQueuedPublication };
+
 export function retry(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
-  input: unknown,
-  descriptor: AnyWorkflowDescriptor,
-  publication?: RunQueuedPublication,
+  { input, descriptor, publication }: SuccessorRequest,
 ): RunMutationOutcome | RunExistence {
   const request = CanonicalRetrySourceRequestSchema.parse(input);
   descriptorRuntimeNodes(descriptor);
@@ -167,38 +184,38 @@ export function retry(
     if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
     if (source.disposition !== "live" || run.lifecycle.state !== "terminal") return refused({ reason: "invalid-state" });
     assertOcrChildRetryCurrent(repositories, port, run);
-    const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
-    if (delegation !== undefined && (repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
-      || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
-    if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-      return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
-    }
-    if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle)).continuation;
-    return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
-      kind: "retry", command: journal.command, delegation, continuation, appVersion: request.appVersion, publication,
-    });
+    return retryAttempt({ dependencies, port, repositories, run, descriptor }, request, journal.command, publication);
+  });
+}
+
+type AttemptSource = { dependencies: RecoveryDependencies; port: RecoveryPort; repositories: AuthorityRepositories; run: RunRecord; descriptor: AnyWorkflowDescriptor };
+
+function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
+  command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
+  const { dependencies, repositories, run, descriptor } = source;
+  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
+  if (delegation !== undefined && (repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
+    || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
+  if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
+    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
+    return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
+  }
+  if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
+  const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle)).continuation;
+  return enqueueSuccessorAttempt(source, {
+    kind: "retry", command, delegation, continuation, appVersion: request.appVersion, publication,
   });
 }
 
 export function recover(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
-  input: unknown,
-  descriptor: AnyWorkflowDescriptor,
-  publication?: RunQueuedPublication,
+  { input, descriptor, publication }: SuccessorRequest,
 ): RunMutationOutcome | RunExistence {
   const request = CanonicalRecoverRunRequestSchema.parse(input);
   descriptorRuntimeNodes(descriptor);
   return dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome | RunExistence => {
-    if (request.continuationOwner === undefined) {
-      const command = assertRunRecoveryCommandScope(repositories, request.sourceCommandId);
-      if (command.target.runId !== request.runId
-      || command.target.expectedVersion !== request.expectedVersion
-      || request.commandId !== lifecycleCommandId("operator-recover-run", command.commandId))
-        throw new RunContinuationRefusedError("run-recovery-command-binding-mismatch");
-    }
+    assertRecoveryScope(repositories, request);
     const journal = port.inspectJournal(repositories, "recover", request, {
       kind: "version",
       expectedVersion: request.expectedVersion,
@@ -215,47 +232,59 @@ export function recover(
     if (run.envelope.parent !== undefined && run.lifecycle.outcome === "interrupted")
       throw new RunContinuationRefusedError("run-recovery-interrupted-child-terminal-proof-unavailable");
     assertOcrChildRetryCurrent(repositories, port, run, request.continuationOwner);
-    const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
-    if (delegation !== undefined && (request.continuationOwner === undefined
-      && repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
-      || !runSettingsAvailable(repositories, run.envelope)
-      || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
-    if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-      || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-      return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
-    }
-    if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-    if (request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint) return refused({ reason: "runtime-stale" });
-    const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle))
-      : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle));
-    assertOcrRecoverySnapshotCurrent(repositories, port, run, workflowId => dependencies.resolveDescriptor?.(workflowId));
-    return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
-      kind: "recover", command: journal.command, delegation, continuation: plan.continuation,
-      continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
-    });
+    return recoverAttempt({ dependencies, port, repositories, run, descriptor }, request, journal.command, publication);
   });
 }
 
-function enqueueSuccessorAttempt(
-  dependencies: RecoveryDependencies,
-  port: RecoveryPort,
-  repositories: AuthorityRepositories,
-  run: RunRecord,
-  descriptor: AnyWorkflowDescriptor,
-  attempt: {
-    command: z.infer<typeof RunLifecycleCommandRecordSchema>;
-    delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
-    appVersion: RunRecord["appVersion"];
-    publication: RunQueuedPublication | undefined;
-  } & (
-    | { kind: "retry"; continuation: RunRecord["envelope"]["continuation"] }
-    | {
-      kind: "recover";
-      continuation: NonNullable<RunRecord["envelope"]["continuation"]>;
-      continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
-    }
-  ),
-): RunMutationOutcome {
+function assertRecoveryScope(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalRecoverRunRequestSchema>) {
+  if (request.continuationOwner === undefined) {
+    const command = assertRunRecoveryCommandScope(repositories, request.sourceCommandId);
+    if (command.target.runId !== request.runId
+    || command.target.expectedVersion !== request.expectedVersion
+    || request.commandId !== lifecycleCommandId("operator-recover-run", command.commandId))
+      throw new RunContinuationRefusedError("run-recovery-command-binding-mismatch");
+  }
+}
+
+function recoverAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRecoverRunRequestSchema>,
+  command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
+  const { dependencies, port, repositories, run, descriptor } = source;
+  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
+  if (delegation !== undefined && (request.continuationOwner === undefined
+    && repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
+    || !runSettingsAvailable(repositories, run.envelope)
+    || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
+  if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
+    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
+    return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
+  }
+  if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
+  if (request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint) return refused({ reason: "runtime-stale" });
+  const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle))
+    : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle));
+  assertOcrRecoverySnapshotCurrent(repositories, port, run, workflowId => dependencies.resolveDescriptor?.(workflowId));
+  return enqueueSuccessorAttempt(source, {
+    kind: "recover", command, delegation, continuation: plan.continuation,
+    continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
+  });
+}
+
+type SuccessorAttempt = {
+  command: z.infer<typeof RunLifecycleCommandRecordSchema>;
+  delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
+  appVersion: RunRecord["appVersion"];
+  publication: RunQueuedPublication | undefined;
+} & (
+  | { kind: "retry"; continuation: RunRecord["envelope"]["continuation"] }
+  | {
+    kind: "recover";
+    continuation: NonNullable<RunRecord["envelope"]["continuation"]>;
+    continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
+  }
+);
+
+function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
+  const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;
   const { workflow, itemId } = run.envelope;
   const item = { workflow, itemId };
@@ -288,15 +317,15 @@ function enqueueSuccessorAttempt(
   recordAdmission(repositories, next, publication);
   port.recordJournal(repositories, command, journalRun(next));
   const relatedRunChanges = delegation === undefined ? [] : activateDelegationRetry(
-    dependencies, port, repositories, delegation, run, next, now, attempt.kind === "recover" ? attempt.continuationOwner : undefined,
+    source, delegation, { next, now, continuationOwner: attempt.kind === "recover" ? attempt.continuationOwner : undefined },
   );
   dependencies.publishQueued(next, publication);
   return { state: "applied", run: next, relatedRunChanges };
 }
 
-function activateDelegationRetry(dependencies: RecoveryDependencies, port: RecoveryPort,
-  repositories: AuthorityRepositories, delegation: ReturnType<typeof prepareDelegationRetry>,
-  run: RunRecord, next: RunRecord, now: string, continuationOwner?: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"]): RelatedRunChange[] {
+function activateDelegationRetry({ dependencies, port, repositories, run }: AttemptSource,
+  delegation: ReturnType<typeof prepareDelegationRetry>,
+  { next, now, continuationOwner }: { next: RunRecord; now: string; continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"] }): RelatedRunChange[] {
   const retryRequest = DelegationRetryRequestSchema.parse({
     ...(continuationOwner === undefined ? {} : { continuationOwner }), ...(delegation.scope === undefined ? {} : { scope: delegation.scope }),
     commandId: lifecycleCommandId("delegation-retry", {

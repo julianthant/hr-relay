@@ -14,8 +14,6 @@
     "src/backend/profiles/profile-session.ts": 1386,
     "src/backend/runs/commands/command-kernel.ts": 491,
     "src/backend/runs/commands/intake-commands.ts": 479,
-    "src/backend/runs/lifecycle/run-record-service.ts": 1208,
-    "src/backend/runs/provenance/task-provenance.ts": 453,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1011,
     "src/backend/runs/queries/run-logs.ts": 549,
     "src/backend/runs/queries/search.ts": 599,
@@ -272,9 +270,6 @@
     "src/backend/runs/commands/command-kernel.ts#createCommandKernel": 269,
     "src/backend/runs/commands/intake-commands.ts#executeIntake": 447,
     "src/backend/runs/commands/intake-service.ts#createIntakeService": 267,
-    "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService.transition": 235,
-    "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService.transition.<anonymous>": 232,
-    "src/backend/runs/provenance/task-provenance.ts#createTaskProvenanceCollector": 260,
     "src/backend/runs/start/plan.ts#planStart": 226,
     "src/backend/storage/browser-roots.ts#createBrowserRootRegistry": 291,
     "src/backend/storage/configuration/canonical-credential-store.ts#canonicalCredentialOwner": 527,
@@ -312,8 +307,6 @@
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
   },
   "classes": {
-    "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
-    "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 36,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
     "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24
   }
