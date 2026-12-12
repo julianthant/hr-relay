@@ -16,11 +16,7 @@ import { launchHarness } from "../../fixtures/run-launch-fixtures.js";
 
 export type ReadinessWorkflow = "person-lookup" | "separations";
 
-export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
-  const controls = createMountedRerunWorld(profileFixture);
-  const fixtures: Awaited<ReturnType<typeof launchHarness>>[] = [];
-  let root: Root | undefined;
-
+function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], profileFixture: Parameters<typeof launchHarness>[3]) {
   async function setup(workflowId: ReadinessWorkflow) {
     const module = workflowModuleOf(workflowId);
     const h = await launchHarness("reject-active", undefined, { descriptor: module.descriptor,
@@ -62,7 +58,15 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
       },
     };
   }
+  return setup;
+}
 
+export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
+  const controls = createMountedRerunWorld(profileFixture);
+  const fixtures: Awaited<ReturnType<typeof launchHarness>>[] = [];
+  let root: Root | undefined;
+
+  const setup = readinessSetup(fixtures, profileFixture);
   type Harness = Awaited<ReturnType<typeof setup>>;
   async function mount(h: Harness, source?: RunRecord) {
     if (root !== undefined) { await act(async () => root?.unmount()); root = undefined; }

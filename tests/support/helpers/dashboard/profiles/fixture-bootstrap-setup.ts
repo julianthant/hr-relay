@@ -4,6 +4,110 @@ import { FrontendBootstrapWireSchema, type FrontendBootstrapWire } from "../../.
 import { descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import type * as FixtureIdentityTypes from "../../../fixtures/dashboard/fixture-identity.js";
 
+function lookupSteps() {
+  return [
+    {
+      key: "searching",
+      label: "Searching",
+      includedByDefault: true,
+      control: {
+        state: "required",
+        reason: "This workflow requires every node in this step."
+      }
+    },
+    {
+      key: "cross-verify",
+      label: "Cross Verification",
+      includedByDefault: true,
+      control: {
+        state: "required",
+        reason: "This workflow requires every node in this step."
+      }
+    },
+    {
+      key: "active-status",
+      label: "Active Status",
+      includedByDefault: true,
+      control: {
+        state: "required",
+        reason: "This workflow requires every node in this step."
+      }
+    },
+    {
+      key: "crm-dates",
+      label: "CRM Dates",
+      includedByDefault: false,
+      control: {
+        state: "selectable",
+        inputField: "includeCrmDates"
+      }
+    }
+  ];
+}
+
+function lookupExamples() {
+  return [
+    {
+      key: "one-eid",
+      label: "One EID",
+      text: "10873698",
+      note: "the ordinary case — one run for one employee id"
+    },
+    {
+      key: "eid-and-name",
+      label: "An EID and a name",
+      text: "10873698; Sampleworker, Casefixture",
+      note: "two runs from one box: the parser reads the first as an employee id and the second as a name, and the comma inside the name is not a separator"
+    }
+  ];
+}
+
+function lookupInput() {
+  return {
+    placeholder: "e.g. 10873698; Sampleworker, Casefixture",
+    parser: {
+      split: {
+        kind: "delimited",
+        delimiters: [
+          ";",
+          "\n"
+        ]
+      },
+      rules: [
+        {
+          when: {
+            kind: "pattern",
+            pattern: "eid"
+          },
+          emit: "emplId"
+        },
+        {
+          when: {
+            kind: "otherwise"
+          },
+          emit: "name"
+        }
+      ],
+      constants: [
+        {
+          field: "keepNonHdh",
+          value: {
+            kind: "boolean",
+            value: false
+          }
+        },
+        {
+          field: "includeCrmDates",
+          value: {
+            kind: "boolean",
+            value: false
+          }
+        }
+      ]
+    },
+    examples: lookupExamples(),
+  };
+}
 
 export function createFixtureBootstrapSetup({ bootstrapDescriptorHash, CONTRACT_FINGERPRINT, FIXTURE_APP_VERSION, FIXTURE_NOW, WORKFLOW_ID }: {
 bootstrapDescriptorHash: (CONTRACT_FINGERPRINT: string) => string;
@@ -37,101 +141,8 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
         summary: "Resolves ONE person across UCPath and the CRM: searches Person Org by EID or name, cross-verifies the match against the CRM onboarding record, folds the two into an active / inactive verdict, and reads the CRM onboarding dates when the run asks for them.",
         enqueue: "reject-active",
         version: 7,
-        steps: [
-          {
-            key: "searching",
-            label: "Searching",
-            includedByDefault: true,
-            control: {
-              state: "required",
-              reason: "This workflow requires every node in this step."
-            }
-          },
-          {
-            key: "cross-verify",
-            label: "Cross Verification",
-            includedByDefault: true,
-            control: {
-              state: "required",
-              reason: "This workflow requires every node in this step."
-            }
-          },
-          {
-            key: "active-status",
-            label: "Active Status",
-            includedByDefault: true,
-            control: {
-              state: "required",
-              reason: "This workflow requires every node in this step."
-            }
-          },
-          {
-            key: "crm-dates",
-            label: "CRM Dates",
-            includedByDefault: false,
-            control: {
-              state: "selectable",
-              inputField: "includeCrmDates"
-            }
-          }
-        ],
-        inputRun: {
-          placeholder: "e.g. 10873698; Sampleworker, Casefixture",
-          parser: {
-            split: {
-              kind: "delimited",
-              delimiters: [
-                ";",
-                "\n"
-              ]
-            },
-            rules: [
-              {
-                when: {
-                  kind: "pattern",
-                  pattern: "eid"
-                },
-                emit: "emplId"
-              },
-              {
-                when: {
-                  kind: "otherwise"
-                },
-                emit: "name"
-              }
-            ],
-            constants: [
-              {
-                field: "keepNonHdh",
-                value: {
-                  kind: "boolean",
-                  value: false
-                }
-              },
-              {
-                field: "includeCrmDates",
-                value: {
-                  kind: "boolean",
-                  value: false
-                }
-              }
-            ]
-          },
-          examples: [
-            {
-              key: "one-eid",
-              label: "One EID",
-              text: "10873698",
-              note: "the ordinary case — one run for one employee id"
-            },
-            {
-              key: "eid-and-name",
-              label: "An EID and a name",
-              text: "10873698; Sampleworker, Casefixture",
-              note: "two runs from one box: the parser reads the first as an employee id and the second as a name, and the comma inside the name is not a separator"
-            }
-          ]
-        },
+        steps: lookupSteps(),
+        inputRun: lookupInput(),
 
         readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: personLookupModule.intake !== undefined, requiredWorkbookFields: [...personLookupModule.descriptor.requiredWorkbookFields],
       },

@@ -30,21 +30,22 @@ export async function storageRecoveryFixture(version = 0) {
     run: (plan = false) => withOfflineMaintenance(fixture.admission, operation => upgradeStorage(profileBrowserClosure, fixture.admission, { ...input, plan }, clock, operation)),
     dispose: async () => await fixture.close() };
 }
-/** Exact retained file bytes; do not follow deliberately hostile aliases. */
+
+function visitStorage(rows: Record<string, string>, path: string, prefix: string) {
+  for (const name of readdirSync(path).sort()) {
+    const child = join(path, name), key = `${prefix}${name}`, stat = lstatSync(child);
+    if (stat.isSymbolicLink()) rows[key] = `symlink:${readlinkSync(child)}`;
+    else if (stat.isDirectory()) visitStorage(rows, child, `${key}/`);
+    else rows[key] = createHash("sha256").update(readFileSync(child)).digest("hex");
+  }
+}
+
 export function storageTree(root: string): Record<string, string> {
   const rows: Record<string, string> = {};
-  const visit = (path: string, prefix: string) => {
-    for (const name of readdirSync(path).sort()) {
-      const child = join(path, name), key = `${prefix}${name}`, stat = lstatSync(child);
-      if (stat.isSymbolicLink()) rows[key] = `symlink:${readlinkSync(child)}`;
-      else if (stat.isDirectory()) visit(child, `${key}/`);
-      else rows[key] = createHash("sha256").update(readFileSync(child)).digest("hex");
-    }
-  };
-  visit(root, ""); return rows;
+  visitStorage(rows, root, ""); return rows;
 }
 export function credentialTrap(root: string): void {
   mkdirSync(join(root, "credentials"), { recursive: true });
-  // Unsupported authority refuses before independent credentials.
+
   mkdirSync(join(root, "credentials", "protected.json"));
 }

@@ -4,12 +4,39 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../../src/models/conf
 import type * as FixtureBootstrapTypes from "../../../fixtures/dashboard/fixture-bootstrap.js";
 import type * as FixtureIdentityTypes from "../../../fixtures/dashboard/fixture-identity.js";
 
-
-export function createFixtureStorageSetup({ FIXTURE_BOOTSTRAP, at, uuidOf }: {
+type Setup = {
   FIXTURE_BOOTSTRAP: typeof FixtureBootstrapTypes.FIXTURE_BOOTSTRAP;
   at: typeof FixtureIdentityTypes.at;
   uuidOf: typeof FixtureIdentityTypes.uuidOf;
-}) {
+};
+
+function degradedSpanAuthority({ uuidOf }: Setup) {
+  return {
+    state: "degraded",
+    streamRunCount: 11,
+    liveRunCount: 7,
+    deleted: [],
+    problems: [
+      { state: "missing", runId: uuidOf(402) },
+      { state: "missing-span", runId: uuidOf(403) },
+      {
+        state: "malformed-authority",
+        source: "archived",
+        recordKey: "record-digest-8dc3",
+        summary: "archived authority record failed strict parsing",
+      },
+      {
+        state: "malformed",
+        runId: uuidOf(404),
+        table: "span_stream",
+        summary: "queued root ordering is contradictory",
+      },
+    ],
+  };
+}
+
+export function createFixtureStorageSetup(setup: Setup) {
+  const { FIXTURE_BOOTSTRAP, at } = setup;
   const FIXTURE_STORAGE_DEGRADED_BOOTSTRAP: FrontendBootstrapWire =
     FrontendBootstrapWireSchema.parse({
       ...FIXTURE_BOOTSTRAP,
@@ -38,28 +65,7 @@ export function createFixtureStorageSetup({ FIXTURE_BOOTSTRAP, at, uuidOf }: {
         artifactOutbox: 0,
       },
     },
-    spanAuthority: {
-      state: "degraded",
-      streamRunCount: 11,
-      liveRunCount: 7,
-      deleted: [],
-      problems: [
-        { state: "missing", runId: uuidOf(402) },
-        { state: "missing-span", runId: uuidOf(403) },
-        {
-          state: "malformed-authority",
-          source: "archived",
-          recordKey: "record-digest-8dc3",
-          summary: "archived authority record failed strict parsing",
-        },
-        {
-          state: "malformed",
-          runId: uuidOf(404),
-          table: "span_stream",
-          summary: "queued root ordering is contradictory",
-        },
-      ],
-    },
+    spanAuthority: degradedSpanAuthority(setup),
     backup: {
       state: "missing",
       cause: { code: "backup-missing", summary: "no verified backup is present" },

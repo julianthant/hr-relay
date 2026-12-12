@@ -372,8 +372,6 @@
     "tests/support/helpers/backend/worker-composition-world.ts": 317,
     "tests/support/helpers/backend/write-sequencer-world.ts": 318,
     "tests/support/helpers/browser/fake-login-page.ts": 316,
-    "tests/support/helpers/credential-source-retention.ts": 359,
-    "tests/support/helpers/dashboard/profiles/fixture-queue-setup.ts": 413,
     "tests/support/helpers/dashboard/profiles/seeded-bff-setup.ts": 339,
     "tests/support/helpers/dashboard/profiles/seeded-services-setup.ts": 308,
     "tests/support/helpers/dashboard/run-start-dialog-harness.ts": 522,

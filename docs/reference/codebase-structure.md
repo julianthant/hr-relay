@@ -437,6 +437,8 @@ and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-i
 
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
+`tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.
+`tests/support/helpers/credential-retention-proof.ts` validates child-process evidence for credential retention tests.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,
 launch imports and content-addressed loading; `guards-and-tests.md` owns its cache contract.
 `tests/support/helpers/backend/runtime-lifetime.ts` owns temporary kernel listeners for tests;
