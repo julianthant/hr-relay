@@ -2,14 +2,16 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { verifySpeedCustody } from "../../../scripts/bench/speed-profile-custody.js";
 
 const fleet = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", () => ({ execFileSync: fleet }));
+vi.mock("node:child_process", async original => ({
+  ...await original<typeof import("node:child_process")>(), execFileSync: fleet,
+}));
 beforeEach(() => { fleet.mockReset(); });
 
 it("checks the calling session through Fleet without taking or releasing custody", () => {
   fleet.mockReturnValue("timing-window-mac2 measurement started\n");
   verifySpeedCustody("darwin");
   expect(fleet).toHaveBeenCalledExactlyOnceWith("fleet", ["custody", "started", "timing-window-mac2", "--operator"],
-    expect.objectContaining({ timeout: 10_000 }));
+    expect.objectContaining({ timeout: 10_000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
 });
 
 it.each(["missing caller", "stale dispatch", "different terminal", "not held", "wrong host", "Fleet unavailable"])(

@@ -6,9 +6,9 @@ import { expect, it, vi } from "vitest";
 import { speedOptions } from "../../../scripts/bench/speed-profile-report.js";
 import { upgradeStages, withLogStore } from "../../../scripts/bench/speed-profile-store.js";
 
-const builders = vi.hoisted(() => ({ seed: vi.fn(), clone: vi.fn(), prepare: vi.fn() }));
+const builders = vi.hoisted(() => ({ seed: vi.fn(), clone: vi.fn(), prepare: vi.fn<(root: string, observe: unknown) => { stateRoot: string; activeProfileId: string }>() }));
 vi.mock("../../../scripts/bench/profile-clone.js", () => ({
-  withBenchProfileClone: builders.clone, prepareBenchProfile: builders.prepare,
+  withBenchProfileClone: builders.clone,
 }));
 vi.mock("../../../scripts/bench/seeded-store.js", () => ({
   withSeededStore: builders.seed, nativeStatePath: (root: string) => join(root, "target", "state.db"),
@@ -52,12 +52,14 @@ it.each(["seeded", "development"])("isolates each log push and preserves target 
     initialize(root);
     for (let index = 0; index < 2; index++) {
       const directory = join(root, String(index));
-      const builder = mode.kind === "seeded" ? builders.seed : builders.clone;
-      builder.mockImplementationOnce((_input: unknown, use: (workspace: string, retain: () => void) => Promise<void>) => {
-        initialize(directory);
-        return use(directory, vi.fn());
+      initialize(directory);
+      builders.seed.mockImplementation((_size: unknown, use: (workspace: string, retain: () => void) => Promise<void>) =>
+        use(directory, vi.fn()));
+      builders.prepare.mockReturnValue({ stateRoot: join(directory, "target"), activeProfileId: "target" });
+      builders.clone.mockImplementation((_profile: string, use: (workspace: string, retain: () => void,
+        prepared: { stateRoot: string; activeProfileId: string }) => Promise<void>, observe?: unknown) => {
+        return use(directory, vi.fn(), builders.prepare(directory, observe));
       });
-      builders.prepare.mockResolvedValue({ stateRoot: join(directory, "target"), activeProfileId: "target" });
       await withLogStore(mode, async store => {
         expect(store.workspace).toBe(directory);
         expect(store.workspace).not.toBe(root);
@@ -67,7 +69,8 @@ it.each(["seeded", "development"])("isolates each log push and preserves target 
           expect(builders.prepare).not.toHaveBeenCalled();
           expect(store.signin?.email).toBe(directory);
         } else {
-          expect(builders.clone).toHaveBeenCalledWith("development", expect.any(Function));
+          expect(builders.clone).toHaveBeenCalledWith("development", expect.any(Function), undefined);
+          expect(store.profileId).toBe("target");
           expect(builders.prepare).toHaveBeenNthCalledWith(index + 1, directory, undefined);
         }
         const copy = new DatabaseSync(history(store.workspace));
