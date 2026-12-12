@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import type { EditableSheet, EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { columnName } from '../spreadsheet-editor-model.js';
@@ -73,15 +73,14 @@ export function useCellSelection() {
   useEffect(() => { const up = () => setDragging(false); window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up); }, []);
   const box = selection && { r0: Math.min(selection.r0, selection.r1), r1: Math.max(selection.r0, selection.r1), c0: Math.min(selection.c0, selection.c1), c1: Math.max(selection.c0, selection.c1) };
   const inside = (row: number, column: number) => !!box && row >= box.r0 && row <= box.r1 && column >= box.c0 && column <= box.c1;
-  const cellCount = box ? (box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1) : 0;
   const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : [row === box.r0 && 'inset 0 1px 0 0', row === box.r1 && 'inset 0 -1px 0 0', column === box.c0 && 'inset 1px 0 0 0', column === box.c1 && 'inset -1px 0 0 0'].filter(Boolean).map(part => `${part} var(--ui-muted)`).join(', ') || undefined;
   const pick: CellPick = { inside, edge,
     down: (r, c, extend) => { setDragging(true); setSelection(extend && selection ? { ...selection, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c }); },
     enter: (r, c) => { if (dragging) setSelection(current => current && { ...current, r1: r, c1: c }); } };
-  return { box, cellCount, pick, clear: () => setSelection(undefined) };
+  return { box, pick, clear: () => setSelection(undefined) };
 }
 
-export function useGridScroll(windowed: boolean, marked: number, columnWidth: number) {
+export function useGridScroll(windowed: boolean, marked: number, columnWidth: number, { rowCount, columnCount }: { rowCount: number; columnCount: number }) {
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewportWidth, setViewportWidth] = useState(1024);
   const wrap = useRef<HTMLDivElement>(null), heads = useRef<(HTMLTableCellElement | null)[]>([]);
@@ -105,5 +104,9 @@ export function useGridScroll(windowed: boolean, marked: number, columnWidth: nu
       if (head) box.scrollLeft = head.offsetLeft - (box.clientWidth - head.offsetWidth) / 2;
     }
   }, [columnWidth, marked, windowed]);
-  return { scroll, setScroll, viewportWidth, wrap, heads };
+  return { wrap, heads,
+    rows: windowed ? previewWindow(rowCount, scroll.top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
+    columns: previewWindow(columnCount, windowed ? scroll.left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
+    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => setScroll({ top: currentTarget.scrollTop, left: currentTarget.scrollLeft }),
+    toTop: () => { if (wrap.current) wrap.current.scrollTop = 0; setScroll(current => ({ ...current, top: 0 })); } };
 }

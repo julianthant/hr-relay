@@ -2,20 +2,21 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { SearchInput, dsFocus, dsIcon, dsLayer, useToasts } from '../../../ds/ui.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
-import type { Field } from './sheets-v2-model.js';
-import { matchedCount, previewWindow, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping } from './sheets-v2-dataset-model.js';
+import { searchProps, type Field } from './sheets-v2-model.js';
+import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
 import { MENU } from './sheets-v2-menu.js';
 
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
+const PANEL_ROW = `flex min-h-8 w-full items-center justify-between rounded-md pl-2 pr-1 text-left ds-text-ui ${dsFocus}`;
 const style = (cell: Cell) => `${cell.fill ? `background:${cell.fill};` : ''}${cell.align ? `text-align:${cell.align};` : ''}`;
 
 function FieldRow({ field, dataset, value, used, on, onOpen, onChange }: { field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>; on: boolean; onOpen: () => void; onChange: (header: string | null) => void }) {
   const [open, setOpen] = useState(false);
   return <DropdownMenu onOpenChange={next => { setOpen(next); if (next) onOpen(); }}><DropdownMenuTrigger render={<button type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined}
-    className={`flex min-h-8 w-full items-center justify-between gap-2 rounded-md pl-2 pr-1 text-left ds-text-ui ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'} ${dsFocus}`}>
+    className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'}`}>
     <span className="min-w-0 truncate">{field.label}</span>
     <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>
   </button>} />
@@ -33,7 +34,7 @@ export interface CopyControl { count: number; busy: boolean; onCopy: () => void 
 function WorksheetItem({ item, current, total, onPick }: { item: { name: string; matched: number }; current: string; total: number; onPick: () => void }) {
   const selected = item.name === current;
   return <li><button type="button" aria-current={selected || undefined} onClick={onPick}
-    className={`flex min-h-8 w-full items-center justify-between gap-3 rounded-md pl-2 pr-1 text-left ds-text-ui hover:bg-ui-hover ${selected ? 'bg-ui-hover' : ''} ${dsFocus}`}>
+    className={`${PANEL_ROW} gap-3 hover:bg-ui-hover ${selected ? 'bg-ui-hover' : ''}`}>
     <span className="min-w-0 truncate">{item.name}</span>
     <span className="inline-flex shrink-0 items-center gap-2"><Grey className={`tabular-nums ${item.matched < total ? 'text-[color:var(--warning)]' : ''}`}>{item.matched} of {total}</Grey>
       <span className={`${dsIcon.md} inline-flex`}>{selected && <Check aria-hidden className={dsIcon.md} />}</span></span>
@@ -52,7 +53,7 @@ function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, workshe
     {worksheets && worksheets.items.length > 1 && <div className="pb-2"><Picker aria-label="Worksheet" aria-expanded={listing} className="w-full" onClick={() => listing ? close() : setListing(true)}>
       {current && partial(current.matched) && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{worksheets.current}</Picker></div>}
     {listing && worksheets ? <>
-      <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
+      <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" {...searchProps(query, setQuery)} />
       <ul aria-label="Worksheets" className="mt-1">{worksheets.items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
@@ -70,16 +71,16 @@ const Highlight = ({ text, query }: { text: string; query: string }) => {
 };
 
 type PreviewWindow = ReturnType<typeof previewWindow>;
-type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; headers: readonly string[]; marked: number;
+type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
   rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; pick: CellPick; query: string }>;
 
-function GridHead({ grid: { windowed, columns, headers, marked, heads } }: { grid: GridView }) {
+function GridHead({ grid: { windowed, columns, marked, heads }, headers }: { grid: GridView; headers: readonly string[] }) {
   return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-table`}><tr aria-rowindex={windowed ? 1 : undefined}><th className="w-9 px-2 py-1.5" />
     {columns.before > 0 && <th aria-hidden="true" />}
     {headers.map((header, offset) => {
       const c = columns.start + offset;
       return <th key={header} ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
-        aria-colindex={windowed ? c + 2 : undefined} title={windowed ? header : undefined}
+        {...windowed && { 'aria-colindex': c + 2, title: header }}
         className={`whitespace-nowrap px-2.5 py-1.5 text-left ds-text-meta font-medium text-ui-muted ${windowed ? 'truncate' : ''}`}>{header}</th>;
     })}
     {columns.after > 0 && <th aria-hidden="true" />}
@@ -88,13 +89,13 @@ function GridHead({ grid: { windowed, columns, headers, marked, heads } }: { gri
 
 function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
   const line = 'border-t border-ui-stroke', gap = <td aria-hidden="true" className={line} />;
-  return <tr aria-rowindex={windowed ? r + 2 : undefined} style={windowed ? { height: PREVIEW_ROW_HEIGHT } : undefined} className={windowed ? undefined : line}>
+  return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
     <td className={`px-2 text-right ds-text-meta tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
     {columns.before > 0 && gap}
     {dataset.rows[i].slice(columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
       return <td key={c} onMouseDown={event => pick.down(r, c, event.shiftKey)} onMouseEnter={() => pick.enter(r, c)}
-        aria-colindex={windowed ? c + 2 : undefined} title={windowed ? cell.text : undefined}
+        {...windowed && { 'aria-colindex': c + 2, title: cell.text }}
         style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined} data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
         className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}><Highlight text={cell.text} query={query} /></td>;
     })}
@@ -103,17 +104,17 @@ function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r,
 }
 
 function GridTable({ grid }: { grid: GridView }) {
-  const { windowed, rowCount, columnCount, columnWidth, columns, rows, headers } = grid;
+  const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
+  const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
-  return <table aria-rowcount={windowed ? Math.max(1, rowCount) + 1 : undefined} aria-colcount={windowed ? columnCount + 1 : undefined}
-    style={windowed ? { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } : undefined}
+  return <table {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
     className={`sv2-grid select-none ds-text-body ${windowed ? 'min-w-full table-fixed border-separate border-spacing-0' : 'w-full border-collapse'}`}>
     {windowed && <colgroup><col style={{ width: PREVIEW_GUTTER_WIDTH }} />
       {columns.before > 0 && <col style={{ width: columns.before }} />}
       {headers.map(header => <col key={header} style={{ width: columnWidth }} />)}
       {columns.after > 0 && <col style={{ width: columns.after }} />}
     </colgroup>}
-    <GridHead grid={grid} />
+    <GridHead grid={grid} headers={headers} />
     <tbody>
       {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
         <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
@@ -144,21 +145,18 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
   const columnWidth = Math.min(160, Math.floor(MAX_SCROLL_WIDTH_PX / Math.max(1, columnCount)));
   const [field, setField] = useState<string>();
   const marked = field ? dataset.headers.indexOf(mapping[field] ?? '') : -1;
-  const { scroll, setScroll, viewportWidth, wrap, heads } = useGridScroll(windowed, marked, columnWidth);
-  const rows = windowed ? previewWindow(rowCount, scroll.top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 };
-  const columns = previewWindow(columnCount, windowed ? scroll.left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth);
-  const headers = dataset.headers.slice(columns.start, columns.end);
+  const { wrap, onScroll, toTop, ...view } = useGridScroll(windowed, marked, columnWidth, { rowCount, columnCount });
   const rowIndex = (index: number) => matches ? matches[index] : index;
   const { toast } = useToasts();
-  const { box, cellCount, pick, clear } = useCellSelection();
+  const { box, pick, clear } = useCellSelection();
   const updateQuery = (value: string) => {
     clear();
     setQuery(value);
-    if (wrap.current) wrap.current.scrollTop = 0;
-    setScroll(current => ({ ...current, top: 0 }));
+    toTop();
   };
   const copyCells = async () => {
     if (!box) return;
+    const cellCount = (box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1);
     const rows = Array.from({ length: Math.min(rowCount, box.r1 + 1) - box.r0 }, (_, offset) => dataset.rows[rowIndex(box.r0 + offset)].slice(box.c0, box.c1 + 1));
     const html = `<table>${rows.map(row => `<tr>${row.map(cell => `<td style="${style(cell)}">${esc(cell.text)}</td>`).join('')}</tr>`).join('')}</table>`;
     const text = rows.map(row => row.map(cell => cell.text).join('\t')).join('\n');
@@ -171,14 +169,13 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
     void copyCells();
   }}>
     <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" value={query} onChange={event => updateQuery(event.target.value)} onClear={() => updateQuery('')} className="min-w-0 flex-1" />
+      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="min-w-0 flex-1" />
       {box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
     </div>
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
-      <div ref={wrap} tabIndex={windowed ? 0 : undefined} role={windowed ? 'region' : undefined} aria-label={windowed ? 'Worksheet cells' : undefined}
-        onScroll={windowed ? event => setScroll({ top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft }) : undefined}
+      <div ref={wrap} {...windowed && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', onScroll }}
         className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? `[overflow-anchor:none] ${dsFocus}` : ''}`}>
-        <GridTable grid={{ dataset, windowed, rowCount, columnCount, columnWidth, columns, rows, headers, marked, rowIndex, heads, pick, query: q }} />
+        <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, pick, query: q }} />
       </div>
       <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={patch => { clear(); onMap(patch); }} field={field} onField={setField} worksheets={worksheets} copy={copy} />
     </div>

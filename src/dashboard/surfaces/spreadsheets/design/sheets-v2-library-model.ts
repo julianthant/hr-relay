@@ -4,7 +4,7 @@ import { useToasts } from '../../../ds/ui.js';
 import type { LibraryChangeResult, useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, newestFirst, operatorTags, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags, type Sheet } from './sheets-v2-model.js';
+import { fieldsOf, newestFirst, operatorTags, searchProps, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags, type Sheet } from './sheets-v2-model.js';
 import type { DialogKind } from './sheets-v2-dialogs.js';
 import type { MenuAction } from './sheets-v2-ui.js';
 import { prepareSpreadsheetColumns } from '../spreadsheet-column-import-model.js';
@@ -16,7 +16,8 @@ function unusableRowsNote(count: number) {
 
 type Wiring = ReturnType<typeof useSpreadsheetWiringAdapter>;
 type Adapter = Wiring['adapter'];
-function useSheetToasts() {
+type SheetToasts = ReturnType<typeof useSheetToasts>;
+export function useSheetToasts() {
   const { toast, dismiss } = useToasts();
   return { dismiss,
     added: (title: string, description?: string, key?: string) => toast({ tone: 'success', title, description, key }),
@@ -35,15 +36,16 @@ export function useSheetCatalog({ adapter, catalog, compatibility }: Wiring) {
 export function useSheetFilter(sheets: readonly Sheet[], catalogSettled: boolean) {
   const [filter, setFilter] = useState<readonly string[]>([]);
   const [query, setQuery] = useState('');
-  const activeFilter = useMemo(() => filter.filter(tag => workflowTags(sheets).includes(tag) || operatorTags(sheets).includes(tag)), [filter, sheets]);
+  const activeFilter = useMemo(() => filter.filter(tag => sheets.some(sheet => tagsOf(sheet).includes(tag))), [filter, sheets]);
   if (catalogSettled && activeFilter.length !== filter.length) setFilter(activeFilter);
   const visible = useMemo(() => newestFirst(sheets).filter(sheet => (!activeFilter.length || activeFilter.some(tag => tagsOf(sheet).includes(tag))) && sheet.name.toLowerCase().includes(query.trim().toLowerCase())), [sheets, activeFilter, query]);
   const tables = (['Pinned', 'Spreadsheets'] as const).map(title => ({ title, items: visible.filter(sheet => tableOf(sheet) === title) })).filter(table => table.items.length);
-  return { query, setQuery, activeFilter, setFilter, tables, groups: { workflows: workflowTags(sheets), tags: operatorTags(sheets) } };
+  return { tables,
+    search: searchProps(query, setQuery),
+    tagFilter: { value: activeFilter, onChange: setFilter, groups: { workflows: workflowTags(sheets), tags: operatorTags(sheets) } } };
 }
 
-export function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId) {
-  const { dismiss, failed } = useSheetToasts();
+function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, { dismiss, failed }: SheetToasts) {
   const backAttempt = useRef<{ id: string; warning?: string }>(undefined);
   const resetBack = useCallback(() => {
     if (backAttempt.current?.warning) dismiss(backAttempt.current.warning);
@@ -65,10 +67,10 @@ export function useBackNavigation(adapter: Adapter, openId: string | null, setOp
   return { back, resetBack };
 }
 
-export function useSheetImport(adapter: Adapter) {
-  const { added, failed } = useSheetToasts();
-  const { draft: importDraft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
+export function useSheetImport(adapter: Adapter, { added, failed }: SheetToasts) {
+  const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
+  const notAdded = (reason: string) => failed("Couldn't add the spreadsheet", reason);
   const add = async (importId: string, document: EditableWorkbook, tags: readonly string[]) => {
     const outcome = await importWorkbook(adapter, importId, document, tags);
     if (outcome.state === 'added') {
@@ -76,10 +78,10 @@ export function useSheetImport(adapter: Adapter) {
       return true;
     }
     if (outcome.state === 'pending') failed(`Still confirming ${pendingImportName(adapter)}`, 'Choose Add to library again to check.');
-    else failed("Couldn't add the spreadsheet", outcome.reason);
+    else notAdded(outcome.reason);
     return false;
   };
-  const pickFile = async (file: File) => {
+  const onFile = async (file: File) => {
     const id = crypto.randomUUID();
     setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
     try {
@@ -91,8 +93,8 @@ export function useSheetImport(adapter: Adapter) {
       failed("Couldn't read that file", 'Choose an .xlsx or .csv file.');
     }
   };
-  const discardDraft = () => { setImportDraft(undefined); dropImport(adapter); };
-  const addDraft = () => {
+  const onDiscard = () => { setImportDraft(undefined); dropImport(adapter); };
+  const onAdd = () => {
     const draft = readImportDraft();
     if (!draft?.document || draft.adding) return;
     setImportDraft({ ...draft, adding: true });
@@ -103,16 +105,19 @@ export function useSheetImport(adapter: Adapter) {
       });
     });
   };
-  const addSharePoint = async (request: { url: string; name: string }) => {
-    const result = await adapter.importSharePoint({ source: 'sharepoint', url: request.url, name: request.name });
-    if (result.state === 'confirmed') { added(`Added ${request.name}`); return true; }
-    failed("Couldn't add the spreadsheet", result.message); return false;
+  const addSharePoint = async ({ url, name }: { url: string; name: string }) => {
+    const result = await adapter.importSharePoint({ source: 'sharepoint', url, name });
+    if (result.state === 'confirmed') { added(`Added ${name}`); return true; }
+    notAdded(result.message); return false;
   };
-  return { importDraft, setImportDraft, pickFile, discardDraft, addDraft, sharePoint, setSharePoint, addSharePoint };
+  return {
+    importDraft: draft && { draft, adding: draft.adding === true, onChange: setImportDraft, onDiscard, onAdd },
+    importMenu: { onFile: (file: File) => void onFile(file), onSharePoint: () => setSharePoint(true) },
+    sharePoint: sharePoint && { onClose: () => setSharePoint(false), onAdd: addSharePoint },
+  };
 }
 
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], setOpenId: SetOpenId) {
-  const { added, failed } = useSheetToasts();
+export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], setOpenId: SetOpenId, { added, failed }: SheetToasts) {
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   const settled = async (work: Promise<LibraryChangeResult>, done?: string, failure = "Couldn't save the change") => {
     const result = await work;
@@ -134,6 +139,7 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], se
     else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
     else setDialog({ kind: action, id });
   };
+  const target = sheets.find(sheet => sheet.id === dialog?.id);
   const dialogActions = (target: Sheet) => ({
     rename: (name: string) => void change(target.id, { kind: 'rename', name }),
     clone: async (name: string) => {
@@ -144,20 +150,22 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], se
     link: (url: string) => void change(target.id, { kind: 'link', url }, `Linked ${target.name}`),
     remove: () => void change(target.id, { kind: 'remove' }).then(removed => { if (removed) setOpenId(current => current === target.id ? null : current); }),
   });
-  return { dialog, setDialog, setTags, menu, dialogActions };
+  return { menu, tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
+    dialog: dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(undefined) } };
 }
 
-export function useMappingActions(adapter: Adapter, openId: string | null, resetBack: () => void) {
-  const { added, failed } = useSheetToasts();
+export function useOpenSheetActions(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, toasts: SheetToasts) {
+  const { added, failed } = toasts;
+  const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
   const [copying, setCopying] = useState(false);
-  const saveMapping = (worksheet: string, patch: Record<string, string | null>) => {
+  const onMap = (worksheet: string, patch: Record<string, string | null>) => {
     if (!openId) return;
     resetBack();
     void editMapping(adapter, openId, worksheet, patch).then(({ result, latest }) => {
       if (result && result.state !== 'confirmed' && latest) failed("Couldn't save the columns", result.reason);
     });
   };
-  const copyAll = (worksheet: string) => {
+  const onCopy = (worksheet: string) => {
     if (!openId) return;
     setCopying(true);
     void copyMapping(adapter, openId, worksheet).then(result => {
@@ -166,5 +174,5 @@ export function useMappingActions(adapter: Adapter, openId: string | null, reset
       else failed("Couldn't copy the columns", result.message);
     });
   };
-  return { copying, saveMapping, copyAll };
+  return { back, mapping: { copying, onMap, onCopy } };
 }

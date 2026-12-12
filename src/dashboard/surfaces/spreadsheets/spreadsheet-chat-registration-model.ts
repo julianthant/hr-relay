@@ -20,6 +20,7 @@ const ports = new WeakMap<Adapter, SpreadsheetChatRegistrationPort>();
 
 type RegistrationOperation = { fingerprint: string; key?: string; pending?: Promise<SpreadsheetRegistrationResult>; confirmed?: SpreadsheetFileReference };
 const stopped = <State extends 'refused' | 'conflict' | 'uncertain'>(state: State, reason: string) => ({ state, reason });
+const confirmed = (file: SpreadsheetFileReference) => ({ state: 'confirmed' as const, file });
 
 type RegistrationBase = NonNullable<SpreadsheetRegistrationRequest['base']>;
 
@@ -31,7 +32,7 @@ async function stageBaseRegistration(adapter: Adapter, request: SpreadsheetRegis
     if (!spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version: draft.opened.version, readback: draft.opened.workbook })) return stopped('refused', 'The attachment does not match that saved workbook version.');
     const file = { ...base, name: draft.opened.workbook.name, status: request.status };
     adapter.markRegistered(base.libraryId, file.version, file.status); held.confirmed = file;
-    return { state: 'confirmed', file };
+    return confirmed(file);
   }
   held.key = base.libraryId;
   adapter.change(held.key, request.workbook, true);
@@ -68,7 +69,7 @@ async function saveRegistration(adapter: Adapter, request: SpreadsheetRegistrati
   adapter.markRegistered(key, result.version, request.status);
   const file = { libraryId, version: result.version, name: result.readback.name, status: request.status };
   held.confirmed = file;
-  return { state: 'confirmed', file };
+  return confirmed(file);
 }
 
 async function executeRegistration(adapter: Adapter, request: SpreadsheetRegistrationRequest, held: RegistrationOperation): Promise<SpreadsheetRegistrationResult> {
@@ -91,7 +92,7 @@ export function createSpreadsheetChatRegistrationPort(adapter: Adapter) {
       let operation = operations.get(request.operationId);
       if (operation && operation.fingerprint !== fingerprint) return Promise.resolve(stopped('refused', 'This registration belongs to a different workbook draft. Use a new operation identity.'));
       if (!operation) { operation = { fingerprint }; operations.set(request.operationId, operation); }
-      if (operation.confirmed) return Promise.resolve({ state: 'confirmed', file: operation.confirmed });
+      if (operation.confirmed) return Promise.resolve(confirmed(operation.confirmed));
       if (operation.pending) return operation.pending;
       const held = operation;
       held.pending = executeRegistration(adapter, request, held).finally(() => { held.pending = undefined; });
