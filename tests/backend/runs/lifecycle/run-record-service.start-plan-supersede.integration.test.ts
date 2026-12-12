@@ -91,7 +91,7 @@ describe("start-specific supersede review is atomic", () => {
   it("late batch drift preserves all earlier active runs and refuses the entire vector", async () => {
     const { h, held } = await setup();
     try {
-      const first = h.start(h.proposal()); const second = h.start(h.proposal(undefined, undefined, true, "10812346"));
+      const first = h.start(h.proposal()); const second = h.start(h.proposal(undefined, undefined, true, { eid: "10812346" }));
     const plan = h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }, { eid: "10812346" }], dryRun: true });
     h.lifecycle.transition({ commandId: h.ids.uuid(), runId: second.envelope.runId, expectedVersion: second.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() } });

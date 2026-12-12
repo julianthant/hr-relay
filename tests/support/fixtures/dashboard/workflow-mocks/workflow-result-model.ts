@@ -35,6 +35,10 @@ export function mockFieldValue(run: MockRun, label: string): string {
   if (run.workflowId === "ocr" && ["Records read", "Records reported", "People resolved", "Active people"].includes(label)) return String(reviewRecords(run).length);
   if (run.workflowId === "ocr" && label === "Roster rows matched") return `${reviewRecords(run).filter(item => item.match === "matched").length} / ${reviewRecords(run).length}`;
   if (["EID", "Employee ID", "Matched EID", "Shown EID", "UCPath Employee ID", "UCPath ID"].includes(label)) return run.role === "person" ? reviewValue(record, "employeeId") : /^\d{5,}$/u.test(run.subject) && mockWorkflow(run.workflowId).inputLabel !== "Kuali ID" ? run.subject : "10000001";
+  return detailValue(run, label, record);
+}
+
+function detailValue(run: MockRun, label: string, record: ReturnType<typeof mockInputRecord>): string {
   if (["Name", "Employee name", "Matched name", "Lived name"].includes(label)) return reviewName(record);
   if (label === "Names typed") return run.subject;
   if (label === "Document type" && run.workflowId === "onbase") return run.draft.documentType;
@@ -65,10 +69,8 @@ export function mockStepNode(run: MockRun, step: MockStep): PreviewNode | undefi
 }
 export function mockDetailEntries(run: MockRun, step: MockStep, state: LogTimelineState, time: string): readonly LogEntry[] {
   if (usesManualRead(run.draft, step.key)) return [];
-  if (state === "skipped" && run.workflowId === "onboarding" && run.draft.dryRun && run.draft.selectedSteps.includes(step.key) && ["i9-creation", "transaction"].includes(step.key) && !(step.key === "i9-creation" && run.draft.hireType === "rehire")) {
-    const values = step.key === "i9-creation" ? [["Employee", "Jordan Lee"], ["Email", run.subject], ["Profile ID", "Synthetic placeholder · no profile created"]] : [["Template", run.draft.hireType === "rehire" ? "UC_CONC_HIRE" : "UC_FULL_HIRE"], ["Position number", "DEMO-POS-001"], ["Wage", "$17.75 per hour"], ["Effective date", "08/03/2026"]];
-    return [{ kind: "fields", id: `${run.id}:${step.key}:staged`, title: "Staged form · dry run", fields: values.map(([label, value], index) => ({ id: `${run.id}:${step.key}:staged:${index}`, time, kind: "fill", label, value })) }, { kind: "note", id: `${run.id}:${step.key}:abandoned`, time, message: step.key === "i9-creation" ? "I-9 form filled and abandoned without Save & Continue." : "Smart HR form staged without Save and Submit." }];
-  }
+  const staged = stagedEntries(run, step, state, time);
+  if (staged) return staged;
   if (state === "pending" || state === "cancelled" || state === "skipped") return [];
   const node = mockStepNode(run, step);
   const contract = node?.contract.filter(item => !item.when) ?? [];
@@ -78,15 +80,31 @@ export function mockDetailEntries(run: MockRun, step: MockStep, state: LogTimeli
     const proofs = [...new Set(contract.filter(item => item.proof).map(item => item.proof))];
     if (proofs.length) entries.push({ kind: "note", id: `${run.id}:${step.key}:proof`, time, message: `Readback: ${proofs.join("; ")}.`, tone: "positive" });
   }
+  entries.push(...reviewEntries(run, step, time));
+  if (state === "failed") entries.push(failureEntry(run, step, time));
+  if (run.workflowId === "oath-upload" && step.key === "fill-form") entries.push({ kind: "fields", id: `${run.id}:ticket-form`, fields: [["Subject", "HDH New Hire Oaths"], ["Attachment", run.draft.files.map(file => file.name).join(", ")]].map(([label, value], index) => ({ id: `${run.id}:ticket-field:${index}`, time, kind: "fill", label, value })) });
+  return entries;
+}
+
+function failureEntry(run: MockRun, step: MockStep, time: string): LogEntry {
+  const page = run.role !== "person";
+  const retry = { id: "retry-step", label: "Retry step", hint: "Reads only the failed page again. The other pages are kept.", recommended: true as const, send: { via: "action" as const, actionKey: "retry-step" } };
+  return { kind: "decision", id: `${run.id}:${step.key}:failure`, time, decision: { title: step.label, state: "failed", footer: "No write attempted",
+    message: page ? "Page 2 could not be read." : "UCPath did not confirm the save.", attemptedAction: page ? "read page 2" : "save the contact",
+    ...(page ? { served: { type: "failed-retryable" as const, title: step.label, options: [retry] } } : {}) } };
+}
+
+function stagedEntries(run: MockRun, step: MockStep, state: LogTimelineState, time: string): readonly LogEntry[] | undefined {
+  if (state === "skipped" && run.workflowId === "onboarding" && run.draft.dryRun && run.draft.selectedSteps.includes(step.key) && ["i9-creation", "transaction"].includes(step.key) && !(step.key === "i9-creation" && run.draft.hireType === "rehire")) {
+    const values = step.key === "i9-creation" ? [["Employee", "Jordan Lee"], ["Email", run.subject], ["Profile ID", "Synthetic placeholder · no profile created"]] : [["Template", run.draft.hireType === "rehire" ? "UC_CONC_HIRE" : "UC_FULL_HIRE"], ["Position number", "DEMO-POS-001"], ["Wage", "$17.75 per hour"], ["Effective date", "08/03/2026"]];
+    return [{ kind: "fields", id: `${run.id}:${step.key}:staged`, title: "Staged form · dry run", fields: values.map(([label, value], index) => ({ id: `${run.id}:${step.key}:staged:${index}`, time, kind: "fill", label, value })) }, { kind: "note", id: `${run.id}:${step.key}:abandoned`, time, message: step.key === "i9-creation" ? "I-9 form filled and abandoned without Save & Continue." : "Smart HR form staged without Save and Submit." }];
+  }
+  return undefined;
+}
+
+function reviewEntries(run: MockRun, step: MockStep, time: string) {
+  const entries: LogEntry[] = [];
   if (run.ocrRunId !== undefined && step.key === "read-document") entries.push({ kind: "decision", id: `${run.id}:review-gate`, time, decision: { title: run.approved ? "Records approved" : "Review extracted rows", state: run.approved ? "resolved" : "review", message: "Review records before processing." } });
   if (step.key === "prep:awaiting-approval" && run.workflowId === "ocr") entries.push({ kind: "decision", id: `${run.id}:review-gate`, time, decision: { title: run.approved ? "Records approved" : run.draft.ocrMode === "manual" ? "Review records" : "Review extracted records", state: run.approved ? "resolved" : "review", message: "Review records before processing." } });
-  if (state === "failed") {
-    const page = run.role !== "person";
-    const retry = { id: "retry-step", label: "Retry step", hint: "Reads only the failed page again. The other pages are kept.", recommended: true as const, send: { via: "action" as const, actionKey: "retry-step" } };
-    entries.push({ kind: "decision", id: `${run.id}:${step.key}:failure`, time, decision: { title: step.label, state: "failed", footer: "No write attempted",
-      message: page ? "Page 2 could not be read." : "UCPath did not confirm the save.", attemptedAction: page ? "read page 2" : "save the contact",
-      ...(page ? { served: { type: "failed-retryable" as const, title: step.label, options: [retry] } } : {}) } });
-  }
-  if (run.workflowId === "oath-upload" && step.key === "fill-form") entries.push({ kind: "fields", id: `${run.id}:ticket-form`, fields: [["Subject", "HDH New Hire Oaths"], ["Attachment", run.draft.files.map(file => file.name).join(", ")]].map(([label, value], index) => ({ id: `${run.id}:ticket-field:${index}`, time, kind: "fill", label, value })) });
   return entries;
 }

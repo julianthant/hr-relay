@@ -13,7 +13,6 @@ import {
   UUID_6,
 } from "./phase1c-contract-fixtures.js";
 
-/** A deterministic, pattern-valid UUID per named fixture slot. */
 export function fixtureUuid(tag: string): string {
   const digest = sha256Hex(`hrauto:ledger-fixture:${tag}`);
   return [
@@ -33,9 +32,7 @@ export interface LedgerCommitFixture {
 }
 
 
-export function ledgerCommitFixture(
-  index: number,
-  overrides: Readonly<{
+type LedgerOverrides = Readonly<{
     confirmedAt?: string;
     system?: string;
 
@@ -47,8 +44,20 @@ export function ledgerCommitFixture(
     instance?: "prod" | "test";
 
     proof?: Readonly<{ schemaHash: string; value: unknown }>;
-  }> = {},
+  }>;
+
+export function ledgerCommitFixture(
+  index: number,
+  overrides: LedgerOverrides = {},
 ): LedgerCommitFixture {
+  const context = ledgerContext(index, overrides);
+  const { confirmedAt } = context;
+  const { intent, attempt } = ledgerWrites(context);
+  const commit = ledgerCommit(context, overrides);
+  return { intent, attempt, commit: currentAtomicWriteFixture(commit), confirmedAt };
+}
+
+function ledgerContext(index: number, overrides: LedgerOverrides) {
   const suffix = String(index).padStart(2, "0");
   const system = overrides.system ?? "ucpath";
   const confirmedAt = overrides.confirmedAt ?? LATER;
@@ -66,6 +75,12 @@ export function ledgerCommitFixture(
   const writeIntentId = fixtureUuid(`intent-${suffix}-${system}`);
   const writeAttemptId = fixtureUuid(`attempt-${suffix}-${system}`);
 
+  return { writeIntentId, workflowId, itemId, system, idempotencyKey, idempotencyKeyDigest, writeAttemptId, runId, bindingProof, bindingProofDigest, traceId, proof, confirmedAt, outcome };
+}
+
+type LedgerContext = ReturnType<typeof ledgerContext>;
+
+function ledgerWrites({ writeIntentId, workflowId, itemId, system, idempotencyKey, idempotencyKeyDigest, writeAttemptId, runId, bindingProof, bindingProofDigest }: LedgerContext) {
   const intent = Object.freeze({
     writeIntentId,
     workflowId,
@@ -101,6 +116,10 @@ export function ledgerCommitFixture(
     recordedAt: NOW,
   });
 
+  return { intent, attempt };
+}
+
+function ledgerCommit({ system, idempotencyKey, idempotencyKeyDigest, writeIntentId, workflowId, itemId, runId, traceId, proof, bindingProofDigest, confirmedAt, outcome }: LedgerContext, overrides: LedgerOverrides) {
   const entry = Object.freeze({
     ...LEDGER_PAYLOAD,
     configFingerprint: overrides.configFingerprint ?? LEDGER_PAYLOAD.configFingerprint,
@@ -141,5 +160,5 @@ export function ledgerCommitFixture(
     },
   });
 
-  return { intent, attempt, commit: currentAtomicWriteFixture(commit), confirmedAt };
+  return commit;
 }

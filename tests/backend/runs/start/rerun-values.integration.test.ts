@@ -335,7 +335,7 @@ describe("source-bound Rerun value read", () => {
       const reads = sourceBoundReadStores(world, undefined, () => cancel()), writeStores = buildWriteFixtureRegistry(world);
       return defineTaskStoreRegistry([...reads.stores, ...writeStores.stores], { scenarioIds: [...reads.corpus.scenarioIds, ...writeStores.corpus.scenarioIds],
         tasks: [...reads.corpus.tasks, ...writeStores.corpus.tasks] });
-    }, undefined, undefined, profiles.create);
+    }, undefined, { profileFixture: profiles.create });
     disposers.push(h.dispose);
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const queued = h.start(h.proposal());
@@ -540,7 +540,7 @@ describe("source-bound Rerun value read", () => {
   it("retains earlier same-run claims and chooses the latest execution independently of repository order", async () => {
     let pause = () => {};
     const h = await sourceBoundHarness(mappedReadDescriptor(), world => sourceBoundReadStores(world, 2, () => pause()),
-      undefined, undefined, profiles.create); disposers.push(h.dispose);
+      undefined, { profileFixture: profiles.create }); disposers.push(h.dispose);
     const source = h.start(h.proposal());
     pause = () => {
       pause = () => {};

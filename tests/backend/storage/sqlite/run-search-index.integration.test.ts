@@ -22,7 +22,7 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     assert.equal(result.state, "applied");
     const run = h.database.authority.runs.listByWorkflow(h.descriptor.id)[0];
     assert.ok(run);
-    const unrelated = h.start(h.proposal(undefined, undefined, false, "10101010"));
+    const unrelated = h.start(h.proposal(undefined, undefined, false, { eid: "10101010" }));
     h.database.close();
     const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, h.clock);
     held.database = database;

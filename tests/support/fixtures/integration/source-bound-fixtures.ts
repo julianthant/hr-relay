@@ -35,19 +35,43 @@ import { writeFixtureDescriptor, createWriteFixtureWorld, buildWriteFixtureRegis
 
 const retainedSourceBoundFixtureOwners = new Set<object>();
 
-export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, customStores?: (world: WriteFixtureWorld) => TaskStoreRegistry, initializeRuntime: (database: AuthorityDatabase, clock: Clock) => void = seedSyntheticRuntimeConfig, protectedSecrets?: ProtectedSecretSource,
-  profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture,
-  childDescriptors: readonly AnyWorkflowDescriptor[] = [],
-  commandNotices?: CommandKernelDependencies["commandNotices"],
-  durableSpans = false,
-  createPreflight?: (clock: Clock) => NonNullable<CommandKernelDependencies["preflight"]>) {
+type HarnessOptions = {
+  protectedSecrets?: ProtectedSecretSource;
+  profileFixture?: () => Promise<BoundProfileStorageFixture>;
+  childDescriptors?: readonly AnyWorkflowDescriptor[];
+  commandNotices?: CommandKernelDependencies["commandNotices"];
+  durableSpans?: boolean;
+  createPreflight?: (clock: Clock) => NonNullable<CommandKernelDependencies["preflight"]>;
+};
+
+type Owner = { profile?: BoundProfileStorageFixture; database?: AuthorityDatabase; worker?: ReturnType<typeof testAdmittedWorker>; primary?: unknown };
+
+export async function sourceBoundHarness(
+  descriptor: AnyWorkflowDescriptor = writeFixtureDescriptor,
+  customStores?: (world: WriteFixtureWorld) => TaskStoreRegistry,
+  initializeRuntime: (database: AuthorityDatabase, clock: Clock) => void = seedSyntheticRuntimeConfig,
+  options: HarnessOptions = {},
+) {
+  const { childDescriptors = [], profileFixture = createBoundProfileFixture } = options;
   bindWorkflowDelegationTargets([descriptor, ...childDescriptors]);
-  const held: { profile?: BoundProfileStorageFixture; database?: AuthorityDatabase; worker?: ReturnType<typeof testAdmittedWorker>; primary?: unknown } = {};
+  const held: Owner = {};
   retainedSourceBoundFixtureOwners.add(held);
   try {
-  const profile = await profileFixture();
-  held.profile = profile;
+    const profile = await profileFixture();
+    held.profile = profile;
+    const context = openHarness({ descriptor, childDescriptors, profile, held, initializeRuntime, options });
+    const execution = await executionContext(context, customStores, options.durableSpans);
+    const harness = harnessCommands(context, execution);
+    retainedSourceBoundFixtureOwners.delete(held);
+    return harness;
+  } catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
+}
 
+function openHarness({ descriptor, childDescriptors, profile, held, initializeRuntime, options }: {
+  descriptor: AnyWorkflowDescriptor; childDescriptors: readonly AnyWorkflowDescriptor[]; profile: BoundProfileStorageFixture;
+  held: Owner; initializeRuntime: (database: AuthorityDatabase, clock: Clock) => void; options: HarnessOptions;
+}) {
+  const { createPreflight, protectedSecrets, commandNotices } = options;
   const clock = manualClock(new Date(NOW));
   const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, clock);
   held.database = database;
@@ -82,6 +106,18 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
   const planner = createStartPlanService({ ...(preflight === undefined ? {} : { preflight }), authority: database, authorityRead: database, descriptors, clock,
     ...(protectedSecrets === undefined ? {} : { protectedSecrets }),
     ids: planIds, planTtlMs: 600_000, configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, plannedBy: "local-operator" });
+  return { descriptor, childDescriptors, profile, held, clock, database, descriptors, ids, planIds, lifecycleIds, slot, timeline, lifecycle, resolution, kernel, planner,
+    get registeredDescriptor() { return registeredDescriptor; },
+    registerDescriptor(next: AnyWorkflowDescriptor) {
+      bindWorkflowDelegationTargets([next, ...childDescriptors]);
+      registeredDescriptor = next;
+    } };
+}
+
+type HarnessContext = ReturnType<typeof openHarness>;
+
+async function executionContext(context: HarnessContext, customStores: ((world: WriteFixtureWorld) => TaskStoreRegistry) | undefined, durableSpans = false) {
+  const { descriptor, childDescriptors, profile, clock, database, slot, timeline, lifecycle, descriptors, ids } = context;
   const world = createWriteFixtureWorld();
   const stores = customStores === undefined ? buildWriteFixtureRegistry(world) : customStores(world);
   const sessions = writeFixtureSessions(world);
@@ -94,7 +130,6 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
     childManager.configureExecution(child.id, stores);
     executionOwners.set(child.id, { slot: owner.member, manager: childManager });
   }
-  // Delegation admission reads a dependency's `data.observed` spans back from the timeline.
   const emitter = durableSpans ? timeline : recordingEmitter().emitter;
   const worker = workerRunLifecyclePort(lifecycle);
   const common = { lifecycle: worker, stores, authority: database, sessions: manager, emitter,
@@ -102,7 +137,15 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
       resolveTarget: id => { const target = descriptors.resolve(id); if (target === undefined) throw new Error("fixture-child-descriptor-missing"); return target; } }),
     clock, ids, scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };
   const sequencer = createWriteSequencer({ ...common, operator: "local-operator"  });
-  function proposal(source?: RunRecord, acknowledgment?: string, dryRun = false, eid = WRITE_FIXTURE_EID, memo?: string) {
+  return { world, stores, manager, executionOwners, common, sequencer };
+}
+
+type ExecutionContext = Awaited<ReturnType<typeof executionContext>>;
+
+function harnessCommands(context: HarnessContext, execution: ExecutionContext) {
+  const { profile, held, descriptor, database, clock, ids, lifecycleIds, planIds, lifecycle, kernel, planner, descriptors, resolution } = context;
+  const { world, stores, manager } = execution;
+  function proposal(source?: RunRecord, acknowledgment?: string, dryRun = false, { eid = WRITE_FIXTURE_EID, memo }: { eid?: string; memo?: string } = {}) {
     const selectedStepKeys = descriptor.timeline.map((step) => step.key);
     return planner.plan({ workflowId: descriptor.id, submissions: [{ eid, ...(memo === undefined ? {} : { memo }) }], dryRun, selectedStepKeys,
       ...(source === undefined ? {} : { rerunSource: { runId: source.envelope.runId, expectedVersion: source.version,
@@ -119,42 +162,14 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
     const run = database.authority.runs.get(singleAppliedRunId(result));
     assert.ok(run); return run;
   }
-  async function execute(run: RunRecord) {
-    let root = run;
-    const visited = new Set<string>();
-    while (root.envelope.parent !== undefined) {
-      assert.ok(visited.size < 32 && !visited.has(root.envelope.runId), "fixture child ancestry must be bounded and exact");
-      visited.add(root.envelope.runId);
-      const parent = database.authority.runs.get(root.envelope.parent.runId); assert.ok(parent);
-      root = parent;
-    }
-    const home = executionOwners.get(root.envelope.workflow); assert.ok(home);
-    const execution = executionOwners.get(run.envelope.workflow); assert.ok(execution);
-    const { slot } = home, { manager } = execution;
-    const target = descriptors.resolve(run.envelope.workflow); assert.ok(target);
-    manager.configureExecution(target.id, stores);
-    const active = database.authority.runtimeConfig.get(); assert.ok(active);
-    const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: ids.uuid(), workflow: root.envelope.workflow,
-      workerId: slot.workerId, runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision,
-        settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } }));
-    assert.equal(claimed.envelope.runId, run.envelope.runId);
-    const executing = descriptors.resolve(claimed.envelope.workflow); assert.ok(executing);
-    return withBoundRunConfigFingerprint(manager, claimed.envelope.configFingerprint, () => executeClaimedRun({ ...common, sessions: manager, descriptor: executing, writeSequencer: sequencer }, {
-      run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal,
-    }), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint });
-  }
   function fresh(run: RunRecord) { const value = database.authority.runs.get(run.envelope.runId); assert.ok(value); return value; }
   let disposeAttempted = false, disposeFailure: Error | undefined;
-  retainedSourceBoundFixtureOwners.delete(held);
-  return { profile, authorityPath:profile.path,database, get descriptor() { return registeredDescriptor; },
-    registerDescriptor(next: AnyWorkflowDescriptor) {
-      bindWorkflowDelegationTargets([next, ...childDescriptors]);
-      registeredDescriptor = next;
-    }, clock, ids, lifecycleIds, planIds, get queueRoots() {
+  return { profile, authorityPath: profile.path, database, get descriptor() { return context.registeredDescriptor; },
+    registerDescriptor: context.registerDescriptor, clock, ids, lifecycleIds, planIds, get queueRoots() {
     return readTimelineRecords(database.authority.timelineEvents).records.flatMap((record) =>
       record.payload.kind === "span" && record.payload.event.t === "run.queued" ? [record.payload.event] : []);
   }, lifecycle, kernel, planner, world, stores, manager, descriptors,
-    proposal, command, start, execute, fresh, resolution,
+    proposal, command, start, execute: (run: RunRecord) => executeRun(context, execution, run), fresh, resolution,
     dispose: async () => {
       if (disposeAttempted) { if (disposeFailure !== undefined) throw disposeFailure; return; }
       disposeAttempted = true;
@@ -167,5 +182,31 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
       }
     } };
 
-  } catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
+}
+
+async function executeRun(context: HarnessContext, resources: ExecutionContext, run: RunRecord) {
+  const { database, lifecycle, descriptors, ids } = context;
+  const { executionOwners, stores, common, sequencer } = resources;
+  let root = run;
+  const visited = new Set<string>();
+  while (root.envelope.parent !== undefined) {
+    assert.ok(visited.size < 32 && !visited.has(root.envelope.runId), "fixture child ancestry must be bounded and exact");
+    visited.add(root.envelope.runId);
+    const parent = database.authority.runs.get(root.envelope.parent.runId); assert.ok(parent);
+    root = parent;
+  }
+  const home = executionOwners.get(root.envelope.workflow); assert.ok(home);
+  const execution = executionOwners.get(run.envelope.workflow); assert.ok(execution);
+  const { slot } = home, { manager } = execution;
+  const target = descriptors.resolve(run.envelope.workflow); assert.ok(target);
+  manager.configureExecution(target.id, stores);
+  const active = database.authority.runtimeConfig.get(); assert.ok(active);
+  const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: ids.uuid(), workflow: root.envelope.workflow,
+    workerId: slot.workerId, runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision,
+      settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } }));
+  assert.equal(claimed.envelope.runId, run.envelope.runId);
+  const executing = descriptors.resolve(claimed.envelope.workflow); assert.ok(executing);
+  return withBoundRunConfigFingerprint(manager, claimed.envelope.configFingerprint, () => executeClaimedRun({ ...common, sessions: manager, descriptor: executing, writeSequencer: sequencer }, {
+    run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal,
+  }), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint });
 }

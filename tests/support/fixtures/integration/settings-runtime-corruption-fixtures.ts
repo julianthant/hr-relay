@@ -20,6 +20,7 @@ import { derivePersistedSettingsFingerprint } from "../../../../src/models/confi
 import type { CredentialStore } from "../../../../src/models/config/credential-store.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 
 const COMMAND_ID = "33333333-3333-4333-8333-333333333333";
@@ -107,50 +108,7 @@ function corruptPersistedIdentity(
       return;
     }
 
-    let changedAudit: unknown;
-    if (corruption.id === "audit-request") {
-      changedAudit = {
-        ...auditRecord,
-        request: { ...auditRecord.request, requestedAt: CHANGED_REQUESTED_AT },
-      };
-    } else if (corruption.id === "audit-result-state") {
-      changedAudit = {
-        ...auditRecord,
-        result: { ...auditRecord.result, state: "already-applied" },
-      };
-    } else if (corruption.id === "audit-result-command") {
-      changedAudit = {
-        ...auditRecord,
-        result: { ...auditRecord.result, commandId: OTHER_COMMAND_ID },
-      };
-    } else if (corruption.id === "audit-result-settings") {
-      changedAudit = {
-        ...auditRecord,
-        result: { ...auditRecord.result, settingsFingerprint: "f".repeat(64) },
-      };
-    } else if (corruption.id === "audit-result-target") {
-      const wrongTarget = { family: "settings" as const, revision: commandRecord.target.expectedRevision + 2 };
-      changedAudit = {
-        ...auditRecord,
-        result: {
-          ...auditRecord.result,
-          affectedTargets: [wrongTarget],
-          settingsRevision: wrongTarget.revision,
-        },
-      };
-    } else if (corruption.id === "audit-version-vector") {
-      changedAudit = {
-        ...auditRecord,
-        versionChanges: [{
-          target: { family: "settings", revision: commandRecord.target.expectedRevision + 1 },
-          before: 0,
-          after: commandRecord.target.expectedRevision + 1,
-        }],
-      };
-    } else {
-      changedAudit = { ...auditRecord, affectedDependencyIds: [DEPENDENCY_ID] };
-    }
-
+    const changedAudit = corruptAudit(corruption, auditRecord, commandRecord.target.expectedRevision);
     const parsed = CommandAuditRecordSchema.parse(changedAudit);
     raw.prepare("UPDATE command_audits SET payload_json = ? WHERE id = ?")
       .run(canonicalJsonStringify(parsed), AUDIT_ID);
@@ -160,7 +118,7 @@ function corruptPersistedIdentity(
   }
 }
 
-export function persistCorruptJournaledSettings(input: Readonly<{
+type SettingsInput = Readonly<{
   repoRoot: string;
   stateRoot: string;
   clock: Clock;
@@ -168,18 +126,89 @@ export function persistCorruptJournaledSettings(input: Readonly<{
   activateRuntime: boolean;
   admission: RuntimeAdmission;
   credentials: CredentialStore;
-}>): Readonly<{ record: SettingsCurrentRecord }> {
+}>;
+
+export function persistCorruptJournaledSettings(input: SettingsInput): Readonly<{ record: SettingsCurrentRecord }> {
   input.admission.checks.assertAuthorityDatabase(join(input.stateRoot, "state.db"));
   const databasePath = join(input.stateRoot, "state.db");
   const options = { path: databasePath, busyTimeoutMs: 250, migrationOwner: "unit-test" };
   const open = () => AuthorityDatabase.open(input.admission, options, input.clock, undefined, undefined, undefined,
     input.credentials);
   const database = open();
+  const { baseline, command, record } = settingsChange(database, input.clock);
+  try {
+    if (database.authority.runtimeConfig.get() === undefined) {
+      const initial = resolveConfigWithProvenance(baseline.settings, hostConfigFacts({}), input.clock,
+        { stateRoot: input.stateRoot, artifactRoot: input.admission.artifactRoot });
+      database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: DEPENDENCY_ID, revision: baseline.revision,
+        fingerprint: initial.fingerprint, config: initial.config, provenance: initial.provenance,
+        capturedAt: command.requestedAt, capturedBy: "local-operator" });
+    }
+    journalSettings(database, input, command, record);
+  } finally {
+    database.close();
+  }
+
+  const reopened = open();
+  let current: SettingsCurrentRecord;
+  try { const value = reopened.authority.settingsCurrent.get(); if (value === undefined) throw new Error("missing fixture current"); current = value; }
+  finally { reopened.close(); }
+  corruptPersistedIdentity(databasePath, input.corruption);
+  return Object.freeze({ record: current });
+}
+
+function corruptAudit(corruption: SettingsRuntimeIdentityCorruption, auditRecord: ReturnType<typeof CommandAuditRecordSchema.parse>, expectedRevision: number) {
+  if (corruption.id === "audit-request") {
+    return {
+      ...auditRecord,
+      request: { ...auditRecord.request, requestedAt: CHANGED_REQUESTED_AT },
+    };
+  } else if (corruption.id === "audit-result-state") {
+    return {
+      ...auditRecord,
+      result: { ...auditRecord.result, state: "already-applied" },
+    };
+  } else if (corruption.id === "audit-result-command") {
+    return {
+      ...auditRecord,
+      result: { ...auditRecord.result, commandId: OTHER_COMMAND_ID },
+    };
+  } else if (corruption.id === "audit-result-settings") {
+    return {
+      ...auditRecord,
+      result: { ...auditRecord.result, settingsFingerprint: "f".repeat(64) },
+    };
+  } else if (corruption.id === "audit-result-target") {
+    const wrongTarget = { family: "settings" as const, revision: expectedRevision + 2 };
+    return {
+      ...auditRecord,
+      result: {
+        ...auditRecord.result,
+        affectedTargets: [wrongTarget],
+        settingsRevision: wrongTarget.revision,
+      },
+    };
+  } else if (corruption.id === "audit-version-vector") {
+    return {
+      ...auditRecord,
+      versionChanges: [{
+        target: { family: "settings", revision: expectedRevision + 1 },
+        before: 0,
+        after: expectedRevision + 1,
+      }],
+    };
+  } else {
+    return { ...auditRecord, affectedDependencyIds: [DEPENDENCY_ID] };
+  }
+
+}
+
+function settingsChange(database: AuthorityDatabase, clock: Clock) {
   const baseline = readSettings(database.authority);
   const patch = { "browser.headless": { set: false } } as const;
   const command = SettingsCommandRequestSchema.parse({
     commandId: COMMAND_ID,
-    requestedAt: input.clock.now().toISOString(),
+    requestedAt: clock.now().toISOString(),
     requestedBy: "local-operator",
     source: "dashboard",
     family: "settings",
@@ -193,74 +222,63 @@ export function persistCorruptJournaledSettings(input: Readonly<{
   });
   const settings = mergeSettingsPatch(baseline.settings, patch);
   const record = { revision: baseline.revision + 1, settings, settingsFingerprint: derivePersistedSettingsFingerprint(settings) };
-  try {
-    if (database.authority.runtimeConfig.get() === undefined) {
-      const initial = resolveConfigWithProvenance(baseline.settings, hostConfigFacts({}), input.clock,
-        { stateRoot: input.stateRoot, artifactRoot: input.admission.artifactRoot });
-      database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: DEPENDENCY_ID, revision: baseline.revision,
-        fingerprint: initial.fingerprint, config: initial.config, provenance: initial.provenance,
-        capturedAt: command.requestedAt, capturedBy: "local-operator" });
-    }
-    database.withAuthorityTransaction((repositories) => {
-      repositories.commands.insert(command);
-      const target = { family: "settings" as const, revision: record.revision };
-      repositories.commandAudits.insert({
-        auditId: AUDIT_ID,
-        request: command,
-        result: {
-          state: "applied",
-          commandId: command.commandId,
-          affectedTargets: [target],
-          restartRequired: true,
-          settingsRevision: record.revision,
-          settingsFingerprint: record.settingsFingerprint,
-        },
-        completedAt: command.requestedAt,
-        versionChanges: [{
-          target,
-          before: command.target.expectedRevision,
-          after: record.revision,
-        }],
-        affectedDependencyIds: [],
-      });
-      repositories.settingsCurrent.advance({
-        revision: record.revision,
-        settings: record.settings,
-        settingsFingerprint: record.settingsFingerprint,
-        commandId: command.commandId,
-        commandFingerprint: deriveSettingsCommandFingerprint(command),
-        auditId: AUDIT_ID,
-        committedAt: command.requestedAt,
-      });
-      if (input.activateRuntime) {
-        const resolved = resolveConfigWithProvenance(record.settings, hostConfigFacts({}), input.clock,
-          { stateRoot: input.stateRoot, artifactRoot: input.admission.artifactRoot });
-        repositories.configSnapshots.insert({ ...PREFERENCES_SNAPSHOT,
-          configSnapshotId: CONFIG_SNAPSHOT_ID,
-          revision: record.revision,
-          fingerprint: resolved.fingerprint,
-          capturedAt: command.requestedAt,
-          capturedBy: "local-operator",
-          config: resolved.config,
-          provenance: resolved.provenance,
-        });
-        repositories.runtimeConfig.activate({
-          settingsRevision: record.revision,
-          settingsFingerprint: record.settingsFingerprint,
-          configSnapshotId: CONFIG_SNAPSHOT_ID,
-          configFingerprint: resolved.fingerprint,
-          activatedAt: command.requestedAt,
-        });
-      }
-    });
-  } finally {
-    database.close();
-  }
+  return { baseline, command, record };
+}
 
-  const reopened = open();
-  let current: SettingsCurrentRecord;
-  try { const value = reopened.authority.settingsCurrent.get(); if (value === undefined) throw new Error("missing fixture current"); current = value; }
-  finally { reopened.close(); }
-  corruptPersistedIdentity(databasePath, input.corruption);
-  return Object.freeze({ record: current });
+function journalSettings(database: AuthorityDatabase, input: SettingsInput, command: ReturnType<typeof settingsChange>["command"], record: ReturnType<typeof settingsChange>["record"]) {
+  database.withAuthorityTransaction((repositories) => {
+    repositories.commands.insert(command);
+    const target = { family: "settings" as const, revision: record.revision };
+    repositories.commandAudits.insert({
+      auditId: AUDIT_ID,
+      request: command,
+      result: {
+        state: "applied",
+        commandId: command.commandId,
+        affectedTargets: [target],
+        restartRequired: true,
+        settingsRevision: record.revision,
+        settingsFingerprint: record.settingsFingerprint,
+      },
+      completedAt: command.requestedAt,
+      versionChanges: [{
+        target,
+        before: command.target.expectedRevision,
+        after: record.revision,
+      }],
+      affectedDependencyIds: [],
+    });
+    repositories.settingsCurrent.advance({
+      revision: record.revision,
+      settings: record.settings,
+      settingsFingerprint: record.settingsFingerprint,
+      commandId: command.commandId,
+      commandFingerprint: deriveSettingsCommandFingerprint(command),
+      auditId: AUDIT_ID,
+      committedAt: command.requestedAt,
+    });
+    if (input.activateRuntime) activateSettings(repositories, input, command.requestedAt, record);
+  });
+}
+
+function activateSettings(repositories: AuthorityRepositories,
+  input: SettingsInput, requestedAt: ReturnType<typeof settingsChange>["command"]["requestedAt"], record: ReturnType<typeof settingsChange>["record"]) {
+  const resolved = resolveConfigWithProvenance(record.settings, hostConfigFacts({}), input.clock,
+    { stateRoot: input.stateRoot, artifactRoot: input.admission.artifactRoot });
+  repositories.configSnapshots.insert({ ...PREFERENCES_SNAPSHOT,
+    configSnapshotId: CONFIG_SNAPSHOT_ID,
+    revision: record.revision,
+    fingerprint: resolved.fingerprint,
+    capturedAt: requestedAt,
+    capturedBy: "local-operator",
+    config: resolved.config,
+    provenance: resolved.provenance,
+  });
+  repositories.runtimeConfig.activate({
+    settingsRevision: record.revision,
+    settingsFingerprint: record.settingsFingerprint,
+    configSnapshotId: CONFIG_SNAPSHOT_ID,
+    configFingerprint: resolved.fingerprint,
+    activatedAt: requestedAt,
+  });
 }

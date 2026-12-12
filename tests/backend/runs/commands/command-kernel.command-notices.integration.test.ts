@@ -141,12 +141,12 @@ describe("command notices", () => {
 
   it("stores a confirmation-required refusal and replays it with no notification", async () => {
     let inbox: NotificationInbox | undefined;
-    const harness = await sourceBoundHarness(undefined, undefined, undefined, undefined, undefined, undefined, {
+    const harness = await sourceBoundHarness(undefined, undefined, undefined, { commandNotices: {
       record: (event) => {
         if (inbox === undefined) throw new Error("command notice inbox is not ready");
         return inbox.record(event);
       },
-    });
+    } });
     try {
       inbox = createNotificationInbox({
         authority: harness.database,

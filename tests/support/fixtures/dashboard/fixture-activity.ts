@@ -21,7 +21,7 @@ const FIXTURE_ACTIVITY_DAYS = [
 const NO_FAILED_STEP = "the failed run has no task span that records the step where it failed";
 const outcomeSplit = (done: number, failed: number, attention = 0) => ({ done, failed, attention });
 const median = (measuredRuns: number, value: number) => ({ measuredRuns, medianMs: { state: "present" as const, value } });
-const activityDay = (day: string, runs: number, done: number, failed: number, measuredRuns: number, value: number) => ({
+const activityDay = (day: string, { runs, done, failed, measuredRuns, value }: { runs: number; done: number; failed: number; measuredRuns: number; value: number }) => ({
   day, runs, outcomes: outcomeSplit(done, failed), typicalTime: median(measuredRuns, value),
 });
 
@@ -33,8 +33,6 @@ function fixtureActivityVolume(range: { from: string; to: string }, days: readon
     state: "complete",
     ...boundary,
     coveredRuns,
-    // This synthetic report assigns counts to three known calendar dates. Fold those counts into
-    // real report-zone intervals; do not invent per-run instants for the chart.
     buckets: boundary.buckets.map((bucket) => {
       const startDay = datePart(bucket.start);
       const endDay = datePart(bucket.endExclusive);
@@ -58,9 +56,9 @@ export const FIXTURE_ACTIVITY_REPORT: ActivityReportWire = ActivityReportWireSch
 
   people: { state: "present", distinct: 8, evidenceRows: 12 },
   days: [
-    activityDay("2026-07-29", 3, 2, 0, 3, 100_000),
-    activityDay("2026-07-30", 4, 4, 0, 3, 200_000),
-    activityDay(FIXTURE_DAY, 5, 1, 2, 3, 874_000),
+    activityDay("2026-07-29", { runs: 3, done: 2, failed: 0, measuredRuns: 3, value: 100_000 }),
+    activityDay("2026-07-30", { runs: 4, done: 4, failed: 0, measuredRuns: 3, value: 200_000 }),
+    activityDay(FIXTURE_DAY, { runs: 5, done: 1, failed: 2, measuredRuns: 3, value: 874_000 }),
   ],
   volume: fixtureActivityVolume(FIXTURE_ACTIVITY_RANGE, FIXTURE_ACTIVITY_DAYS),
 
@@ -77,9 +75,9 @@ export const FIXTURE_ACTIVITY_REPORT: ActivityReportWire = ActivityReportWireSch
       typicalMedian: median(6, 800_000),
       outcomes: outcomeSplit(6, 1),
       days: [
-        activityDay("2026-07-29", 2, 2, 0, 2, 100_000),
-        activityDay("2026-07-30", 3, 3, 0, 2, 200_000),
-        activityDay(FIXTURE_DAY, 4, 1, 1, 2, 300_000),
+        activityDay("2026-07-29", { runs: 2, done: 2, failed: 0, measuredRuns: 2, value: 100_000 }),
+        activityDay("2026-07-30", { runs: 3, done: 3, failed: 0, measuredRuns: 2, value: 200_000 }),
+        activityDay(FIXTURE_DAY, { runs: 4, done: 1, failed: 1, measuredRuns: 2, value: 300_000 }),
       ],
       failedAt: [{ state: "unavailable", reason: NO_FAILED_STEP, runs: 1 }],
       failed: 1, cancelled: 0, partial: 0, open: 2,
@@ -97,9 +95,9 @@ export const FIXTURE_ACTIVITY_REPORT: ActivityReportWire = ActivityReportWireSch
       typicalMedian: median(3, 500_000),
       outcomes: outcomeSplit(1, 1),
       days: [
-        activityDay("2026-07-29", 1, 0, 0, 1, 400_000),
-        activityDay("2026-07-30", 1, 1, 0, 1, 500_000),
-        activityDay(FIXTURE_DAY, 1, 0, 1, 1, 600_000),
+        activityDay("2026-07-29", { runs: 1, done: 0, failed: 0, measuredRuns: 1, value: 400_000 }),
+        activityDay("2026-07-30", { runs: 1, done: 1, failed: 0, measuredRuns: 1, value: 500_000 }),
+        activityDay(FIXTURE_DAY, { runs: 1, done: 0, failed: 1, measuredRuns: 1, value: 600_000 }),
       ],
       failedAt: [{ state: "unavailable", reason: NO_FAILED_STEP, runs: 1 }],
       failed: 1, cancelled: 1, partial: 0, open: 0,
@@ -144,7 +142,6 @@ export const FIXTURE_ACTIVITY_REPORT: ActivityReportWire = ActivityReportWireSch
   },
 });
 
-
 export const FIXTURE_ACTIVITY_UNAVAILABLE_REPORT: ActivityReportWire = ActivityReportWireSchema.parse({
   ...FIXTURE_ACTIVITY_REPORT,
   from: FIXTURE_ACTIVITY_UNAVAILABLE_RANGE.from,
@@ -159,4 +156,3 @@ export const FIXTURE_ACTIVITY_UNAVAILABLE_REPORT: ActivityReportWire = ActivityR
     reason: "current run/member rows lack validated canonical identity; distinct people is unavailable",
   },
 });
-

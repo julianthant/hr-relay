@@ -17,17 +17,7 @@ export function seedPersonLookupPresentation(world: DashboardWorld, options: {
   const seed = options.seed ?? 80;
   const input = PersonLookupInput.parse(options.input ?? { emplId: FICTIONAL_PERSON.eid });
   const state = options.state ?? (input.mode === "match" ? "found" : "active");
-  const found = !["not-found", "not-found-in-ucpath"].includes(state);
-  const outcome = ActiveStatusOutcomeSchema.parse({ ucpathSelection: found ? "resolved" : "not-found", datesEid: null,
-    state, reason: "", code: null, hdh: found ? true : null, candidateEids: [], details: {
-      search: personLookupSearchText(input), name: found ? FICTIONAL_PERSON.name : null, eid: found ? FICTIONAL_PERSON.eid : null,
-      department: found ? FICTIONAL_PERSON.department : null, hrStatus: found ? state === "inactive" ? "Inactive" : "Active" : null,
-      ucpath: found ? "Found" : "Not found", crm: input.crmCheck ? found ? "Found" : "Not found" : "Not checked",
-      startDate: found && input.crmCheck ? FICTIONAL_PERSON.startDate : null,
-      endDate: state === "inactive" ? "4/25/2031" : null, terminationReason: state === "inactive" ? "Appointment ended" : null,
-      foundInUcpath: input.mode === "match" ? found : null, matchedEid: input.mode === "match" && found ? FICTIONAL_PERSON.eid : null,
-      matchedName: input.mode === "match" && found ? FICTIONAL_PERSON.name : null,
-    } });
+  const outcome = lookupOutcome(input, state);
   const { queuedEventOf, runRecordOf } = createSeededDashboardWorld();
   queuedEventOf(world, { seed, descriptor: personLookupDescriptor, title: options.protectedInput ? "Protected test subject" : personLookupTitle(input),
     attempt: options.attempt, enqueuedAt: options.enqueuedAt, shape: options.shape, parentSeed: options.parentSeed });
@@ -54,4 +44,24 @@ export function seedPersonLookupPresentation(world: DashboardWorld, options: {
     obligation: "completion.terminal-result", mandatory: true, verdict: "verified", evidence: receipt.output.map(fact => evidenceEntryRef(fact.id)) }];
   world.authority.receipts.set(run.envelope.runId, RunEvidenceReceiptSchema.parse(receipt));
   return { run, outcome, row: () => world.projection.buildDashboardDayWire(options.enqueuedAt?.slice(0, 10) ?? "2026-08-03").queueSurfaces.find(row => row.runId === run.envelope.runId) };
+}
+
+function lookupOutcome(input: PersonLookupInputValue, state: string) {
+  const found = !["not-found", "not-found-in-ucpath"].includes(state);
+  return ActiveStatusOutcomeSchema.parse({ ucpathSelection: found ? "resolved" : "not-found", datesEid: null,
+    state, reason: "", code: null, hdh: found ? true : null, candidateEids: [], details: {
+      search: personLookupSearchText(input), name: found ? FICTIONAL_PERSON.name : null, eid: found ? FICTIONAL_PERSON.eid : null,
+      department: found ? FICTIONAL_PERSON.department : null, hrStatus: found ? state === "inactive" ? "Inactive" : "Active" : null,
+      ucpath: found ? "Found" : "Not found", crm: input.crmCheck ? found ? "Found" : "Not found" : "Not checked",
+      ...lookupDates(input, state, found),
+    } });
+}
+
+function lookupDates(input: PersonLookupInputValue, state: string, found: boolean) {
+  return {
+    startDate: found && input.crmCheck ? FICTIONAL_PERSON.startDate : null,
+    endDate: state === "inactive" ? "4/25/2031" : null, terminationReason: state === "inactive" ? "Appointment ended" : null,
+    foundInUcpath: input.mode === "match" ? found : null, matchedEid: input.mode === "match" && found ? FICTIONAL_PERSON.eid : null,
+    matchedName: input.mode === "match" && found ? FICTIONAL_PERSON.name : null,
+  };
 }

@@ -16,43 +16,48 @@ import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run
 import { decisionScenarios, previewScenarios } from "./log-fixture.js";
 import { continuedLookupTimeline, selectedLogPresentation, selectedLogSample } from "./log-selected-fixture.js";
 
+function resolveScenario(id: string, preview?: ReturnType<typeof selectedLogSample>, selected?: ReturnType<typeof selectedLogPresentation>) {
+  if (id === "preview" && preview) return preview;
+  if (id === "selected" && selected) return { ...selected, id, label: "Queue facts", subject: "" };
+  return [...previewScenarios, ...decisionScenarios].find(item => item.id === id);
+}
+
+function previewId(selection?: LogSelection) {
+  return new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("logPreview") ?? (selection ? "preview" : "separation");
+}
+
 export function LogPreview({ selection, onAction }: { selection?: LogSelection; onAction?: DashboardActionHandler }) {
-  const scenarioId = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("logPreview") ?? (selection ? "preview" : "separation");
+  const scenarioId = previewId(selection);
   const [edited, setEdited] = useState<{ basis: string; steps: readonly LogStep[]; timeline: readonly LogTimelineStage[] }>();
-  const scenarios = [...previewScenarios, ...decisionScenarios];
   const row = selection?.row, workflowLabel = selection?.workflowLabel;
   const selected = useMemo(() => row && workflowLabel !== undefined ? selectedLogPresentation({ row, workflowLabel }) : undefined, [row, workflowLabel]);
   const preview = useMemo(() => row && workflowLabel !== undefined ? selectedLogSample({ row, workflowLabel }) : undefined, [row, workflowLabel]);
-  const scenario = scenarioId === "preview" && preview ? preview : scenarioId === "selected" && selected
-    ? { ...selected, id: "selected", label: "Queue facts", subject: "" } : scenarios.find(item => item.id === scenarioId);
+  const scenario = resolveScenario(scenarioId, preview, selected);
   if (!scenario) throw new Error("log-sample-scenario-missing");
   const basis = scenarioId === "preview" && selection ? `${scenarioId}:${selection.row.updatedAt}:${selection.row.status}` : scenarioId;
-  const steps = edited?.basis === basis ? edited.steps : scenario.steps;
-  const timeline = edited?.basis === basis ? edited.timeline : scenario.timeline;
-  // A fixture has no server: answering records a preview answer on the decision, and the lookup preview continues past its approval.
-  const answerSteps = (current: typeof edited, id: string, optionId: string, label: string, answeredInput?: string) => (current?.basis === basis ? current.steps : scenario.steps).map(step => ({ ...step, entries: step.entries.map(entry => entry.id !== id || entry.kind !== "decision" ? entry
+  const { steps, timeline } = edited?.basis === basis ? edited : scenario;
+  const answerSteps = (current: typeof edited, id: string, { optionId, label, answeredInput }: { optionId: string; label: string; answeredInput?: string }) => (current?.basis === basis ? current.steps : scenario.steps).map(step => ({ ...step, entries: step.entries.map(entry => entry.id !== id || entry.kind !== "decision" ? entry
     : { ...entry, decision: { ...withoutServed(entry.decision), ...(answeredInput ? { answeredInput } : {}), answered: { optionId, label, at: PREVIEW_ANSWERED_AT, actor: { kind: "person" as const, name: "Alex Rivera" } } } }) }));
   const decide: LogDecisionHandler = (id, option, answer) => {
     const label = answeredRow(option, answer)?.name ?? option.label;
     setEdited(current => {
-      const nextSteps = answerSteps(current, id, option.id, label, option.input?.kind === "text" ? answer.text?.trim() : undefined);
+      const nextSteps = answerSteps(current, id, { optionId: option.id, label, answeredInput: option.input?.kind === "text" ? answer.text?.trim() : undefined });
       if (scenarioId === "preview" && option.id === "approve-lookup-match" && !nextSteps.some(step => step.id === "lookup-job")) {
         nextSteps.push({ id: "lookup-job", time: "09:40:20", title: "Read employment record", system: "UCPath", entries: [{ kind: "note", id: "lookup-job-started", time: "09:40:20", message: `Reading the employment record for ${preview?.subject}.`, tone: "info" }] });
       }
       return { basis, timeline: scenarioId === "preview" ? continuedLookupTimeline(current?.basis === basis ? current.timeline : scenario.timeline, option.id) : scenario.timeline, steps: nextSteps };
     });
   };
-  const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ? current.timeline : scenario.timeline, steps: answerSteps(current, id, "cancel-run", "Cancel run") }));
-  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />} title={scenarioId === "preview" && preview ? preview.subject : scenarioId === "selected" && selected ? selected.title : scenario.subject} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} headerActions={scenarioId === "preview" || scenarioId === "selected" ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined} rerun={scenarioId === "preview" || scenarioId === "selected" ? rerunAction(selection, onAction) : undefined} />;
+  const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ? current.timeline : scenario.timeline, steps: answerSteps(current, id, { optionId: "cancel-run", label: "Cancel run" }) }));
+  const title = scenarioTitle(scenarioId, selected, scenario.subject);
+  const controls = previewControls(scenarioId, selection, onAction);
+  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />} title={title} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} {...controls} />;
 }
 
-/** A fixture has no clock; the preview answer carries a fixed instant. */
 const PREVIEW_ANSWERED_AT = IsoInstantSchema.parse("2026-08-03T16:41:05.000Z");
 
 const withoutServed = ({ served: _served, ...rest }: LogDecision): LogDecision => rest;
 
-
-/** The preview always offers both member controls; they send the row's own pause and cancel when it serves them. */
 function PreviewMemberControls({ selection, onAction }: { selection: LogSelection; onAction?: DashboardActionHandler }) {
   const [confirming, setConfirming] = useState(false);
   const { row } = selection;
@@ -68,4 +73,16 @@ function PreviewMemberControls({ selection, onAction }: { selection: LogSelectio
     <ConfirmDialog open={confirming} onOpenChange={setConfirming} title={`Stop ${title}?`} description="Relay stops this run after its current step. Nothing already saved is undone." confirmLabel="Stop" destructive
       onConfirm={() => { setConfirming(false); run(stop); }} />
   </>;
+}
+
+function scenarioTitle(id: string, selected: ReturnType<typeof selectedLogPresentation> | undefined, subject: string) {
+  return id === "selected" && selected ? selected.title : subject;
+}
+
+function previewControls(id: string, selection?: LogSelection, onAction?: DashboardActionHandler) {
+  const controls = id === "preview" || id === "selected";
+  return {
+    headerActions: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
+    rerun: controls ? rerunAction(selection, onAction) : undefined,
+  };
 }

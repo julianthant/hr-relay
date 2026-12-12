@@ -43,7 +43,6 @@ afterEach(async () => { for (const dispose of disposers.splice(0).reverse()) awa
 
 type Harness = Awaited<ReturnType<typeof sourceBoundHarness>>;
 
-/** The checked person found by a name search with a second candidate, or the person found for the entered ID under a different UCPath name. */
 function packetFor(observedAt: string, source: "name-resolved" | "operator-entered") {
   const eid = source === "operator-entered" ? TYPED : CHECKED;
   const rows = [jobRowFromCells(["0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
@@ -63,7 +62,6 @@ function packetFor(observedAt: string, source: "name-resolved" | "operator-enter
   });
 }
 
-/** Claims the one queued run and moves it to running at `nodeId`, as a worker would. */
 function claimRunning(h: Harness, run: RunRecord, nodeId: string) {
   const now = h.clock.now().toISOString();
   const workerId = h.database.authority.workerSlots.list(run.envelope.workflow).find(slot => slot.retiredAt === null)?.workerId;
@@ -81,7 +79,6 @@ function claimRunning(h: Harness, run: RunRecord, nodeId: string) {
   return { run: running.run, claim };
 }
 
-/** The comparison checkpoint, the gate-opened span and the park the executor writes at the identity gate. */
 function parkAtIdentityGate(h: Harness, queued: RunRecord) {
   const { run, claim } = claimRunning(h, queued, "comparison");
   const now = h.clock.now().toISOString();
@@ -107,7 +104,6 @@ function parkAtIdentityGate(h: Harness, queued: RunRecord) {
 
 type Outcome = "unknown-id" | "other-person-opened" | "rejected";
 
-/** The replacement fails as the executor fails it, from the real task: UCPath's no-record page, a detail page for another person, or the operator's Reject of the person found. */
 async function failReplacement(h: Harness, queued: RunRecord, outcome: Outcome) {
   const nodeId = outcome === "rejected" ? APPROVAL_NODE : JOB_SUMMARY_NODE;
   const { run } = claimRunning(h, queued, nodeId);
@@ -134,13 +130,11 @@ async function failReplacement(h: Harness, queued: RunRecord, outcome: Outcome) 
   return failure;
 }
 
-/** Every served byte of a run: its detail and each section it advertises. */
 function servedRun(deps: ReturnType<typeof createOperatorRunDetail>, runId: string) {
   const detail = buildRunDetail(deps, runId);
   return { detail, sections: Object.fromEntries(detail.availableSections.map(section => [section, buildRunSection(deps, runId, section)])) };
 }
 
-/** Every served path whose text holds the typed ID. */
 function typedPaths(value: unknown, path = ""): string[] {
   if (typeof value === "string") return value.includes(TYPED) ? [path] : [];
   if (value === null || typeof value !== "object") return [];
@@ -152,7 +146,7 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   { outcome: "other-person-opened", code: "subject-mismatch", prefilled: false },
   { outcome: "rejected", code: "identity-approval-rejected", prefilled: false },
 ])("a typed Employee ID lookup ending $outcome serves the full ID only in its own Run data and the rejected-value correction", async ({ outcome, code, prefilled }) => {
-  const h = await sourceBoundHarness(separationsDescriptor, undefined, undefined, protectedSecretSource({ profileName: "Synthetic Timekeeper" }));
+  const h = await sourceBoundHarness(separationsDescriptor, undefined, undefined, { protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper" }) });
   disposers.push(h.dispose);
   const artifactReader = createServerVerifiedArtifactReader({ admission: h.profile.admission });
   await artifactReader.ready;
@@ -178,7 +172,6 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   assert.ok(correction);
   assert.equal(gate.payload.value.decision?.type, "pick-person");
 
-  // The dashboard's Confirm: preview the served request with the typed ID, then the final start.
   const plan = h.planner.plan({ ...correction.request, submissions: [{ operatorEmployeeId: TYPED }] });
   assert.deepEqual(plan.refused, []);
   assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
@@ -202,7 +195,6 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
 
   const day = projection.buildDashboardDayWire(h.clock.now().toISOString().slice(0, 10));
   assert.ok(JSON.stringify(day).includes(replacement.envelope.runId), "the day wire lists the replacement");
-  // Local evidence keeps the run's complete input (`retainLocalEvidenceValue`), so Run data shows the entered ID like every other input value.
   assert.deepEqual(typedPaths({ source: sourceServed, replacement: replacementServed, day }).sort(), [
     ...(prefilled ? [".replacement.sections.failure.payload.value.decision.options[0].input.prefill",
       ".replacement.sections.failure.payload.value.recovery.prefill"] : []),
