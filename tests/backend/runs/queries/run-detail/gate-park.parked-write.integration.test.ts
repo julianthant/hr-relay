@@ -69,7 +69,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale, pinned }: { readBack?: boolean; stale?: Stale; pinned?: boolean } = {}) {
+function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -84,23 +84,26 @@ function parkedFixture({ readBack = false, stale, pinned }: { readBack?: boolean
     activity: undefined, browsers: [], exit: undefined, held: undefined };
   const checks: ParkedWriteCheckResult[] = [];
   const live = { evidence: true, attempt, workers: [worker], rows: [run], slot, checks };
-  const source = runViewSource(live.rows);
+  const source = runViewSource(live.rows), history = runViewSource(live.rows);
   const read = <T>(table: Parameters<typeof source.readTable>[0], value: T) => {
-    if (pinned) source.readTable(table);
+    source.readTable(table);
     return value;
   };
   const deps = {
-    runReader: { read: () => ({ state: "present", run }), list: () => [run], withRunTreeSnapshot: <T>(read: () => T) => read() },
+    runReader: { read: () => read("runs", { state: "present", run }), list: () => read("runs", [run]), withRunTreeSnapshot: <T>(read: () => T) => read() },
     projection: { runFold: () => undefined, runLogSnapshot: () => ({ entries: [] }) },
-    authority: { getWriteIntent: () => intent },
+    authority: { getWriteIntent: () => {
+      history.readTable("write_intents");
+      return intent;
+    } },
     workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
     descriptors: { resolve: () => descriptor },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
-        get: () => stale === "run" ? { ...run, version: run.version + 1 } : run },
-      writeIntents: { get: () => stale === "intent" ? { ...intent, version: intent.version + 1 } : intent },
+        get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
+      writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
       writeAttempts: { get: () => read("write_attempts", live.attempt) }, workerSlots: { list: () => read("worker_slots", [live.slot]) },
       commandAudits: { parkedWriteChecks: () => read("command_audits", checks).map(result => ({
         request: { type: "check-parked-write", requestedBy: result.requestedBy, source: "run-detail",
@@ -108,12 +111,16 @@ function parkedFixture({ readBack = false, stale, pinned }: { readBack?: boolean
       })) },
     } } },
   } as unknown as RunDetailQueryDeps;
-  return { run, runId, deps, live, worker, event, intent, source };
+  return { run, runId, deps, live, worker, event, intent, source, history };
 }
 
 function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
-  const { deps, runId } = parkedFixture(options);
-  const response = buildGateParkSection(deps, runId, "parked-write");
+  const { deps, runId, source, history } = parkedFixture(options);
+  const tables = new Set<string>();
+  const record = (table: string) => { tables.add(table); };
+  const response = source.database.changes.observeReads(record, () =>
+    history.database.changes.observeReads(record, () => buildGateParkSection(deps, runId, "parked-write")));
+  assert.ok(tables.has("write_intents"));
   assert.ok(response.section === "parked-write");
   return response.payload;
 }
@@ -160,13 +167,13 @@ it("binds read-back and confirmed absence to separate actions after a failed rea
 });
 
 function pinnedParkedPanel() {
-  const fixture = parkedFixture({ pinned: true });
+  const fixture = parkedFixture();
   const { run, runId, deps, live } = fixture;
   const { database, entries } = fixture.source;
   const host = createReadModel(request => replica.request(request));
   const runView = runDetailView({ deps, update(facts) { live.workers = facts.workers; }, forRun: () => deps },
     () => serveRunProjection(RunDetailWireSchema, { ...detail(selection(runId)), availableSections: ["logs", "parked-write"] }, run));
-  const replica = createModelReplica({ database, history: database, runView, emit: host.publish });
+  const replica = createModelReplica({ database, history: fixture.history.database, runView, emit: host.publish });
   const key = `run-panel:${runId}` as const;
   const signal = new AbortController().signal;
   const current = () => {
@@ -189,6 +196,14 @@ function pinnedParkedPanel() {
   };
   return { ...fixture, current, open, entries };
 }
+
+it("rejects a parked intent fallback when only native reads are observed", () => {
+  const { source, deps, runId } = parkedFixture();
+  const tables = new Set<string>();
+  const render = () => buildGateParkSection(deps, runId, "parked-write");
+  assert.throws(() => source.database.changes.observeReads(table => tables.add(table), render), /fixture-authority-read-outside-render/);
+  assert.deepEqual([...tables], ["runs"]);
+});
 
 it("renders new evidence, worker eligibility and attempt decisions on the same pinned panel", async () => {
   const { live, runId, worker, event, entries, open, current } = pinnedParkedPanel();

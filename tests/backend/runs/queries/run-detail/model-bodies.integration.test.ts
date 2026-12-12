@@ -41,14 +41,37 @@ function detailDeps(database: AuthorityDatabase, stateRoot: string, clock: Clock
     canonical: { database, reader, descriptors: detailDescriptors } });
 }
 
-async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
+function renderScope() {
+  const calls = new Set<string>(), tables = new Set<string>();
+  let active = false;
+  function guarded<T extends object>(source: T, path = "deps"): T {
+    return new Proxy({ ...source }, { get(_target, key) {
+      const value: unknown = Reflect.get(source, key, source);
+      const name = `${path}.${String(key)}`;
+      if (typeof value === "object" && value !== null) return guarded(value, name);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        assert.ok(active, `unobserved read through ${name}`);
+        calls.add(name);
+        const result: unknown = Reflect.apply(value, source, args);
+        return result;
+      };
+    } });
+  }
+  function observe<T>(read: () => T) {
+    active = true;
+    try { return read(); } finally { active = false; }
+  }
+  return { guarded, observe, calls, tables, active: () => active };
+}
+
+async function pin(database: AuthorityDatabase, id: string, runView: RunView, scope = renderScope()) {
   let only: ChangeEntry["table"] | undefined;
-  let observing = false;
   const changes = { ...database.changes, observeReads<T>(record: (table: string) => void, read: () => T) {
-    return database.changes.observeReads(record, () => {
-      observing = true;
-      try { return read(); } finally { observing = false; }
-    });
+    return database.changes.observeReads(table => {
+      scope.tables.add(table);
+      record(table);
+    }, () => scope.observe(read));
   }, readChangePage(since: number) {
     const page = database.changes.readChangePage(since);
     return page.map(entry => only === undefined || entry.table === only ? entry : { ...entry, table: "run_requests" as const, keys: [] });
@@ -64,7 +87,7 @@ async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
   const replica = createModelReplica({ database: source, history: source, emit: host.publish, runView: {
     ...runView, highWaterMark: () => through,
     render(input) {
-      assert.ok(observing, "panel renderer outside authority observation");
+      assert.ok(scope.active(), "panel renderer outside authority observation");
       return runView.render(input);
     },
   } });
@@ -84,9 +107,22 @@ async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
   return current;
 }
 
-async function pinnedPanel(database: AuthorityDatabase, id: string, deps: ReturnType<typeof detailDeps>) {
-  const view = runDetailView({ deps, update() {}, forRun: () => deps }, buildRunDetail);
-  const current = await pin(database, id, view);
+async function pinnedPanel(database: AuthorityDatabase, id: string, deps: ReturnType<typeof detailDeps>, section: "failure" | "workbook-writes") {
+  const scope = renderScope();
+  const guarded = scope.guarded(deps);
+  const view = runDetailView({ deps, update() {}, forRun: () => guarded }, buildRunDetail);
+  const current = await pin(database, id, view, scope);
+  const repositories = guarded.canonical?.database.authority;
+  assert.ok(repositories);
+  if (section === "failure") {
+    assert.ok(scope.calls.has("deps.canonical.database.authority.runs.admission"));
+    assert.ok(scope.tables.has("commands"));
+    assert.throws(() => repositories.runs.admission(), /unobserved read through .*runs\.admission/);
+  } else {
+    assert.ok(scope.calls.has("deps.canonical.database.authority.workbooks.runOperations"));
+    assert.ok(scope.tables.has("workbook_operations"));
+    assert.throws(() => repositories.workbooks.runOperations(id), /unobserved read through .*workbooks\.runOperations/);
+  }
   return (table?: ChangeEntry["table"]) => {
     const reply = z.object({ state: z.literal("served"), body: z.string() }).parse(current(table));
     return LanePanelSchema.parse(JSON.parse(reply.body));
@@ -100,7 +136,7 @@ async function failedPeer(fingerprint: boolean) {
     const failed = f.fail(original, 702);
     const other = f.create(703);
     const deps = detailDeps(f.database, f.profile.stateRoot, f.world.clock);
-    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts });
+    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts }, "failure");
     const failure = (table?: ChangeEntry["table"]) => {
       const section = panel(table).sections.find(row => row.section === "failure");
       assert.ok(section?.section === "failure" && section.payload.state === "available");
@@ -124,7 +160,7 @@ async function failedPeer(fingerprint: boolean) {
 async function workbookEdit() {
   const f = await onboarding.fixture();
   const run = f.park(f.start());
-  const panel = await pinnedPanel(f.database, run.envelope.runId, detailDeps(f.database, f.stateRoot, f.clock));
+  const panel = await pinnedPanel(f.database, run.envelope.runId, detailDeps(f.database, f.stateRoot, f.clock), "workbook-writes");
   const choice = () => {
     const section = panel().sections.find(row => row.section === "workbook-writes");
     assert.ok(section?.section === "workbook-writes");
@@ -184,7 +220,7 @@ it("withdraws and restores Retry and its decision on admission hold and release 
   try {
     const failed = f.fail(f.create(711), 712);
     const deps = detailDeps(f.database, f.profile.stateRoot, f.world.clock);
-    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts });
+    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts }, "failure");
     const failure = () => {
       const section = panel("commands").sections.find(row => row.section === "failure");
       assert.ok(section?.section === "failure" && section.payload.state === "available");
