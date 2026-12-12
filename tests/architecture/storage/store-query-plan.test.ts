@@ -215,6 +215,9 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     }
     auditStartupReads(fixture.profile.path, ids.length);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
+      raw.exec("SELECT payload_json FROM run_failures");
+    }), /run_failures scan budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
       assert.equal(raw.createTagStore().all`SELECT id FROM runs`.length, ids.length);
     }), /runs scan budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {

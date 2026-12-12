@@ -130,6 +130,7 @@ function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
+  const projectedStatements = new Map<string, StatementSync>();
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
@@ -143,6 +144,7 @@ function observeLookups(passes = 1) {
       statement.all = (...args) => {
         const [key, ...parameters] = args;
         assert.ok(typeof key === "string");
+        projectedStatements.set(key, statement);
         reads.set(key, (reads.get(key) ?? 0) + 1);
         const rows = all(key, ...parameters);
         const unique = new Set<string>();
@@ -167,7 +169,7 @@ function observeLookups(passes = 1) {
     }
     return statement;
   });
-  return { reads, statements, scans, projections, checkBudget() {
+  return { reads, statements, scans, projections, projectedStatements, checkBudget() {
     hydration.check();
     assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
     const projected = new Set(projections);
@@ -199,6 +201,10 @@ it("loads no candidates for a missing run and one origin per requested run acros
     });
     assert.deepEqual(observed.reads, new Map([missing, ...ids].map(key => [key, 1])));
     observed.checkBudget();
+    const projection = observed.projectedStatements.get(missing);
+    assert.ok(projection);
+    assert.equal(projection.get(missing, missing), undefined);
+    assert.throws(() => observed.checkBudget(), /projection executions/u);
   } finally { observed.restore(); }
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   for (const scan of [
@@ -243,6 +249,8 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
     assert.deepEqual(batch(), receipt);
     receiptQuery = observed.check(runId, version);
     using raw = new DatabaseSync(f.path, { readOnly: true });
+    assert.equal(raw.prepare("SELECT id FROM run_receipts WHERE run_id = ?").get(runId)?.id, receipt.receiptId);
+    assert.throws(() => observed.check(runId, version), /receipt executions/u);
     const duplicate = raw.createTagStore().get`SELECT terminal_run_json FROM run_results WHERE run_id = ${runId} AND settlement_version = ${version}`;
     assert.equal(typeof duplicate?.terminal_run_json, "string");
     assert.throws(() => observed.check(runId, version), /tagged settlement read/u);
