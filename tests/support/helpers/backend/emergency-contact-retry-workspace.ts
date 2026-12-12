@@ -46,11 +46,13 @@ export function retargetFiles(root: string, databasePath: string, from: string, 
     const current = pending.pop(); assert.ok(current);
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
-      if (entry.isDirectory()) pending.push(path);
-      else if (entry.isFile() && path !== databasePath && !path.endsWith("-wal") && !path.endsWith("-shm")) {
-        const bytes = readFileSync(path), replaced = replaceBytes(bytes, from, to);
-        if (replaced !== bytes) writeFileSync(path, replaced);
+      if (entry.isDirectory()) {
+        pending.push(path);
+        continue;
       }
+      if (!entry.isFile() || path === databasePath || path.endsWith("-wal") || path.endsWith("-shm")) continue;
+      const bytes = readFileSync(path), replaced = replaceBytes(bytes, from, to);
+      if (replaced !== bytes) writeFileSync(path, replaced);
     }
   }
 }
