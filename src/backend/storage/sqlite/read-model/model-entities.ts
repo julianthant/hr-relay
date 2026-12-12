@@ -1,5 +1,4 @@
 import { applicationPauseOf, interruptTransition } from "../../../../rules/runs/run-interrupt.js";
-import { captureDelegationResume } from "../delegation-retry-lineage.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { ChangeEntry } from "../authority-change-log.js";
@@ -173,6 +172,13 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   return { changed, globals, tables, lifecycleChanged };
 }
 
+function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {
+  return authority.dependencies.groups(runId).some(({ manifest, group }) =>
+    manifest.join !== "none" && manifest.policy.afterChildRetry === "manual-parent-resume"
+    && group.children.some(member => member.attempt === "retry"
+      && (member.dependency.state === "active" || member.terminal === undefined)));
+}
+
 export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepositories) {
   const { application, leases, pendingArtifacts } = entities.globals;
   const active: RunRecord[] = [];
@@ -185,6 +191,6 @@ export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepo
     quitReady: active.every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused"),
     runs: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version, workflow: run.envelope.workflow,
       parkedWrite: run.lifecycle.state === "parked-write", pause: run.pause,
-      resumeUnavailable: run.pause !== undefined && captureDelegationResume(authority, run.envelope.runId) === undefined,
+      resumeUnavailable: run.pause !== undefined && resumeAwaitsRetry(authority, run.envelope.runId),
       pauseRefused: interruptTransition(run, { kind: "pause" }).state === "refused" })) };
 }

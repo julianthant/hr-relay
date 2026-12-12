@@ -45,10 +45,11 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
   const current = (view: View) => model.position().state === "live" && model.position().generation === view.generation && view.seq === sequence();
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
+  const clearScheduledQuit = () => { clearTimeout(scheduled); scheduled = undefined; };
   const lifetime = new AbortController();
   const observeQuit = () => {
     void read(lifetime.signal).then(view => {
-      scheduled = undefined;
+      clearScheduledQuit();
       if (lifetime.signal.aborted) return;
       const fresh = current(view);
       if (fresh && !view.facts.quitHeld) return;
@@ -56,7 +57,7 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
       quitting = true;
       input.requestQuit();
     }).catch((error: unknown) => {
-      scheduled = undefined;
+      clearScheduledQuit();
       if (!lifetime.signal.aborted) input.onFailure(error);
     });
   };
@@ -75,6 +76,6 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
       try { await input.updateHost.install(); }
       catch (error) { throw new ApplicationAdmissionRefusedError("application-update-install-failed", { cause: error }); }
     },
-    dispose() { lifetime.abort(); if (scheduled !== undefined) clearTimeout(scheduled); scheduled = undefined; },
+    dispose() { lifetime.abort(); clearScheduledQuit(); },
   });
 }
