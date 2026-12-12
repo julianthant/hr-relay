@@ -220,6 +220,12 @@ describe("control-command-single-path", () => {
       `const start = () => import(${specifier});`,
       `export { executeStartRun as start } from ${specifier};`,
       `export * from ${specifier};`,
+      'import { applyAdministrative } from "./commands/command-application.js";',
+      'export { applyAdministrative } from "./commands/command-application.js";',
+      'import { pauseApplication } from "./commands/run-command-context.js";',
+      'export { pauseApplication } from "./commands/run-command-context.js";',
+      'import { enqueueManifest } from "./commands/intake-enqueue.js";',
+      'export { enqueueManifest } from "./commands/intake-enqueue.js";',
     ]) {
       assert.throws(() => assertCommandExecutorImports([
         ...executorImports, ...scanCommandExecutorImports(foreignPath, mutant),
