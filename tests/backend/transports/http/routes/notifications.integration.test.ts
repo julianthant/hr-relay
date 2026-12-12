@@ -223,6 +223,9 @@ it("holds live publications for the model and replays folded occurrences in comm
     connection.close();
     const resume = await hub.connect({ day: DAY, lastEventId: cursor, lastProjectionGeneration: projection.generation() });
     assert.deepEqual(resume.initial.filter(row => row.type === "notification-publication"), arrivals);
+    open.mockRejectedValueOnce(new Error("model read unavailable"));
+    await inbox.publish(event, { identity: "c".repeat(64), occurredAt: clock.now().toISOString() });
+    assert.deepEqual(await resume.next(), { type: "reset-required", reason: "cursor-expired", cursor: projection.cursor() });
     resume.close();
   } finally {
     release.resolve();
