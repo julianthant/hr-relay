@@ -438,6 +438,27 @@ and refusal arms, rather than sampling a few shapes.
 The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
+Before review, commit the task changes and check the draft from the worktree root.
+Supply the ticket number and the path to the main checkout’s draft.
+
+```sh
+npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
+```
+
+Repeat `--owned` for each repository-relative ticket path or quoted glob. The command compares
+`HEAD` with its merge base with `origin/development`. It lists every changed path outside those
+patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
+one standalone `Closes #<issue>` line. Copy each missing declaration on its own line, optionally
+as a bullet. A declaration includes its file path, so listing the path again is unnecessary.
+
+- Baselines require the rule, entry and exact counts, such as
+  `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
+  Use `added` for an absent old count and `removed` for an absent new count.
+- Kept comments require the action, source path and exact text. Include the verification source
+  in the surrounding prose. Guard inventories require the action and guard name. Architecture
+  file lists require the action and registered path. These checks also apply to owned files.
+- For other implied paths, list the path and explain the reason on the next line.
+
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
 remain assigned to the finalizer; a resource refusal leaves a check unrun.
