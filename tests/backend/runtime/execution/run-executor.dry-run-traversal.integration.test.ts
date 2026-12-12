@@ -220,7 +220,6 @@ describe("publication preview boundary", () => {
         const finished = database.authority.runs.get(runId);
         return finished?.lifecycle.state === "terminal" && finished.lifecycle.failureId !== undefined ? database.authority.failures.get(finished.lifecycle.failureId) : undefined;
       };
-      /** An ordinary run of the item that completes, approving its gate when it parks. */
       const ordinary = async (n: number) => {
         enqueue(n, { dryRun: false });
         let outcome = await runNext();
@@ -232,7 +231,8 @@ describe("publication preview boundary", () => {
     }
     type World = Awaited<ReturnType<typeof replayWorld>>;
 
-    function assertPreviewed(w: World, outcome: { state: string }, dryRunIds: readonly string[], calledBefore: number, fresh: readonly string[]) {
+    function assertPreviewed(w: World, outcome: { state: string }, expected: Readonly<{ dryRunIds: readonly string[]; calledBefore: number; fresh: readonly string[] }>) {
+      const { dryRunIds, calledBefore, fresh } = expected;
       const last = dryRunIds.at(-1); assert.ok(last);
       assert.equal(outcome.state, "done", w.failureOf(last)?.summary ?? "");
       const stored = w.database.authority.runResults.get(last); assert.ok(stored);
@@ -257,7 +257,7 @@ describe("publication preview boundary", () => {
       await w.ordinary(1);
       const before = w.called.length;
       w.enqueue(2, { dryRun: true });
-      assertPreviewed(w, await w.runNext(), [runIdOf(2)], before, []);
+      assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(2)], calledBefore: before, fresh: [] });
     });
 
     it("c fresh dry run with restart-from-start after an ordinary run", async () => {
@@ -265,7 +265,7 @@ describe("publication preview boundary", () => {
       await w.ordinary(1);
       const before = w.called.length;
       w.enqueue(2, { dryRun: true, retryOf: runIdOf(1), recovery: "restart-from-start" });
-      assertPreviewed(w, await w.runNext(), [runIdOf(2)], before, []);
+      assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(2)], calledBefore: before, fresh: [] });
     });
 
     it("d plain retry of a failed dry run after an ordinary run", async () => {
@@ -275,7 +275,7 @@ describe("publication preview boundary", () => {
       w.enqueue(2, { dryRun: true }, "invalid-bound");
       assert.equal((await w.runNext()).state, "failed");
       w.enqueue(3, { dryRun: true, retryOf: runIdOf(2) });
-      assertPreviewed(w, await w.runNext(), [runIdOf(2), runIdOf(3)], before, []);
+      assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(2), runIdOf(3)], calledBefore: before, fresh: [] });
     });
 
     it("e re-claimed fresh dry run after an ordinary run", async () => {
@@ -283,7 +283,7 @@ describe("publication preview boundary", () => {
       await w.ordinary(1);
       const before = w.called.length;
       w.enqueue(2, { dryRun: true });
-      assertPreviewed(w, await w.execute(w.reclaimed()), [runIdOf(2)], before, []);
+      assertPreviewed(w, await w.execute(w.reclaimed()), { dryRunIds: [runIdOf(2)], calledBefore: before, fresh: [] });
     });
 
     describe.each(["checkpoint", "always-rerun"] as const)("gate resume behind a previewed save (%s)", replay => {
@@ -292,7 +292,7 @@ describe("publication preview boundary", () => {
         w.enqueue(1, { dryRun: true });
         assert.equal((await w.runNext()).state, "parked-gate");
         w.approveAndResume(runIdOf(1));
-        assertPreviewed(w, await w.runNext(), [runIdOf(1)], 0, ["read", "tail"]);
+        assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(1)], calledBefore: 0, fresh: ["read", "tail"] });
       });
 
       it("g dry run resumes after an ordinary run of the same item completed", async () => {
@@ -302,7 +302,7 @@ describe("publication preview boundary", () => {
         w.enqueue(2, { dryRun: true });
         assert.equal((await w.runNext()).state, "parked-gate", w.failureOf(runIdOf(2))?.summary ?? "");
         w.approveAndResume(runIdOf(2));
-        assertPreviewed(w, await w.runNext(), [runIdOf(2)], before, ["tail"]);
+        assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(2)], calledBefore: before, fresh: ["tail"] });
       });
 
       it("h resumed dry run is re-claimed", async () => {
@@ -310,7 +310,7 @@ describe("publication preview boundary", () => {
         w.enqueue(1, { dryRun: true });
         assert.equal((await w.runNext()).state, "parked-gate");
         w.approveAndResume(runIdOf(1));
-        assertPreviewed(w, await w.execute(w.reclaimed()), [runIdOf(1)], 0, ["read", "tail"]);
+        assertPreviewed(w, await w.execute(w.reclaimed()), { dryRunIds: [runIdOf(1)], calledBefore: 0, fresh: ["read", "tail"] });
       });
     });
 
@@ -330,7 +330,7 @@ describe("publication preview boundary", () => {
       assert.ok(w.database.authority.runs.get(runIdOf(1))?.envelope.continuation !== undefined);
       assert.equal((await w.runNext()).state, "parked-gate", w.failureOf(runIdOf(1))?.summary ?? "");
       w.approveAndResume(runIdOf(1));
-      assertPreviewed(w, await w.runNext(), [runIdOf(1)], 0, ["read", "tail"]);
+      assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(1)], calledBefore: 0, fresh: ["read", "tail"] });
     });
 
     it("j recover-run continues a failed dry run", async () => {
@@ -347,7 +347,7 @@ describe("publication preview boundary", () => {
         configFingerprint: failed.envelope.configFingerprint, configSnapshotId: failed.envelope.configSnapshotId, resolvedInstance: failed.envelope.resolvedInstance,
         priority: failed.envelope.priority, shape: failed.envelope.shape, dryRun: true, input: failed.input, retryOf: failed.envelope.runId,
         continuation: captureRunContinuation(w.database.authority, failed), runtimeConfig: selectRunRuntime(w.database.authority) }));
-      assertPreviewed(w, await w.runNext(), [runIdOf(1), recovered.envelope.runId], 0, ["read", "tail"]);
+      assertPreviewed(w, await w.runNext(), { dryRunIds: [runIdOf(1), recovered.envelope.runId], calledBefore: 0, fresh: ["read", "tail"] });
     });
 
     it("an ordinary run parks, is approved and resumes to its workflow result, saving once", async () => {

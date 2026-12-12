@@ -428,6 +428,11 @@ worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
 and failures during frame changes.
 
+In `tests/backend/runtime/browser/`, `full-page-browser.ts` owns browser setup and teardown for
+`browser-session-factory.full-page.integration.test.ts`. In `tests/backend/runtime/workers/`,
+`worker-sessions.integration.test.ts` covers reuse and identity, `worker-sessions.acquisition-bound.integration.test.ts`
+covers acquisition deadlines and cleanup, and `worker-sessions.browser-factory.integration.test.ts` covers factory failures.
+
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
 `authenticated-application.integration.test.ts` covers final application proof, and
