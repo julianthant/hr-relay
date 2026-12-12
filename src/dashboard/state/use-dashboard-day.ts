@@ -116,8 +116,10 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           queueRows.invalidate(); if (owns()) dropKeptResults(client);
         }
         if (connection.state !== "connecting" && connection.state !== "stopped") opened = true; else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
-        value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
-          ? failed(connection.error) : connection.state === "connecting" ? loadingWith(shown) : value.day, connection, rows, refresh, subscribePublications, ...queueRows.read };
+        const next = connection.state === "stopped" && connection.error !== undefined
+          ? { day: failed<DashboardDayWire>(connection.error) } : connection.state === "connecting" ? { day: loadingWith(shown) }
+          : { day: value.day, monthCountsState: value.monthCountsState };
+        value = { request, stream, ...next, connection, rows, refresh, subscribePublications, ...queueRows.read };
         publish();
       },
     }); });
