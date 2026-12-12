@@ -239,6 +239,7 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
       if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
+    model.admission = changed.admission;
   }
   const seq = entries.at(-1)?.seq ?? after.seq;
   replica.cursor = { ...current, seq };

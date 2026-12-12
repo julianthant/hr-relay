@@ -86,10 +86,11 @@ export interface ModelEntities {
   readonly runs: Map<string, RunEntity>;
   readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string; readonly parentId?: string | undefined }>;
   globals: ReturnType<typeof readGlobals>;
+  admission: ReturnType<AuthorityRepositories["runs"]["admission"]>["state"];
 }
 
 export function startColdModel(database: AuthorityDatabase): ModelEntities {
-  return { runs: new Map(), archived: new Map(), globals: readGlobals(database) };
+  return { runs: new Map(), archived: new Map(), globals: readGlobals(database), admission: database.authority.runs.admission().state };
 }
 
 export function readColdModelPage(database: AuthorityDatabase, history: AuthorityDatabase, offset: number) {
@@ -157,5 +158,6 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  return { changed, globals, tables, familiesByRun: runs };
+  const admission = tables.has("commands") || tables.has("settings") ? authority.runs.admission().state : entities.admission;
+  return { changed, globals, tables, familiesByRun: runs, admission };
 }

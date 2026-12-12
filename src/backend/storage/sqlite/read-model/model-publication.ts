@@ -14,12 +14,23 @@ export function publication(view: Body): Publication {
   return { state: view.partial === true ? "partial" : "published", key: view.key, view };
 }
 
+function sourceFailure(error: unknown): boolean {
+  const seen = new Set<Error>();
+  for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+    if (cause instanceof AuthoritySnapshotChangedError || isAuthorityInspectionIntegrityFailure(cause)) return true;
+    if ("code" in cause && cause.code === "ERR_SQLITE_ERROR") return true;
+    if ("errcode" in cause && typeof cause.errcode === "number" && (cause.errcode & 0xff) === 10) return true;
+    seen.add(cause);
+  }
+  return false;
+}
+
 export function renderPublication(key: ViewKey, render: () => Body): Publication {
   try {
     const view = render();
     return typeof view.body === "string" ? publication(view) : refused(key);
   } catch (error) {
-    if (error instanceof AuthoritySnapshotChangedError || isAuthorityInspectionIntegrityFailure(error)) throw error;
+    if (sourceFailure(error)) throw error;
     return refused(key);
   }
 }

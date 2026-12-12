@@ -4,7 +4,7 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { ChangeEntry } from "../authority-change-log.js";
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
 
-const shared = new Set(["worker_slots", "worker_pools", "run_batches", "auth_leases", "commands", "command_audits",
+const shared = new Set(["worker_slots", "worker_pools", "run_batches", "auth_leases",
   "dryrun_results", "settings", "settings_snapshots", "ocr_source_uploads"]);
 const enrichment = new Set(["gate_results", "write_attempts", "ocr_review_revisions", "ocr_approved_snapshots", "run_delegations"]);
 
@@ -32,8 +32,16 @@ function markRun(keys: Set<string>, run: RunRecord, membership: boolean, heartbe
   if (envelope.parent !== undefined) keys.add(`run:${envelope.parent.runId}`);
 }
 
+function journalChange(entry: ChangeEntry) {
+  return entry.table === "commands" || (entry.table === "run_references"
+    && (entry.rowKey[1] === "commands" || entry.rowKey[1] === "command_audits"));
+}
+
 function markEnrichment(keys: Set<string>, entry: ChangeEntry) {
   if (shared.has(entry.table)) keys.add("shared");
+  if (journalChange(entry)) {
+    for (const key of entry.keys) if (key.startsWith("run:")) keys.add(key);
+  }
   if (entry.table === "run_state_facts") for (const key of entry.keys) keys.add(key);
   if (!enrichment.has(entry.table)) return;
   const runs = entry.keys.filter(key => key.startsWith("run:"));
@@ -43,6 +51,7 @@ function markEnrichment(keys: Set<string>, entry: ChangeEntry) {
 
 export function queueChanges(model: ModelEntities, changes: ReturnType<typeof readModelChanges>, entries: readonly ChangeEntry[]) {
   const keys = new Set<string>();
+  if (changes.admission !== model.admission) keys.add("shared");
   for (const entry of entries) markEnrichment(keys, entry);
   for (const [id, entity] of changes.changed) {
     const before = model.runs.get(id)?.run, after = entity?.run;
