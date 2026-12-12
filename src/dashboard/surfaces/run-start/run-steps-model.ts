@@ -1,7 +1,8 @@
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import type { StartRowKind, StartRowLockReason, StartRowOff, StepOmissionField, StepOmissionForm, StepOmissionInput } from "../../../models/workflow/step-omission.js";
-import { SYSTEM_NAME, type BrowserSystemId } from "../shared/status/system-chip-model.js";
+import type { BrowserSystemId } from "../shared/status/system-chip-model.js";
+import { servedStepRow, stepOnlyRows, stepRowContext } from "./run-steps-rows.js";
 import { foldStepOmissionFacts, type StepOmissionDraft, type StepOmissionFactDraft, type StepOmissionFactsFold, type StepOmissionFactValue, type StepOmissionStepView } from "./run-start-model.js";
 
 type ServedRow = NonNullable<WorkflowStartWire["rows"]>[number];
@@ -41,61 +42,11 @@ export interface StepRow {
   readonly members: readonly Readonly<{ workflow?: string; step: string; nodes?: readonly string[] }>[];
 }
 
-const LOCK_NOTE: Readonly<Record<StartRowLockReason, string>> = {
-  "form-action": "Form action · required",
-  approval: "Approval required",
-  "bound-read": "Required read · a later step uses what it finds",
-  "guard-read": "Required read · it guards a live step",
-};
-
-const systemNote = (systems: readonly BrowserSystemId[] | undefined): string | undefined =>
-  systems === undefined || systems.length === 0 ? undefined : systems.map(system => SYSTEM_NAME[system]).join(" · ");
-
 export function startRowsOf(source: StepRowSource): readonly StepRow[] {
-  const stepOf = (key: string) => source.steps.find(step => step.key === key);
-  const labelOf = (key: string) => source.rows?.find(row => row.target?.workflow === undefined && row.target?.step === key)?.label ?? stepOf(key)?.label ?? key;
-
-  const forced = (key: string) => { const control = stepOf(key)?.control; return control?.state !== "omittable" || control.form.fields.length > 0; };
-  const forcesNote = (forces: readonly string[]) => forces.some(forced) ? `Also omits: ${forces.filter(forced).map(labelOf).join(", ")}` : undefined;
-  if (source.rows === undefined) {
-    return source.steps.map((step): StepRow => {
-      const control = step.control;
-      const systems = systemNote(step.systems);
-      const common = { key: step.key, label: step.label, stepKey: step.key, includedByDefault: step.includedByDefault, members: [{ step: step.key }] } as const;
-      if (control.state === "required") return { ...common, kind: "locked", note: systems ?? "Automatic", forces: [], selectable: false };
-      return control.state === "omittable"
-        ? { ...common, kind: "switch", note: forcesNote(control.forces) ?? systems, form: control.form, forces: control.forces, selectable: false }
-        : { ...common, kind: "switch", note: systems, forces: [], selectable: true };
-    });
-  }
-  return source.rows.map((row): StepRow => {
-    const own = row.target !== undefined && row.target.workflow === undefined ? row.target.step : undefined;
-    const systems = systemNote([...new Set(row.members.flatMap(member => member.workflow === undefined ? stepOf(member.step)?.systems ?? [] : []))]);
-    const workflow = row.target?.workflow;
-    const childRows = workflow === undefined ? undefined : source.rows?.filter(other => other.target?.workflow === workflow);
-    const forces = (row.manual?.forces ?? []).map(step => workflow === undefined ? step
-      : childRows?.find(other => other.target?.step === step)?.key ?? step);
-    const skippedRows = row.stop === undefined
-      ? forces.map(key => workflow === undefined ? labelOf(key) : childRows?.find(other => other.key === key)?.label ?? key)
-      : source.rows?.filter(other => other.key !== row.key
-        && (other.target?.workflow === undefined && other.target?.step !== undefined && (other.target.step === own || forces.includes(other.target.step))
-          || other.requiresStep !== undefined && (other.requiresStep === own || forces.includes(other.requiresStep)))).map(other => other.label) ?? [];
-    const cascadeNote = row.off !== undefined && skippedRows.length > 0 ? `Also skips: ${skippedRows.join(", ")}` : forcesNote(forces);
-    const note = row.kind === "switch" ? cascadeNote ?? systems
-      : row.lockReason === undefined ? systems ?? "Automatic" : LOCK_NOTE[row.lockReason];
-    return {
-      key: row.key, label: row.label, kind: row.kind, note, includedByDefault: row.includedByDefault, forces, selectable: row.selection !== undefined,
-      ...(row.off === undefined ? {} : { off: row.off }),
-      ...(row.stop === undefined ? {} : { stop: row.stop }),
-      ...(row.requiresStep === undefined ? {} : { requiresStep: row.requiresStep }),
-      ...(row.startWithValuesAlone === undefined ? {} : { startWithValuesAlone: row.startWithValuesAlone }),
-      members: row.members.map(({ workflow, step, nodes }) => ({ step, ...(workflow === undefined ? {} : { workflow }), ...(nodes === undefined ? {} : { nodes }) })),
-      ...(row.lockReason === undefined ? {} : { lockReason: row.lockReason }),
-      ...(own === undefined ? {} : { stepKey: own }),
-      ...(row.target?.workflow === undefined ? {} : { child: { workflow: row.target.workflow, step: row.target.step } }),
-      ...(row.manual === undefined ? {} : { form: row.manual.form }),
-    };
-  });
+  const context = stepRowContext(source);
+  const rows = source.rows;
+  if (rows === undefined) return stepOnlyRows(source, context);
+  return rows.map(row => servedStepRow(row, rows, context));
 }
 
 export function childStepViews(rows: readonly StepRow[]): readonly StepOmissionStepView[] {
