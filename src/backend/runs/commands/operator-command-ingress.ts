@@ -18,7 +18,6 @@ function refuseForeignActorClaim(input: unknown): void {
   }
 }
 
-/** Still untrusted: the canonical strict schema must parse this before any use. */
 function withOperatorProvenance(input: unknown, clock: Clock): unknown {
   refuseForeignActorClaim(input);
   if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
@@ -94,23 +93,10 @@ function settingsRequestRefusal(
   });
 }
 
-/** Admit the strict command shell before classifying request-only ordinary leaf failures. */
 function parseOperatorCommand(input: unknown, clock: Clock): CommandIngressDecision {
   const stamped = withOperatorProvenance(input, clock);
   const parsed = CommandAdmissionRequestSchema.safeParse(stamped);
-  if (parsed.success) {
-    const request = parsed.data;
-    if (request.family === "settings") {
-      if (request.type === "apply-settings") {
-        if (request.payload.settingsSchemaHash !== SETTINGS_SCHEMA_HASH) return settingsRequestRefusal(request.commandId, "schema-mismatch", "settings.json");
-        if (request.payload.patchFingerprint !== deriveRawSettingsPatchFingerprint(request.payload.patch)) return settingsRequestRefusal(request.commandId, "patch-fingerprint-mismatch", "settings.json");
-      } else if (request.payload.protectedSchemaHash !== PROTECTED_SETTINGS_SCHEMA_HASH) {
-        return settingsRequestRefusal(request.commandId, "schema-mismatch", "protected.json");
-      }
-    }
-    return Object.freeze({ state: "accepted", request });
-  }
-
+  if (parsed.success) return admitParsedCommand(parsed.data);
   const ordinary = OrdinarySettingsIngressRequestSchema.safeParse(stamped);
   if (ordinary.success) {
     if (ordinary.data.payload.settingsSchemaHash !== SETTINGS_SCHEMA_HASH) {
@@ -151,6 +137,18 @@ function parseOperatorCommand(input: unknown, clock: Clock): CommandIngressDecis
   throw parsed.error;
 }
 
+function admitParsedCommand(request: CommandRequest): CommandIngressDecision {
+  if (request.family === "settings") {
+    if (request.type === "apply-settings") {
+      if (request.payload.settingsSchemaHash !== SETTINGS_SCHEMA_HASH) return settingsRequestRefusal(request.commandId, "schema-mismatch", "settings.json");
+      if (request.payload.patchFingerprint !== deriveRawSettingsPatchFingerprint(request.payload.patch)) return settingsRequestRefusal(request.commandId, "patch-fingerprint-mismatch", "settings.json");
+    } else if (request.payload.protectedSchemaHash !== PROTECTED_SETTINGS_SCHEMA_HASH) {
+      return settingsRequestRefusal(request.commandId, "schema-mismatch", "protected.json");
+    }
+  }
+  return Object.freeze({ state: "accepted", request });
+}
+
 type BulkCommandAcceptanceRepository = Readonly<{
   get(bulkCommandId: string): BulkRunCommandAcceptanceRecord | undefined;
   insert(record: unknown): Readonly<{
@@ -163,7 +161,6 @@ export type BulkCommandAcceptanceAuthority = Readonly<{
   withTransaction<Result>(work: (repository: BulkCommandAcceptanceRepository) => Result): Result;
 }>;
 
-/** Replace caller-authored provenance with facts owned by this BFF process. */
 function stampOperatorCommand(
   input: unknown,
   clock: Clock,
@@ -200,7 +197,6 @@ function parseOperatorBulkCommand(input: unknown, clock: Clock): BulkIngressDeci
     });
 }
 
-/** Bind one bulk id to one exact ordered accepted parent before any child executes. */
 function acceptOperatorBulkCommand(
   input: unknown,
   clock: Clock,
@@ -238,7 +234,6 @@ function acceptOperatorBulkCommand(
   return Object.freeze({ state: "accepted", request: accepted.request });
 }
 
-/** An identity answer resolved to the kernel command it names, or refused with an operator sentence. */
 export type IdentityGateAnswerResolution =
   | Readonly<{ state: "accepted"; request: CommandRequest }>
   | Readonly<{ state: "refused"; code: "invalid-state" | "command-divergent"; message: string }>;
@@ -254,15 +249,16 @@ export interface OperatorCommandIngress {
   ): Promise<BulkRunCommandResponse>;
 }
 
-/** Hold one in-process acceptance lane per durable command identity through execution. */
-export function createOperatorCommandIngress(input: Readonly<{
+type IngressDependencies = Readonly<{
   clock: Clock;
   journal: CommandJournalRead;
   protectedCommandAcceptedAt: (commandId: string) => string | undefined;
   bulkAcceptances: BulkCommandAcceptanceAuthority;
   resolveIdentityGateAnswer: (answer: IdentityGateAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   resolveGateArmAnswer: (answer: GateArmAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
-}>): OperatorCommandIngress {
+}>;
+
+function createSerializer() {
   const tails = new Map<string, Promise<void>>();
   const serialize = async <Result>(keys: readonly string[], work: () => Promise<Result>): Promise<Result> => {
     const identities = [...new Set(keys)];
@@ -274,7 +270,6 @@ export function createOperatorCommandIngress(input: Readonly<{
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Reserve the full overlapping set synchronously before awaiting earlier owners to prevent wait cycles.
     for (const key of identities) tails.set(key, current);
     try {
       if (previous.size > 0) await Promise.all(previous);
@@ -285,35 +280,41 @@ export function createOperatorCommandIngress(input: Readonly<{
     }
   };
 
-  return Object.freeze({
-    submit(
-      command: unknown,
-      execute: (accepted: CommandRequest) => Promise<CommandResult>,
-    ): Promise<CommandResult> {
-      const run = async (request: CommandRequest): Promise<CommandResult> => {
-        try {
-          return await execute(stampOperatorCommand(request, input.clock, input.journal, input.protectedCommandAcceptedAt));
-        } catch (error) {
-          if (!(error instanceof CommandIdentityConflictError)) throw error;
-          return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "command-divergent", message: error.message });
-        }
-      };
-      const provenanced = withOperatorProvenance(command, input.clock);
-      const identity = IdentityGateAnswerRequestSchema.safeParse(provenanced), arm = GateArmAnswerRequestSchema.safeParse(provenanced);
-      const answer = identity.success ? { commandId: identity.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveIdentityGateAnswer(identity.data, journaled) }
-        : arm.success ? { commandId: arm.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveGateArmAnswer(arm.data, journaled) } : undefined;
-      if (answer !== undefined) {
-        const { commandId } = answer;
-        return serialize([`command:${commandId}`], async () => {
-          const resolved = answer.resolve(input.journal.get(commandId));
-          return resolved.state === "accepted" ? run(resolved.request)
-            : CommandResultSchema.parse({ state: "rejected", commandId, code: resolved.code, message: resolved.message });
-        });
+  return serialize;
+}
+
+function singleCommand(input: IngressDependencies, serialize: ReturnType<typeof createSerializer>): OperatorCommandIngress["submit"] {
+  return function submit(command, execute) {
+    const run = async (request: CommandRequest): Promise<CommandResult> => {
+      try {
+        return await execute(stampOperatorCommand(request, input.clock, input.journal, input.protectedCommandAcceptedAt));
+      } catch (error) {
+        if (!(error instanceof CommandIdentityConflictError)) throw error;
+        return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "command-divergent", message: error.message });
       }
-      const ingress = parseOperatorCommand(command, input.clock);
-      if (ingress.state === "refused") return Promise.resolve(ingress.response);
-      return serialize([`command:${ingress.request.commandId}`], () => run(ingress.request));
-    },
+    };
+    const provenanced = withOperatorProvenance(command, input.clock);
+    const identity = IdentityGateAnswerRequestSchema.safeParse(provenanced), arm = GateArmAnswerRequestSchema.safeParse(provenanced);
+    const answer = identity.success ? { commandId: identity.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveIdentityGateAnswer(identity.data, journaled) }
+      : arm.success ? { commandId: arm.data.commandId, resolve: (journaled: CommandRequest | undefined) => input.resolveGateArmAnswer(arm.data, journaled) } : undefined;
+    if (answer !== undefined) {
+      const { commandId } = answer;
+      return serialize([`command:${commandId}`], async () => {
+        const resolved = answer.resolve(input.journal.get(commandId));
+        return resolved.state === "accepted" ? run(resolved.request)
+          : CommandResultSchema.parse({ state: "rejected", commandId, code: resolved.code, message: resolved.message });
+      });
+    }
+    const ingress = parseOperatorCommand(command, input.clock);
+    if (ingress.state === "refused") return Promise.resolve(ingress.response);
+    return serialize([`command:${ingress.request.commandId}`], () => run(ingress.request));
+  };
+}
+
+export function createOperatorCommandIngress(input: IngressDependencies): OperatorCommandIngress {
+  const serialize = createSerializer();
+  return Object.freeze({
+    submit: singleCommand(input, serialize),
     executeBulk(
       command: unknown,
       execute: (accepted: BulkRunCommandRequest) => BulkRunCommandResponse | Promise<BulkRunCommandResponse>,

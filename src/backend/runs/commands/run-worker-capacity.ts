@@ -13,9 +13,7 @@ export interface RunWorkerCapacity {
   ensure(request: CapacityRequest, result: CommandResult): Promise<void>;
   queuedWorkflows(result: CommandResult, includeCancelledParents?: boolean): readonly string[];
   ensureContinuation(workflowId: string, request: CommandRequest, planIndex: number): Promise<void>;
-  /** Runs capacity work its command did not wait for: the worker pool owns it until it settles, and its failure is reported as a fault. */
   detach(work: Promise<void>): void;
-  /** True while a capacity step for the workflow is unsettled; its members that are not live are starting, not failed. */
   readonly startupPending: (workflowId: string) => boolean;
 }
 
@@ -41,18 +39,17 @@ function continuationRun(authority: AuthorityRepositories, runId: string, includ
   return run;
 }
 
-/** Plans durable slots for queued work before asking the runtime to fill them. */
-export function createRunWorkerCapacity(deps: {
+type CapacityDependencies = {
   kernel: CommandKernel;
   authority: AuthorityRepositories;
   nextRosterSize(workflowId: string): number;
   ensureRunning(workflowId: string): Promise<void>;
-  /** The worker pool's owner of startup work no caller waits for. */
   own: (work: Promise<void>) => void;
   reportDetachedFailure: (error: Error) => void;
-  /** The served worker cards read `startupPending`; this republishes them when it changes. */
   startupPendingChanged: () => void;
-}) {
+};
+
+function capacityWorkflows(deps: CapacityDependencies) {
   const homeWorkflow = (run: RunRecord): string => {
     const { runs, dependencies } = deps.authority;
     const visited = new Set<string>();
@@ -61,7 +58,6 @@ export function createRunWorkerCapacity(deps: {
       if (visited.size >= 16 || visited.has(runId)) throw new Error("delegation-ancestry-cycle-or-depth");
       if (parent === undefined) return workflow;
       visited.add(runId);
-      // Retry and its replay still address the retained source attempt.
       dependencies.lifecycleEdgeForChild(parent.runId, runId);
       const owner = runs.get(parent.runId);
       if (owner === undefined) throw new Error("delegation-parent-unavailable");
@@ -72,12 +68,6 @@ export function createRunWorkerCapacity(deps: {
     if (request.family === "start") return request.target.workflowId;
     const run = deps.authority.runs.get(request.target.runId);
     return run === undefined ? undefined : homeWorkflow(run);
-  };
-  const pending = new Map<string, number>();
-  const countPending = (workflowId: string, delta: 1 | -1): void => {
-    const count = (pending.get(workflowId) ?? 0) + delta;
-    if (count === 0) pending.delete(workflowId); else pending.set(workflowId, count);
-    deps.startupPendingChanged();
   };
   const queuedWorkflows = (result: CommandResult, includeCancelledParents = false): readonly string[] => {
     if (result.state !== "applied" && result.state !== "already-applied") return [];
@@ -92,6 +82,16 @@ export function createRunWorkerCapacity(deps: {
         && dependencies.readiness(run.envelope.runId, run.cancelRequested === true ? "cancel" : "join").state === "ready") workflows.add(home);
     }
     return [...workflows].sort();
+  };
+  return { workflowOf, queuedWorkflows };
+}
+
+function capacityStartup(deps: CapacityDependencies) {
+  const pending = new Map<string, number>();
+  const countPending = (workflowId: string, delta: 1 | -1): void => {
+    const count = (pending.get(workflowId) ?? 0) + delta;
+    if (count === 0) pending.delete(workflowId); else pending.set(workflowId, count);
+    deps.startupPendingChanged();
   };
   const start = async (workflowId: string, request: CapacitySource, planIndex: number, replay: boolean): Promise<void> => {
     const activeCount = deps.authority.workerSlots.active(workflowId).length;
@@ -121,6 +121,12 @@ export function createRunWorkerCapacity(deps: {
       deps.reportDetachedFailure(error instanceof Error ? error : new Error("worker capacity failed", { cause: error }));
     }));
   };
+  return { pending, ensureContinuation, detach };
+}
+
+export function createRunWorkerCapacity(deps: CapacityDependencies) {
+  const { workflowOf, queuedWorkflows } = capacityWorkflows(deps);
+  const { pending, ensureContinuation, detach } = capacityStartup(deps);
   return Object.freeze({
     workflowOf,
     queuedWorkflows,

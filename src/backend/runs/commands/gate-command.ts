@@ -1,41 +1,30 @@
-import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
-import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../models/ocr/review.js";
-import type { RunRecord } from "../../../models/run/record.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { checkpointLookupKey, resolveFreshnessBound, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { deriveGateResultCheckpointFingerprint as deriveGateFingerprint } from "../../../models/workflow/gates.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
-import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
-import { canonicalJsonStringify, type JsonValue, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
-import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { type AnyWorkflowDescriptor, descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
 import { assertOcrReviewChildrenCurrent, assertOcrSelectionCurrent, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
-import { lifecycleCommandId } from "../lifecycle/run-record-service.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { gateEvidenceScope, verifyGateEvidenceCurrent } from "./gate-evidence.js";
+
+type GateRequest = Extract<CommandRequest, { family: "gate" }>;
+type GateSource = "operator" | "workbook-reference";
 
 export function deriveGateResultCheckpointFingerprint(result: unknown): string {
   return deriveGateFingerprint(result);
 }
 
-export function executeResolveGate(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: Extract<CommandRequest, { family: "gate" }>,
-  now: string,
-  source: "operator" | "workbook-reference",
-): CommandApplication {
+function requirePark(repositories: AuthorityRepositories, request: GateRequest) {
   const current = requireRun(repositories, request, request.target.runId);
   const park = checkGatePark(current, request.target);
   if (park.state === "stale-version") {
@@ -60,10 +49,10 @@ export function executeResolveGate(
       `run ${request.target.runId} is parked on gate ${park.gateId}, not ${request.target.gateId}`,
     );
   }
-  const approvingOcr = current.envelope.workflow === "ocr" && String(request.target.gateId) === "approve-records";
-  const descriptor = approvingOcr ? requireOcrReviewDescriptor(dependencies, repositories, request, current)
-    : resolveDescriptorOrReject(dependencies, request, current.envelope.workflow);
-  requireDescriptorMatchesEnvelope(request, descriptor, current);
+  return { current, park };
+}
+
+function gateResult(request: GateRequest, descriptor: AnyWorkflowDescriptor, source: GateSource) {
   const node = descriptorRuntimeNodes(descriptor)
     .find((candidate) => candidate.kind === "gate" && String(candidate.id) === String(request.target.gateId));
   if (node === undefined || node.kind !== "gate") {
@@ -102,7 +91,44 @@ export function executeResolveGate(
       + `${parsedValue.error.issues.map((issue) => issue.message).join("; ")}`,
     );
   }
-  const evidenceScope = gateEvidenceScope(repositories, request, descriptor, current, node);
+  return { node, expectedSchemaHash, parsedValue };
+}
+
+function approveReview(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: GateRequest,
+  { descriptor, now, parsedValue }: { descriptor: AnyWorkflowDescriptor; now: string; parsedValue: { data: unknown } }) {
+  const approval = request.payload.ocrApproval;
+  if (approval === undefined || request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  const review = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
+  if (review === undefined || review.revision.revision !== approval.expectedRevision || review.digest !== approval.reviewDigest) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  const lookupNodes = (["lookup-identities", "lookup-signers"] as const).filter(nodeId =>
+    descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === nodeId));
+  assertOcrReviewChildrenCurrent(repositories, request.target.runId, review.revision.seed, lookupNodes);
+  const parsed = OcrApprovedSnapshotSchema.safeParse({ snapshotId: request.commandId, sourceRunId: request.target.runId,
+    revision: review.revision.revision, reviewDigest: review.digest, selectedRecordIds: approval.selectedRecordIds,
+    records: approval.selectedRecordIds.map(id => review.revision.records.find(record => record.recordId === id)),
+    approvedBy: request.requestedBy, approvedAt: now });
+  if (!parsed.success) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  const snapshot = parsed.data;
+  assertOcrSelectionCurrent(review.revision.seed, snapshot.records);
+  if (canonicalJsonStringify(parsedValue.data) !== canonicalJsonStringify({ snapshotId: snapshot.snapshotId,
+    sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  repositories.ocrReviews.approve(snapshot);
+}
+
+export function executeResolveGate(
+  dependencies: CommandKernelDependencies,
+  repositories: AuthorityRepositories,
+  request: GateRequest,
+  { now, source }: { now: string; source: GateSource },
+): CommandApplication {
+  const { current, park } = requirePark(repositories, request);
+  const approvingOcr = current.envelope.workflow === "ocr" && String(request.target.gateId) === "approve-records";
+  const descriptor = approvingOcr ? requireOcrReviewDescriptor(dependencies, repositories, request, current)
+    : resolveDescriptorOrReject(dependencies, request, current.envelope.workflow);
+  requireDescriptorMatchesEnvelope(request, descriptor, current);
+  const { node, expectedSchemaHash, parsedValue } = gateResult(request, descriptor, source);
+  const context = { repositories, request, descriptor, gate: node, run: current };
+  const evidenceScope = gateEvidenceScope(context);
   if (node.when !== undefined && !evaluateNodeCondition(node.when, evidenceScope)) {
     reject(
       request,
@@ -111,26 +137,9 @@ export function executeResolveGate(
       + "no gate result was recorded",
     );
   }
-  verifyGateEvidenceCurrent(request, descriptor, node, evidenceScope, now, current);
-  if (approvingOcr) {
-    const approval = request.payload.ocrApproval;
-    if (approval === undefined || request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-    const review = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
-    if (review === undefined || review.revision.revision !== approval.expectedRevision || review.digest !== approval.reviewDigest) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-    const lookupNodes = (["lookup-identities", "lookup-signers"] as const).filter(nodeId =>
-      descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === nodeId));
-    assertOcrReviewChildrenCurrent(repositories, request.target.runId, review.revision.seed, lookupNodes);
-    const parsed = OcrApprovedSnapshotSchema.safeParse({ snapshotId: request.commandId, sourceRunId: request.target.runId,
-      revision: review.revision.revision, reviewDigest: review.digest, selectedRecordIds: approval.selectedRecordIds,
-      records: approval.selectedRecordIds.map(id => review.revision.records.find(record => record.recordId === id)),
-      approvedBy: request.requestedBy, approvedAt: now });
-    if (!parsed.success) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-    const snapshot = parsed.data;
-    assertOcrSelectionCurrent(review.revision.seed, snapshot.records);
-    if (canonicalJsonStringify(parsedValue.data) !== canonicalJsonStringify({ snapshotId: snapshot.snapshotId,
-      sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-    repositories.ocrReviews.approve(snapshot);
-  } else if (request.payload.ocrApproval !== undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  verifyGateEvidenceCurrent(context, evidenceScope, now);
+  if (approvingOcr) approveReview(dependencies, repositories, request, { descriptor, now, parsedValue });
+  else if (request.payload.ocrApproval !== undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   const resumed = settleGate(park, {
     resolver: { commandId: request.commandId, resolvedBy: request.requestedBy },
     result: { schemaHash: expectedSchemaHash, value: JsonValueSchema.parse(parsedValue.data) },
@@ -151,181 +160,4 @@ export function executeResolveGate(
     before: current.version,
     after: resumed.version,
   }]);
-}
-
-function gateEvidenceScope(
-  repositories: AuthorityRepositories,
-  request: Extract<CommandRequest, { family: "gate" }>,
-  descriptor: AnyWorkflowDescriptor,
-  run: ReturnType<typeof requireRun>,
-  gate: Extract<ReturnType<typeof descriptorRuntimeNodes>[number], { kind: "gate" }>,
-) {
-  const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
-  const nodes = descriptorRuntimeNodes(descriptor);
-  const nodesById = new Map(nodes.map((node) => [String(node.id), node]));
-  const outputs: Record<string, JsonValue> = {};
-  const checkpoints = new Map<string, Readonly<{ node: Extract<typeof nodes[number], { kind: "task" }>; record: RunCheckpointRecord }>>();
-  const visiting = new Set<string>();
-  const buildOutput = (nodeId: string): JsonValue => {
-    const ready = outputs[nodeId];
-    if (ready !== undefined) return ready;
-    const node = nodesById.get(nodeId);
-    if (node === undefined) {
-      reject(request, "invalid-state", `gate ${gate.id} depends on undeclared node ${nodeId}`);
-    }
-    if (visiting.has(nodeId)) throw new Error(`workflow graph contains a dependency cycle at ${nodeId}`);
-    visiting.add(nodeId);
-    const dependencyOutputs: Record<string, JsonValue> = {};
-    if (node.kind === "task") {
-      const checkpoint = readRunCheckpoint(repositories, run.envelope, String(node.id), true);
-      if (checkpoint === undefined) {
-        reject(request, "invalid-state", `gate ${gate.id} cannot be resolved because dependency checkpoint ${node.id} is absent`);
-      }
-      const expectedSchemaHash = deriveSchemaHash(node.uses.output, "output");
-      if (checkpoint.workflowId !== descriptor.id || checkpoint.itemId !== run.envelope.itemId
-        || checkpoint.nodeId !== nodeId || checkpoint.attempt > run.envelope.attempt
-        || checkpoint.descriptorVersion !== descriptor.version
-        || checkpoint.contractFingerprint !== descriptor.contractFingerprint
-        || checkpoint.implFingerprint !== taskImplFingerprint(node.uses)
-        || checkpoint.output.schemaHash !== expectedSchemaHash) {
-        reject(request, "schema-mismatch", `gate ${gate.id} dependency checkpoint ${nodeId} is not compatible with this run's descriptor`);
-      }
-      const parsedOutput = node.uses.output.safeParse(checkpoint.output.value);
-      if (!parsedOutput.success) {
-        reject(request, "schema-mismatch", `gate ${gate.id} dependency checkpoint ${nodeId} no longer parses through its task schema`);
-      }
-      const isCurrentExecution = checkpoint.runId === run.envelope.runId
-        && checkpoint.attempt === run.envelope.attempt
-        && Number(checkpoint.claimGeneration) === Number(run.claimGeneration);
-      const expectedEventId = isCurrentExecution
-        ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(
-          checkpoint.workflowId,
-          checkpoint.itemId,
-          checkpoint.nodeId,
-          checkpoint.attempt,
-          checkpoint.claimGeneration,
-        ))
-        : lifecycleCommandId("timeline-checkpoint-replayed", {
-          runId: run.envelope.runId,
-          nodeId,
-          claimGeneration: run.claimGeneration,
-        });
-      const checkpointEvent = repositories.timelineEvents.get(expectedEventId);
-      const expectedReference = timelineCheckpointReference(checkpoint);
-      const eventMatches = checkpointEvent?.payload.kind === (isCurrentExecution ? "checkpoint-recorded" : "checkpoint-replayed")
-        && checkpointEvent.payload.checkpoint !== undefined
-        && canonicalJsonStringify(checkpointEvent.payload.checkpoint) === canonicalJsonStringify(expectedReference)
-        && checkpointEvent.payload.workflow === descriptor.id
-        && checkpointEvent.payload.runId === run.envelope.runId
-        && checkpointEvent.payload.attempt === run.envelope.attempt
-        && Number(checkpointEvent.payload.claimGeneration) === Number(run.claimGeneration);
-      if (!eventMatches) {
-        reject(request, "invalid-state", `gate ${gate.id} dependency checkpoint ${nodeId} is not linked to this run execution`);
-      }
-      checkpoints.set(nodeId, { node, record: checkpoint });
-      outputs[nodeId] = JsonValueSchema.parse(parsedOutput.data);
-    } else if (node.kind === "gate") {
-      const result = repositories.gateResults.get(`${run.envelope.runId}:${String(node.id)}`);
-      if (result === undefined) {
-        reject(request, "invalid-state", `gate ${gate.id} cannot be resolved because dependency gate result ${node.id} is absent`);
-      }
-      const expectedSchemaHash = deriveSchemaHash(node.result, "output");
-      if (result.runId !== run.envelope.runId || result.gateId !== nodeId
-        || result.result.schemaHash !== expectedSchemaHash) {
-        reject(request, "schema-mismatch", `gate ${gate.id} dependency gate result ${node.id} is not bound to this run and descriptor`);
-      }
-      outputs[nodeId] = JsonValueSchema.parse(node.result.parse(result.result.value));
-    } else if (node.kind === "branch") {
-      for (const dependency of node.dependsOn) buildOutput(String(dependency));
-      for (const dependency of node.dependsOn) {
-        const output = outputs[String(dependency)];
-        if (output !== undefined) dependencyOutputs[String(dependency)] = output;
-      }
-      const scope = { input, outputs: dependencyOutputs };
-      const selected = node.choose(scope);
-      if (typeof selected !== "string" || !Object.prototype.hasOwnProperty.call(node.cases, selected)) {
-        reject(request, "invalid-state", `gate ${gate.id} dependency branch ${nodeId} selected an undeclared case`);
-      }
-      outputs[nodeId] = JsonValueSchema.parse({ selected });
-    } else {
-      reject(request, "invalid-state", `gate ${gate.id} dependency ${node.kind} node ${nodeId} has no checkpoint-backed decision evidence`);
-    }
-    visiting.delete(nodeId);
-    return outputs[nodeId]!;
-  };
-  for (const dependency of gate.dependsOn) buildOutput(String(dependency));
-  return { input, outputs, checkpoints, references: runWorkbookReferenceTypeIds(run.input.workbookReferences) };
-}
-
-function valueAtPath(value: unknown, path: string): unknown {
-  let current = value;
-  for (const segment of path.split(".")) {
-    if (current === null || typeof current !== "object" || Array.isArray(current)
-      || !Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
-}
-
-function verifyGateEvidenceCurrent(
-  request: Extract<CommandRequest, { family: "gate" }>,
-  descriptor: AnyWorkflowDescriptor,
-  gate: Extract<ReturnType<typeof descriptorRuntimeNodes>[number], { kind: "gate" }>,
-  scope: ReturnType<typeof gateEvidenceScope>,
-  now: string,
-  run: RunRecord,
-): void {
-  const declaration = findGateDecision(descriptor.id, request.target.gateId);
-  if (declaration?.boundEvidencePath !== undefined) {
-    const submitted = valueAtPath(request.payload.result.value, declaration.boundEvidencePath);
-    const policy = declaration.resolution;
-    const boundInput = policy.source === "workbook-reference" && "boundInputPath" in policy
-      && valueAtPath(scope.input, policy.inputCondition.path) === policy.inputCondition.equals
-      ? valueAtPath(scope.input, policy.boundInputPath) : undefined;
-    const checkpoint = policy.source === "workbook-reference" && "boundNodeId" in policy
-      ? scope.checkpoints.get(policy.boundNodeId)?.record : undefined;
-    const boundOutput = checkpoint !== undefined && policy.source === "workbook-reference" && "boundOutputPath" in policy
-      ? valueAtPath(checkpoint.output.value, policy.boundOutputPath) : undefined;
-    const bound = policy.source === "workbook-reference" && "boundNodeId" in policy ? boundOutput : boundInput;
-    const currentEvidence = policy.source === "workbook-reference"
-      ? (bound === undefined ? [] : [{ nodeId: gate.id, value: bound }])
-      : gate.dependsOn.flatMap((nodeId) => {
-      const checkpoint = scope.checkpoints.get(String(nodeId))?.record;
-      const value = checkpoint === undefined ? undefined : valueAtPath(checkpoint.output.value, declaration.boundEvidencePath!);
-      return value === undefined ? [] : [{ nodeId: String(nodeId), value }];
-    });
-    const retained = currentEvidence[0]?.value;
-    const capturedDigests = new Set((run.input.workbookReferences ?? []).map(bound => sha256Hex(canonicalJsonStringify(bound))));
-    const sameRetainedSource = retained === submitted
-      || (typeof submitted === "string" && typeof retained === "string" && capturedDigests.has(submitted) && capturedDigests.has(retained));
-    if (currentEvidence.length !== 1 || !sameRetainedSource) {
-      reject(
-        request,
-        "invalid-state",
-        `gate ${request.target.gateId} evidence changed or is unavailable; refresh the packet before deciding`,
-      );
-    }
-  }
-
-  const instant = Date.parse(now);
-  for (const nodeId of gate.dependsOn) {
-    const checkpoint = scope.checkpoints.get(String(nodeId));
-    if (checkpoint === undefined) continue;
-    const { node, record } = checkpoint;
-    // The run re-reads always-rerun dependencies after the decision.
-    if (node.replay === "always-rerun") continue;
-    for (const fact of record.provenance) {
-      const bound = resolveFreshnessBound(node.uses.freshness, fact.path).maxAgeMs;
-      if (!Number.isFinite(bound)) continue;
-      const observedAt = fact.source === "derived" ? fact.originalObservedAt : fact.observedAt;
-      if (instant - Date.parse(observedAt) > bound) {
-        reject(
-          request,
-          "invalid-state",
-          `gate ${request.target.gateId} evidence from checkpoint ${nodeId} expired at `
-          + `${observedAt} under its declared ${String(bound)}ms freshness limit`,
-        );
-      }
-    }
-  }
 }

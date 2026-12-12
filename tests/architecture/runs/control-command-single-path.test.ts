@@ -27,7 +27,7 @@ function stopHeldCancelMutants(kernel: string): readonly string[] {
     without.replace('catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; }\n      return result;', `catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; }\n      ${statement}\n      return result;`),
     kernel.replace(statement, statement.replace('"paused"', '"requested"')),
     kernel.replace(statement, statement.replace(`, ${held}`, "").replace(held, "")),
-    kernel.replace(statement, statement.replace("journaledResetCancel(repositories, held, true)", "executeCancel(dependencies, repositories, held, now, false)")),
+    kernel.replace(statement, statement.replace("journaledResetCancel(repositories, held, true)", "executeCancel(dependencies, repositories, held, { now, finishFencedWrite: false })")),
     kernel.replace(statement, statement.replace("run, false", "run, true").replace("held, true", "held, false")),
     kernel.replace(statement, statement.replace("run, false", "run, true")),
     kernel.replace(statement, statement.replace("held, true", "held, false")),
@@ -40,16 +40,16 @@ function assertCanonicalScopeMutants(commandSources: ReturnType<typeof readComma
   const { kernel, worker } = commandSources;
   for (const mutant of [
     kernel.replace("withCanonicalRunCommandScope(repositories, request,", "withCanonicalRunCommandScope(repositories, otherRequest,"),
-    kernel.replace("() => dispatchActive(dependencies, repositories, request, now, auditId), parentCommandId)", "() => arbitraryDispatch(dependencies, repositories, request, now, auditId), parentCommandId)"),
+    kernel.replace("() => dispatchActive(dependencies, repositories, request, { now, auditId }), parentCommandId)", "() => arbitraryDispatch(dependencies, repositories, request, { now, auditId }), parentCommandId)"),
     kernel.replaceAll("dependencies.authority.withAuthorityTransaction", "dependencies.authority.withAuthorityReadSnapshot"),
     kernel.replace('request.family === "ocr-review" || request.family === "start"', 'request.family === "settings" || request.family === "start"'),
     kernel.replace('request.family === "ocr-review" || request.family === "start"', 'request.family === "start"'),
     kernel.replace("repositories.commands.insert(request, parentCommandId);", ""),
     kernel.replace("if (replayed !== undefined) return replayed;", ""),
-    kernel.replace("const replayed = admitCommand(request, parentCommandId, preferenceCurrent);", "const replayed = undefined;"),
-    kernel.replace("const replayed = admitCommand(request, undefined, assertEffectCurrent);", "const replayed = undefined;"),
+    kernel.replace("const replayed = admitCommand(dependencies, request, parentCommandId, preferenceCurrent);", "const replayed = undefined;"),
+    kernel.replace("const replayed = admitCommand(dependencies, request, undefined, assertEffectCurrent);", "const replayed = undefined;"),
     kernel.replace("if (replayed !== undefined) return replayed;\n          admitted = true;", "admitted = true;"),
-    kernel.replace("return applyCommand(request, undefined, assertEffectCurrent);", "return applyCommand(otherRequest, undefined, assertEffectCurrent);"),
+    kernel.replace("return applyCommand(dependencies, request, undefined, assertEffectCurrent);", "return applyCommand(dependencies, otherRequest, undefined, assertEffectCurrent);"),
     kernel.replace("await dependencies.preflight.prepare(scope, new AbortController().signal);", "dependencies.preflight.assertReady(scope);"),
     `${kernel}\nconst escapedApplication = applyCommand;`,
   ]) {
@@ -57,7 +57,7 @@ function assertCanonicalScopeMutants(commandSources: ReturnType<typeof readComma
     assert.ok(withoutCommandAuditReads(source, path, { kernel: mutant, worker }).includes("commandAudits"));
   }
   for (const mutant of [
-    worker.replace("() => executeCancel(dependencies, repositories, cancel, now, !held))", "() => executeCancel(dependencies, repositories, request, now, !held))"),
+    worker.replace("() => executeCancel(dependencies, repositories, cancel, { now, finishFencedWrite: !held }))", "() => executeCancel(dependencies, repositories, request, { now, finishFencedWrite: !held }))"),
     worker.replace("repositories.commands.insert(cancel);", ""),
     ...stopHeldCancelMutants(worker),
     worker.replace("const journaledResetCancel =", "const resetCancel ="),
@@ -220,6 +220,12 @@ describe("control-command-single-path", () => {
       `const start = () => import(${specifier});`,
       `export { executeStartRun as start } from ${specifier};`,
       `export * from ${specifier};`,
+      'import { applyAdministrative } from "./commands/command-application.js";',
+      'export { applyAdministrative } from "./commands/command-application.js";',
+      'import { pauseApplication } from "./commands/run-command-context.js";',
+      'export { pauseApplication } from "./commands/run-command-context.js";',
+      'import { enqueueManifest } from "./commands/intake-enqueue.js";',
+      'export { enqueueManifest } from "./commands/intake-enqueue.js";',
     ]) {
       assert.throws(() => assertCommandExecutorImports([
         ...executorImports, ...scanCommandExecutorImports(foreignPath, mutant),
@@ -237,7 +243,10 @@ describe("control-command-single-path", () => {
 
     const commandPaths = [KERNEL_PATH, ...movedAuthorityCalls.keys(),
       "src/backend/runs/commands/command-application.ts", "src/backend/runs/commands/command-arms.ts",
+      "src/backend/runs/commands/command-assistant.ts", "src/backend/runs/commands/command-serialization.ts",
       "src/backend/runs/commands/command-refusal.ts", "src/backend/runs/commands/gate-command.ts",
+      "src/backend/runs/commands/gate-evidence.ts", "src/backend/runs/commands/intake-enqueue.ts",
+      "src/backend/runs/commands/start-workbooks.ts",
       "src/backend/runs/commands/intake-commands.ts", "src/backend/runs/commands/notification-commands.ts",
       "src/backend/runs/commands/run-command-context.ts", RUN_LIFECYCLE_COMMANDS_PATH,
       "src/backend/runs/commands/write-resolution-command.ts"];

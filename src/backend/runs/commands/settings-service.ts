@@ -39,7 +39,6 @@ function ordinaryRequestRefusal(command: Extract<SettingsCommand, { type: "apply
   return undefined;
 }
 
-/** Ordinary values are staged purely and committed by the kernel's SQLite transaction. */
 export function createSettingsApplicationExecutor(
   resolveCandidate: (settings: SettingsFileRecord["settings"]) => ResolvedConfig,
   credentials: CredentialStore,
@@ -55,48 +54,7 @@ export function createSettingsApplicationExecutor(
       return outcome.state === "applied" ? undefined : outcome;
     },
     applyOrdinary(command: Extract<SettingsCommand, { type: "apply-settings" }>, repositories: AuthorityRepositories, current: SettingsFileRecord) {
-      if (repositories.runs.admission().state !== "open") return SettingsApplyRefusalSchema.parse({
-        state: "rejected", code: "not-editable", message: "Relay is holding work for update or shutdown." });
-      const refusal = ordinaryRequestRefusal(command);
-      if (refusal !== undefined) return refusal;
-      if (current.revision !== command.target.expectedRevision) {
-        return SettingsApplyRefusalSchema.parse({ state: "conflict", currentRevision: current.revision, message: "settings revision conflict" });
-      }
-      let settings: SettingsFileRecord["settings"];
-      let resolved: ResolvedConfig;
-      try {
-        const currentConfig = ResolvedConfigSchema.parse(resolveCandidate(current.settings));
-        settings = mergeSettingsPatch(current.settings, command.payload.patch);
-        resolved = ResolvedConfigSchema.parse(resolveCandidate(settings));
-        if (sha256Hex(canonicalJsonStringify(resolved.config)) !== resolved.fingerprint) {
-          throw new Error("settings-resolution-fingerprint-mismatch");
-        }
-        if (Object.keys(command.payload.patch).some(path => VALIDATED_PATHS.has(path))) {
-          validateOrdinaryPathChanges(currentConfig.config, resolved.config);
-        }
-      } catch (error) {
-        if (error instanceof OrdinaryPathValidationError) {
-          return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "invalid-value",
-            message: `${error.key}: ${error.reason}` });
-        }
-        const keys = error instanceof z.ZodError
-          ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".")))].sort()
-          : Object.keys(command.payload.patch).sort();
-        return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "cross-field-invalid", message: `cross-field-invalid { keys: ${keys.join(", ")} }` });
-      }
-      if (Buffer.byteLength(canonicalJsonStringify(settings), "utf8") > 1_048_576) {
-        return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "document-too-large", message: "ordinary settings document-too-large" });
-      }
-      const revision = current.revision + 1;
-      const settingsFingerprint = derivePersistedSettingsFingerprint(settings);
-      const configSnapshotId = randomUUID();
-      repositories.configSnapshots.insert({ configSnapshotId, revision, fingerprint: resolved.fingerprint,
-        config: resolved.config, provenance: resolved.provenance, preferences: resolved.preferences, preferencesFingerprint: resolved.preferencesFingerprint,
-        capturedAt: command.requestedAt, capturedBy: command.requestedBy });
-      repositories.runtimeConfig.activate({ settingsRevision: revision, settingsFingerprint,
-        configSnapshotId, configFingerprint: resolved.fingerprint, activatedAt: command.requestedAt });
-      // The kernel journals the audit and saved row before committing this same transaction.
-      return { state: "applied", revision, settings, restartRequired: false, settingsFingerprint };
+      return applyOrdinary(resolveCandidate, command, repositories, current);
     },
     reconcileReplay(command: Extract<SettingsCommand, { type: "apply-protected-settings" }>) {
       const outcome = credentials.verifyReplay(protectedInput(command));
@@ -104,4 +62,51 @@ export function createSettingsApplicationExecutor(
       return protectedSettingsReadback(outcome.record);
     },
   });
+}
+
+function applyOrdinary(
+  resolveCandidate: (settings: SettingsFileRecord["settings"]) => ResolvedConfig,
+  command: Extract<SettingsCommand, { type: "apply-settings" }>, repositories: AuthorityRepositories, current: SettingsFileRecord,
+) {
+  if (repositories.runs.admission().state !== "open") return SettingsApplyRefusalSchema.parse({
+    state: "rejected", code: "not-editable", message: "Relay is holding work for update or shutdown." });
+  const refusal = ordinaryRequestRefusal(command);
+  if (refusal !== undefined) return refusal;
+  if (current.revision !== command.target.expectedRevision) {
+    return SettingsApplyRefusalSchema.parse({ state: "conflict", currentRevision: current.revision, message: "settings revision conflict" });
+  }
+  let settings: SettingsFileRecord["settings"];
+  let resolved: ResolvedConfig;
+  try {
+    const currentConfig = ResolvedConfigSchema.parse(resolveCandidate(current.settings));
+    settings = mergeSettingsPatch(current.settings, command.payload.patch);
+    resolved = ResolvedConfigSchema.parse(resolveCandidate(settings));
+    if (sha256Hex(canonicalJsonStringify(resolved.config)) !== resolved.fingerprint) {
+      throw new Error("settings-resolution-fingerprint-mismatch");
+    }
+    if (Object.keys(command.payload.patch).some(path => VALIDATED_PATHS.has(path))) {
+      validateOrdinaryPathChanges(currentConfig.config, resolved.config);
+    }
+  } catch (error) {
+    if (error instanceof OrdinaryPathValidationError) {
+      return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "invalid-value",
+        message: `${error.key}: ${error.reason}` });
+    }
+    const keys = error instanceof z.ZodError
+      ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".")))].sort()
+      : Object.keys(command.payload.patch).sort();
+    return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "cross-field-invalid", message: `cross-field-invalid { keys: ${keys.join(", ")} }` });
+  }
+  if (Buffer.byteLength(canonicalJsonStringify(settings), "utf8") > 1_048_576) {
+    return SettingsApplyRefusalSchema.parse({ state: "rejected", code: "document-too-large", message: "ordinary settings document-too-large" });
+  }
+  const revision = current.revision + 1;
+  const settingsFingerprint = derivePersistedSettingsFingerprint(settings);
+  const configSnapshotId = randomUUID();
+  repositories.configSnapshots.insert({ configSnapshotId, revision, fingerprint: resolved.fingerprint,
+    config: resolved.config, provenance: resolved.provenance, preferences: resolved.preferences, preferencesFingerprint: resolved.preferencesFingerprint,
+    capturedAt: command.requestedAt, capturedBy: command.requestedBy });
+  repositories.runtimeConfig.activate({ settingsRevision: revision, settingsFingerprint,
+    configSnapshotId, configFingerprint: resolved.fingerprint, activatedAt: command.requestedAt });
+  return { state: "applied", revision, settings, restartRequired: false, settingsFingerprint };
 }
