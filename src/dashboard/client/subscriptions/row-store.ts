@@ -1,4 +1,3 @@
-/** Whole read-model values replace their held rows. A notification publication replaces the notice or group it represents. */
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
 import type { z } from "zod";
@@ -7,173 +6,180 @@ import type { EditableSettingsWire } from "../../../models/dashboard/settings-ed
 import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 
 type NotificationObservationStatus = z.infer<typeof NotificationObservationStatusSchema>;
-
-/** The observer status the stream last delivered. A failed read keeps the last good status and marks it unavailable.
- * `stale` holds from a stream's reopening until that stream delivers its own status row. */
 export type HeldNotificationStatus = Readonly<{ status?: NotificationObservationStatus; unavailable: boolean; stale?: true }>;
 type HeldNotificationList = Readonly<{ rows?: readonly NotificationWire[]; unavailable: boolean; stale?: true }>;
-
-/** The settings document the stream last delivered. A failed read keeps the last good document and marks it unavailable. */
 export type HeldSettings = Readonly<{ document?: EditableSettingsWire; unavailable: boolean }>;
 
 export interface RowStore {
-  /** The held panel of the open run, or `undefined` before the stream has delivered it. */
   runPanel(runId: string): RunPanel | undefined;
-  /** Whether the stream delivered this panel below the revision its own day held for the run: a panel that can never catch up. */
   deliveredBehindRow(panel: RunPanel): boolean;
-  /** `undefined` before the stream has delivered the status row. */
   notificationStatus(): HeldNotificationStatus | undefined;
   notificationList(actorId: string): HeldNotificationList | undefined;
-  /** `undefined` before the stream has delivered the settings row. */
   settings(): HeldSettings | undefined;
   subscribe(listener: () => void): () => void;
 }
 
 export interface RowStoreWriter extends RowStore {
-  /** Replaces the held value of each row whose run is open; rows of any other run are dropped.
-   * `rowRevision` answers the queue row's revision in the day delivered with them, which marks a panel that arrives below it. */
   apply(rows: readonly StreamRow[], rowRevision?: (runId: string) => number | undefined): void;
   applyRunNotes(update: RunNotesEnvelope): void;
   applyNotification(row: NotificationWire): void;
-  /** Drops every held row while keeping the name of the open run. */
   reset(): void;
-  /** Marks inbox data stale until the new stream delivers its own rows. */
   reopened(): void;
-  /** Names the open run; the panel of every other run is dropped. */
   open(runId: string | undefined): void;
 }
 
-export function createRowStore(): RowStoreWriter {
-  const panels = new Map<string, RunPanel>();
-  const committedNotes = new Map<number, RunNotesEnvelope["notes"][number]>();
-  const behind = new WeakSet<RunPanel>();
-  const listeners = new Set<() => void>();
-  let openRun: string | undefined;
-  let panelBase: RunPanel | undefined;
-  let status: HeldNotificationStatus | undefined;
-  let inbox: { actorId: string; list: HeldNotificationList } | undefined;
-  let settings: HeldSettings | undefined;
-  const notify = (): void => { for (const listener of [...listeners]) listener(); };
-  const withCommittedNotes = (panel: RunPanel): RunPanel => {
-    if (panel.state !== "available" || panel.logsPosition === undefined || panel.logs.rows === undefined || committedNotes.size === 0) return panel;
-    const resolveOwner = runTimelineOwnerResolver(panel.detail.timeline.steps);
-    const rows = [...panel.logs.rows], notes = [...panel.logs.notes];
-    for (const note of [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
-      const { native } = note;
-      if (native.order <= panel.logsPosition || native.traceId !== panel.detail.header.traceId) {
-        committedNotes.delete(native.order);
-        continue;
-      }
-      const { nodeId } = native;
-      if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
-        && resolveOwner(nodeId).kind !== "owned")) continue;
-      const sequence = rows.length;
-      const projected = { ...note, sequence };
-      rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
-      notes.push(projected);
+type CommittedNote = RunNotesEnvelope["notes"][number];
+type RowRevision = ((runId: string) => number | undefined) | undefined;
+interface RowStoreState {
+  readonly panels: Map<string, RunPanel>;
+  readonly committedNotes: Map<number, CommittedNote>;
+  readonly behind: WeakSet<RunPanel>;
+  readonly listeners: Set<() => void>;
+  openRun: string | undefined;
+  panelBase: RunPanel | undefined;
+  status: HeldNotificationStatus | undefined;
+  inbox: { actorId: string; list: HeldNotificationList } | undefined;
+  settings: HeldSettings | undefined;
+}
+
+function notify(state: RowStoreState): void {
+  for (const listener of [...state.listeners]) listener();
+}
+
+function withCommittedNotes(state: RowStoreState, panel: RunPanel): RunPanel {
+  const { committedNotes } = state;
+  if (panel.state !== "available" || panel.logsPosition === undefined || panel.logs.rows === undefined || committedNotes.size === 0) return panel;
+  const resolveOwner = runTimelineOwnerResolver(panel.detail.timeline.steps);
+  const rows = [...panel.logs.rows], notes = [...panel.logs.notes];
+  for (const note of [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
+    const { native } = note;
+    if (native.order <= panel.logsPosition || native.traceId !== panel.detail.header.traceId) {
+      committedNotes.delete(native.order);
+      continue;
     }
-    if (rows.length === panel.logs.rows.length) return panel;
-    const updated = { ...panel, logs: { ...panel.logs, rows, notes } };
-    if (behind.has(panel)) behind.add(updated);
-    return updated;
+    const { nodeId } = native;
+    if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
+      && resolveOwner(nodeId).kind !== "owned")) continue;
+    const sequence = rows.length;
+    const projected = { ...note, sequence };
+    rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
+    notes.push(projected);
+  }
+  if (rows.length === panel.logs.rows.length) return panel;
+  const updated = { ...panel, logs: { ...panel.logs, rows, notes } };
+  if (state.behind.has(panel)) state.behind.add(updated);
+  return updated;
+}
+
+function applySettingsRow(state: RowStoreState, row: Extract<StreamRow, { model: "settings" }>): boolean {
+  const held = state.settings?.document;
+  if (row.value.state === "available" && held !== undefined && row.value.value.revision < held.revision) return false;
+  state.settings = row.value.state === "available" ? { document: row.value.value, unavailable: false }
+    : { ...(held === undefined ? {} : { document: held }), unavailable: true };
+  return true;
+}
+
+function applyPanelRow(state: RowStoreState, row: Extract<StreamRow, { model: "run-panel" }>, rowRevision: RowRevision): boolean {
+  if (row.key !== state.openRun) return false;
+  const revision = rowRevision?.(row.key);
+  if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) state.behind.add(row.value);
+  state.panelBase = row.value;
+  state.panels.set(row.key, withCommittedNotes(state, row.value));
+  return true;
+}
+
+function applyRow(state: RowStoreState, row: StreamRow, rowRevision: RowRevision): boolean {
+  if (row.model === "notification-status") {
+    const { status } = state;
+    state.status = row.value.state === "available" ? { status: row.value.value, unavailable: false }
+      : { ...(status?.status === undefined ? {} : { status: status.status }), unavailable: true };
+    return true;
+  }
+  if (row.model === "notification-list") {
+    const held = state.inbox?.actorId === row.key ? state.inbox.list.rows : undefined;
+    state.inbox = { actorId: row.key, list: row.value.state === "available" ? { rows: row.value.value, unavailable: false }
+      : { ...(held === undefined ? {} : { rows: held }), unavailable: true } };
+    return true;
+  }
+  if (row.model === "settings") return applySettingsRow(state, row);
+  return applyPanelRow(state, row, rowRevision);
+}
+
+function applyRows(state: RowStoreState, rows: readonly StreamRow[], rowRevision: RowRevision): void {
+  let changed = false;
+  for (const row of rows) changed = applyRow(state, row, rowRevision) || changed;
+  if (changed) notify(state);
+}
+
+function applyRunNotes(state: RowStoreState, { runId, notes }: RunNotesEnvelope): void {
+  if (runId !== state.openRun) return;
+  for (const note of notes) state.committedNotes.set(note.native.order, note);
+  if (state.panelBase === undefined) return;
+  const panel = withCommittedNotes(state, state.panelBase);
+  if (panel === state.panels.get(runId)) return;
+  state.panels.set(runId, panel);
+  notify(state);
+}
+
+function applyNotification(state: RowStoreState, row: NotificationWire): void {
+  const { inbox } = state;
+  if (inbox?.actorId !== row.actorId || inbox.list.rows === undefined) return;
+  const rows = upsertListedRow(inbox.list.rows, row);
+  if (rows === inbox.list.rows) return;
+  state.inbox = { actorId: inbox.actorId, list: { ...inbox.list, rows } };
+  notify(state);
+}
+
+function resetRows(state: RowStoreState): void {
+  if (state.panels.size === 0 && state.committedNotes.size === 0 && state.status === undefined && state.inbox === undefined && state.settings === undefined) return;
+  state.panels.clear();
+  state.committedNotes.clear();
+  Object.assign(state, { panelBase: undefined, status: undefined, inbox: undefined, settings: undefined });
+  notify(state);
+}
+
+function markReopened(state: RowStoreState): void {
+  const { status, inbox } = state;
+  const statusChanged = status !== undefined && status.stale !== true;
+  const listChanged = inbox !== undefined && inbox.list.stale !== true;
+  if (status !== undefined && statusChanged) state.status = { ...status, stale: true };
+  if (inbox !== undefined && listChanged) state.inbox = { actorId: inbox.actorId, list: { ...inbox.list, stale: true } };
+  if (statusChanged || listChanged) notify(state);
+}
+
+function openRun(state: RowStoreState, runId: string | undefined): void {
+  if (runId !== state.openRun) { state.committedNotes.clear(); state.panelBase = undefined; }
+  state.openRun = runId;
+  let changed = false;
+  for (const key of [...state.panels.keys()]) {
+    if (key !== runId) { state.panels.delete(key); changed = true; }
+  }
+  if (changed) notify(state);
+}
+
+export function createRowStore(): RowStoreWriter {
+  const state: RowStoreState = {
+    panels: new Map(), committedNotes: new Map(), behind: new WeakSet(), listeners: new Set(),
+    openRun: undefined, panelBase: undefined, status: undefined, inbox: undefined, settings: undefined,
   };
   return {
-    runPanel: (runId) => panels.get(runId),
-    deliveredBehindRow: (panel) => behind.has(panel),
-    notificationStatus: () => status,
-    notificationList: actorId => inbox?.actorId === actorId ? inbox.list : undefined,
-    settings: () => settings,
-    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    apply: (rows, rowRevision) => {
-      let changed = false;
-      for (const row of rows) {
-        if (row.model === "notification-status") {
-          status = row.value.state === "available" ? { status: row.value.value, unavailable: false }
-            : { ...(status?.status === undefined ? {} : { status: status.status }), unavailable: true };
-          changed = true;
-          continue;
-        }
-        if (row.model === "notification-list") {
-          const held = inbox?.actorId === row.key ? inbox.list.rows : undefined;
-          inbox = { actorId: row.key, list: row.value.state === "available" ? { rows: row.value.value, unavailable: false }
-            : { ...(held === undefined ? {} : { rows: held }), unavailable: true } };
-          changed = true;
-          continue;
-        }
-        if (row.model === "settings") {
-          const held = settings?.document;
-          // A document replaces the held one only when its revision is not below it.
-          if (row.value.state === "available" && held !== undefined && row.value.value.revision < held.revision) continue;
-          settings = row.value.state === "available" ? { document: row.value.value, unavailable: false }
-            : { ...(held === undefined ? {} : { document: held }), unavailable: true };
-          changed = true;
-          continue;
-        }
-        if (row.key !== openRun) continue;
-        const revision = rowRevision?.(row.key);
-        if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) behind.add(row.value);
-        panelBase = row.value;
-        panels.set(row.key, withCommittedNotes(row.value));
-        changed = true;
-      }
-      if (changed) notify();
-    },
-    applyRunNotes: ({ runId, notes }) => {
-      if (runId !== openRun) return;
-      for (const note of notes) committedNotes.set(note.native.order, note);
-      if (panelBase === undefined) return;
-      const panel = withCommittedNotes(panelBase);
-      if (panel === panels.get(runId)) return;
-      panels.set(runId, panel);
-      notify();
-    },
-    applyNotification: row => {
-      if (inbox?.actorId !== row.actorId || inbox.list.rows === undefined) return;
-      const rows = upsertListedRow(inbox.list.rows, row);
-      if (rows === inbox.list.rows) return;
-      inbox = { actorId: inbox.actorId, list: { ...inbox.list, rows } };
-      notify();
-    },
-    reset: () => {
-      if (panels.size === 0 && committedNotes.size === 0 && status === undefined && inbox === undefined && settings === undefined) return;
-      panels.clear();
-      committedNotes.clear();
-      panelBase = undefined;
-      status = undefined;
-      inbox = undefined;
-      settings = undefined;
-      notify();
-    },
-    reopened: () => {
-      const statusChanged = status !== undefined && status.stale !== true;
-      const listChanged = inbox !== undefined && inbox.list.stale !== true;
-      if (status !== undefined && statusChanged) status = { ...status, stale: true };
-      if (inbox !== undefined && listChanged) inbox = { actorId: inbox.actorId, list: { ...inbox.list, stale: true } };
-      if (statusChanged || listChanged) notify();
-    },
-    open: (runId) => {
-      if (runId !== openRun) {
-        committedNotes.clear();
-        panelBase = undefined;
-      }
-      openRun = runId;
-      let changed = false;
-      for (const key of [...panels.keys()]) {
-        if (key === runId) continue;
-        panels.delete(key);
-        changed = true;
-      }
-      if (changed) notify();
-    },
+    runPanel: (runId) => state.panels.get(runId),
+    deliveredBehindRow: (panel) => state.behind.has(panel),
+    notificationStatus: () => state.status,
+    notificationList: actorId => state.inbox?.actorId === actorId ? state.inbox.list : undefined,
+    settings: () => state.settings,
+    subscribe: (listener) => { state.listeners.add(listener); return () => { state.listeners.delete(listener); }; },
+    apply: (rows, rowRevision) => applyRows(state, rows, rowRevision),
+    applyRunNotes: update => applyRunNotes(state, update),
+    applyNotification: row => applyNotification(state, row),
+    reset: () => resetRows(state),
+    reopened: () => markReopened(state),
+    open: (runId) => openRun(state, runId),
   };
 }
 
-/** How long a settings save's readback waits for the stream's settings row at its revision. */
 export const SETTINGS_ROW_WAIT_MS = 10_000;
 
-/** The first held settings document at or above `revision`. Rejects at once on an unavailable row or once `stopped` holds,
- * and after SETTINGS_ROW_WAIT_MS without one; a reset store waits for the snapshot's row.
- * `recheck` collects the check while it waits, so a caller can run it when something other than the store changes. */
 export function settingsRowAt(rows: RowStore | undefined, revision: number,
   stopped: () => boolean = () => false, recheck?: Set<() => void>): Promise<EditableSettingsWire> {
   return new Promise((resolve, reject) => {
