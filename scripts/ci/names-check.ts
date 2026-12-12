@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,7 +55,6 @@ function localBranchNames(): string[] {
 }
 
 function linkedWorktreePaths(): string[] {
-  // The first porcelain record is the main checkout.
   return gitLines(["worktree", "list", "--porcelain"])
     .filter((line) => line.startsWith("worktree "))
     .slice(1)
@@ -76,7 +75,6 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
-  // An origin task branch keeps an older lane segment. A new lane stays kebab-case.
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
   return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
@@ -172,13 +170,24 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
-function main(): void {
-  const request = parse(process.argv.slice(2));
-  if (request.all) {
-    const lines = listOffPattern(request.originBranches);
-    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
-    return;
+async function checkDraft(branch: string | undefined): Promise<void> {
+  const draft = readFileSync(0, "utf8");
+  if (!/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(draft)) {
+    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
   }
+  const merge = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_REF?.endsWith("/merge");
+  if (process.env.GITHUB_EVENT_NAME === "push" && branch && process.env.GITHUB_REF_NAME !== branch &&
+    gitText(["rev-parse", "--is-shallow-repository"]) === "true") return;
+  const base = merge ? gitText(["rev-parse", "HEAD^1"]) : gitText(["merge-base", "origin/development", "HEAD"]);
+  if (merge && !existsSync("node_modules/typescript")) {
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
+  }
+  const { draftProblems } = await import("./names-check-obligations.ts");
+  const problems = draftProblems(args => execFileSync("git", args, { maxBuffer: 128 * 1024 * 1024 }), base, draft);
+  if (problems.length) reject(problems.join("\n"));
+}
+
+function checkBranch(request: Request): void {
   const branch = request.branch ?? (request.worktree !== undefined && request.base === undefined && !request.titleSet
     ? undefined
     : currentBranch());
@@ -194,13 +203,21 @@ function main(): void {
       reject(report(branch, "a staging pull request head must be development or main"));
     }
   }
+}
+
+async function main(): Promise<void> {
+  const request = parse(process.argv.slice(2));
+  if (request.all) {
+    const lines = listOffPattern(request.originBranches);
+    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+  checkBranch(request);
   if (request.titleSet) {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(readFileSync(0, "utf8"))) {
-    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
-  }
+  if (request.closingLine) await checkDraft(request.branch);
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);
@@ -210,7 +227,7 @@ function main(): void {
 const entry = process.argv[1];
 if (entry !== undefined && fileURLToPath(import.meta.url) === resolve(entry)) {
   try {
-    main();
+    await main();
   } catch (error) {
     const message = error instanceof Error ? error.message : "names:check failed";
     reject(report("names:check", message.split("\n")[0] ?? "failed"));

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import keptComments from "./helpers/kept-comments.json" with { type: "json" };
-import { auditTouchedFile, changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+import { auditChanges, auditTouchedFile } from "./helpers/touched-file-comments.js";
 
 const sourcePath = "src/example.ts";
 const statement = "export const value = 1;";
@@ -10,11 +10,7 @@ const statement = "export const value = 1;";
 describe("touched-file comments", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("reports comments in changed TypeScript files", () => {
     const base = developmentRatchetBase(git);
-    const violations = changedTypeScriptFiles(git, base).flatMap(({ path, status }) => auditTouchedFile({
-      path,
-      before: status === "A" ? undefined : git(["show", `${base}:${path}`]).toString("utf8"),
-      after: git(["show", `HEAD:${path}`]).toString("utf8"),
-    }, keptComments));
+    const violations = auditChanges(git, base, keptComments);
     expect(violations).toEqual([]);
   });
 
@@ -137,4 +133,23 @@ describe("deleted obligations", () => {
     expect(auditTouchedFile({ path: sourcePath, before, after: "" }))
       .toEqual([`src/example.ts:1: deleted obligation: Profile ${word} bind.`]);
   });
+});
+
+it.each([
+  ["src/profile.ts", 'type ProfileBinding = { moduleInitialization: true };'],
+  ["scripts/lint/profile.ts", 'context.report({ message: "Check profile binding at module initialization" });'],
+  ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding).toBeDefined(); });'],
+])("requires changed profile enforcement in %s even for a deleted source file", (path, proof) => {
+  const before = "// Profile binding occurs at module initialization.";
+  const read = (prior: string) => (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`D\0src/old.ts\0M\0${path}\0`);
+    if (args[1] === "base:src/old.ts") return Buffer.from(before);
+    if (args[1] === `base:${path}`) return Buffer.from(prior);
+    if (args[1] === `HEAD:${path}`) return Buffer.from(proof);
+    throw new Error(args.join(" "));
+  };
+  expect(auditChanges(read(proof), "base", [])).toEqual([
+    "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
+  ]);
+  expect(auditChanges(read(""), "base", [])).toEqual([]);
 });

@@ -6,7 +6,6 @@
     "scripts/bench/search-lane.ts": 1,
     "scripts/build/backend.ts": 1,
     "scripts/build/workflow-source.ts": 1,
-    "scripts/ci/names-check.ts": 1,
     "scripts/dev/dashboard.ts": 2,
     "scripts/dev/relay-backend.ts": 1,
     "scripts/dev/relay-start.ts": 1,

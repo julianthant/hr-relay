@@ -103,7 +103,7 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
   const draft = `Closes #2758\nObligation: ${path}:1 | ${rule} | ${test}:`;
   const check = (input: string) => spawnSync(process.execPath, [
     resolve("scripts/ci/names-check.ts"), "--branch", "task/storage/damage", "--base", "development", "--closing-line",
-  ], { cwd: root, encoding: "utf8", input });
+  ], { cwd: root, encoding: "utf8", input, env: { ...process.env, GITHUB_EVENT_NAME: undefined } });
   try {
     initRepo(root);
     mkdirSync(join(root, "src"));
@@ -113,7 +113,7 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
     git(root, ["commit", "-qm", "base"]);
     git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
     writeFileSync(join(root, path), source);
-    const unrelated = 'it("reads busy errors", () => { expect(isBusy(error)).toBe(true); });';
+    const unrelated = 'it("reads busy errors", () => { expect(certifyDamage(busyError)).toBe(false); });';
     writeFileSync(join(root, test), unrelated);
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "remove requirement"]);
@@ -123,6 +123,7 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
     const corrected = 'it("rejects combined failures", () => { expect(certifyDamage(new AggregateError([]))).toBe(false); });';
     writeFileSync(join(root, test), `${unrelated}\n${corrected}`);
     git(root, ["commit", "-qam", "enforce combined failure rule"]);
+    expect(check("Closes #2758").status).toBe(1);
     expect(check(draft).status).toBe(1);
     expect(check(`${draft}1`).status).toBe(1);
     expect(check(`${draft}2`).status).toBe(0);
