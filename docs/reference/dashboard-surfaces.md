@@ -93,6 +93,12 @@ A catalog label is presentation; backend admission still requires registered cap
 before displaying results. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
+Search shows run loading and paging only under All and Runs. Each filter shows failures for
+its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
+read does not count as No matches. Enter on a filter selects it. In the search field, Enter
+opens the selected result. With no selection, the field has no active descendant.
+Enter or Space on Clear search clears the field and returns focus to it.
+
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
 shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
