@@ -29,6 +29,8 @@ production dispatch; its absence remains explicit in the lifecycle query.
 window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
 so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
+The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
+A subscription that already claimed the stream keeps it.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` owns command envelopes and results.
