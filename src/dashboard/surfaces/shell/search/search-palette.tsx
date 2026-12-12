@@ -6,8 +6,8 @@ import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/utils.js";
-import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, type PaletteFilter, type PaletteRow, type PaletteSection, type PaletteSheet, type PaletteWorkflow } from "./search-palette-model.js";
-import type { NavbarSearchResult } from "./navbar-view-model.js";
+import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, type PaletteFilter, type PaletteRow, type PaletteSection, type PaletteWorkflow } from "./search-palette-model.js";
+import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import "./search-palette.css";
 
 const TONE_CLASS = { danger: "text-ui-danger", warning: "text-ui-warning", positive: "text-ui-positive", info: "text-ui-info", neutral: "" } as const;
@@ -21,15 +21,15 @@ function RowIcon({ row }: { row: PaletteRow }) {
   return <FileSpreadsheet aria-hidden />;
 }
 
-type SearchPaletteResults = Readonly<{ runs: readonly NavbarSearchResult[]; runsMatched?: boolean; loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string | undefined }>;
-type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void; onMoreRuns?: (() => void) | undefined }>;
+type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void }>;
 
 function watchSelection(root: HTMLElement | null) {
   if (!root) return;
   const sync = () => {
     const input = root.querySelector("[cmdk-input]");
     const selected = root.querySelector('[cmdk-item][aria-selected="true"]');
-    if (input && selected) input.setAttribute("aria-activedescendant", selected.id);
+    if (selected) input?.setAttribute("aria-activedescendant", selected.id);
+    else input?.removeAttribute("aria-activedescendant");
   };
   sync();
   const observer = new MutationObserver(sync);
@@ -55,15 +55,25 @@ function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection
   </Command.Group>;
 }
 
-export function SearchPalette({ open, onOpenChange, query, onQuery, results, handlers, notice, onCloseAutoFocus }: {
+function searchState(data: NavbarData, filter: PaletteFilter, refusal: string) {
+  const runs = filter === "all" || filter === "runs";
+  const sheets = filter === "all" || filter === "spreadsheets";
+  const notice = [runs && refusal, runs && data.unavailable, sheets && data.sheetsUnavailable].filter(Boolean).join(" ");
+  return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined };
+}
+
+export function SearchPalette({ open, onOpenChange, query, onQuery, data, workflows, startKey, handlers, notice: refusal, onCloseAutoFocus }: {
   open: boolean; onOpenChange: (open: boolean) => void; query: string; onQuery: (query: string) => void;
-  results: SearchPaletteResults; handlers: SearchPaletteHandlers; notice: string; onCloseAutoFocus: (event: Event) => void;
+  data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string | undefined;
+  handlers: SearchPaletteHandlers; notice: string; onCloseAutoFocus: (event: Event) => void;
 }) {
-  const { runs, runsMatched, loading = false, workflows, sheets, startKey } = results;
-  const { onAction, onWorkflow, onRun, onMoreRuns } = handlers;
+  const { onAction, onWorkflow, onRun } = handlers;
   const [filter, setFilter] = useState<PaletteFilter>("all");
   if (!open && filter !== "all") setFilter("all");
-  const sections = useMemo(() => paletteSections({ query, filter, runs, runsMatched, workflows, sheets }), [query, filter, runs, runsMatched, workflows, sheets]);
+  const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
+  const sections = useMemo(() => paletteSections({
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, runsMatched: data.totalMatches !== undefined, sheets: data.sheets ?? [],
+  }), [query, filter, workflows, data]);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
@@ -80,11 +90,11 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, results, han
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-            {sections.length === 0 && !loading && <p role="status" className="search-palette-empty">No matches</p>}
+            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty">No matches</p>}
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}
           </Command.List>
-          <div className="search-palette-chips" role="group" aria-label="Filter results">
+          <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>
             {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>

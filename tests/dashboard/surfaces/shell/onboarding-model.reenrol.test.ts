@@ -259,15 +259,18 @@ it("shows the terminal refusal of a retried cancellation after its busy wait and
     "/api/v1/profile/duo/reenrol/cancel": () => { asked++; return Response.json(cancels.shift() ?? active, { status: cancels.length === 0 && asked > 2 ? 200 : 409 }); },
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  function assertCancellationRefused() {
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+  }
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
     assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel setup.*1 run, 2 artifacts/u);
     await tick();
-    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+    assertCancellationRefused();
     await tick(); await tick();
     assert.equal(asked, 2);
     assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
