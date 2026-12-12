@@ -187,7 +187,8 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
 it("refuses live observer construction without model lanes", async () => {
   const f = await fixture();
   try {
-    const input = { database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader };
-    expect(() => Reflect.apply(createLiveNotifications, undefined, [input])).toThrow("notification-model-missing");
+    const input = { database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader, readLanes: {} };
+    Reflect.deleteProperty(input, "readLanes");
+    expect(() => createLiveNotifications(input)).toThrow("notification-model-missing");
   } finally { await f.close(); }
 });
