@@ -1740,6 +1740,68 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/profiles",
+      "interfaces": ["src/models/profiles/profile.ts"],
+      "private": ["src/models/profiles/profile-duo.ts", "src/models/profiles/profile-registry.ts"],
+      "privateImporters": ["src/models/profiles/profile.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/run",
+      "interfaces": ["src/models/run/record.ts"],
+      "private": ["src/models/run/run-lifecycle.ts"],
+      "privateImporters": ["src/models/run/record.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/run",
+      "interfaces": ["src/models/run/result.ts"],
+      "private": [
+        "src/models/run/result-record.ts",
+        "src/models/run/result-operations.ts",
+        "src/models/run/result-preview.ts",
+        "src/models/run/result-delegation.ts",
+        "src/models/run/terminal-dependencies.ts"
+      ],
+      "privateImporters": [
+        "src/models/run/result.ts",
+        "src/models/run/result-record.ts",
+        "src/models/run/result-operations.ts",
+        "src/models/run/result-delegation.ts",
+        "src/models/run/terminal-dependencies.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/runtime",
+      "interfaces": ["src/models/runtime/runtime-dependencies.ts"],
+      "private": [
+        "src/models/runtime/dependency-coverage.ts",
+        "src/models/runtime/dependency-registry.ts",
+        "src/models/runtime/runtime-specs.ts"
+      ],
+      "privateImporters": [
+        "src/models/runtime/runtime-dependencies.ts",
+        "src/models/runtime/dependency-coverage.ts",
+        "src/models/runtime/dependency-registry.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/task",
+      "interfaces": ["src/models/task/task-contract.ts"],
+      "private": ["src/models/task/task-definition.ts", "src/models/task/task-validation.ts"],
+      "privateImporters": ["src/models/task/task-contract.ts", "src/models/task/task-validation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/trust",
+      "interfaces": ["src/models/trust/evidence-classification.ts"],
+      "private": ["src/models/trust/evidence-leaf.ts", "src/models/trust/observed-ocr.ts"],
+      "privateImporters": ["src/models/trust/evidence-classification.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/trust",
       "interfaces": ["src/models/trust/evidence-classification.ts"],
       "private": ["src/models/trust/evidence-classification/*.ts"],
