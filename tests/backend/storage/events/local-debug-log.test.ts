@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, vi } from "vitest";
-import { appendLocalDebug, appendProfileSelectionChange, importLocalDebugLogViaWriter, mirrorDebugEvent, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, appendProfileSelectionChange, importAvailableBootDiagnostics, importLocalDebugLogViaWriter, mirrorDebugEvent, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../src/models/profiles/profile.js";
 import type { DebugTimelineAppend } from "../../../../src/backend/storage/events/log-mutations.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -163,5 +163,22 @@ it.skipIf(process.platform === "win32").each([
     }), /boot-log-path-unsafe/u);
     assert.equal(records.length, phase === "capture" ? 0 : 1);
     assert.deepEqual(fs.readFileSync(path), before);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["rejected", "thrown"] as const)("surfaces a writer failure alongside a %s boot refusal", async mode => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-refusals-"));
+  try {
+    for (const area of ["first", "second"]) appendLocalDebug({ stateRoot: root, build: "test", now: AT,
+      event: { category: "boot", phase: "failed", area, pinned: false } });
+    const before = readLocalDebugLog(root);
+    const failure = new Error("log-writer-unavailable");
+    await assert.rejects(importAvailableBootDiagnostics(root, record => {
+      if (record.payload.event.area === "first") return Promise.resolve().then(() => { throw failure; });
+      const refusal = new Error("timeline-event-identity-conflict");
+      if (mode === "thrown") throw refusal;
+      return Promise.reject(refusal);
+    }), error => error === failure);
+    assert.deepEqual(readLocalDebugLog(root), before);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
