@@ -88,7 +88,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build the macOS package
-        run: npm run app:package:mac -- "$PACKAGE_ARCH"
+        run: npm run app:package:mac -- "$PACKAGE_ARCH" ${{ matrix.arch == 'x64' && '--store' || '' }}
       - name: Verify the DMG and run native probes from the ZIP
         shell: bash
         run: |

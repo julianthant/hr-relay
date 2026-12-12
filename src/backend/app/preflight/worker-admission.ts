@@ -70,12 +70,12 @@ export async function claimWithPreflight(input: Readonly<{
         }
       } catch (preparationError) {
         const refusal = workerPreflightRefusal(preparationError, error.run.envelope.runId);
-        if (refusal === undefined) {
-          if (input.candidateCurrent(error.run)) throw preparationError;
+        if (!input.candidateCurrent(error.run)) {
           lastPreparation = "lost-race";
           input.onObservationChanged?.(attempt + 1);
           continue;
         }
+        if (refusal === undefined) throw preparationError;
         lastPreparation = "refused";
         if (refusal.code === "PREFLIGHT_BLOCKED" || refusal.code === "PREFLIGHT_TIMEOUT" || attempt === CLAIM_ATTEMPTS - 1) return refusal;
         input.onObservationChanged?.(attempt + 1);
