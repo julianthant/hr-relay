@@ -15,6 +15,8 @@ import * as streams from "../../../../../src/backend/transports/http/subscriptio
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import * as modelBodies from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -55,7 +57,7 @@ it("serves run routes and the stream panel through the composed read model and n
   const releaseFirstBatch = Promise.withResolvers<void>();
   let batchReads = 0;
   const open = modelBodies.openRunBodies;
-  vi.spyOn(modelBodies, "openRunBodies").mockImplementation(async (...args) => {
+  const modelOpen = vi.spyOn(modelBodies, "openRunBodies").mockImplementation(async (...args) => {
     if (args[1].kind === "panels") {
       if (++batchReads === 1) {
         holdFirstBatch.resolve();
@@ -206,6 +208,15 @@ it("serves run routes and the stream panel through the composed read model and n
       assert.equal(superseded.status, 409);
       assert.match(await superseded.text(), /READ_SUPERSEDED/u);
       assert.equal(batchReads, 2);
+      for (const target of [path, url + runId]) {
+        modelOpen.mockImplementationOnce((_model, request, facts, options) =>
+          open(createReadModel(() => undefined).readModel, request, facts, { ...options, signal: AbortSignal.timeout(0) }));
+        const unavailable = await fetch(target, init);
+        assert.equal(unavailable.status, 503);
+        assert.deepEqual(await unavailable.json(), { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
+          message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true });
+      }
+      assert.equal(failureStatus(new Error("DASHBOARD_READ_MODEL_UNAVAILABLE")).body.code, "INTERNAL_FAILURE");
       const duplicate = await fetch(`${url}${runId},${runId}`, init);
       assert.equal(duplicate.status, 400);
       await duplicate.body?.cancel();
