@@ -17,7 +17,8 @@ import {
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { reservePreviewFolders, validatePreviewRuntime } from "../../src/backend/app/config/launch-workspace.js";
-import { definePreviewRuntime, PreviewRuntimeRefusedError, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { definePreviewRuntime, PreviewRuntimeRefusedError, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { resolveCheckoutProfile } from "./checkout-profile.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -220,7 +221,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
 
 const PREVIEW_SWITCHES = ["backend-port", "lock-port", "frontend-port", "store-directory"] as const;
 
-export function launchOptionsFromArguments(args: readonly string[]): DashboardLauncherOptions {
+export function launchOptionsFromArguments(args: readonly string[], checkout = repositoryRoot): DashboardLauncherOptions {
   const { values } = parseArgs({ args: [...args], options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
     "backend-port": { type: "string" }, "lock-port": { type: "string" }, "frontend-port": { type: "string" }, "store-directory": { type: "string" },
@@ -232,9 +233,10 @@ export function launchOptionsFromArguments(args: readonly string[]): DashboardLa
       frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
     }) };
   }
+  if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
   const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
   if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
-  return { mode, profile: RuntimeProfileSchema.optional().parse(values.profile) };
+  return { mode, profile: resolveCheckoutProfile(checkout) };
 }
 
 const entryPath = process.argv[1];
