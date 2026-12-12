@@ -475,6 +475,11 @@ it("uses one registry or receipt per stopped inventory check and rejects later d
           assert.ok(plan);
           assert.equal(plan.installationId, source.binding.installationId);
           assert.deepEqual(plan.roots, []);
+          const next = { ...plan, revision: plan.revision + 1 };
+          assert.throws(() => source.publishBrowserPlan(plan, plan), /profile-control-upgrade-browser-plan-changed/u);
+          observeDocumentRead(path, () => source.publishBrowserPlan(plan, next));
+          assert.deepEqual(source.browserPlan(), next);
+          assert.throws(() => source.publishBrowserPlan(plan, next), /profile-control-upgrade-browser-plan-changed/u);
           observeDocumentRead(path, () => source.revalidateSource());
           observeDocumentRead(path, () => control.profileInventory(fixture.profileId));
           const original = readFileSync(path);
