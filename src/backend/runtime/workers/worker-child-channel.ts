@@ -4,7 +4,7 @@ import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { WorkerLogChannelError, logAppendError, type DebugTimelineAppend, type LogAppendSuccess, type LogMutation } from "../../storage/events/log-mutations.js";
 import { WorkerLogAckSchema, WorkerParentMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerChildMessage, type WorkerLogAck, type WorkerLogMessage,
-  type WorkerControlRequest, type WorkerReplyOutcome, type WorkerStopReason } from "./worker-messages.js";
+  type WorkerControlRequest, type WorkerParentMessage, type WorkerReplyOutcome, type WorkerStopReason } from "./worker-messages.js";
 import { WorkerIpcProtocolError } from "./worker-ipc-router.js";
 
 export interface WorkerChildControlHandlers {
@@ -19,9 +19,8 @@ export interface WorkerChildControlHandlers {
 const refused = (code: ErrorCatalogCode): WorkerReplyOutcome => ({ state: "refused", code, message: code });
 const catalogCodeOf = (error: unknown): ErrorCatalogCode | undefined =>
   error instanceof Error && "code" in error ? ErrorCatalogCodeSchema.safeParse(error.code).data : undefined;
-
-export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError) => void) {
-  type Append = Extract<WorkerLogMessage, { kind: "worker-log-append" }>;
+type Append = Extract<WorkerLogMessage, { kind: "worker-log-append" }>;
+function logQueue(onFailure?: (error: WorkerLogChannelError) => void) {
   const retained = new Map<number, { message: Append; required: boolean; receipt?: ReturnType<typeof Promise.withResolvers<LogAppendSuccess>> }>();
   const barriers = new Map<string, { throughSeq: number; finish(error?: Error): void }>();
   let tail = 0, acknowledged = 0, send: ((message: WorkerLogMessage) => void) | undefined;
@@ -36,20 +35,6 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     for (const barrier of barriers.values()) barrier.finish(failure);
     barriers.clear();
   };
-  const flush = (final = false): Promise<void> => {
-    if (failure !== undefined) return Promise.reject(failure);
-    if (tail === acknowledged && !final) return Promise.resolve();
-    const requestId = randomUUID(), throughSeq = tail;
-    const barrier = Promise.withResolvers<void>();
-    const timer = setTimeout(() => fail(new Error("worker-log-flush-deadline")), 5000);
-    barriers.set(requestId, { throughSeq, finish(error) {
-      clearTimeout(timer);
-      if (error === undefined) barrier.resolve();
-      else barrier.reject(error);
-    } });
-    sendOrQueue({ kind: "worker-log-flush", requestId, throughSeq, ...(final ? { final: true } : {}) });
-    return barrier.promise;
-  };
   const append = (record: Append["record"], required: boolean, receipt?: ReturnType<typeof Promise.withResolvers<LogAppendSuccess>>): void => {
     if (failure !== undefined) throw failure;
     const seq = ++tail;
@@ -62,24 +47,55 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     append(record, required, receipt);
     return receipt.promise;
   };
-  const acceptAppendAck = (reply: Extract<WorkerLogAck, { kind: "worker-log-ack" }>): void => {
-    if (reply.throughSeq > tail || reply.rows.length !== reply.throughSeq - acknowledged
-      || reply.rows.some(({ sequence, eventId }, index) =>
-        sequence !== acknowledged + index + 1 || retained.get(sequence)?.message.record.eventId !== eventId)) {
-      throw new Error("worker-log-acknowledgment-invalid");
-    }
-    for (const { sequence, result } of reply.rows) {
-      const row = retained.get(sequence);
-      retained.delete(sequence);
-      if (result === "inserted" || result === "existing") row?.receipt?.resolve(result);
-      else {
-        const error = logAppendError(result);
-        row?.receipt?.reject(error);
-        if (row?.required) fail(error);
-      }
-    }
-    acknowledged = reply.throughSeq;
+  const attach = (deliver: (message: WorkerLogMessage) => void) => {
+    if (send !== undefined) throw new Error("worker-log-channel-already-attached");
+    send = deliver;
+    for (const message of unsent.splice(0)) send(message);
   };
+  return { retained, barriers, sendOrQueue, fail, append, appendDebug, attach,
+    get failure() { return failure; }, get tail() { return tail; },
+    get acknowledged() { return acknowledged; }, set acknowledged(value: number) { acknowledged = value; } };
+}
+
+function flushLogs(queue: ReturnType<typeof logQueue>, final = false): Promise<void> {
+  const { failure, tail, acknowledged, fail, barriers, sendOrQueue } = queue;
+  if (failure !== undefined) return Promise.reject(failure);
+  if (tail === acknowledged && !final) return Promise.resolve();
+  const requestId = randomUUID(), throughSeq = tail;
+  const barrier = Promise.withResolvers<void>();
+  const timer = setTimeout(() => fail(new Error("worker-log-flush-deadline")), 5000);
+  barriers.set(requestId, { throughSeq, finish(error) {
+    clearTimeout(timer);
+    if (error === undefined) barrier.resolve();
+    else barrier.reject(error);
+  } });
+  sendOrQueue({ kind: "worker-log-flush", requestId, throughSeq, ...(final ? { final: true } : {}) });
+  return barrier.promise;
+}
+
+function acceptAppendAck(queue: ReturnType<typeof logQueue>, reply: Extract<WorkerLogAck, { kind: "worker-log-ack" }>) {
+  const { tail, acknowledged, retained, fail } = queue;
+  if (reply.throughSeq > tail || reply.rows.length !== reply.throughSeq - acknowledged
+    || reply.rows.some(({ sequence, eventId }, index) =>
+      sequence !== acknowledged + index + 1 || retained.get(sequence)?.message.record.eventId !== eventId)) {
+    throw new Error("worker-log-acknowledgment-invalid");
+  }
+  for (const { sequence, result } of reply.rows) {
+    const row = retained.get(sequence);
+    retained.delete(sequence);
+    if (result === "inserted" || result === "existing") row?.receipt?.resolve(result);
+    else {
+      const error = logAppendError(result);
+      row?.receipt?.reject(error);
+      if (row?.required) fail(error);
+    }
+  }
+  queue.acknowledged = reply.throughSeq;
+}
+
+export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError) => void) {
+  const queue = logQueue(onFailure);
+  const { append, appendDebug, attach, fail, barriers } = queue;
   return {
     publish: (mutation: LogMutation): void => {
       if (mutation.kind !== "append") throw new Error("worker-log-mutation-not-append");
@@ -87,63 +103,85 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     },
     appendDebug: (record: DebugTimelineAppend) => appendDebug(record),
     appendRuntimeDebug: (record: DebugTimelineAppend) => appendDebug(record, record.payload.event.pinned === true),
-    attach(deliver: (message: WorkerLogMessage) => void): void {
-      if (send !== undefined) throw new Error("worker-log-channel-already-attached");
-      send = deliver;
-      for (const message of unsent.splice(0)) send(message);
-    },
+    attach,
     receive(input: unknown): void {
       const reply = WorkerLogAckSchema.parse(input);
       if (reply.kind === "worker-log-ack") {
-        acceptAppendAck(reply);
+        acceptAppendAck(queue, reply);
         return;
       }
       const barrier = barriers.get(reply.requestId);
-      if (barrier?.throughSeq !== reply.throughSeq || acknowledged < reply.throughSeq) {
+      if (barrier?.throughSeq !== reply.throughSeq || queue.acknowledged < reply.throughSeq) {
         throw new Error("worker-log-flush-acknowledgment-invalid");
       }
       barriers.delete(reply.requestId);
       barrier.finish();
     },
-    flush: () => flush(),
-    drain: () => flush(true),
+    flush: () => flushLogs(queue),
+    drain: () => flushLogs(queue, true),
     fail,
   };
 }
 
-/**
- * The child end of the worker family. Claims and controls share one turn: a control never starts while a run is
- * claimed or another control runs, and a run is never claimed while a control runs. Pause and resume are their own messages and take no turn.
- */
+type ChannelInput = Parameters<typeof createWorkerChildChannel>[0];
+type RequestMessage = Extract<WorkerParentMessage, { request: WorkerControlRequest }>;
+const outcomeOf = (error: unknown): WorkerReplyOutcome => refused(catalogCodeOf(error) ?? "INTERNAL_FAILURE");
+async function runControl(input: ChannelInput, request: WorkerControlRequest): Promise<JsonValue> {
+  switch (request.type) {
+    case "refresh-browser": return await input.handlers.refreshBrowser(request.browserSessionId);
+    case "reopen-browser": return await input.handlers.reopenBrowser(request.browserSessionId);
+    case "check-parked-write": return await input.handlers.checkParkedWrite(request.command);
+    case "close-for-removal": return await input.handlers.closeForRemoval();
+  }
+}
+
+function controlTurn(input: ChannelInput, wake: () => void) {
+  let turn: "free" | "run" | "control" | Readonly<{ removalReply: Extract<WorkerReplyOutcome, { state: "done" }> }> = "free";
+  const control = (message: RequestMessage, reply: (outcome: WorkerReplyOutcome) => void) => {
+    if (input.clock.nowMs() >= Date.parse(message.sentAt) + message.deadlineMs) { reply(refused("WORKER_REQUEST_EXPIRED")); return; }
+    if (typeof turn === "object" && message.request.type === "close-for-removal") { reply(turn.removalReply); return; }
+    if (turn !== "free") { reply(refused("WORKER_BUSY")); return; }
+    turn = "control";
+    const settle = (outcome: WorkerReplyOutcome): void => {
+      try { reply(outcome); }
+      finally {
+        turn = message.request.type === "close-for-removal" && outcome.state === "done" ? { removalReply: outcome } : "free";
+        wake();
+      }
+    };
+    void runControl(input, message.request).then(result => settle({ state: "done", result }), error => settle(outcomeOf(error)));
+  };
+  return { control, removing: () => typeof turn === "object",
+    beginRun(): boolean {
+      if (turn !== "free") return false;
+      turn = "run";
+      return true;
+    },
+    endRun(): void { if (turn === "run") turn = "free"; },
+  };
+}
+
+function parseMessage(raw: unknown) {
+  const parsed = WorkerParentMessageSchema.safeParse(raw);
+  if (!parsed.success) throw new WorkerIpcProtocolError(typeof raw === "object" && raw !== null && "kind" in raw ? String(raw.kind) : "invalid");
+  return parsed.data;
+}
+
 export function createWorkerChildChannel(input: Readonly<{
   send(message: WorkerChildMessage): void;
   clock: Clock;
   handlers: WorkerChildControlHandlers;
   onStop(reason: WorkerStopReason): void;
 }>) {
-  let turn: "free" | "run" | "control" | Readonly<{ removalReply: Extract<WorkerReplyOutcome, { state: "done" }> }> = "free";
   let lastRequestSequence = 0;
   let workAvailable = new AbortController();
-
-  const run = async (request: WorkerControlRequest): Promise<JsonValue> => {
-    switch (request.type) {
-      case "refresh-browser": return await input.handlers.refreshBrowser(request.browserSessionId);
-      case "reopen-browser": return await input.handlers.reopenBrowser(request.browserSessionId);
-      case "check-parked-write": return await input.handlers.checkParkedWrite(request.command);
-      case "close-for-removal": return await input.handlers.closeForRemoval();
-    }
-  };
-  const outcomeOf = (error: unknown): WorkerReplyOutcome => refused(catalogCodeOf(error) ?? "INTERNAL_FAILURE");
-
+  const turns = controlTurn(input, () => workAvailable.abort());
   return Object.freeze({
-    /** Throws `WorkerIpcProtocolError` for a malformed worker message; the caller exits the process. */
     receive(raw: unknown): void {
-      const parsed = WorkerParentMessageSchema.safeParse(raw);
-      if (!parsed.success) throw new WorkerIpcProtocolError(typeof raw === "object" && raw !== null && "kind" in raw ? String(raw.kind) : "invalid");
-      const message = parsed.data;
+      const message = parseMessage(raw);
       if (message.kind === "worker-stop") {
         input.onStop(message.reason);
-        if (message.reason === "idle" || typeof turn === "object") workAvailable.abort();
+        if (message.reason === "idle" || turns.removing()) workAvailable.abort();
         return;
       }
       if (message.kind === "worker-work-available") { workAvailable.abort(); return; }
@@ -158,36 +196,19 @@ export function createWorkerChildChannel(input: Readonly<{
         if (message.kind === "worker-resume" && outcome.state === "done") workAvailable.abort();
         return;
       }
-      if (input.clock.nowMs() >= Date.parse(message.sentAt) + message.deadlineMs) { reply(refused("WORKER_REQUEST_EXPIRED")); return; }
-      if (typeof turn === "object" && message.request.type === "close-for-removal") { reply(turn.removalReply); return; }
-      if (turn !== "free") { reply(refused("WORKER_BUSY")); return; }
-      turn = "control";
-      const settle = (outcome: WorkerReplyOutcome): void => {
-        try { reply(outcome); }
-        finally {
-          // Keep the claim fence and the close acknowledgment if the parent timed out before receiving it.
-          turn = message.request.type === "close-for-removal" && outcome.state === "done" ? { removalReply: outcome } : "free";
-          workAvailable.abort();
-        }
-      };
-      void run(message.request).then(result => settle({ state: "done", result }), error => settle(outcomeOf(error)));
+      turns.control(message, reply);
     },
-    /** Capture before claiming so a wake during an empty claim also interrupts the next idle wait. */
     watchForWork(): AbortSignal {
       if (workAvailable.signal.aborted) workAvailable = new AbortController();
       return workAvailable.signal;
     },
-    /** The claim loop asks before each claim. A control or removal can hold the turn. */
-    beginRun(): boolean {
-      if (turn !== "free") return false;
-      turn = "run";
-      return true;
-    },
-    endRun(): void { if (turn === "run") turn = "free"; },
+    beginRun: turns.beginRun,
+    endRun: turns.endRun,
     ready(fact: Omit<Extract<WorkerChildMessage, { kind: "worker-ready" }>, "kind">): void { input.send({ kind: "worker-ready", ...fact }); },
     activity(activity: WorkerActivity): void { input.send({ kind: "worker-activity", activity }); },
     browser(observation: WorkerChildBrowserObservation): void { input.send({ kind: "worker-browser", observation }); },
     failed(error: unknown): void { const code = catalogCodeOf(error); if (code !== undefined) input.send({ kind: "worker-failed", code }); },
   });
 }
+
 export type WorkerChildChannel = ReturnType<typeof createWorkerChildChannel>;

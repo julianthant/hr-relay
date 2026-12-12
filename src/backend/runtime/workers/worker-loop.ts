@@ -1,13 +1,12 @@
-export { WorkerPoolMemberSchema, type WorkerPoolMember } from "../../../models/run/worker-slot.js";
 import type { WorkerBrowserObservation } from "../../../models/run/worker-control.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { z } from "zod";
-import { WorkerPreflightRefusalSchema, WorkerRefusalStandingSchema, type WorkerPreflightRefusal, type WorkerRefusalStanding } from "../../../models/preflight/preflight-contract.js";
+import { WorkerPreflightRefusalSchema, type WorkerPreflightRefusal, type WorkerRefusalStanding } from "../../../models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { CURRENT_DIAGNOSTIC_SAFETY_VERSION } from "../../../models/trust/failure.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema, type WorkerId, type WorkflowId } from "../../../rules/identity/ids.js";
@@ -16,42 +15,21 @@ import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artif
 import type { RunDiagnosticCapture } from "../../../workflow-kit/diagnostics.js";
 import type { RunBrowserScreenshotCapture } from "../../../workflow-kit/diagnostics.js";
 import type { NoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-import { reportWorkerAdmissionRefusal } from "./worker-admission-refusal.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
-import { executeClaimedRun } from "../execution/run-executor.js";
 import { deliverSettlementDiagnostic } from "../execution/settlement-diagnostics.js";
-import {
-  RunControlAbortError,
-  RunExecutionOutcomeSchema,
-  type RunExecutionOutcome,
-} from "../execution/run-execution-outcome.js";
-import type {
-  ChildRunExecutor,
-  RunArtifactProjector,
-  RunExecutionAuthority,
-} from "../execution/run-execution-contract.js";
+import { RunControlAbortError, RunExecutionOutcomeSchema, type RunExecutionOutcome } from "../execution/run-execution-outcome.js";
+import type { ChildRunExecutor, RunArtifactProjector, RunExecutionAuthority } from "../execution/run-execution-contract.js";
 import type { RunProviderWiring } from "../execution/run-execution-task.js";
 import type { WriteSequencer } from "../execution/run-execution-write.js";
-import {
-  browserSessionSpanPath,
-  ExecutorSpanEventSchema,
-  workerSpanPath,
-  type SpanEmitter,
-} from "../../logs/span-emitter.js";
-import {
-  withBoundRunConfigFingerprint,
-  WorkerSessionManager,
-  WorkerSessionClosureUnprovedError,
-  type WorkerBrowserSessionFactory,
-  type WorkerSessionEvent,
-} from "./worker-sessions.js";
+import { browserSessionSpanPath, ExecutorSpanEventSchema, workerSpanPath, type SpanEmitter } from "../../logs/span-emitter.js";
+import { WorkerSessionManager, WorkerSessionClosureUnprovedError, type WorkerBrowserSessionFactory, type WorkerSessionEvent } from "./worker-sessions.js";
 import type { DuoCeremonyGateFactory } from "../gates/duo-ceremony-gate.js";
-import { decideIdleClaim } from "../policies/idle-claim.js";
-import { WorkerPoolError } from "./worker-pool.js";
-import { assertNoSignInHold, type SignInHoldFailures } from "./worker-sign-in-hold.js";
+import type { SignInHoldFailures } from "./worker-sign-in-hold.js";
 import { lifecycleCommandId, requireLifecycleApplied, type WorkerRunLifecyclePort, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+import { claimTurns } from "./worker-turn.js";
 
+export { WorkerPoolMemberSchema, type WorkerPoolMember } from "../../../models/run/worker-slot.js";
 type WorkerClaimRequest = Readonly<{
   commandId: string;
   workflow: WorkflowId;
@@ -68,21 +46,6 @@ export interface WorkerRunResources {
  readonly sessionAcquireMs: number;
  readonly defaultBrowserMode: BrowserPresentationMode;
  readonly providers?: RunProviderWiring;
-}
-const PREFLIGHT_RETRY_CAP_MS = 60_000;
-const WORKER_REPORT_OUTCOME_LIMIT = 32;
-
-function readClaimedRun(authority: RunExecutionAuthority, runId: RunRecord["envelope"]["runId"]): RunRecord {
-  const current = authority.authority.runs.get(runId);
-  if (current === undefined) throw new WorkerPoolError("RUN_READ_UNAVAILABLE", { detail: { field: "claimed-run" } });
-  return current;
-}
-
-async function claimPastSettledCancellations(claimNext: WorkerLoopDependencies["claimNext"], request: WorkerClaimRequest,
-  sessions: WorkerSessionManager): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
-  const claimed = await claimNext(request, sessions);
-  return claimed.state === "refused" && claimed.refusal.reason === "none-eligible" && claimed.refusal.cancellationSettled === true
-    ? await claimPastSettledCancellations(claimNext, request, sessions) : claimed;
 }
 
 export interface WorkerLoopDependencies {
@@ -196,13 +159,8 @@ function startHeartbeat(input: Readonly<{
   return Object.freeze({ stop });
 }
 
-async function boundedWait(
-  scheduler: MonotonicDeadlineScheduler,
-  clock: Clock,
-  ms: number,
-  stopSignal: AbortSignal,
-  workAvailable?: AbortSignal,
-): Promise<void> {
+async function boundedWait(deps: WorkerLoopDependencies, ms: number, workAvailable?: AbortSignal): Promise<void> {
+  const { scheduler, clock, stopSignal } = deps;
   const signal = workAvailable === undefined ? stopSignal : AbortSignal.any([stopSignal, workAvailable]);
   if (ms <= 0 || signal.aborted) return;
   await new Promise<void>((resolve) => {
@@ -218,7 +176,7 @@ async function boundedWait(
   });
 }
 
-export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<WorkerLoopReport> {
+function workerIdentity(deps: WorkerLoopDependencies) {
   const workflowId = WorkflowIdSchema.parse(deps.workflowId);
   const workerId = WorkerIdSchema.parse(deps.workerId);
   const configFingerprint = deps.configFingerprint === undefined
@@ -242,7 +200,39 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       undeliveredTransitions.push(reason);
     }
   };
+  return { deps, workflowId, workerId, configFingerprint, emitter, clock, workerPath, instant, emit, undeliveredTransitions, recordTransition };
+}
 
+function sessionEvent(worker: ReturnType<typeof workerIdentity>, event: WorkerSessionEvent) {
+  const { deps, workerPath, workerId, workflowId, emit } = worker;
+  const spanPath = browserSessionSpanPath(workflowId, workerId, event.system, event.sessionId);
+  if (event.type === "browser-session:start") {
+    emit({
+      t: "span.started", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
+      name: `browser-session:${event.system}`, system: event.system,
+    });
+    return;
+  }
+  if (event.type === "browser-session:close") {
+    const clean = event.reason === "operator-reopen"
+      || event.reason === "fresh-boundary"
+      || event.reason === "parked"
+      || event.reason === "worker-stop";
+    deliverSettlementDiagnostic(() => emit({
+      t: "span.ended", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
+      outcome: clean ? "done" : "failed",
+      ...(clean
+        ? {}
+        : {
+          diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
+          errorSummary: `browser session closed as ${event.reason}`,
+        }),
+    }), deps.log);
+  }
+}
+
+function openSessions(worker: ReturnType<typeof workerIdentity>) {
+  const { deps, workerPath, workerId, workflowId, emit, recordTransition, clock } = worker;
   const sessions = new WorkerSessionManager({
     onParking: () => recordTransition("sessions-parking"),
     workerId,
@@ -262,32 +252,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     ...(deps.browserObservation === undefined ? {} : { onObservation: deps.browserObservation }),
     onFailure: failure => deliverSettlementDiagnostic(() => deps.debugEvents?.emit({ category: "session", phase: "failed", area: "browser-session",
       code: "BROWSER_SESSION_FAILED", reason: failure.reason, correlationId: failure.sessionId ?? deps.ids.uuid() }, { kind: "worker", workerId }), deps.log),
-    onEvent: (event: WorkerSessionEvent): void => {
-      const spanPath = browserSessionSpanPath(workflowId, workerId, event.system, event.sessionId);
-      if (event.type === "browser-session:start") {
-        emit({
-          t: "span.started", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
-          name: `browser-session:${event.system}`, system: event.system,
-        });
-        return;
-      }
-      if (event.type === "browser-session:close") {
-        const clean = event.reason === "operator-reopen"
-          || event.reason === "fresh-boundary"
-          || event.reason === "parked"
-          || event.reason === "worker-stop";
-        deliverSettlementDiagnostic(() => emit({
-          t: "span.ended", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
-          outcome: clean ? "done" : "failed",
-          ...(clean
-            ? {}
-            : {
-              diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
-              errorSummary: `browser session closed as ${event.reason}`,
-            }),
-        }), deps.log);
-      }
-    },
+    onEvent: event => sessionEvent(worker, event),
   });
 
   if (deps.writeSequencer !== undefined && deps.writeSequencerFor !== undefined) {
@@ -296,10 +261,65 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     );
   }
 
-
   emit({ t: "span.started", kind: "worker", workerId, spanPath: workerPath, name: workflowId });
   deps.bindSessions?.(sessions);
+  return sessions;
+}
 
+function monitor(worker: ReturnType<typeof workerIdentity>, run: RunRecord, current: RunRecord, onFailure: (error: Error) => void) {
+  const { deps, workerId, clock } = worker;
+  const claim = {
+    workerId,
+    claimGeneration: run.claimGeneration,
+  };
+
+  const runController = new AbortController();
+  const onStop = (): void => {
+    runController.abort(new Error(`worker ${workerId} received its stop signal mid-run`));
+  };
+  deps.stopSignal.addEventListener("abort", onStop, { once: true });
+  let workPoll = { cancel: (): void => undefined };
+  let workPolling = true;
+  const observeWork = (observed?: RunRecord): void => {
+    if (!workPolling) return;
+    try {
+      const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
+      if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
+        runController.abort(new RunControlAbortError());
+        return;
+      }
+    } catch (error) { runController.abort(error); return; }
+    workPoll = deps.scheduler.schedule(clock.monotonicMs() + WORK_CONTROL_POLL_MS, observeWork);
+  };
+  observeWork(current);
+  const heartbeat = startHeartbeat({
+    lifecycle: deps.lifecycle,
+    ids: deps.ids,
+    runId: run.envelope.runId,
+    claim,
+    clock,
+    scheduler: deps.scheduler,
+    intervalMs: deps.heartbeatIntervalMs,
+    onLost: (): void => {
+      runController.abort(new Error("claim lost during heartbeat renewal: lost"));
+    },
+    onFailure: (cause): void => {
+      const heartbeatFailure = new Error("worker claim heartbeat renewal failed", { cause });
+      onFailure(heartbeatFailure);
+        runController.abort(heartbeatFailure);
+    },
+  });
+  return { claim, runController, stop() {
+    workPolling = false;
+    workPoll.cancel();
+    heartbeat.stop();
+    deps.stopSignal.removeEventListener("abort", onStop);
+  } };
+}
+
+function loopState(deps: WorkerLoopDependencies) {
+  const worker = workerIdentity(deps);
+  const sessions = openSessions(worker);
   const callbacks = new Map<Promise<unknown>, Readonly<{ runId: string; claimGeneration: number; attempt: number }>>();
   const retainCallback = (identity: Readonly<{ runId: string; claimGeneration: number; attempt: number }>, operation: Promise<unknown>) => {
     callbacks.set(operation, identity);
@@ -307,203 +327,34 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
   };
   const outcomes: RunExecutionOutcome[] = [];
   const drainFailures: unknown[] = [];
-  let heartbeatFailure: Error | undefined;
-  let stopped: WorkerLoopReport["stopped"] = "stop-signal";
-  let preflightRefusal: WorkerPreflightRefusal | undefined;
-  try {
-    const parksWhenIdle = descriptorRuntimeNodes(deps.descriptor).some(node => node.kind === "child-run");
-    let idle = false;
-    let refusalStreak = 0;
-    let lastRefusal: { refusal: WorkerPreflightRefusal; correlationId: string; omitted: number } | undefined;
-    const finishRefusal = () => {
-      if (lastRefusal !== undefined && lastRefusal.omitted > 0) {
-        reportWorkerAdmissionRefusal(deps, lastRefusal.refusal, lastRefusal.correlationId, lastRefusal.omitted);
-      }
-      lastRefusal = undefined;
-    };
-    const clearRefusal = (): void => {
-      refusalStreak = 0;
-      deps.onStanding?.(undefined);
-    };
-    while (!deps.stopSignal.aborted) {
-      const workAvailable = deps.watchForWork?.();
-      const directive = deps.controlPoll?.() ?? "run";
-      if (directive === "stop") {
-        stopped = "stop-directive";
-        break;
-      }
-      if (directive === "pause" || deps.claimTurn?.begin() === false) {
-        await boundedWait(deps.scheduler, clock, (deps.idleCadence?.() ?? deps.idleRepollMs), deps.stopSignal, workAvailable);
-        continue;
-      }
-      let idleDelayMs: number | undefined;
-      let idleWake: AbortSignal | undefined;
-      try {
-      const claimRequest = {
-        commandId: lifecycleCommandId("claim", { workerId, nonce: deps.ids.uuid() }),
-        workflow: workflowId,
-        workerId,
-        now: instant(),
-        ...(configFingerprint === undefined ? {} : { configFingerprint }),
-      };
-      const claimed = await claimPastSettledCancellations(deps.claimNext, claimRequest, sessions);
-      if (claimed.state === "preflight-refused") {
-        preflightRefusal = WorkerPreflightRefusalSchema.parse(claimed);
-        if (refusalStreak > 0 && lastRefusal !== undefined && lastRefusal.refusal.code === preflightRefusal.code
-          && lastRefusal.refusal.summary === preflightRefusal.summary && lastRefusal.refusal.runId === preflightRefusal.runId) {
-          lastRefusal.omitted++;
-        } else {
-          finishRefusal();
-          const result = reportWorkerAdmissionRefusal(deps, preflightRefusal, claimRequest.commandId, 0);
-          lastRefusal = { refusal: preflightRefusal, correlationId: claimRequest.commandId, omitted: result === "budget-full" ? 1 : 0 };
-        }
-        if (deps.exitWhenIdle) { stopped = "preflight-refused"; break; }
-        refusalStreak += 1;
-        const delay = Math.min(PREFLIGHT_RETRY_CAP_MS, (deps.idleCadence?.() ?? deps.idleRepollMs) * 2 ** (refusalStreak - 1));
-        idleDelayMs = delay;
-        deps.onStanding?.(WorkerRefusalStandingSchema.parse({
-          code: preflightRefusal.code, retryAt: new Date(clock.nowMs() + delay).toISOString(),
-          ...(preflightRefusal.summary === undefined ? {} : { summary: preflightRefusal.summary }),
-        }));
-        preflightRefusal = undefined;
-        continue;
-      }
-      if (claimed.state === "refused" && claimed.refusal.reason === "none-eligible") {
-        clearRefusal();
-        if (!idle) recordTransition("worker-idle");
-        idle = true;
-        const notBefore = claimed.refusal.notBefore;
-        const decision = deps.exitWhenIdle
-          ? decideIdleClaim({ exitWhenIdle: true, notBefore })
-          : notBefore === undefined
-            ? decideIdleClaim({ exitWhenIdle: false, cadenceMs: deps.idleCadence?.() ?? deps.idleRepollMs })
-            : decideIdleClaim({ exitWhenIdle: false, notBefore, nowMs: clock.nowMs(), cadenceMs: deps.idleCadence?.() ?? deps.idleRepollMs });
-        if (decision.kind === "exit") {
-          stopped = "idle";
-          break;
-        }
-        if (parksWhenIdle) await sessions.closeAll("parked");
-        idleDelayMs = decision.delayMs;
-        idleWake = workAvailable;
-        continue;
-      }
+  const stopped: WorkerLoopReport["stopped"] = "stop-signal";
+  const status: { stopped: WorkerLoopReport["stopped"]; heartbeatFailure?: Error; preflightRefusal?: WorkerPreflightRefusal } = { stopped };
+  return { ...worker, sessions, outcomes, drainFailures, status, retainCallback, debugEvents: deps.debugEvents,
+    wait: (ms: number, wake?: AbortSignal) => boundedWait(deps, ms, wake),
+    observe: (run: RunRecord, current: RunRecord) => monitor(worker, run, current, error => { status.heartbeatFailure = error; }),
+  };
+}
 
-      clearRefusal();
-      const run = requireLifecycleApplied(claimed);
-      const current = readClaimedRun(deps.authority, run.envelope.runId);
-      if (idle) recordTransition("worker-active");
-      idle = false;
-      const claim = {
-        workerId,
-        claimGeneration: run.claimGeneration,
-      };
-
-      const runController = new AbortController();
-      const onStop = (): void => {
-        runController.abort(new Error(`worker ${workerId} received its stop signal mid-run`));
-      };
-      deps.stopSignal.addEventListener("abort", onStop, { once: true });
-      let workPoll = { cancel: (): void => undefined };
-      let workPolling = true;
-      const observeWork = (observed?: RunRecord): void => {
-        if (!workPolling) return;
-        try {
-          const live = observed ?? deps.authority.authority.runs.get(run.envelope.runId);
-          if (live?.pause?.state === "requested" || live?.cancelRequested === true) {
-            runController.abort(new RunControlAbortError());
-            return;
-          }
-        } catch (error) { runController.abort(error); return; }
-        workPoll = deps.scheduler.schedule(clock.monotonicMs() + WORK_CONTROL_POLL_MS, observeWork);
-      };
-      observeWork(current);
-      const heartbeat = startHeartbeat({
-        lifecycle: deps.lifecycle,
-        ids: deps.ids,
-        runId: run.envelope.runId,
-        claim,
-        clock,
-        scheduler: deps.scheduler,
-        intervalMs: deps.heartbeatIntervalMs,
-        onLost: (): void => {
-          runController.abort(new Error("claim lost during heartbeat renewal: lost"));
-        },
-        onFailure: (cause): void => {
-          heartbeatFailure = new Error("worker claim heartbeat renewal failed", { cause });
-          runController.abort(heartbeatFailure);
-        },
-      });
-      try {
-        const execution = deps.resolveExecution === undefined
-          ? (run.envelope.workflow === deps.descriptor.id ? { descriptor: deps.descriptor, stores: deps.stores } : undefined)
-          : deps.resolveExecution(run);
-        if (execution === undefined || execution.descriptor.id !== run.envelope.workflow
-          || execution.descriptor.version !== run.envelope.descriptorVersion
-          || execution.descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("worker-execution-descriptor-unavailable");
-        await sessions.parkForExecution(run.envelope.workflow, execution.stores);
-        sessions.configureExecution(run.envelope.workflow, execution.stores);
-        const resources = current.cancelRequested === true ? undefined : deps.resourcesForRun?.(run);
-        if (resources !== undefined) sessions.configureRunResources(resources);
-        const taskDeadlineMs = resources?.taskDeadlineMs ?? deps.taskDeadlineMs;
-        const providers = resources === undefined ? deps.providers : resources.providers;
-        const writeSequencer = deps.writeSequencer ?? deps.writeSequencerFor?.(sessions,taskDeadlineMs,execution.stores);
-
-        const outcome = await withBoundRunConfigFingerprint(
-          sessions,
-          run.envelope.configFingerprint,
-          () => executeClaimedRun({
-            descriptor: execution.descriptor,
-            stores: execution.stores,
-            authority: deps.authority,
-            lifecycle: deps.lifecycle,
-            sessions,
-            emitter,
-            clock,
-            ids: deps.ids,
-            scheduler: deps.scheduler,
-            taskDeadlineMs,
-            log: deps.log,
-            debugEvents: deps.debugEvents,
-            retainCallback,
-            ...(deps.flushDiagnostics === undefined ? {} : { flushDiagnostics: deps.flushDiagnostics }),
-            ...(deps.taskNotes === undefined ? {} : { taskNotes: deps.taskNotes }),
-            ...(writeSequencer === undefined ? {} : { writeSequencer }),
-            ...(deps.childRuns === undefined ? {} : { childRuns: deps.childRuns }),
-            ...(deps.gateSources === undefined ? {} : { gateSources: deps.gateSources }),
-            ...(deps.diagnostics === undefined ? {} : { diagnostics: deps.diagnostics }),
-            ...(providers === undefined ? {} : { providers }),
-            ...(resources?.publishCheckpoint === undefined ? {} : { publishCheckpoint: resources.publishCheckpoint }),
-            ...(deps.artifacts === undefined ? {} : { artifacts: deps.artifacts }),
-            ...(deps.artifactProjector === undefined ? {} : { artifactProjector: deps.artifactProjector }),
-          }, { run, claim, signal: runController.signal }),
-          run.envelope.browserMode,
-          {
-            runId: run.envelope.runId,
-            descriptorFingerprint: run.envelope.contractFingerprint,
-          },
-        );
-        if (heartbeatFailure !== undefined) break;
-        if (outcomes.length === WORKER_REPORT_OUTCOME_LIMIT) outcomes.shift();
-        outcomes.push(outcome); assertNoSignInHold(deps.authority.authority.failures, outcome);
-      } finally {
-        workPolling = false;
-        workPoll.cancel();
-        heartbeat.stop();
-        deps.stopSignal.removeEventListener("abort", onStop);
-      }
-      } finally {
-        deps.claimTurn?.end();
-        for (const state of undeliveredTransitions.splice(0)) {
-          deliverSettlementDiagnostic(() => deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state }), deps.log);
-        }
-        if (idleDelayMs !== undefined) await boundedWait(deps.scheduler, clock, idleDelayMs, deps.stopSignal, idleWake);
-      }
+export type WorkerLoop = ReturnType<typeof loopState>;
+function throwDrainFailure(loop: WorkerLoop, closureFailure?: WorkerSessionClosureUnprovedError) {
+  const { workerId, drainFailures } = loop;
+  const { heartbeatFailure } = loop.status;
+  if (heartbeatFailure !== undefined) {
+    const causes = closureFailure === undefined
+      ? [heartbeatFailure, ...drainFailures]
+      : [heartbeatFailure, closureFailure, ...drainFailures];
+    if (causes.some(cause => cause instanceof WorkerSessionClosureUnprovedError)) {
+      throw new WorkerSessionClosureUnprovedError(workerId, causes);
     }
-    finishRefusal();
-  } catch (error) {
-    drainFailures.push(error);
+    if (causes.length > 1) throw new AggregateError(causes, heartbeatFailure.message, { cause: heartbeatFailure.cause });
+    throw heartbeatFailure;
   }
+  if (drainFailures.length > 0) throw drainFailures.at(-1);
+}
 
+async function closeWorker(loop: WorkerLoop) {
+  const { deps, workflowId, workerId, workerPath, emit, sessions, outcomes, drainFailures } = loop;
+  const { stopped, heartbeatFailure, preflightRefusal } = loop.status;
   let closureFailure: WorkerSessionClosureUnprovedError | undefined;
   try {
     closureFailure = await sessions.closeAll("worker-stop").then(() => undefined, (error: unknown) => {
@@ -523,20 +374,20 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
   } catch (error) {
     drainFailures.push(error);
   }
-  if (heartbeatFailure !== undefined) {
-    const causes = closureFailure === undefined
-      ? [heartbeatFailure, ...drainFailures]
-      : [heartbeatFailure, closureFailure, ...drainFailures];
-    if (causes.some(cause => cause instanceof WorkerSessionClosureUnprovedError)) {
-      throw new WorkerSessionClosureUnprovedError(workerId, causes);
-    }
-    if (causes.length > 1) throw new AggregateError(causes, heartbeatFailure.message, { cause: heartbeatFailure.cause });
-    throw heartbeatFailure;
-  }
-  if (drainFailures.length > 0) throw drainFailures.at(-1);
+  throwDrainFailure(loop, closureFailure);
   return WorkerLoopReportSchema.parse({ workerId, workflowId, outcomes, stopped,
     closure: closureFailure === undefined ? "proved" : "unproved",
     ...(preflightRefusal === undefined ? {} : { preflightRefusal }) });
+}
+
+export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<WorkerLoopReport> {
+  const loop = loopState(deps);
+  try {
+    await claimTurns(loop);
+  } catch (error) {
+    loop.drainFailures.push(error);
+  }
+  return closeWorker(loop);
 }
 
 export const WORK_CONTROL_POLL_MS = 250;

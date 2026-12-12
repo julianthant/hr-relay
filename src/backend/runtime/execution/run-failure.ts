@@ -38,16 +38,12 @@ function writeAuthorityReasonFrom(error: unknown): WriteAuthorityReason | undefi
   return undefined;
 }
 
-
-// Failure fingerprints describe a failure class; occurrence identity must not split repeated failures.
 export function deriveFailureFingerprint(input: Readonly<{
   workflowId: string;
   nodeId?: string;
   taskId?: string;
   code: string;
 }>): string {
-  // Absence is encoded EXPLICITLY: a run-level failure (no node) must never
-  // fingerprint-collide with a node whose id happened to be empty.
   const nodePart = input.nodeId === undefined ? "absent-node" : input.nodeId;
   const taskPart = input.taskId === undefined ? "absent-task" : input.taskId;
   return FailureFingerprintSchema.parse(sha256Hex(
@@ -66,22 +62,17 @@ export interface NodeFailureInput {
   readonly run: unknown;
   readonly failureId: unknown;
   readonly nodeId: NodeId;
-  /** Absent for control nodes (branch/parallel/child-run/gate), which own no task. */
   readonly taskId?: TaskId;
   readonly error: unknown;
   readonly occurredAt: unknown;
-  /** The run's write intents; a settled one makes this a failure after that write. */
   readonly writes: readonly Readonly<{ status: string }>[];
-  /** Evidence faults recorded after the node's own failure, such as a failure screenshot that was not taken. */
   readonly secondaryCauses?: readonly FailureEvidenceCause[];
 }
 
 export type FailureEvidenceCause = Readonly<{ code: ErrorCatalogCode; summary: string }>;
 
-/** `wrapUnhandledTaskError`'s code for a task error nothing classified. */
 const UNHANDLED_TASK_CODE = "unhandled";
 
-/** A task's declared code, or an error's own catalogued code; anything else is an unclassified task failure. */
 function nodeFailureCode(error: unknown, taskError: TaskError | undefined): string {
   const thrown = catalogCodeForThrown(error);
   if (thrown !== undefined) return thrown;
@@ -91,11 +82,16 @@ function nodeFailureCode(error: unknown, taskError: TaskError | undefined): stri
   return own?.success === true ? own.data : "TASK_UNHANDLED_FAILURE";
 }
 
-/** A fault that followed a node's own failure, recorded beside that failure rather than in its place. */
 export function followingFailureCause(error: unknown, context: string): FailureEvidenceCause {
   const code = ErrorCatalogCodeSchema.safeParse(nodeFailureCode(error, error instanceof TaskError ? error : undefined));
   return { code: code.success ? code.data : "TASK_UNHANDLED_FAILURE",
     summary: `${context}: ${error instanceof Error ? error.message : "a non-Error value"}` };
+}
+
+function failureSubject(taskError: TaskError | undefined, run: ReturnType<typeof RunRecordSchema.parse>) {
+  return taskError?.subject === undefined || hasProtectedTransactionInput(run)
+    ? {}
+    : { subject: { expected: subjectEvidence(taskError.subject) } };
 }
 
 export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
@@ -111,8 +107,6 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
   const transient = taskError?.transient ?? false;
   const writeAuthorityReason = writeAuthorityReasonFrom(input.error);
   return FailureRecordSchema.parse({
-    // `Error.message` is opaque source detail. Keep it in durable authority,
-    // but admit only the fixed non-Error fallback sentence to projection.
     ...(input.error instanceof Error
       ? {}
       : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION }),
@@ -133,12 +127,9 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
     summary,
     ...(input.error instanceof Error ? { debug: failureDebugDetails(input.error) } : {}),
     transient,
-    // A failing transaction parks through the sequencer; this records only writes the run already settled.
     writeState: settledWriteState(input.writes),
-    ...(taskError?.subject === undefined || hasProtectedTransactionInput(run)
-      ? {}
-      : { subject: { expected: subjectEvidence(taskError.subject) } }),
-    causeChain: [{
+    ...failureSubject(taskError, run),
+causeChain: [{
       code,
       summary,
       role: "primary",
@@ -160,7 +151,6 @@ export interface EntryValidationFailureInput {
   readonly occurredAt: unknown;
 }
 
-/** Ref workflow-model: one failure lists ALL problems; no node executed, so no nodeId. */
 export function buildEntryValidationFailureRecord(input: EntryValidationFailureInput): FailureRecord {
   const run = RunRecordSchema.parse(input.run);
   if (input.problems.length === 0) {
@@ -173,8 +163,6 @@ export function buildEntryValidationFailureRecord(input: EntryValidationFailureI
     ...input.problems.map((problem) => `  ${problem}`),
   ].join("\n");
   return FailureRecordSchema.parse({
-    // Every problem is caller-supplied. Preserve the complete list in
-    // authority while leaving operator projections on the typed failure code.
     failureId: FailureIdSchema.parse(input.failureId),
     fingerprint: deriveFailureFingerprint({ workflowId: run.envelope.workflow, code }),
     runId: run.envelope.runId,
@@ -207,7 +195,6 @@ function signInRefusalFrom(error: Error) {
   };
 }
 
-/** Keep a whole UTF-8 character or none of it. The caller spends only the bytes actually kept. */
 function takeDebugText(text: string, remaining: { bytes: number }): string {
   const encoded = Buffer.from(text);
   let end = Math.min(encoded.byteLength, remaining.bytes);

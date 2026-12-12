@@ -7,7 +7,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 
 ## 0. Execution model
 
-`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
+`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker through `worker-turn.ts`.
 Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
@@ -68,8 +68,7 @@ attempts survive window recovery without an automatic enrollment retry.
 
 ### 2.1 Gates and parks
 
-`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")`
-before returning a parked outcome.
+`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")` before parking at a gate. `run-walk-child.ts` closes sessions before delegation.
 
 `WorkerSessionManager.closeAll` in `src/backend/runtime/workers/worker-sessions.ts` rejects new
 leases while closing. It waits behind each system's pending callbacks and attempts every owned

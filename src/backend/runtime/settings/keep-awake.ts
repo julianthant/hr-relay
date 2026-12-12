@@ -8,31 +8,34 @@ export interface KeepAwakeOptions {
   readonly debugEvents: { emit(input: unknown): unknown };
 }
 
-/** Owns one idle-sleep assertion; closing it waits for the actual child to close. */
+type Holder = { process: ChildProcess; closed: Promise<void>; settled: boolean; failed: boolean; stopping: boolean };
+
+async function closeHolder(holder: Holder) {
+  holder.stopping = true;
+  const child = holder.process;
+  if (!holder.settled && child.pid !== undefined && child.exitCode === null && child.signalCode === null
+    && !child.kill("SIGTERM")) throw new Error("keep-awake-stop-failed");
+  await holder.closed;
+}
+
 export function createKeepAwake(input: KeepAwakeOptions) {
   const startProcess = input.startProcess ?? ((command, args) => spawn(command, args, { stdio: "ignore" }));
   const report = (reason: string) => input.debugEvents.emit({ category: "boot", phase: "failed",
     area: "keep-awake", reason, correlationId: randomUUID() });
-  let holder: { process: ChildProcess; closed: Promise<void>; settled: boolean; failed: boolean; stopping: boolean } | undefined;
+  let holder: Holder | undefined;
   let stopped = false, attempted = false, needed = false;
   let pending: Promise<void> | undefined;
 
   const reconcile = async (): Promise<void> => {
     try {
-      // shortcut: non-macOS holders do nothing until Windows has a supervised native API host.
       if ((input.platform ?? process.platform) !== "darwin") return;
       if (!needed || stopped) {
         if (holder !== undefined) {
-          holder.stopping = true;
-          const child = holder.process;
-          if (!holder.settled && child.pid !== undefined && child.exitCode === null && child.signalCode === null
-            && !child.kill("SIGTERM")) throw new Error("keep-awake-stop-failed");
-          await holder.closed;
+          await closeHolder(holder);
           holder = undefined;
         }
         attempted = false;
       }
-      // Preferences can change while the old child is closing.
       if (!needed || stopped || attempted) return;
       attempted = true;
       let child: ChildProcess;
