@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { posix } from "node:path";
 import { z } from "zod";
 
@@ -113,6 +114,37 @@ function jsonEntries(entries: Entries, path: string, value: unknown) {
   }
 }
 
+function catchProperty(property: ts.ObjectLiteralElementLike): [string, unknown] {
+  if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+    throw new Error("Expected a static reviewed catch property");
+  }
+  return [property.name.text, catchValue(property.initializer)];
+}
+
+function catchValue(node: ts.Expression): unknown {
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) {
+    return catchValue(node.expression);
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.map(catchValue);
+  if (ts.isObjectLiteralExpression(node)) return Object.fromEntries(node.properties.map(catchProperty));
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "statement"
+    && node.arguments.length === 3) {
+    const [kind, sha256, occurrences] = node.arguments.map(catchValue);
+    return { kind, sha256, occurrences };
+  }
+  throw new Error("Unsupported reviewed catch expression: " + node.getText());
+}
+
+function catchRegister(path: string, source: string) {
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const declarations = tree.statements.filter(ts.isVariableStatement).flatMap(row => [...row.declarationList.declarations]);
+  const value = declarations.find(row => row.name.getText() === "REVIEWED_CATCH_DEFAULTS")?.initializer;
+  if (!value) throw new Error("Expected the reviewed catch register");
+  return catchValue(value);
+}
+
 function catchEntries(entries: Entries, value: unknown) {
   const rows = z.array(z.object({
     path: z.string(),
@@ -127,11 +159,7 @@ export function exceptionEntries(path: string, source: string): Entries {
   const entries: Entries = new Map();
   if (!source) return entries;
   if (path.endsWith(".json")) jsonEntries(entries, path, JSON.parse(source));
-  if (path.endsWith("/reviewed-catch-defaults.ts")) {
-    const match = /export const REVIEWED_CATCH_DEFAULTS\s*=\s*(\[[\s\S]*\])\s+as const/u.exec(source);
-    if (!match) throw new Error("Expected the reviewed catch JSON array");
-    catchEntries(entries, JSON.parse(match[1]));
-  }
+  if (path.endsWith("/reviewed-catch-defaults.ts")) catchEntries(entries, catchRegister(path, source));
   return entries;
 }
 
