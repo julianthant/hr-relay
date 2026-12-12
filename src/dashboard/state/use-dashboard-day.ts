@@ -4,7 +4,7 @@ import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import type { MonthCountsState } from "../client/subscriptions/month-counts.js";
 import { createRowStore, type RowStore, type SubscriptionState } from "../client/index.js";
 import { protocolError } from "../client/errors.js";
-import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource } from "./async-resource.js";
+import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource, type KeptResult } from "./async-resource.js";
 import { useDashboardClient } from "./client-context.js";
 import { noteRunData } from "./run-data-changes.js";
 
@@ -21,6 +21,14 @@ export interface DashboardDayState {
   readonly queueRowRevision: (runId: string) => number | undefined;
   readonly subscribeQueueRows: (listener: (signal: QueueRowSignal) => void) => () => void;
   readonly refresh: () => void;
+}
+
+function dayForConnection(
+  value: DashboardDayState, connection: SubscriptionState, shown: KeptResult<DashboardDayWire> | undefined,
+): Pick<DashboardDayState, "day" | "monthCountsState"> {
+  if (connection.state === "stopped" && connection.error !== undefined) return { day: failed(connection.error) };
+  if (connection.state === "connecting") return { day: loadingWith(shown) };
+  return { day: value.day, monthCountsState: value.monthCountsState };
 }
 
 function createQueueRowRevisions() {
@@ -116,8 +124,8 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
           queueRows.invalidate(); if (owns()) dropKeptResults(client);
         }
         if (connection.state !== "connecting" && connection.state !== "stopped") opened = true; else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
-        value = { request, stream, day: connection.state === "stopped" && connection.error !== undefined
-          ? failed(connection.error) : connection.state === "connecting" ? loadingWith(shown) : value.day, connection, rows, refresh, subscribePublications, ...queueRows.read };
+        const next = dayForConnection(value, connection, shown);
+        value = { request, stream, ...next, connection, rows, refresh, subscribePublications, ...queueRows.read };
         publish();
       },
     }); });

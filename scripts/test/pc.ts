@@ -2,13 +2,13 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 import { readReport, writeVitestReport, type ReportRow } from "./vitest-api.js";
 import { z } from "zod";
 import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
 
 const projects = ["unit", "integration", "architecture"];
 const vitest = "node_modules/vitest/vitest.mjs";
@@ -70,7 +70,7 @@ export function pcFingerprint(error: string): string {
 
 function fileResult(path: string, row: ReportRow, temp: string, root: string): PcResult["files"][number] {
   if (row.status === "passed") return { path, status: "pass", error: null, fingerprint: null };
-  const error = stripVTControlCharacters(row.error).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
+  const error = maskTestDiagnostic(row.error, temp, root);
   return { path, status: "fail", error, fingerprint: pcFingerprint(error) };
 }
 
