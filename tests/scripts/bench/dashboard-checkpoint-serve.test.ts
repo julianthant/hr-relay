@@ -17,9 +17,14 @@ afterEach(() => {
   for (const path of created.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+it("counts a delayed first timer from backend ready", () => {
+  const sampler = createStallSampler(10, 50, 1000);
+  sampler.sample(1120, 5120);
+  expect(sampler.stalls).toEqual([{ atEpochMs: 5120, ms: 110 }]);
+});
+
 it("records only wake-ups later than the threshold", () => {
-  const sampler = createStallSampler(10, 50);
-  sampler.sample(1000, 5000);
+  const sampler = createStallSampler(10, 50, 1000);
   sampler.sample(1010, 5010);
   sampler.sample(1070, 5070);
   sampler.sample(1141, 5141);
