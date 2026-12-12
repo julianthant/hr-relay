@@ -1,4 +1,3 @@
-// The dashboard's visual rules, one test each: a failure names the primitive or token to use instead.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
@@ -18,7 +17,6 @@ const SOURCE_EXTENSIONS = [".css", ".ts", ".tsx"] as const;
 const scanTree = (scan: RuleScan, roots: readonly string[] = DASHBOARD_ROOTS): string[] =>
   dashboardFiles(roots, SOURCE_EXTENSIONS).flatMap((path) => scan(path, readRepoFile(path)));
 
-/** Kept exceptions per rule. Empty unless an entry names its file, the exact text and its reason. */
 const KEPT: Readonly<Record<string, readonly KeptException[]>> = {
   fractionalPx: [
     { file: "src/dashboard/surfaces/shell/assistant-mark.css", match: "8.5px", reason: "SVG user-unit offset of the mark's packet on a 24-unit glyph grid, not a layout length" },
@@ -31,7 +29,8 @@ const KEPT: Readonly<Record<string, readonly KeptException[]>> = {
   ],
 };
 
-function ruleSuite(name: string, scan: RuleScan, cleanCount: { css: number; tsx: number }, badCount: { css: number; tsx: number }, kept: readonly KeptException[] = []): void {
+function ruleSuite(name: string, scan: RuleScan, badCount: { css: number; tsx: number }, kept: readonly KeptException[] = []): void {
+  const cleanCount = { css: 0, tsx: 0 };
   describe(name, () => {
     it("passes the clean fixtures", () => {
       assert.equal(scan("fixtures/clean.css", cleanCss).length, cleanCount.css);
@@ -47,12 +46,12 @@ function ruleSuite(name: string, scan: RuleScan, cleanCount: { css: number; tsx:
   });
 }
 
-ruleSuite("font weight stays 400, 500 or 600", fontWeightViolations, { css: 0, tsx: 0 }, { css: 2, tsx: 3 });
-ruleSuite("font size stays on the type scale", fontSizeViolations, { css: 0, tsx: 0 }, { css: 2, tsx: 2 });
-ruleSuite("no fractional px value", fractionalPxViolations, { css: 0, tsx: 0 }, { css: 1, tsx: 0 }, KEPT.fractionalPx);
-ruleSuite("raw hex colours live in ds/theme only", rawHexViolations, { css: 0, tsx: 0 }, { css: 2, tsx: 1 }, KEPT.rawHex);
-ruleSuite("dates format through lib/date-format.ts only", dateFormatterViolations, { css: 0, tsx: 0 }, { css: 0, tsx: 2 });
-ruleSuite("no bespoke button, modal or field rule", bespokeControlViolations, { css: 0, tsx: 0 }, { css: 4, tsx: 0 });
+ruleSuite("font weight stays 400, 500 or 600", fontWeightViolations, { css: 2, tsx: 3 });
+ruleSuite("font size stays on the type scale", fontSizeViolations, { css: 2, tsx: 2 });
+ruleSuite("no fractional px value", fractionalPxViolations, { css: 1, tsx: 0 }, KEPT.fractionalPx);
+ruleSuite("raw hex colours live in ds/theme only", rawHexViolations, { css: 2, tsx: 1 }, KEPT.rawHex);
+ruleSuite("dates format through lib/date-format.ts only", dateFormatterViolations, { css: 0, tsx: 2 });
+ruleSuite("no bespoke button, modal or field rule", bespokeControlViolations, { css: 4, tsx: 0 });
 
 describe("monospace stays off times and ids in Logs and the queue", () => {
   it("passes the clean fixtures and fails the violating one", () => {

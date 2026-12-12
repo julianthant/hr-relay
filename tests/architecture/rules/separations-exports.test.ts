@@ -25,14 +25,17 @@ function collectImports(source: ts.SourceFile, imports: ReadonlyMap<string, Set<
     return imports.get(path);
   }
 
+  function collectDeclaration(node: ts.ImportDeclaration): void {
+    const names = target(node.moduleSpecifier);
+    const bindings = node.importClause?.namedBindings;
+    if (node.importClause?.name) names?.add("default");
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const { propertyName, name } of bindings.elements) names?.add((propertyName ?? name).text);
+    }
+  }
   function visit(node: ts.Node): void {
     if (ts.isImportDeclaration(node)) {
-      const names = target(node.moduleSpecifier);
-      const bindings = node.importClause?.namedBindings;
-      if (node.importClause?.name) names?.add("default");
-      if (bindings && ts.isNamedImports(bindings)) {
-        for (const { propertyName, name } of bindings.elements) names?.add((propertyName ?? name).text);
-      }
+      collectDeclaration(node);
     } else if (ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause)) {
       const names = target(node.moduleSpecifier);
       for (const { propertyName, name } of node.exportClause.elements) names?.add((propertyName ?? name).text);

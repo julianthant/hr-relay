@@ -33,28 +33,44 @@ function deadlineInvocationIssues(content: string): readonly string[] {
       && call.arguments[2].getText(source) === "contract.id"
       && call.arguments[3].getText(source) === "retain";
   }
+  function checkRetention(node: ts.VariableDeclaration): void {
+    retention += 1;
+    const initializer = node.initializer;
+    const hook = initializer === undefined ? [] : calls(initializer, "deps.retainCallback");
+    const boundIdentity = hasIdentity(hook[0]?.arguments[0]);
+    if (initializer === undefined || !ts.isConditionalExpression(initializer)
+      || initializer.condition.getText(source) !== "deps.retainCallback === undefined"
+      || initializer.whenTrue.getText(source) !== "undefined"
+      || !ts.isArrowFunction(initializer.whenFalse)
+      || hook.length !== 1 || !boundIdentity || hook[0]?.arguments[1]?.getText(source) !== "operation") {
+      issues.push("retention must bind the pending operation to its run, claim and attempt");
+    }
+  }
+  function hasIdentity(identity: ts.Expression | undefined): boolean {
+    const expectedIdentity = new Map([
+      ["runId", "runId"], ["claimGeneration", "claim.claimGeneration"], ["attempt", "envelope.attempt"],
+    ]);
+    return identity !== undefined && ts.isObjectLiteralExpression(identity)
+      && identity.properties.length === expectedIdentity.size && identity.properties.every((property) => {
+        if (ts.isShorthandPropertyAssignment(property)) return expectedIdentity.get(property.name.text) === property.name.text;
+        return ts.isPropertyAssignment(property)
+          && expectedIdentity.get(property.name.getText(source)) === property.initializer.getText(source);
+      });
+  }
+  function checkInvocations(node: ts.IfStatement, browserArm: ts.Statement): void {
+    service += 1; browser += 1;
+    const pure = calls(node.thenStatement, "raceAbortable"), leased = calls(browserArm, "raceAbortable");
+    if (pure.length !== 1 || !pure.every(checkRace) || leased.length !== 2 || !leased.every(checkRace)) issues.push("service and browser invocation races must use the armed controller");
+    if (calls(node.thenStatement, "run").length !== 1 || calls(browserArm, "run").length !== 1) issues.push("each race arm must invoke exactly one task");
+    const lease = calls(browserArm, "deps.sessions.withDriver");
+    if (lease.length !== 1 || lease[0].arguments[2]?.getText(source) !== "controller.signal") issues.push("browser lease acquisition must use the armed signal");
+    for (const arm of [node.thenStatement, browserArm]) {
+      if (!arm.getText(source).includes("withBrowserActionNotes")) issues.push("invocations must preserve the notes wrapper");
+    }
+  }
   function inspect(node: ts.Node): void {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "retain") {
-      retention += 1;
-      const initializer = node.initializer;
-      const hook = initializer === undefined ? [] : calls(initializer, "deps.retainCallback");
-      const identity = hook[0]?.arguments[0];
-      const expectedIdentity = new Map([
-        ["runId", "runId"], ["claimGeneration", "claim.claimGeneration"], ["attempt", "envelope.attempt"],
-      ]);
-      const boundIdentity = identity !== undefined && ts.isObjectLiteralExpression(identity)
-        && identity.properties.length === expectedIdentity.size && identity.properties.every((property) => {
-          if (ts.isShorthandPropertyAssignment(property)) return expectedIdentity.get(property.name.text) === property.name.text;
-          return ts.isPropertyAssignment(property)
-            && expectedIdentity.get(property.name.getText(source)) === property.initializer.getText(source);
-        });
-      if (initializer === undefined || !ts.isConditionalExpression(initializer)
-        || initializer.condition.getText(source) !== "deps.retainCallback === undefined"
-        || initializer.whenTrue.getText(source) !== "undefined"
-        || !ts.isArrowFunction(initializer.whenFalse)
-        || hook.length !== 1 || !boundIdentity || hook[0]?.arguments[1]?.getText(source) !== "operation") {
-        issues.push("retention must bind the pending operation to its run, claim and attempt");
-      }
+      checkRetention(node);
     }
     if (ts.isFunctionDeclaration(node) && node.name?.text === "raceAbortable") {
       retainedRace += 1;
@@ -63,15 +79,7 @@ function deadlineInvocationIssues(content: string): readonly string[] {
         || hooks[0].arguments[0].getText(source) !== "operation") issues.push("abort races must retain their operation");
     }
     if (ts.isIfStatement(node) && node.expression.getText(source) === "need === undefined" && node.elseStatement !== undefined) {
-      service += 1; browser += 1;
-      const pure = calls(node.thenStatement, "raceAbortable"), leased = calls(node.elseStatement, "raceAbortable");
-      if (pure.length !== 1 || !pure.every(checkRace) || leased.length !== 2 || !leased.every(checkRace)) issues.push("service and browser invocation races must use the armed controller");
-      if (calls(node.thenStatement, "run").length !== 1 || calls(node.elseStatement, "run").length !== 1) issues.push("each race arm must invoke exactly one task");
-      const lease = calls(node.elseStatement, "deps.sessions.withDriver");
-      if (lease.length !== 1 || lease[0].arguments[2]?.getText(source) !== "controller.signal") issues.push("browser lease acquisition must use the armed signal");
-      for (const arm of [node.thenStatement, node.elseStatement]) {
-        if (!arm.getText(source).includes("withBrowserActionNotes")) issues.push("invocations must preserve the notes wrapper");
-      }
+      checkInvocations(node, node.elseStatement);
     }
     ts.forEachChild(node, inspect);
   }
@@ -90,8 +98,6 @@ describe("bounded task deadline", () => {
       /z\.number\(\)\.int\(\)\.positive\(\)\.parse\(deps\.taskDeadlineMs\)/.test(source),
       "the executor must validate the bound before any node runs",
     );
-    // Both invocation arms (pure/service and browser-leased) go through the
-    // abort race against the deadline-armed controller signal.
     assert.deepEqual(deadlineInvocationIssues(source), []);
     assert.ok(
       /deps\.scheduler\.schedule\(\s*clock\.monotonicMs\(\) \+ deps\.taskDeadlineMs/.test(source),

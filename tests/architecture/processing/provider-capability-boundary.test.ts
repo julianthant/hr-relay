@@ -22,16 +22,11 @@ function moduleText(node: ts.Expression | undefined): string | undefined {
 
 function isNetworkOwner(path: string): boolean {
   if (path.startsWith("src/backend/processing/providers/")) return true;
-  // The ChatGPT account service owns OAuth loopback and bounded OpenAI transport.
   if (path === "src/backend/accounts/chatgpt-account-service.ts") return true;
   if (path === "src/backend/accounts/assistant-api-key-account.ts") return true;
-  // The local Vite probe checks the dashboard's owned development server; it
-  // is a host resource, not a provider adapter.
   if (path === "src/backend/app/host/local-vite-probe.ts") return true;
 
   if (path.startsWith("src/dashboard/client/")) return true;
-  // Ref frontend-backend-integration: the in-process BFF binds loopback node:http; exactly one host
-  // module owns that listener.
   return path === "src/backend/transports/http/http-server.ts";
 }
 
@@ -41,7 +36,6 @@ function isProviderConsumer(path: string): boolean {
     || path.startsWith("src/backend/systems/")
     || path.startsWith("src/workflows/");
 }
-
 
 const PROVIDER_CLIENT_TYPE_OWNERS: ReadonlySet<string> = new Set([
   "src/workflow-kit/providers.ts",
@@ -71,24 +65,23 @@ export function auditProviderCapabilityBoundary(root: string): readonly string[]
       ts.ScriptKind.TS,
     );
     const localImports: string[] = [];
-    function visit(node: ts.Node): void {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
-        const module = moduleText(node.moduleSpecifier);
-        if (module !== undefined) localImports.push(module);
-      }
-      if (!isNetworkOwner(path) && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+    function checkNetwork(node: ts.Node): void {
+      if (isNetworkOwner(path)) return;
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
         && NETWORK_MODULE_PATTERN.test(moduleText(node.moduleSpecifier) ?? "")) {
         issues.push(`${path}: raw network/provider module is confined to declared network owners`);
       }
-      if (!isNetworkOwner(path) && ts.isCallExpression(node)
+      if (ts.isCallExpression(node)
         && ((node.expression.kind === ts.SyntaxKind.ImportKeyword
             || ts.isIdentifier(node.expression) && node.expression.text === "require")
           && NETWORK_MODULE_PATTERN.test(moduleText(node.arguments[0]) ?? ""))) {
         issues.push(`${path}: dynamic raw network/provider module is confined to declared network owners`);
       }
-      if (!isNetworkOwner(path) && ts.isIdentifier(node) && node.text === "fetch") {
+      if (ts.isIdentifier(node) && node.text === "fetch") {
         issues.push(`${path}: raw fetch is confined to declared network owners`);
       }
+    }
+    function checkAdapter(node: ts.Node): void {
       if (((ts.isTypeReferenceNode(node) && node.typeName.getText(source) === "ProviderAdapter")
           || (ts.isExpressionWithTypeArguments(node) && node.expression.getText(source) === "ProviderAdapter"))
         && path !== "src/workflow-kit/providers.ts"
@@ -96,6 +89,14 @@ export function auditProviderCapabilityBoundary(root: string): readonly string[]
         && !path.startsWith("src/backend/processing/providers/")) {
         issues.push(`${path}: ProviderAdapter implementations are confined to backend/processing/providers`);
       }
+    }
+    function visit(node: ts.Node): void {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
+        const module = moduleText(node.moduleSpecifier);
+        if (module !== undefined) localImports.push(module);
+      }
+      checkNetwork(node);
+      checkAdapter(node);
       if (ts.isTypeReferenceNode(node) && node.typeName.getText(source) === "ProviderClient"
         && !PROVIDER_CLIENT_TYPE_OWNERS.has(path)) {
         issues.push(`${path}: only the provider client owner and the run executor wiring type ProviderClient`);
@@ -126,12 +127,15 @@ export function auditProviderCapabilityBoundary(root: string): readonly string[]
       }
     }
   }
-  for (const path of [...imports.keys()].filter(isProviderConsumer)) {
-    const visited = new Set<string>();
-    const stack = (imports.get(path) ?? []).flatMap((specifier) => {
+  function localDependencies(path: string): string[] {
+    return (imports.get(path) ?? []).flatMap((specifier) => {
       const target = resolveLocal(path, specifier);
       return target === undefined ? [] : [target];
     });
+  }
+  for (const path of [...imports.keys()].filter(isProviderConsumer)) {
+    const visited = new Set<string>();
+    const stack = localDependencies(path);
     while (stack.length > 0) {
       const dependency = stack.pop();
       if (dependency === undefined || visited.has(dependency)) continue;
@@ -140,10 +144,7 @@ export function auditProviderCapabilityBoundary(root: string): readonly string[]
         issues.push(`${path}: task import graph reaches processing provider adapter ${dependency}`);
         continue;
       }
-      for (const specifier of imports.get(dependency) ?? []) {
-        const target = resolveLocal(dependency, specifier);
-        if (target !== undefined) stack.push(target);
-      }
+      stack.push(...localDependencies(dependency));
     }
   }
   return [...new Set(issues)];
@@ -191,8 +192,6 @@ describe("provider capability boundary", () => {
   });
 
   it("keeps every allowlisted name and every declared provider resolvable", () => {
-    // An allowlist entry that names nothing is indistinguishable from a
-    // relaxation nobody reviewed, so every name resolves or the guard fails.
     const visible = new Set(
       gitVisibleFiles(["src"]).map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/")),
     );
@@ -205,7 +204,6 @@ describe("provider capability boundary", () => {
         assert.ok(visible.has(path), `${name} names ${path}, which is not a git-visible module`);
       }
     }
-
 
     const BUILT_PROVIDER_ADAPTERS: Readonly<Record<string, readonly string[]>> = {
       census: ["src/backend/processing/providers/geocode-adapters.ts"],
@@ -306,7 +304,6 @@ describe("provider capability boundary", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-
 
   it("catches an aliased provider-client import hidden behind a helper", () => {
     const root = resolve(tmpdir(), `hrauto-provider-client-alias-${process.pid}-${Date.now()}`);
