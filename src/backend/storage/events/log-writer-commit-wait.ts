@@ -36,13 +36,19 @@ export function waitForLogCommit(waiters: Set<CommitWaiter>, through: number, si
   return deferred.promise;
 }
 
-export function waitForRunLogCommit(pending: Iterable<{ request: QueuedRequest }>, waiters: Set<CommitWaiter>,
+export function waitForRunLogCommit(input: {
+  pending: ReadonlyMap<number, { request: QueuedRequest }>; waiters: Set<CommitWaiter>; flush(): void;
+},
   runIds: readonly string[], signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   const targets = new Set(runIds);
-  let through: number | undefined;
-  for (const { request } of pending) {
+  let through = 0, drainThrough = 0;
+  for (const { request } of input.pending.values()) {
     if (affectsRunLogs(request, targets)) through = request.sequence;
+    if (request.kind !== "append") drainThrough = request.sequence;
   }
-  return through === undefined ? Promise.resolve() : waitForLogCommit(waiters, through, signal);
+  if (through === 0) return Promise.resolve();
+  const committed = waitForLogCommit(input.waiters, through, signal);
+  if (drainThrough < through) input.flush();
+  return committed;
 }

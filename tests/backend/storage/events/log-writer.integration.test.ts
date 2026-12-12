@@ -119,6 +119,7 @@ it("waits for shutdown while the writer keeps acknowledging progress", async () 
 
 it("aborts a run log wait without dropping its queued work or waiting for a later flush", async () => {
   const { writer, thread, exit } = stalledWriter();
+  const post = vi.spyOn(thread, "postMessage");
   try {
     thread.emit("message", { kind: "ready" });
     const runId = RunIdSchema.parse(randomUUID()), otherRunId = RunIdSchema.parse(randomUUID());
@@ -136,15 +137,18 @@ it("aborts a run log wait without dropping its queued work or waiting for a late
     assert.equal(getEventListeners(controller.signal, "abort").length, 0);
     await writer.waitForRunLogs([otherRunId]);
     assert.equal(acknowledged.mock.calls.length, 0);
+    assert.deepEqual(post.mock.calls.slice(1).map(([request]) => request), [
+      { kind: "flush", sequence: 2 }, { kind: "flush", sequence: 3 },
+    ]);
 
     thread.emit("message", { kind: "committed", through: 1, rows: [], notes: [] });
     await survivor;
     assert.equal(acknowledged.mock.calls.length, 1);
     assert.equal(flushed, false);
-    thread.emit("message", { kind: "committed", through: 2, rows: [], notes: [] });
+    thread.emit("message", { kind: "committed", through: 3, rows: [], notes: [] });
     await flushing;
     const closing = writer.close();
-    thread.emit("message", { kind: "committed", through: 3, rows: [], notes: [] });
+    thread.emit("message", { kind: "committed", through: 4, rows: [], notes: [] });
     thread.postMessage("fixture-exit");
     await closing;
   } finally { await exit(); }

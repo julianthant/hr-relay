@@ -278,7 +278,7 @@ export function startLogWriter(input: LogWriterOptions) {
     },
     waitForRunLogs: async (runIds: readonly string[], signal?: AbortSignal) => {
       if (failure !== undefined) throw failure;
-      await waitForRunLogCommit(pending.values(), waiters, runIds, signal);
+      await waitForRunLogCommit({ pending, waiters, flush: () => enqueue({ request: { kind: "flush", sequence: sent + 1 } }) }, runIds, signal);
     },
     publish,
     appendDebug: (record: DebugTimelineAppend): Promise<LogAppendSuccess> => {

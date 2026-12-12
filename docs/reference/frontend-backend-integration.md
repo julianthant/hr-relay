@@ -440,8 +440,10 @@ own rows are in, so one connection's slow read holds no other connection. A read
 connection still has the run open. A cut-off read's cause row names the phase it was in and the time
 it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
 waits for queued timeline work that affects its requested runs before opening the lane's log snapshot.
-An unrelated flush can remain queued while the read serves. If the read is aborted, its commit wait
-ends and the writer continues processing its queue. Once ready, an idle
+If that work is pending without a queued drain, the read asks the writer to flush the batch
+and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
+serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
+Once ready, an idle
 read lane loads the lazily loaded read modules declared for that lane and runs their prebuilds, so the
 first run panel finds the run-detail resources already built. A lane loads another lane's modules only
 when a read asks for one. A refusal the read returned is not retried. Overflow, close and
