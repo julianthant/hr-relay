@@ -137,8 +137,8 @@ it("aborts a run log wait without dropping its queued work or waiting for a late
     assert.equal(getEventListeners(controller.signal, "abort").length, 0);
     await writer.waitForRunLogs([otherRunId]);
     assert.equal(acknowledged.mock.calls.length, 0);
-    assert.deepEqual(post.mock.calls.slice(1).map(([request]) => request), [
-      { kind: "flush", sequence: 2 }, { kind: "flush", sequence: 3 },
+    assert.deepEqual(post.mock.calls.slice(1), [
+      [{ kind: "flush", sequence: 2 }], [{ kind: "flush", sequence: 3 }],
     ]);
 
     thread.emit("message", { kind: "committed", through: 1, rows: [], notes: [] });
