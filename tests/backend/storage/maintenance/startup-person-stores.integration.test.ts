@@ -132,30 +132,29 @@ it("keeps a damaged run on the live database and still reads a healthy run added
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
     expect(statSync(fixture.path).ino).toBe(inode);
     const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
+    using _machine = { [Symbol.dispose]() { machine.release(); } };
+    const profile = machine.profiles.admitProfile(profileId);
     try {
-      const profile = machine.profiles.admitProfile(profileId);
+      using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+        createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+      const lane = admitReadLane(prepareReadLaneStart(profile, database, "navigation"));
       try {
-        using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-          createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
-        const lane = admitReadLane(prepareReadLaneStart(profile, database, "navigation"));
-        try {
-          using native = openReadLane(lane, 250).native;
-          const peer = runRecordOf({ seed: 893, enqueuedAt: NOW });
-          database.authority.runs.enqueue(peer);
-          expect(native.authority.runs.get(peer.envelope.runId)?.envelope.runId).toBe(peer.envelope.runId);
-          expect(() => native.authority.runs.get(damaged.envelope.runId)).toThrow(/Run unreadable/u);
-        } finally { lane.admission.release(); }
-        const { workflow, itemId, runId } = damaged.envelope;
-        expect(() => database.authority.runCheckpoints.listByItem(workflow, itemId, runId)).toThrow(/Run unreadable/u);
-        const reader = createRunReadLaneReader(database);
-        const projection = createOperatorProjection({ stateRoot: fixture.stateRoot, clock, database, reader,
-          appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A), ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
-        const deps = createOperatorRunDetail({ database, projection, stateRoot: fixture.stateRoot, runReader: reader,
-          canonical: { database, reader, descriptors: detailDescriptors } });
-        await expect(readRunDetail(deps, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });
-        await expect(readRunDetail(deps, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
-      } finally { profile.release(); }
-    } finally { machine.release(); }
+        using native = openReadLane(lane, 250).native;
+        const peer = runRecordOf({ seed: 893, enqueuedAt: NOW });
+        database.authority.runs.enqueue(peer);
+        expect(native.authority.runs.get(peer.envelope.runId)?.envelope.runId).toBe(peer.envelope.runId);
+        expect(() => native.authority.runs.get(damaged.envelope.runId)).toThrow(/Run unreadable/u);
+      } finally { lane.admission.release(); }
+      const { workflow, itemId, runId } = damaged.envelope;
+      expect(() => database.authority.runCheckpoints.listByItem(workflow, itemId, runId)).toThrow(/Run unreadable/u);
+      const reader = createRunReadLaneReader(database);
+      const projection = createOperatorProjection({ stateRoot: fixture.stateRoot, clock, database, reader,
+        appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A), ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
+      const deps = createOperatorRunDetail({ database, projection, stateRoot: fixture.stateRoot, runReader: reader,
+        canonical: { database, reader, descriptors: detailDescriptors } });
+      await expect(readRunDetail(deps, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });
+      await expect(readRunDetail(deps, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
+    } finally { profile.release(); }
   } finally { await fixture.close(); }
 });
 
