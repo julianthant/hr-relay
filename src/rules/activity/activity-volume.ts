@@ -2,6 +2,10 @@ import { z } from "zod";
 import type { ActivityVolumeGranularity } from "../../models/dashboard/activity.js";
 import { IsoInstantSchema } from "../identity/ids.js";
 import { isValidActivityTimeZone } from "./activity-time-zone.js";
+import {
+  MILLISECONDS_PER_HOUR, addDays, calendarMilliseconds, compareDate, daysInclusive, firstInstantOfLocalDate,
+  formatCalendarDate, formatInstant, formatterForZone, parseValidRange, partsAt, type ActivityVolumeDateRange, type CalendarDate,
+} from "./activity-calendar.js";
 
 export const ACTIVITY_VOLUME_WEEK_STARTS_ON = 0;
 export const ACTIVITY_VOLUME_MAX_YEAR_BUCKETS = 32;
@@ -12,20 +16,12 @@ const ExpandedYearInstantSchema = z.string().refine((value) => {
 }, "must be an ISO date-time with an expanded year and explicit offset");
 export const ActivityVolumeInstantSchema = z.union([IsoInstantSchema, ExpandedYearInstantSchema]);
 
-const MILLISECONDS_PER_DAY = 86_400_000;
-const MILLISECONDS_PER_HOUR = 3_600_000;
-
 type ActivityVolumeGranularityPolicy =
   | { kind: "hourly"; unit: "hour"; step: 1 }
   | { kind: "daily"; unit: "day"; step: 1 }
   | { kind: "weekly"; unit: "week"; weekStartsOn: 0 }
   | { kind: "monthly"; unit: "month"; step: 1 }
   | { kind: "yearly"; unit: "year"; yearsPerBucket: number };
-
-interface ActivityVolumeDateRange {
-  from: string;
-  to: string;
-}
 
 interface ActivityVolumeInterval {
   start: string;
@@ -44,117 +40,6 @@ interface ActivityVolumeBoundarySkeleton {
   buckets: ActivityVolumeBucketBoundary[];
 }
 
-interface CalendarDate {
-  year: number;
-  month: number;
-  day: number;
-}
-
-interface ZonedDateParts extends CalendarDate {
-  hour: number;
-  minute: number;
-  second: number;
-}
-
-function formatterForZone(timeZone: string): Intl.DateTimeFormat {
-  try {
-    return new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
-      timeZone,
-      calendar: "gregory",
-      numberingSystem: "latn",
-      era: "short",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    });
-  } catch {
-    throw new RangeError(`activity volume: invalid IANA time zone ${String(timeZone)}`);
-  }
-}
-
-function partsAt(milliseconds: number, formatter: Intl.DateTimeFormat): ZonedDateParts {
-  const parts = formatter.formatToParts(new Date(milliseconds));
-  const value = (type: string): string => parts.find((part) => part.type === type)?.value ?? "";
-  const era = value("era");
-  const yearOfEra = Number(value("year"));
-  const year = era === "BC" || era === "BCE" ? 1 - yearOfEra : yearOfEra;
-  const result = {
-    year,
-    month: Number(value("month")),
-    day: Number(value("day")),
-    hour: Number(value("hour")),
-    minute: Number(value("minute")),
-    second: Number(value("second")),
-  };
-  if (Object.values(result).some((part) => !Number.isInteger(part))) {
-    throw new RangeError("activity volume: time zone could not represent the requested instant");
-  }
-  return result;
-}
-
-function compareDate(left: CalendarDate, right: CalendarDate): number {
-  return left.year - right.year || left.month - right.month || left.day - right.day;
-}
-
-function parseRangeDate(value: string): CalendarDate | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return null;
-  const year = Number(value.slice(0, 4));
-  const month = Number(value.slice(5, 7));
-  const day = Number(value.slice(8, 10));
-  if (year < 0 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
-  return { year, month, day };
-}
-
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
-
-function daysInMonth(year: number, month: number): number {
-  if (month === 2) return isLeapYear(year) ? 29 : 28;
-  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
-}
-
-function calendarMilliseconds(date: CalendarDate): number {
-  const value = new Date(0);
-  value.setUTCHours(0, 0, 0, 0);
-  value.setUTCFullYear(date.year, date.month - 1, date.day);
-  return value.getTime();
-}
-
-function fromCalendarMilliseconds(milliseconds: number): CalendarDate {
-  const date = new Date(milliseconds);
-  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
-}
-
-function addDays(date: CalendarDate, days: number): CalendarDate {
-  return fromCalendarMilliseconds(calendarMilliseconds(date) + days * MILLISECONDS_PER_DAY);
-}
-
-function daysInclusive(from: CalendarDate, to: CalendarDate): number {
-  return (calendarMilliseconds(to) - calendarMilliseconds(from)) / MILLISECONDS_PER_DAY + 1;
-}
-
-function parseValidRange(
-  range: ActivityVolumeDateRange,
-  caller = "activity volume",
-): { from: CalendarDate; to: CalendarDate } {
-  if (typeof range !== "object" || range === null
-    || typeof range.from !== "string" || typeof range.to !== "string") {
-    throw new RangeError(`${caller}: range must contain ordered valid YYYY-MM-DD dates from 0000 through 9999`);
-  }
-  const from = parseRangeDate(range.from);
-  const to = parseRangeDate(range.to);
-  if (from === null || to === null || compareDate(from, to) > 0) {
-    throw new RangeError(`${caller}: range must contain ordered valid YYYY-MM-DD dates from 0000 through 9999`);
-  }
-  return { from, to };
-}
-
-/** Shared date-only threshold policy for the Activity range model and volume series. */
 export function chooseActivityVolumeGranularity(range: ActivityVolumeDateRange): ActivityVolumeGranularityPolicy {
   const { from, to } = parseValidRange(range, "chooseActivityVolumeGranularity");
   const count = daysInclusive(from, to);
@@ -169,69 +54,6 @@ export function chooseActivityVolumeGranularity(range: ActivityVolumeDateRange):
   };
 }
 
-function formatYear(year: number): string {
-  if (year >= 0 && year <= 9999) return String(year).padStart(4, "0");
-  return `${year < 0 ? "-" : "+"}${String(Math.abs(year)).padStart(6, "0")}`;
-}
-
-function formatCalendarDate(date: CalendarDate): string {
-  return `${formatYear(date.year)}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`;
-}
-
-function scalarUtc(year: number, month: number, day: number, hour: number, minute: number, second: number): number {
-  const value = new Date(0);
-  value.setUTCHours(hour, minute, second, 0);
-  value.setUTCFullYear(year, month - 1, day);
-  return value.getTime();
-}
-
-function firstInstantOfLocalDate(date: CalendarDate, formatter: Intl.DateTimeFormat): number {
-  const target = calendarMilliseconds(date);
-  let low = target - 48 * MILLISECONDS_PER_HOUR;
-  let high = target + 48 * MILLISECONDS_PER_HOUR;
-  const lowDate = (): CalendarDate => {
-    const { year, month, day } = partsAt(low, formatter);
-    return { year, month, day };
-  };
-  const highDate = (): CalendarDate => {
-    const { year, month, day } = partsAt(high, formatter);
-    return { year, month, day };
-  };
-  if (compareDate(lowDate(), date) >= 0 || compareDate(highDate(), date) < 0) {
-    throw new RangeError(`activity volume: could not resolve local calendar date ${formatCalendarDate(date)}`);
-  }
-
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    const { year, month, day } = partsAt(middle, formatter);
-    if (compareDate({ year, month, day }, date) < 0) low = middle;
-    else high = middle;
-  }
-  const resolved = partsAt(high, formatter);
-  if (compareDate(resolved, date) !== 0) {
-    throw new RangeError(`activity volume: local calendar date ${formatCalendarDate(date)} does not exist in the reporting time zone`);
-  }
-  return high;
-}
-
-function formatInstant(milliseconds: number, formatter: Intl.DateTimeFormat): string {
-  const parts = partsAt(milliseconds, formatter);
-  const wholeSecond = Math.floor(milliseconds / 1000) * 1000;
-  const offsetMinutes = (scalarUtc(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second) - wholeSecond) / 60_000;
-  if (!Number.isInteger(offsetMinutes)) {
-    // Historical IANA offsets can include seconds, which ISO's numeric offset cannot represent.
-    return new Date(milliseconds).toISOString();
-  }
-  if (Math.abs(offsetMinutes) >= 24 * 60) {
-    throw new RangeError("activity volume: could not resolve the reporting time zone offset");
-  }
-  const sign = offsetMinutes < 0 ? "-" : "+";
-  const absoluteOffset = Math.abs(offsetMinutes);
-  const offset = `${sign}${String(Math.floor(absoluteOffset / 60)).padStart(2, "0")}:${String(absoluteOffset % 60).padStart(2, "0")}`;
-  const fractional = String(((milliseconds % 1000) + 1000) % 1000).padStart(3, "0");
-  return `${formatCalendarDate(parts)}T${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}:${String(parts.second).padStart(2, "0")}.${fractional}${offset}`;
-}
-
 function interval(start: number, endExclusive: number, formatter: Intl.DateTimeFormat): ActivityVolumeInterval {
   return { start: formatInstant(start, formatter), endExclusive: formatInstant(endExclusive, formatter) };
 }
@@ -244,11 +66,19 @@ function nextMonthStart(date: CalendarDate): CalendarDate {
   return date.month === 12 ? { year: date.year + 1, month: 1, day: 1 } : { year: date.year, month: date.month + 1, day: 1 };
 }
 
+type CalendarPolicy = Extract<ActivityVolumeGranularityPolicy, { kind: "weekly" | "monthly" | "yearly" }>;
+
+function nextBoundary(date: CalendarDate, policy: CalendarPolicy): CalendarDate {
+  if (policy.kind === "monthly") return nextMonthStart(date);
+  if (policy.kind === "yearly") return { year: date.year + policy.yearsPerBucket, month: 1, day: 1 };
+  const weekday = new Date(calendarMilliseconds(date)).getUTCDay();
+  return addDays(date, weekday === ACTIVITY_VOLUME_WEEK_STARTS_ON ? 7 : 7 - weekday);
+}
+
 function makeBuckets(
   range: ActivityVolumeDateRange,
   granularity: ActivityVolumeGranularityPolicy,
-  overallStart: number,
-  overallEnd: number,
+  { overallStart, overallEnd }: { overallStart: number; overallEnd: number },
   formatter: Intl.DateTimeFormat,
 ): ActivityVolumeBucketBoundary[] {
   const { from, to } = parseValidRange(range);
@@ -273,36 +103,7 @@ function makeBuckets(
     return boundaries;
   }
 
-  if (granularity.kind === "weekly") {
-    const weekday = new Date(calendarMilliseconds(from)).getUTCDay();
-    let boundaryDate = addDays(from, weekday === ACTIVITY_VOLUME_WEEK_STARTS_ON ? 7 : 7 - weekday);
-    let start = overallStart;
-    while (start < overallEnd) {
-      const end = boundaryDate.year > to.year || compareDate(boundaryDate, addDays(to, 1)) >= 0
-        ? overallEnd
-        : firstInstantOfLocalDate(boundaryDate, formatter);
-      boundaries.push(interval(start, Math.min(end, overallEnd), formatter));
-      start = end;
-      boundaryDate = addDays(boundaryDate, 7);
-    }
-    return boundaries;
-  }
-
-  if (granularity.kind === "monthly") {
-    let boundaryDate = nextMonthStart(from);
-    let start = overallStart;
-    while (start < overallEnd) {
-      const end = compareDate(boundaryDate, addDays(to, 1)) >= 0
-        ? overallEnd
-        : firstInstantOfLocalDate(boundaryDate, formatter);
-      boundaries.push(interval(start, Math.min(end, overallEnd), formatter));
-      start = end;
-      boundaryDate = nextMonthStart(boundaryDate);
-    }
-    return boundaries;
-  }
-
-  let boundaryDate: CalendarDate = { year: from.year + granularity.yearsPerBucket, month: 1, day: 1 };
+  let boundaryDate = nextBoundary(from, granularity);
   let start = overallStart;
   while (start < overallEnd) {
     const end = compareDate(boundaryDate, addDays(to, 1)) >= 0
@@ -310,12 +111,11 @@ function makeBuckets(
       : firstInstantOfLocalDate(boundaryDate, formatter);
     boundaries.push(interval(start, Math.min(end, overallEnd), formatter));
     start = end;
-    boundaryDate = { year: boundaryDate.year + granularity.yearsPerBucket, month: 1, day: 1 };
+    boundaryDate = nextBoundary(boundaryDate, granularity);
   }
   return boundaries;
 }
 
-/** Construct bounded, contiguous real-instant bucket intervals for an inclusive report-calendar range. */
 export function buildActivityVolumeBoundarySkeleton(
   range: ActivityVolumeDateRange,
   timeZone: string,
@@ -333,14 +133,13 @@ export function buildActivityVolumeBoundarySkeleton(
     throw new RangeError("buildActivityVolumeBoundarySkeleton: range has no positive duration in the reporting time zone");
   }
   const overall = interval(startMilliseconds, endMilliseconds, formatter);
-  const buckets = makeBuckets(range, policy, startMilliseconds, endMilliseconds, formatter);
+  const buckets = makeBuckets(range, policy, { overallStart: startMilliseconds, overallEnd: endMilliseconds }, formatter);
   if (buckets.length === 0) {
     throw new RangeError("buildActivityVolumeBoundarySkeleton: range produced no volume buckets");
   }
   return { timeZone, granularity: policy.kind, interval: overall, buckets };
 }
 
-/** Create a report-calendar date reader that validates an IANA zone once for a bounded summary fold. */
 export function createActivityDatePartReader(timeZone: string): (instant: string) => string {
   if (typeof timeZone !== "string" || !isValidActivityTimeZone(timeZone)) {
     throw new RangeError(`createActivityDatePartReader: invalid IANA time zone ${String(timeZone)}`);
@@ -356,7 +155,6 @@ export function createActivityDatePartReader(timeZone: string): (instant: string
   };
 }
 
-/** Return the instant's report-calendar date in an explicitly resolved IANA time zone. */
 export function activityDatePartAtInstant(instant: string, timeZone: string): string {
   if (typeof timeZone !== "string" || !isValidActivityTimeZone(timeZone)) {
     throw new RangeError(`activityDatePartAtInstant: invalid IANA time zone ${String(timeZone)}`);

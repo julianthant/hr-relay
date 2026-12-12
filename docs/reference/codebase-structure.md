@@ -246,7 +246,11 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/dashboard/queue-revision.ts` | Applies a heartbeat's row revision to a held Queue row: revision, update time, pause control and action versions. The client applies `advance-queue-revision` day patches with it. |
 | `src/models/dashboard/queue-parent.ts` | Queue visibility classification shared by native summaries, projections and browser consumers. Queue surfaces carry one nullable parent fact; stored run shapes remain scheduling authority. |
 | `src/models/dashboard/activity.ts` | Activity report, volume, AS1 report selection, and AP1 population, browse and export schemas. |
-| `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |
+| `src/rules/kronos/` | `timecard-range.ts` parses date ranges and checks grid coverage before `separation-timecard.ts` derives punches and pay codes. |
+| `src/rules/notifications/` | `notification-triggers.ts` validates events and projections. `notification-content.ts` derives message content and deduplication keys. |
+| `src/rules/preflight/` | `preflight-expectations.ts` defines check selection and blocking capabilities. `preflight-semantics.ts` validates reports and `preflight-registry-audit.ts` checks the runtime registry against those expectations. |
+| `src/rules/redaction/` | `redaction-schemas.ts` defines diagnostic input and output shapes. `redaction.ts` applies the transform policy and sanitizes debug text. |
+| `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-calendar.ts` resolves local dates and formats instants in the reporting zone. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |
 | `src/models/workflows/person-lookup/result.ts` | Person Lookup terminal result schema shared by its definition, retained CRM proof and OCR outcome fold. |
 | `src/models/config/` | Settings grammar, isolation shape, and immutable configuration snapshots. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
 | `src/models/config/dashboard-workflow-sources.ts` | Closed source policy for public, Assistant-only, and hidden dashboard workflows. Its startup parser checks source values against the workflow declarations. |
@@ -265,7 +269,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/storage/restore-eligibility.ts` | Whether one verified backup is restorable: its schema must be one automatic restore opens, the current authority must be inspectable and the backup must prove the current person. `backend/storage/sqlite/storage-doctor.ts` asks it per candidate. |
 | `src/rules/storage/upgrade-journal.ts` | Authority schema upgrade journal: the state derived from the `database_upgrades` rows and the transition table each writer checks before it appends `baseline` or `settled`. |
 | `src/rules/` | Import pure decisions from their owner, such as `runs/run-status.ts` for status or `time/clock.ts` for time. |
-| `src/rules/commands/` | Parse command requests through `parse-command.ts`. Import schemas for composition and type inference, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-records.ts` holds records and results shared across families, and `command-effects.ts` classifies command effects. |
+| `src/rules/commands/` | Parse command requests through `parse-command.ts`. Import schemas for composition and type inference, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-actions.ts` lists actions by family, and `command-effects.ts` classifies their effects. `command-results.ts` validates results and `command-records.ts` checks their audit records. |
 | `src/rules/separations/` | Import Separations rules and shared schemas through `index.ts`. |
 | `src/rules/separations/separation-dates.ts` | Separation planning, timecard windows, and date reconciliation. |
 | `src/rules/time/separation-calendar.ts` | Separation date format validation, UTC calendar arithmetic, and Pacific calendar days. |
@@ -487,7 +491,8 @@ in `config/runtime-isolation.json`; test fixtures are separate from that operato
 
 - Per-workflow served activation follows the workflow briefs. The [source policy](../../config/dashboard-workflow-sources.json) lists current served, hidden, and Assistant-only entries.
 
-Person Lookup folds UCPath/CRM identity and employment facts in `rules/matching/person-lookup.ts`.
+Person Lookup resolves UCPath and CRM identities in `rules/matching/person-lookup-identity.ts`
+and derives employment outcomes in `rules/matching/person-lookup.ts`.
 `rules/matching/ucpath-person.ts` owns shared appointment preference. CRM discovery and exact
 selected-record verification live in the CRM driver and their corresponding system tasks.
 

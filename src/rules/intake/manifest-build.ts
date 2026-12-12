@@ -14,8 +14,7 @@ import {
 } from "../../models/intake/manifest.js";
 import { FingerprintSchema } from "../identity/ids.js";
 
-/** Assemble one immutable manifest from a validation pass; the dispositions and totals are computed here, so the refinement checks a derivation. */
-export function buildIntakeManifest(args: {
+type ManifestInput = {
   manifestId: string;
   workflow: string;
   source: { artifactId: string; sha256: string; originalName: string };
@@ -31,7 +30,9 @@ export function buildIntakeManifest(args: {
   rejectionHistory: readonly RowReject[];
   corrections: readonly z.input<typeof IntakeCorrectionSchema>[];
   exclusions: readonly z.input<typeof IntakeExclusionSchema>[];
-}): IntakePlanManifest {
+};
+
+function classifyRows(args: ManifestInput) {
   const excluded = new Set(args.exclusions.map((exclusion) => exclusion.sourceRow));
   const validByRow = new Map(args.valid.map((row) => [row.sourceRow, row]));
 
@@ -54,7 +55,11 @@ export function buildIntakeManifest(args: {
     }
     dispositions.push({ sourceRow, disposition: "valid", itemId: validRow.itemId, currentRejectIds: [] });
   }
+  return { excluded, dispositions };
+}
 
+export function buildIntakeManifest(args: ManifestInput): IntakePlanManifest {
+  const { excluded, dispositions } = classifyRows(args);
   return IntakePlanManifestSchema.parse({
     version: 1,
     manifestId: args.manifestId,
@@ -134,7 +139,6 @@ export function rerunDiff(
   if (currentItemIds.size !== currentState.validRows.length) {
     throw new Error("rerun diff current plan repeats a valid item identity");
   }
-  // Diff membership by stable item identity; changed input hashes do not create removals/additions.
   const added = currentState.validRows.filter((row) => !priorItemIds.has(row.itemId));
   const removed = priorManifest.validRows.filter((row) => !currentItemIds.has(row.itemId));
   const priorByItemId = new Map(priorManifest.validRows.map((row) => [row.itemId, row]));
