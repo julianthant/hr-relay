@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { RETRIED_READ_DEADLINE_MS, readBack, readbackClient } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { CommandExecutor, type CommandOutcome } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { FIXTURE_NOW, uuidOf } from "../../../support/fixtures/dashboard/fixture-identity.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
@@ -102,4 +104,73 @@ it("reads back without the tab header that lets a newer read from the same tab r
   await readbackClient(client, NO_WAITS).dashboardDay(FIXTURE_DAY_WIRE.day);
   await client.dashboardDay(FIXTURE_DAY_WIRE.day);
   assert.deepEqual(tabs.map(tab => tab !== null), [false, true]);
+});
+
+it.each(["foreground", "readback"])("publishes only the current request when the %s day arrives first", async first => {
+  const { day } = FIXTURE_DAY_WIRE;
+  const previous = Promise.withResolvers<Response>();
+  const foreground = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const slots: boolean[] = [];
+  const posts: string[] = [];
+  const cancel = (seed: number) => ({
+    commandId: uuidOf(seed), requestedAt: FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
+    family: "run", type: "cancel", target: { runId: uuidOf(seed + 10), expectedVersion: 1 },
+  });
+  const commands = [cancel(1), cancel(2)];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (url, init) => {
+    if (init?.method === "POST") {
+      const command = commands[posts.length];
+      assert.ok(typeof init.body === "string");
+      assert.deepEqual(JSON.parse(init.body), command);
+      posts.push(command.commandId);
+      return Promise.resolve(Response.json({ state: "applied", commandId: command.commandId,
+        affectedTargets: [{ family: "run", runId: command.target.runId }] }));
+    }
+    assert.equal(new URL(url).searchParams.get("day"), day);
+    const slotted = new Headers(init?.headers).has("x-relay-tab");
+    slots.push(slotted);
+    started.resolve();
+    return slotted ? foreground.promise : previous.promise;
+  } });
+  const original = { actorId: "local-operator", client, authority: {}, dayRequest: { day } };
+  let scope = original;
+  const executor = new CommandExecutor(() => scope);
+  const publish = vi.fn<(outcome: CommandOutcome) => void>();
+  const older = executor.execute(commands[0], { scope, publish, readback: async () => ({
+    state: "matched", evidence: await readbackClient(client, NO_WAITS).dashboardDay(day),
+  }) });
+  await Promise.race([started.promise, older.then(() => assert.fail("command settled before its day read"))]);
+  assert.deepEqual(slots, [false]);
+  scope = { ...original, dayRequest: { day } };
+  const refresh = client.dashboardDay(day);
+  const current = executor.execute(commands[1], { scope, publish, readback: async () => ({ state: "matched", evidence: await refresh }) });
+  assert.deepEqual(slots, [false, true]);
+  const refused = await executor.execute(cancel(3), { scope: original, publish, readback: async () => assert.fail("stale dispatch") });
+  assert.equal(refused.kind, "refused");
+  assert.equal(refused.reason, "scope-replaced");
+  const latest = { ...FIXTURE_DAY_WIRE, snapshotCursor: "pc:2" };
+  const releaseOlder = async () => {
+    previous.resolve(Response.json(FIXTURE_DAY_WIRE));
+    const outcome = await older;
+    assert.equal(outcome.kind, "confirmed");
+    assert.deepEqual(outcome.readback, FIXTURE_DAY_WIRE);
+  };
+  const releaseCurrent = async () => {
+    foreground.resolve(Response.json(latest));
+    const outcome = await current;
+    assert.equal(outcome.kind, "confirmed");
+    assert.deepEqual(outcome.readback, latest);
+    return outcome;
+  };
+  if (first === "readback") {
+    await releaseOlder();
+    assert.equal(publish.mock.calls.length, 0);
+  }
+  const confirmed = await releaseCurrent();
+  assert.deepEqual(publish.mock.calls, [[confirmed]]);
+  if (first === "foreground") await releaseOlder();
+  assert.deepEqual(publish.mock.calls, [[confirmed]]);
+  assert.deepEqual(posts, commands.map(command => command.commandId));
+  assert.deepEqual(slots, [false, true]);
 });

@@ -7,13 +7,11 @@ import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
 type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
-export const SEEDED_SKIPPED_SCREENS: readonly CheckpointScreen[] = ["OCR review"];
-export const NOT_SEEDED_NOTE = "not seeded (#2712)";
 export const RUN_DETAIL_READY = Object.freeze({
   copy: { selector: '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]', endpoint: "first labelled log entry" },
   seeded: { selector: '[aria-label="Selected run logs"] [aria-label="Run logs"] time', endpoint: "first log row" },
 } as const);
-export type CheckpointTargets = { data: keyof typeof RUN_DETAIL_READY; logs: { runId: string; day: string }; review?: { runId: string; day: string } };
+export type CheckpointTargets = { data: keyof typeof RUN_DETAIL_READY; logs: { runId: string; day: string }; review: { runId: string; day: string } };
 type ScreenOpen = { open: { url: string } | { click: string }; ready: string; absent?: string; timeout: number };
 export type DayStreamTiming = { requestEpochMs: number; responseEpochMs: number };
 export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms: number; startEpochMs: number; endEpochMs: number };
@@ -56,8 +54,8 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
       ready: RUN_DETAIL_READY[data].selector } },
     { screen: "Assistant", step: { open: { click: "[data-assistant-launcher]" },
       ready: '[aria-label="Assistant conversation"]', absent: '[aria-label="Loading chat"]' } },
-    ...review === undefined ? [] : [{ screen: "OCR review" as const, step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
-      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } }],
+    { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
+      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
     { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
     { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
   ];

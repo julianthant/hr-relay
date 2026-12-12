@@ -72,7 +72,7 @@ it("needs no build for a source run", async () => {
 
 const launchInput = {
   kind: "timed", serve: { entry: "serve", execArgv: [] }, workspace: "/tmp/seeded-store", profileId: "seeded",
-  targets: { data: "seeded", logs: { runId: "run", day: "2026-12-10" } },
+  targets: { data: "seeded", logs: { runId: "run", day: "2026-12-10" }, review: { runId: "review", day: "2026-12-10" } },
   signin: { email: "seed@example.test", password: "test-only" }, warmReads: 1, output: "/tmp", lockPort: 41234,
 } satisfies Omit<LaunchInput, "signal" | "retainClone">;
 

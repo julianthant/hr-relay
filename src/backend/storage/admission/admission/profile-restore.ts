@@ -24,12 +24,13 @@ function assertRestoreBinding(custody: ProfileRestoreCustody, input: AuthorityRe
   }
 }
 
-export function profileRestoreCustody(machine: RuntimeAdmission, profileId: string) {
+export function profileRestoreCustody(machine: RuntimeAdmission, profileId: string, loss: AuthorityRestoreInput["profile"]["loss"]) {
   const custody: ProfileRestoreCustody = { pending: undefined, settled: false };
   const authority = {
-    captureRestoreContext: credentials => exclusiveInstallationLease(machine).captureProfileRestore(profileId, credentials),
+    captureRestoreContext: credentials => exclusiveInstallationLease(machine).captureProfileRestore(profileId, credentials, loss),
     beginAuthorityRestore: (input, restore) => {
-      if (input.profile.binding.profileId !== profileId || input.profile.binding.installationId !== machine.locator.installationId) {
+      if (canonicalJsonStringify(loss ?? null) !== canonicalJsonStringify(input.profile.loss ?? null)
+        || input.profile.binding.profileId !== profileId || input.profile.binding.installationId !== machine.locator.installationId) {
         throw new Error("profile-restore-binding-mismatch");
       }
       exclusiveInstallationLease(machine).beginAuthorityRestore(input, restore);

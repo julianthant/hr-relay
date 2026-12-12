@@ -16,15 +16,8 @@ interface DocsInput {
   scripts: readonly string[];
 }
 
-interface Tree {
-  has: (path: string) => boolean;
-  hasName: (path: string) => boolean;
-}
-
-interface Mention {
-  path: string;
-  found: boolean;
-}
+type Tree = ReturnType<typeof readTree>;
+interface Mention { path: string; found: boolean; resolved?: string }
 
 function required(texts: DocsInput["texts"], file: string): string {
   const text = texts[file];
@@ -74,16 +67,22 @@ function pattern(path: string): RegExp {
   return new RegExp(`^${literal.join("[^/]*")}$`, "u");
 }
 
-function readTree(tracked: readonly string[]): Tree {
+function readTree(tracked: readonly string[]) {
   const entries = new Set(tracked.flatMap((file) => [file, ...folders(posix.dirname(file)).map((folder) => folder.slice(0, -1))]));
-  const names = new Set([...entries].flatMap((entry) => entry.split("/").map((_, index, parts) => parts.slice(index).join("/"))));
-  const match = (set: ReadonlySet<string>, path: string): boolean => {
+  const suffixes = new Map<string, string | undefined>();
+  for (const entry of entries) {
+    for (const name of entry.split("/").map((_, index, parts) => parts.slice(index).join("/"))) {
+      suffixes.set(name, suffixes.has(name) ? undefined : entry);
+    }
+  }
+  const match = (set: ReadonlySet<string> | ReadonlyMap<string, string | undefined>, path: string): boolean => {
     const bare = path.replace(/\/+$/u, "");
     if (!/[<*]/u.test(bare)) return set.has(bare);
     const wanted = pattern(bare);
-    return [...set].some((entry) => wanted.test(entry));
+    return [...set.keys()].some((entry) => wanted.test(entry));
   };
-  return { has: (path) => match(entries, path), hasName: (path) => match(names, path) };
+  const unique = (path: string) => path.endsWith("/") ? suffixes.get(path.slice(0, -1))?.concat("/") : suffixes.get(path);
+  return { has: (path: string) => match(entries, path), hasName: (path: string) => match(suffixes, path), unique };
 }
 
 function expand(token: string): string[] {
@@ -100,17 +99,27 @@ function mapPaths(text: string): string[] {
     .flatMap(expand);
 }
 
-function rowMentions(line: string, base: string, tree: Tree): Mention[] {
+function rowMentions(line: string, base: string, tree: Tree, paths = mapPaths): Mention[] {
   const [, first = "", ...rest] = line.split(/(?<!\\)\|/u);
-  const owners = mapPaths(first);
-  const siblings = owners.map((path) => `${posix.dirname(base + path)}/`);
-  const column = owners.map((path) => ({ path, found: [base, "", ...siblings].some((folder) => tree.has(folder + path)) }));
-  const near = owners.flatMap((path) => folders(path.endsWith("/") ? base + path : posix.dirname(base + path)));
-  const roots = [...near, base, "", "src/"];
-  const described = mapPaths(rest.join("|")).map((path) => ({
-    path,
-    found: path.replace(/\/$/u, "").includes("/") ? roots.some((folder) => tree.has(folder + path)) : tree.hasName(path),
-  }));
+  const locate = (path: string, roots: string[]): Mention => {
+    const resolved = roots.map((root) => root + path).find(tree.has);
+    return resolved === undefined ? { path, found: false } : { path, resolved, found: true };
+  };
+  const column: Mention[] = [];
+  const owners: string[] = [];
+  for (const path of mapPaths(first)) {
+    const mention = locate(path, [...owners, base].filter(Boolean).concat(""));
+    column.push(mention);
+    const resolved = mention.resolved;
+    if (resolved) owners.push(resolved.endsWith("/") ? resolved : `${posix.dirname(resolved)}/`);
+  }
+  const near = owners.flatMap((path) => folders(path).reverse());
+  const roots = [...near, base, "", "src/"].filter((root) => root !== "./");
+  const described = paths(rest.join("|")).map((path) => {
+    const mention = locate(path, roots);
+    if (mention.found || path.replace(/\/$/u, "").includes("/")) return mention;
+    return { path, found: tree.hasName(path) };
+  });
   return [...column, ...described];
 }
 
@@ -140,14 +149,146 @@ export function checkDocsExistence(input: DocsInput): string[] {
   return [...scriptProblems(input), ...indexProblems(input), ...mapProblems(input)];
 }
 
-function main(): void {
+function git(...args: string[]): string {
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+}
+
+function* declarations(body: string) {
+  let closing: RegExp | undefined;
+  for (const [index, line] of body.split(/\r?\n/u).entries()) {
+    if (/Docs unaffected/iu.test(line)) yield { line, index, blocked: closing !== undefined };
+    if (closing) {
+      if (closing.test(line)) closing = undefined;
+      continue;
+    }
+    const fence = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    const tag = /^ {0,3}<(pre|code|script|style|textarea|template)\b/iu.exec(line)?.[1];
+    if (fence) closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`, "u");
+    else if (tag) closing = new RegExp(`</${tag}\\s*>`, "iu");
+    else if (line.replace(/<!--[\s\S]*?-->/gu, "").includes("<!--")) closing = /-->/u;
+    if (tag && closing?.test(line)) closing = undefined;
+  }
+}
+
+function exemptions(body: string): Set<string> {
+  const pages = new Set<string>();
+  for (const { line, index, blocked } of declarations(body)) {
+    const error = `Invalid Docs unaffected declaration on line ${index + 1}: ${line}`;
+    if (blocked || !line.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(line.slice("Docs unaffected:".length))) {
+      throw new Error(error);
+    }
+    const visible = line.split("<!--")[0] ?? "";
+    const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(visible) ?? [];
+    const words = reason.replace(/<[^>]+>|`[^`]*`/gu, "").split(/\s+/u).filter((word) => /\p{L}/u.test(word));
+    const placeholder = /\b(?:to[ -]?do|tbd|fixme|xxx|placeholder|lorem ipsum|specific reason of at least three words)\b/iu;
+    const prompt = /^(?:add|enter|insert|provide|write|replace|fill in)\b.*\b(?:reason|explanation|here|this)\b/iu;
+    if (words.length < 3 || placeholder.test(reason) || prompt.test(reason)) {
+      throw new Error(`${error}. Expected Docs unaffected: docs/reference/<page>.md — <specific reason of at least three words>`);
+    }
+    pages.add(page);
+  }
+  return pages;
+}
+
+function linkPaths(page: string, text: string): string[] {
+  const paths: string[] = [];
+  for (const [, target = ""] of text.matchAll(/\]\(<?([^\s)>?#]+)/gu)) {
+    if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
+    const path = decodeURIComponent(target);
+    paths.push(path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(page), path));
+  }
+  return paths;
+}
+
+function prosePaths(text: string): string[] {
+  const visible = text.replace(/\[[^\]]*\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
+  const paths = mapPaths(visible);
+  for (const [name] of visible.matchAll(/(?<![\w./-])[\w.-]+\.[a-z0-9]+\b/giu)) {
+    if (FILE_TYPE.test(name)) paths.push(name);
+  }
+  for (const [path] of visible.matchAll(/(?<![\w./-])(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]+\b/giu)) paths.push(path);
+  return [...new Set(paths)];
+}
+
+function addedLines(base: string, page: string): Set<number> {
+  const patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", "--inter-hunk-context=0", base, "HEAD", "--", page);
+  const lines = new Set<number>();
+  for (const [, start, count = "1"] of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gmu)) {
+    const first = Number(start);
+    for (let line = first; line < first + Number(count); line += 1) lines.add(line);
+  }
+  return lines;
+}
+
+function referencePaths(page: string, text: string, folder: string, tree: Tree) {
+  const paths = page === MAP && text.startsWith("|")
+    ? rowMentions(text, folder, tree, prosePaths).map(({ path, resolved }) => resolved ?? tree.unique(path))
+    : prosePaths(text).map((path) => {
+      const owned = posix.join(folder, path);
+      const root = posix.normalize(path);
+      if (tree.has(owned)) return owned;
+      return tree.has(root) ? root : tree.unique(root);
+    });
+  return [...paths, ...linkPaths(page, text)];
+}
+
+function pageProblems(page: string, base: string, tree: Tree, changed: ReadonlyMap<string, string>): string[] {
+  const added = changed.has(page) ? addedLines(base, page) : new Set<number>();
+  const problems: string[] = [];
+  let folder = "";
+  for (const [index, text] of git("show", `HEAD:${page}`).split("\n").entries()) {
+    if (/^#+ /u.test(text)) folder = "";
+    folder = /relative to `([^`]+\/)`/u.exec(text)?.[1] ?? folder;
+    if (added.has(index + 1)) continue;
+    const matches = referencePaths(page, text, folder, tree)
+      .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? []);
+    const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
+    if (path) problems.push(`${page}:${index + 1}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
+  }
+  return problems;
+}
+
+function draftProblems(body: string, branch: string): string[] {
+  const exempt = exemptions(body);
+  const base = (branch === "HEAD^1" ? git("rev-parse", branch) : git("merge-base", `origin/${branch}`, "HEAD")).trim();
+  const diff = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split("\0").filter(Boolean);
+  const changed = new Map(diff.map((path) => [path, path]));
+  const files = (ref: string) => git("ls-tree", "-rz", "--name-only", ref).split("\0").filter(Boolean);
+  const baseFiles = files(base);
+  const headFiles = new Set(files("HEAD"));
+  const before = readTree(baseFiles);
+  const after = readTree([...headFiles]);
+  const tree = {
+    ...after,
+    has: (path: string) => after.has(path) || before.has(path),
+    unique: (path: string) => after.unique(path) ?? before.unique(path),
+  };
+  for (const folder of new Set(diff.flatMap((file) => folders(posix.dirname(file))))) {
+    if (before.has(folder) !== after.has(folder)) changed.set(folder.slice(0, -1), folder);
+  }
+  const problems: string[] = [];
+  for (const page of baseFiles) {
+    if (!/^docs\/reference\/.+\.md$/u.test(page) || !headFiles.has(page) || exempt.has(page)) continue;
+    problems.push(...pageProblems(page, base, tree, changed));
+  }
+  return problems;
+}
+
+function existenceProblems(): string[] {
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter((file) => file !== "");
   const read = tracked.filter((file) => file.endsWith(".md") || file.startsWith("scripts/"));
   const texts = Object.fromEntries(read.map((file) => [file, readFileSync(file, "utf8")]));
   const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
   const scripts = typeof manifest === "object" && manifest !== null && "scripts" in manifest ? manifest.scripts : undefined;
   if (typeof scripts !== "object" || scripts === null) throw new Error("docs-existence: package.json has no scripts object");
-  const problems = checkDocsExistence({ texts, tracked, scripts: Object.keys(scripts) });
+  return checkDocsExistence({ texts, tracked, scripts: Object.keys(scripts) });
+}
+
+function main(): void {
+  const [, , option, draft, base = "development"] = process.argv;
+  const problems = option === "--draft" && draft !== undefined
+    ? draftProblems(readFileSync(draft === "-" ? 0 : draft, "utf8"), base)
+    : existenceProblems();
   if (problems.length === 0) return;
   process.stderr.write(`${problems.join("\n")}\n`);
   process.exitCode = 1;

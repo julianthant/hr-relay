@@ -151,8 +151,8 @@ After the `development`-to-`staging` pull request merges, the operator runs the 
 pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
 manual release step outside GitHub Actions and required status checks.
 
-Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
-`npm run profile:staging -- --source-person <production profile UUID>`. See the
+Refresh the copy with `npm run profile -- staging`. To repeat the workbook library import, use
+`npm run profile -- staging --source-person <production profile UUID>`. See the
 [staging copy setup](../../scripts/profiles/README.md).
 
 Follow the run and evidence instructions in the

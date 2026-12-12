@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
 
 const reportSchema = z.object({
   shard: z.string().min(1),
@@ -14,6 +15,7 @@ const inputSchema = z.object({
 const retryableStatuses = [403, 429];
 const secondaryLimitSeconds = 60;
 const messageLimit = 1000;
+const shardTemp = /(?:(?<=file:\/\/)|(?<![\w./-]))\/(?:dev\/shm\/relay-tmp\.[\w-]+|home\/runner\/work\/_temp|tmp)(?![\w-]|\.\w)/gu;
 const reportReserveMs = 30_000;
 const bugTitle = "ci / past-cap-red-files";
 const macFixesMilestone = 2;
@@ -56,7 +58,8 @@ export function pastCapRunBug(input: unknown): { files: string[]; bug: RunBug } 
   const lines = files.map(file => {
     const { shard, message } = failed.get(file) ?? { shard: "", message: "" };
     const link = jobUrls[shard] === undefined ? `shard ${shard}` : `[shard ${shard}](${jobUrls[shard]})`;
-    return `- ${file} (${link})${message ? `\n\n  \`\`\`\n  ${message.slice(0, messageLimit).split("\n").join("\n  ")}\n  \`\`\`` : ""}`;
+    const diagnostic = maskTestDiagnostic(message, shardTemp, root).slice(0, messageLimit);
+    return `- ${file} (${link})${diagnostic ? `\n\n  \`\`\`\n  ${diagnostic.split("\n").join("\n  ")}\n  \`\`\`` : ""}`;
   });
   const body = [`Past-cap run [${runId}](${runUrl}) on ${sha} reported these failures.`, "", ...lines].join("\n");
   return { files, bug: { title: bugTitle, body } };

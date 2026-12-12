@@ -48,9 +48,9 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
 ## Before a change
 
 Use `/ui`. Keep absent product features absent unless assigned; the dashboard contract owns that scope.
-Read [DESIGN.md](../../DESIGN.md) and open the specimen page (`npm run web`, then
-`http://localhost:5174/kit.html`) before choosing primitives. Read [MOCKS.md](MOCKS.md) before
-judging a visual difference.
+Read [DESIGN.md](../../DESIGN.md) and open the specimen before choosing primitives. In a staging or
+development checkout, run `npm run web` and open `/kit.html` at the Vite address. Read
+[MOCKS.md](MOCKS.md) before judging a visual difference.
 
 ## Data and command rules
 

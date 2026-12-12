@@ -8,7 +8,7 @@ import { assertHeadlessCopySettings } from "./idle-three-tab.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { RunLogSearchResponseSchema } from "../../src/models/dashboard/run-detail.js";
 import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } from "./clone-browser.js";
-import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
+import { withBenchProfileClone } from "./profile-clone.js";
 import { summarizeLogWindow, type LogWindowTrial } from "./logs-window-samples.js";
 
 const FullSha = z.string().regex(/^[0-9a-f]{40}$/u);
@@ -72,8 +72,7 @@ async function sample(sha: string, expectIndex: boolean) {
   const trials: LogWindowTrial[] = [];
   let phase: Extract<LogWindowTrial, { state: "error" }>["phase"] = "setup";
   try {
-    await withBenchmarkCheckout(sha, checkout => withBenchProfileClone("development", async (workspace, retainClone) => {
-      const { stateRoot, activeProfileId } = await prepareBenchProfile(workspace);
+    await withBenchmarkCheckout(sha, checkout => withBenchProfileClone("development", async (workspace, retainClone, { stateRoot, activeProfileId }) => {
       const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
       try {
         const settings = readAppSettings(state);

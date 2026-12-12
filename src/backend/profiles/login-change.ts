@@ -9,11 +9,9 @@ import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import type { createProfileVerifiers } from "../storage/configuration/verifier-store.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 
-// These fingerprints identify the last writers of both entries in a pre-upgrade interrupted change.
 const PURPOSES = { change: createHash("sha256").update("relay-login-change").digest("hex"), restore: createHash("sha256").update("relay-login-change-restore").digest("hex") };
 const LOGIN_WRITES = new Set(Object.values(PURPOSES));
 
-/** True when a marked login change or restore was the last write to set both UCPath entries. */
 function loginWritten(store: CredentialStore): boolean {
   const writers = store.lastEntryWriters();
   return (["ucpathUserId", "ucpathPassword"] as const).every(name => writers[name]?.operation === "set" && LOGIN_WRITES.has(writers[name].commandFingerprint));
@@ -23,7 +21,6 @@ export type RelayLogin = { readonly email: string; readonly password: string };
 export type RelayLoginChange = { readonly kind: "password"; readonly password: string } | { readonly kind: "username"; readonly email: string };
 type Verifiers = ReturnType<typeof createProfileVerifiers>;
 
-/** The verifier could not be read back after a failed swap, so whether the change landed is unknown; nothing is undone. */
 export class RelayLoginOutcomeUnknownError extends Error {
   constructor(options: ErrorOptions) { super("profile-login-change-outcome-unknown", options); this.name = "RelayLoginOutcomeUnknownError"; }
 }
@@ -32,11 +29,6 @@ export type RelayLoginOutcome = { readonly kind: "changed" } | { readonly kind: 
 
 type SaveOutcome = { readonly kind: "applied" } | { readonly kind: "refused" } | { readonly kind: "uncertain"; readonly failure: unknown };
 
-/**
- * Save both UCPath entries as `login` in one marked write. "uncertain" means the write may have landed but is not proved
- * durable: the store owns it, or its ownership could not be read back. A write whose descriptors could not be proved
- * closed throws for its owner to retain.
- */
 function saveLogin(store: CredentialStore, login: RelayLogin, at: string): SaveOutcome {
   const saved = store.read(), commandId = randomUUID();
   const entries = { ucpathUserId: { set: login.email }, ucpathPassword: { set: login.password } };
@@ -50,7 +42,6 @@ function saveLogin(store: CredentialStore, login: RelayLogin, at: string): SaveO
   }
 }
 
-/** A login restore wrote the old login back but could not prove it durable; nothing is reported as settled. */
 export class RelayLoginRestoreUncertainError extends Error {
   constructor(options: ErrorOptions) { super("profile-login-restore-uncertain", options); this.name = "RelayLoginRestoreUncertainError"; }
 }
@@ -60,7 +51,6 @@ function proves(verifiers: Verifiers, profileId: string, login: Partial<RelayLog
   return owner !== "unknown" && owner.profileId === profileId && login.password !== undefined && verifiers.passwordMatches(profileId, login.password);
 }
 
-/** Change one profile's login. The caller holds the profile lock and a live session, and retains any unproved closure it receives. */
 export function changeRelayLogin(verifiers: Verifiers, profileId: string, relayEmail: string,
   fields: { readonly currentPassword: string; readonly change: RelayLoginChange; readonly at: string }): RelayLoginOutcome {
   const nowMs = Date.parse(fields.at);
@@ -90,11 +80,8 @@ export function changeRelayLogin(verifiers: Verifiers, profileId: string, relayE
   return { kind: "changed" };
 }
 
-/**
- * After `proved` passed the verifier: if a login change stopped before its verifier swap, write the proved login back.
- * A saved email that still keys this profile is kept as saved; otherwise the proved email is written as sign-up would save it.
- */
-export function restoreInterruptedLogin(verifiers: Verifiers, store: CredentialStore, profileId: string, proved: RelayLogin, at: string): void {
+export function restoreInterruptedLogin(verifiers: Verifiers, store: CredentialStore, fields: { readonly profileId: string; readonly proved: RelayLogin; readonly at: string }): void {
+  const { profileId, proved, at } = fields;
   const entries = store.read().entries, email = entries.ucpathUserId?.value, password = entries.ucpathPassword?.value;
   if (email === proved.email && password === proved.password || !loginWritten(store) || proves(verifiers, profileId, { email, password })) return;
   const owner = email === undefined ? "unknown" : verifiers.identify(email);

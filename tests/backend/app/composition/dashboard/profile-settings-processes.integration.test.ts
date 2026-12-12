@@ -45,7 +45,9 @@ it("leaves a Settings worker commit in the WAL while the dashboard read host own
   }
   assert.ok(statSync(wal).size > autoCheckpointBytes, "the WAL exceeds SQLite's default checkpoint threshold");
 
-  const settings = createProfileSettingsProcesses(profile.admission, profile.lifetime, profileEpoch, hostFacts, assertCurrent);
+  const settings = createProfileSettingsProcesses({
+    admission: profile.admission, lifetime: profile.lifetime, profileEpoch, hostFacts, assertCurrent,
+  });
   cleanups.push(() => settings.closeCommands());
   const commandId = randomUUID(), patch = { "concurrency.defaultWorkers": { set: 3 } };
   const command = SettingsCommandRequestSchema.parse({ commandId, requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "settings-surface",

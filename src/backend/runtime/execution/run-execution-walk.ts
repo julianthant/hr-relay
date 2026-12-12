@@ -814,8 +814,9 @@ export async function walkRunPlan(
     const support = workflowDryRunSupport(descriptor);
     if (support.state === "supported") {
       const steps = AnyRunPreviewStepSchema.array().parse(nodes.map(node => dryRunSteps.get(String(node.id))));
-      return settleSuccess(getRun(), buildRunPreviewResult(descriptor, getRun(), steps,
-        dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), clock, deps.authority.runLifecycle?.evidenceSchemaHash));
+      return settleSuccess(getRun(), buildRunPreviewResult(descriptor, getRun(), {
+        preview: steps, evidence: dependencyEvidenceFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"),
+        clock, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
     }
     if (envelope.parent === undefined || support.reason !== "no-transaction-node") throw new Error("dry-run preview has no supported preparation boundary");
   }
@@ -825,7 +826,6 @@ export async function walkRunPlan(
     descriptor,
     current,
     [...dependencyEvidenceFor(terminal.dependsOn, "terminal"), ...[...childResultEvidence.values()].filter(entry => !terminal.dependsOn.includes(entry.nodeId))],
-    clock,
-    deps.authority.runLifecycle?.evidenceSchemaHash,
+    { clock, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash },
   ));
 }

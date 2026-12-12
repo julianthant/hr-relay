@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { Entry } from "@napi-rs/keyring";
 import { FakeKeyringEntry } from "../helpers/credential-keychain-fake.js";
 
+function requireBusyWriter(error: unknown) {
+  if (!(error instanceof Error) || !("code" in error) || error.code !== "CREDENTIAL_BUSY") throw error;
+}
+
 const actualEntry: unknown = Entry;
 if (process.env.RELAY_TEST_KEYCHAIN === undefined || !process.env.NODE_OPTIONS?.includes("credential-keychain-process-preload.mjs")
   || actualEntry !== FakeKeyringEntry) throw new Error("duo-worker-fake-keychain-required");
@@ -36,7 +40,7 @@ try {
     disconnected.signal.throwIfAborted();
     try { result = owner.reserveDuoCounter(credentialId, requestId); break; }
     catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "CREDENTIAL_BUSY") throw error;
+      requireBusyWriter(error);
       await new Promise<void>(resolve => setTimeout(resolve, 1));
     }
   }
@@ -50,6 +54,5 @@ try {
 } finally {
   admission.release(); machine.release();
   if (process.connected) disconnect();
-  // A worker never closes its lifetime listener; exiting releases it.
   process.exit();
 }

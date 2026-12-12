@@ -75,7 +75,7 @@ function settleAttempt(database: AuthorityDatabase, runId: string, attempt: numb
       : { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
   ];
   for (const dependency of evidence) if ("checkpoint" in dependency) runCheckpoints.insert(dependency.checkpoint);
-  const built = buildRunResult(descriptor, run, evidence, manualClock(new Date(at)));
+  const built = buildRunResult(descriptor, run, evidence, { clock: manualClock(new Date(at)) });
   const { resultDigest, workflowId, descriptorVersion, contractFingerprint } = built.record;
   return database.runLifecycle.terminalizeSuccess({
     result: built.record,

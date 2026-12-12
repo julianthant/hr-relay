@@ -107,10 +107,10 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Quit to verified backup (detached finisher)")?.samples).toEqual([31_000]);
 });
 
-it("marks a skipped screen's reads with its note in place of a verdict", () => {
-  const measures = checkpointMeasures([launch], ["Queue", "OCR review"], { skipped: { screens: ["OCR review"], note: "not seeded (#2712)" } }).map(summarizeMeasure);
+it("reports missing OCR reads as unmeasured", () => {
+  const measures = checkpointMeasures([launch], ["Queue", "OCR review"]).map(summarizeMeasure);
   const table = checkpointTable(measures);
-  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | not seeded (#2712) |");
+  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | unmeasured |");
   expect(table).toContain("| Queue warm read | ms | 80.0 | 80.0 | 80.0–80.0 | 1 | p95 ≤ 150 | met |");
 });
 
