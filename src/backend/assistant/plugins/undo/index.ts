@@ -171,9 +171,26 @@ function restorePriorWorkbook(details: SheetEdit, library: ReturnType<UndoDeps["
     before: "Attachment contents", after: "Previous contents" };
 }
 
+function reverseCell(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner,
+  state: { owner: EditOwner; current: WorkbookLibraryEntry; result: (command: SheetEdit["command"], saved: WorkbookLibraryEntry, before: string, after: string) => Reversal }): Reversal {
+  const { owner, current, result } = state;
+  const { libraryId, prior, next, location } = details;
+  if (location.kind !== "cell") return refused();
+  const findCell = (workbook: ReturnType<typeof encodeEditableWorkbook>) =>
+    workbook.sheets.find(sheet => sheet.id === location.sheetId)?.rows.find(row => row.id === location.rowId)?.cells[location.column];
+  const workbook = encodeEditableWorkbook(library.read(libraryId).workbook), cell = findCell(workbook);
+  if (cell === undefined || cell.richText !== undefined || cell.hyperlink !== undefined || !same(cell.value, next)) return stale();
+  cell.value = WorkbookCellChangeSchema.shape.oldValue.parse(prior);
+  const write = edits.workbooks().operatorOperation(libraryId, owner.id, { kind: "save", expectedVersion: current.version, workbook });
+  if (write.state !== "applied") return refused();
+  const saved = localEntry(library, libraryId), cellAfter = findCell(encodeEditableWorkbook(library.read(libraryId).workbook));
+  restored(saved.version === write.version && cellAfter !== undefined && same(cellAfter.value, prior));
+  return result("save", saved, display(next), display(prior));
+}
+
 function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
   if (details.command === "prior-unproved") throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");
-  const { libraryId, prior, next, location } = details;
+  const { libraryId, prior, next } = details;
   const entry = () => localEntry(library, libraryId);
   const current = entry();
   if (current.version !== details.ownerRevision.version || current.state.revision !== details.ownerRevision.revision) return stale();
@@ -183,19 +200,7 @@ function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbook
   const result = (command: SheetEdit["command"], saved: WorkbookLibraryEntry, before: string, after: string): Reversal => ({
     details: { ...details, command, ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: next, next: prior }, before, after,
   });
-  if (details.command === "save") {
-    if (location.kind !== "cell") return refused();
-    const findCell = (workbook: ReturnType<typeof encodeEditableWorkbook>) =>
-      workbook.sheets.find(sheet => sheet.id === location.sheetId)?.rows.find(row => row.id === location.rowId)?.cells[location.column];
-    const workbook = encodeEditableWorkbook(library.read(libraryId).workbook), cell = findCell(workbook);
-    if (cell === undefined || cell.richText !== undefined || cell.hyperlink !== undefined || !same(cell.value, next)) return stale();
-    cell.value = WorkbookCellChangeSchema.shape.oldValue.parse(prior);
-    const write = edits.workbooks().operatorOperation(libraryId, owner.id, { kind: "save", expectedVersion: current.version, workbook });
-    if (write.state !== "applied") return refused();
-    const saved = entry(), cellAfter = findCell(encodeEditableWorkbook(library.read(libraryId).workbook));
-    restored(saved.version === write.version && cellAfter !== undefined && same(cellAfter.value, prior));
-    return result("save", saved, display(next), display(prior));
-  }
+  if (details.command === "save") return reverseCell(details, library, edits, { owner, current, result });
   const types = library.types(), inverse = sheetChange(details, current, types);
   if (!same(inverse.current, next)) return stale();
   const change = WorkbookLibraryChangeSchema.parse(inverse.change);
@@ -208,20 +213,8 @@ function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbook
   return result(change.kind, saved, inverse.before, inverse.after);
 }
 
-export function undoPlugin(deps: UndoDeps): AssistantPlugin {
-  const { edits, appliedEdits, settingsRecord } = deps;
-  if (edits === undefined || appliedEdits === undefined || settingsRecord === undefined) return { domain: "undo", tools: [] };
-  const entries = (actorId: string) => {
-    const now = appliedEdits.clock.now(), day = searchPartitionDay(now);
-    return appliedEdits.list(`${day}T00:00:00.000Z`).filter(row => row.actorId === actorId && Date.parse(row.committedAt) <= now.getTime()
-      && searchPartitionDay(new Date(row.committedAt)) === day)
-      .sort((left, right) => Date.parse(right.committedAt) - Date.parse(left.committedAt));
-  };
-  const notificationTitle = (row: AssistantAppliedEdit) => {
-    const notice = row.details.kind === "notifications" ? edits.notification(row.details.notificationId) : undefined;
-    return notice?.actorId === row.actorId ? notice.title : undefined;
-  };
-  return { domain: "undo", tools: [{
+function listEdits(entries: (actorId: string) => AssistantAppliedEdit[], notificationTitle: (row: AssistantAppliedEdit) => string | undefined): AssistantPlugin["tools"][number] {
+  return {
     kind: "read", tier: "read", name: "list_today_edits", parameters: List, output: Listed, privacy: [],
     description: "Find your assistant edits today. For latest-unsupported, say the latest edit cannot be undone. For more-matches, ask them to say undo with a kind or target name. Otherwise for multiple matches, reply with one '- [[U…]]' line per edit, then 'Which edit should I undo?'",
     async invoke(input, context) {
@@ -241,7 +234,23 @@ export function undoPlugin(deps: UndoDeps): AssistantPlugin {
         return { edit: token, label: Labels[row.details.kind] };
       }) };
     },
-  }, {
+  };
+}
+
+export function undoPlugin(deps: UndoDeps): AssistantPlugin {
+  const { edits, appliedEdits, settingsRecord } = deps;
+  if (edits === undefined || appliedEdits === undefined || settingsRecord === undefined) return { domain: "undo", tools: [] };
+  const entries = (actorId: string) => {
+    const now = appliedEdits.clock.now(), day = searchPartitionDay(now);
+    return appliedEdits.list(`${day}T00:00:00.000Z`).filter(row => row.actorId === actorId && Date.parse(row.committedAt) <= now.getTime()
+      && searchPartitionDay(new Date(row.committedAt)) === day)
+      .sort((left, right) => Date.parse(right.committedAt) - Date.parse(left.committedAt));
+  };
+  const notificationTitle = (row: AssistantAppliedEdit) => {
+    const notice = row.details.kind === "notifications" ? edits.notification(row.details.notificationId) : undefined;
+    return notice?.actorId === row.actorId ? notice.title : undefined;
+  };
+  return { domain: "undo", tools: [listEdits(entries, notificationTitle), {
     kind: "change", tier: "write-local", name: "undo_edit", parameters: Selection, output: AssistantChangeOutput, privacy: [],
     description: "Undo one edit from list_today_edits on an explicit undo request naming it. If several edits match, ask which. A reply such as 'undo edit 1' selects Edit 1.",
     async change(input, context) {

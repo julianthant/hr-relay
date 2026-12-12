@@ -24,11 +24,10 @@ function appendRows(parts: AssistantReplyPart[], rows: AssistantInline[][]): voi
   for (let index = 0; index < rows.length; index += 20) parts.push({ kind: "bullets", report: "separations-cross-check", items: rows.slice(index, index + 20) });
 }
 
-export function renderSeparationsCrossCheck(result: Readonly<{ observations: readonly CrossCheckObservation[]; stopped: boolean;
-  startRefusal: AssistantFailureCode | undefined; stopUnconfirmed: number }>, total: number): CrossCheckReply {
+function compareRows(observations: readonly CrossCheckObservation[]) {
   const differences: AssistantInline[][] = [], missing: AssistantInline[][] = [];
   let matches = 0, unavailable = 0;
-  for (const observation of result.observations) {
+  for (const observation of observations) {
     const { row, result: outcome } = observation;
     if (outcome.state === "not-found") missing.push([bold(row.fields.name), plain(` · ${row.position} · `), link(observation)]);
     if (outcome.state === "unavailable") unavailable++;
@@ -43,6 +42,12 @@ export function renderSeparationsCrossCheck(result: Readonly<{ observations: rea
     if (changed.length === 0) matches++;
     else differences.push([bold(nameDiffers ? row.position : row.fields.name), ...changed, plain(" · "), link(observation)]);
   }
+  return { matches, unavailable, differences, missing };
+}
+
+export function renderSeparationsCrossCheck(result: Readonly<{ observations: readonly CrossCheckObservation[]; stopped: boolean;
+  startRefusal: AssistantFailureCode | undefined; stopUnconfirmed: number }>, total: number): CrossCheckReply {
+  const { matches, unavailable, differences, missing } = compareRows(result.observations);
   const checked = matches + differences.length + missing.length;
   const lead = `${result.stopped ? "Stopped. " : ""}Checked ${String(checked)}${checked === total ? "" : ` of ${String(total)}`} rows against UCPath.`;
   const parts: AssistantReplyPart[] = [text(plain(lead))];

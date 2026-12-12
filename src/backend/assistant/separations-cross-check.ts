@@ -37,7 +37,6 @@ export interface CrossCheckPorts {
   clock: Clock;
 }
 
-/** The workbook and any conflicting row selections have to come from the operator's request. */
 function separationsCrossCheckIntent(text: string) {
   const match = /^(?:please\s+)?(?:check|compare)\s+(?:the\s+)?(.+?)\s+(?:against|with)\s+UCPath\b\s*(.*?)\s*[.!?]?$/iu.exec(text.trim());
   if (match === null) return undefined;
@@ -63,13 +62,50 @@ function dateCell(value: unknown, readAt: string): { date: string; dateKey: stri
   return undefined;
 }
 
-export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLibraryEntry,
-  selectedPositions: readonly string[]): readonly CrossCheckRow[] | CrossCheckReply {
-  const library = ports.workbooks(), entry = library.catalog().find(candidate => candidate.libraryId === selected.libraryId);
+type Capture = ReturnType<ReturnType<CrossCheckPorts["workbooks"]>["createReferenceCapture"]>;
+function collectRows(snapshot: ReturnType<Capture>, index: number, readAt: string, byEid: Map<string, CrossCheckRow[]>) {
+  for (const [offset, item] of snapshot.rows.entries()) {
+    const location = position(index + 1, offset + 1), values = item.matches[0]?.values;
+    const employeeId = values?.eid;
+    const eid = EidSchema.safeParse(typeof employeeId === "number" ? String(employeeId) : typeof employeeId === "string" ? employeeId.trim() : undefined);
+    const name = typeof values?.fullName === "string" ? values.fullName.trim() : "";
+    const date = dateCell(values?.separationDate, readAt);
+    if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I couldn't check ${location} because it needs a valid EID, name and termination date.`);
+    const row = { position: location, fields: { eid: eid.data, name, date: date.date }, dateKey: date.dateKey };
+    const prior = byEid.get(row.fields.eid);
+    if (prior === undefined) byEid.set(row.fields.eid, [row]);
+    else prior.push(row);
+  }
+  return undefined;
+}
+
+function resolveRows(byEid: Map<string, CrossCheckRow[]>, selectedPositions: readonly string[]) {
+  const requested = new Set(selectedPositions), result: CrossCheckRow[] = [];
+  for (const copies of byEid.values()) {
+    const resolved = resolveWorksheetRows(copies, row => row.fields);
+    if (resolved.state === "resolved") result.push(resolved.row);
+    if (resolved.state !== "ambiguous") continue;
+    const chosen = copies.filter(row => requested.has(row.position));
+    if (chosen.length !== 1) return crossCheckNotice(`To resolve the conflicting EID in ${copies.map(row => row.position).join(", ")}, ask again using one of those rows.`);
+    requested.delete(chosen[0].position);
+    result.push(chosen[0]);
+  }
+  return requested.size === 0 ? result : crossCheckNotice("A selected row does not match a conflicting tracker row.");
+}
+
+function currentTracker(entry: WorkbookLibraryEntry | undefined, selected: WorkbookLibraryEntry) {
   if (entry === undefined || entry.state.removed || entry.version !== selected.version || entry.state.revision !== selected.state.revision)
     return crossCheckNotice("The workbook changed while I was preparing the cross-check. Ask again to check the current content.");
   if (!["separations", "separations tracker"].includes(normalize(entry.type.name)) || entry.type.keyFieldId !== "eid"
     || FIELDS.some(field => !entry.type.fields.includes(field))) return crossCheckNotice("I can only cross-check a Separations tracker.");
+  return entry;
+}
+
+export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLibraryEntry,
+  selectedPositions: readonly string[]): readonly CrossCheckRow[] | CrossCheckReply {
+  const library = ports.workbooks(), candidate = library.catalog().find(candidate => candidate.libraryId === selected.libraryId);
+  const entry = currentTracker(candidate, selected);
+  if ("parts" in entry) return entry;
   const byEid = new Map<string, CrossCheckRow[]>();
   const read = library.createReferenceCapture(), readAt = ports.clock.now().toISOString();
   let rows = 0;
@@ -82,18 +118,8 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
       const snapshot = read({ kind: "selected-source", typeId: entry.type.id, keyFieldId: "eid", fields: [...FIELDS], writableFields: [],
         mode: "all", keys: [], libraryId: entry.libraryId, sheetId: sheet.id, expectedVersion: entry.version });
       rows += snapshot.rows.length;
-      for (const [offset, item] of snapshot.rows.entries()) {
-        const location = position(index + 1, offset + 1), values = item.matches[0]?.values;
-        const employeeId = values?.eid;
-        const eid = EidSchema.safeParse(typeof employeeId === "number" ? String(employeeId) : typeof employeeId === "string" ? employeeId.trim() : undefined);
-        const name = typeof values?.fullName === "string" ? values.fullName.trim() : "";
-        const date = dateCell(values?.separationDate, readAt);
-        if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I couldn't check ${location} because it needs a valid EID, name and termination date.`);
-        const row = { position: location, fields: { eid: eid.data, name, date: date.date }, dateKey: date.dateKey };
-        const prior = byEid.get(row.fields.eid);
-        if (prior === undefined) byEid.set(row.fields.eid, [row]);
-        else prior.push(row);
-      }
+      const error = collectRows(snapshot, index, readAt, byEid);
+      if (error !== undefined) return error;
     }
   } catch (error) {
     if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't read the selected Separations tracker and its required columns.");
@@ -101,17 +127,7 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
   }
   if (rows > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(rows)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);
   if (rows === 0) return crossCheckNotice("This Separations tracker has no rows to check.");
-  const requested = new Set(selectedPositions), result: CrossCheckRow[] = [];
-  for (const copies of byEid.values()) {
-    const resolved = resolveWorksheetRows(copies, row => row.fields);
-    if (resolved.state === "resolved") result.push(resolved.row);
-    if (resolved.state !== "ambiguous") continue;
-    const chosen = copies.filter(row => requested.has(row.position));
-    if (chosen.length !== 1) return crossCheckNotice(`To resolve the conflicting EID in ${copies.map(row => row.position).join(", ")}, ask again using one of those rows.`);
-    requested.delete(chosen[0].position);
-    result.push(chosen[0]);
-  }
-  return requested.size === 0 ? result : crossCheckNotice("A selected row does not match a conflicting tracker row.");
+  return resolveRows(byEid, selectedPositions);
 }
 
 async function waitForCheck(runs: CrossCheckPorts["runs"], runId: string, signal: AbortSignal): Promise<RunRecord | undefined> {
@@ -130,7 +146,7 @@ async function waitForCheck(runs: CrossCheckPorts["runs"], runId: string, signal
   }
 }
 
-export async function runSeparationsCrossCheck(input: Readonly<{
+type CheckInput = Readonly<{
   rows: readonly CrossCheckRow[];
   start(entries: readonly string[]): Promise<readonly RunRecord[]>;
   runs: CrossCheckPorts["runs"];
@@ -138,10 +154,42 @@ export async function runSeparationsCrossCheck(input: Readonly<{
   operatorStopped(): boolean;
   assertOwner(): void;
   progress(completed: number): void;
-}>) {
-  const { rows, runs, signal, operatorStopped } = input, observations: CrossCheckObservation[] = [];
+}>;
+function admittedRow(admitted: RunRecord, members: Map<string, CrossCheckRow[]>) {
+  const parsed = UcpathCheckInput.safeParse(admitted.input.parsed.value);
+  const row = parsed.success ? members.get(parsed.data.emplId) : undefined;
+  if (row === undefined || admitted.envelope.workflow !== "ucpath-check" || admitted.envelope.dryRun) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+  members.delete(row.fields.eid);
+  return row;
+}
+
+async function observeCheck(input: CheckInput, admitted: RunRecord, members: Map<string, CrossCheckRow[]>, counts: { completed: number; stopUnconfirmed: number }): Promise<CrossCheckObservation | undefined> {
+  const { runs, signal, operatorStopped } = input;
+  const row = admittedRow(admitted, members);
+  const runId = admitted.envelope.runId;
+  let current = await waitForCheck(runs, runId, signal);
+  input.assertOwner();
+  if (operatorStopped() && current !== undefined && current.lifecycle.state !== "terminal") {
+    if (!await runs.cancel(current)) counts.stopUnconfirmed++;
+    input.assertOwner();
+    current = runs.read(runId);
+  }
+  if (current?.lifecycle.state !== "terminal") return undefined;
+  if (current.lifecycle.outcome !== "cancelled") input.progress(++counts.completed);
+  if (current.lifecycle.outcome !== "done") return undefined;
+  try {
+    const result: CrossCheckObservation["result"] = runs.result(runId, current.version) ?? { state: "unavailable", code: "ASSISTANT_READ_UNAVAILABLE" };
+    return { row, run: current, result };
+  } catch (error) {
+    if (!(error instanceof AssistantToolRefusal)) throw error;
+    return { row, run: current, result: { state: "unavailable", code: error.code } };
+  }
+}
+
+export async function runSeparationsCrossCheck(input: CheckInput) {
+  const { rows, signal, operatorStopped } = input, observations: CrossCheckObservation[] = [];
   const limit = ASSISTANT_START_ROWS_MAX;
-  let completed = 0, stopUnconfirmed = 0;
+  const counts = { completed: 0, stopUnconfirmed: 0 };
   let startRefusal: AssistantFailureCode | undefined;
   for (let offset = 0; offset < rows.length && !signal.aborted; offset += limit) {
     const wave = rows.slice(offset, offset + limit), members = new Map(wave.map(row => [row.fields.eid, row]));
@@ -154,34 +202,11 @@ export async function runSeparationsCrossCheck(input: Readonly<{
       break;
     }
     input.assertOwner();
-    const outcomes = await Promise.all(started.map(async (admitted): Promise<CrossCheckObservation | undefined> => {
-      const parsed = UcpathCheckInput.safeParse(admitted.input.parsed.value);
-      const row = parsed.success ? members.get(parsed.data.emplId) : undefined;
-      if (row === undefined || admitted.envelope.workflow !== "ucpath-check" || admitted.envelope.dryRun) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-      members.delete(row.fields.eid);
-      const runId = admitted.envelope.runId;
-      let current = await waitForCheck(runs, runId, signal);
-      input.assertOwner();
-      if (operatorStopped() && current !== undefined && current.lifecycle.state !== "terminal") {
-        if (!await runs.cancel(current)) stopUnconfirmed++;
-        input.assertOwner();
-        current = runs.read(runId);
-      }
-      if (current?.lifecycle.state !== "terminal") return undefined;
-      if (current.lifecycle.outcome !== "cancelled") input.progress(++completed);
-      if (current.lifecycle.outcome !== "done") return undefined;
-      try {
-        const result: CrossCheckObservation["result"] = runs.result(runId, current.version) ?? { state: "unavailable", code: "ASSISTANT_READ_UNAVAILABLE" };
-        return { row, run: current, result };
-      } catch (error) {
-        if (!(error instanceof AssistantToolRefusal)) throw error;
-        return { row, run: current, result: { state: "unavailable", code: error.code } };
-      }
-    }));
+    const outcomes = await Promise.all(started.map(admitted => observeCheck(input, admitted, members, counts)));
     observations.push(...outcomes.flatMap(observation => observation === undefined ? [] : [observation]));
     if (members.size > 0) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
   }
-  return { observations, stopped: operatorStopped(), startRefusal, stopUnconfirmed };
+  return { observations, stopped: operatorStopped(), startRefusal, stopUnconfirmed: counts.stopUnconfirmed };
 }
 
 export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined, message: string, references: AssistantReferenceTable) {

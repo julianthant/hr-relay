@@ -20,8 +20,8 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
   const { store } = options;
   const now = () => options.clock.now().toISOString();
   return Object.freeze({
-    change(conversationId: string, runId: string, kind: RunWatchScope["kind"], action: "add" | "remove",
-      request: Readonly<{ selected?: string | undefined; number?: number | undefined }>): AssistantReplyPart {
+    change(...[conversationId, runId, kind, action, request]: [conversationId: string, runId: string, kind: RunWatchScope["kind"],
+      action: "add" | "remove", request: Readonly<{ selected?: string | undefined; number?: number | undefined }>]): AssistantReplyPart {
       options.assertCurrent();
       options.atomic(() => {
         const requestedId = request.selected ?? (request.number === undefined ? undefined : store.runIdByNumber(request.number));

@@ -1,0 +1,187 @@
+import type { AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
+import {
+  AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantM1RespondEnvelope,
+  ASSISTANT_FAILURES, type AssistantReplyPart, type AssistantFailureCode, type AssistantM1ConversationWire,
+} from "../../models/dashboard/assistant.js";
+import { type AssistantM1Acceptance, type AssistantQueuedTurn, AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
+import { emitFaultWithCauses } from "../logs/debug-events.js";
+import { AuthoritySourceClosureUnprovedError } from '../storage/source-closure.js';
+import { z } from "zod";
+import { ChatGptResourceClosureUnprovedError, ChatGptAccountError } from "../accounts/chatgpt-account-service.js";
+import { SectionUnavailableError, TargetNotFoundError } from "../runs/commands/refusals.js";
+import { PreflightAdmissionRefusal } from "../../rules/preflight/preflight-admission.js";
+import { AssistantReferenceError, createAssistantReferences, maskOperatorText } from "./references.js";
+import { AssistantAuthorizationError } from "./authorization.js";
+import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
+import { assistantProposalParts, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
+import { isChainRetry, type AssistantChains } from "./chains.js";
+import type { AssistantM1ServiceOptions } from "./service.js";
+
+export class AssistantModelChangedError extends Error {}
+export class AssistantProtocolError extends Error {}
+export const closure = (error: unknown) => error instanceof ChatGptResourceClosureUnprovedError || error instanceof AuthoritySourceClosureUnprovedError;
+export function toolRefusalCode(error: unknown): AssistantFailureCode | undefined {
+  if (error instanceof AssistantToolRefusal) return error.code;
+  if (error instanceof AssistantReferenceError) return error.reason === "reference-limit" ? "ASSISTANT_LIMIT" : "ASSISTANT_READ_STALE";
+  if (error instanceof TargetNotFoundError || error instanceof SectionUnavailableError) return "ASSISTANT_READ_UNAVAILABLE";
+  if (error instanceof AssistantAuthorizationError) return error.code;
+  if (error instanceof PreflightAdmissionRefusal) return error.reason === "blocked" ? "RUN_START_READINESS_BLOCKED"
+    : error.reason === "stale" || error.reason === "observation-changed" ? "RUN_START_READINESS_CHANGED" : "RUN_START_READINESS_UNAVAILABLE";
+  return undefined;
+}
+export class AssistantInferenceFenceError extends ChatGptAccountError {
+  constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
+}
+export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
+  | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
+      assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
+      chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
+type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
+export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
+  parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
+  modelText: proposal.failure !== undefined ? "The proposal failed preflight."
+    : proposal.rows.length === 0 ? "Every row was skipped as a duplicate."
+      : `Prepared ${String(proposal.rows.length)} rows for typed yes.`,
+});
+export const noReply = (reason: AssistantFailureCode): AssistantM1RespondEnvelope => ({ kind: "result", result: { state: "no-reply", reason, canRetry: false, turn: null } });
+export const repeated = (value: Extract<AssistantM1Acceptance, { state: "repeat" }>): AssistantM1RespondEnvelope => ({ kind: "delivery",
+  receipt: { conversationId: value.acceptedTurn.conversationId, messageId: value.acceptedTurn.messageId, ordinal: value.ordinal,
+    revision: value.revision, delivery: value.delivery }, acceptedTurn: value.acceptedTurn, usage: value.usage, history: { state: "observed" } });
+function accountFailure(error: ChatGptAccountError): AssistantFailureCode | undefined {
+  const mapped = { CHATGPT_USAGE_LIMIT: "ASSISTANT_USAGE_LIMIT", CHATGPT_PLAN_DISABLED: "ASSISTANT_PLAN_DISABLED",
+    CHATGPT_ACCOUNT_EXPIRED: "ASSISTANT_ACCOUNT_EXPIRED", CHATGPT_ASSISTANT_REFUSED: "ASSISTANT_RESPONSE_REFUSED",
+    CHATGPT_OCR_CANCELLED: "ASSISTANT_CANCELLED", CHATGPT_OCR_INCOMPLETE: "ASSISTANT_RESPONSE_INCOMPLETE",
+    CHATGPT_OCR_FAILED: "ASSISTANT_RESPONSE_FAILED", CHATGPT_OCR_INVALID: "ASSISTANT_INVALID" } as const;
+  for (const [code, reason] of Object.entries(mapped)) if (error.code === code) return reason;
+  const parsed = z.enum(Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]).safeParse(error.code);
+  if (parsed.success) return parsed.data;
+  return undefined;
+}
+
+function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal: AbortSignal): AssistantFailureCode {
+  if (error instanceof AssistantInferenceFenceError) return failureCode(options, error.fence, signal);
+  if (closure(error)) return "CHATGPT_RESOURCE_CLOSURE_UNPROVED";
+  if (signal.aborted) return "ASSISTANT_CANCELLED";
+  if (error instanceof AssistantHistoryRefusal || error instanceof AssistantToolRefusal) return error.code;
+  if (error instanceof AssistantReferenceError) return error.reason === "reference-limit" ? "ASSISTANT_LIMIT" : "ASSISTANT_READ_STALE";
+  if (error instanceof AssistantModelChangedError) return "ASSISTANT_MODEL_CHANGED";
+  if (error instanceof ChatGptAccountError) {
+    const reason = accountFailure(error);
+    if (reason !== undefined) return reason;
+  }
+  if (error instanceof AssistantProtocolError || error instanceof z.ZodError || error instanceof SyntaxError) return "ASSISTANT_INVALID";
+  emitFaultWithCauses(options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "unclassified-failure", code: "ASSISTANT_UNAVAILABLE" });
+  return "ASSISTANT_UNAVAILABLE";
+}
+
+export function serviceState(options: AssistantM1ServiceOptions) {
+  const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
+  const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
+  const draining = new Set<Promise<void>>();
+  const liveAnswers = new Map<string, string>();
+  const operatorStop = Symbol('assistant-stop-turn');
+  const atomic = options.atomic ?? (work => work());
+  const skipped = new Map<string, Readonly<{ replyId: string; epoch: number; include: NonNullable<AssistantProposalDraft["include"]> }>>();
+  const now = () => options.clock.now().toISOString();
+  const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
+    || options.chains !== undefined && isChainRetry(text);
+  const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
+  return { options, references, live, crossChecks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+    answerCommand, failure, queueClosed: false, staging: false };
+}
+
+export type ServiceState = ReturnType<typeof serviceState>;
+type Incoming = { request: z.output<typeof AssistantM1RequestSchema>; signal: AbortSignal; queued: AssistantQueuedTurn | undefined;
+  controller: AbortController; accepted?: Accepted };
+function turnOwner(state: ServiceState, incoming: Incoming) {
+  const { options, now } = state;
+  const { request, signal, queued, controller } = incoming;
+  const { conversationId, messageId, approvalMode } = request;
+  signal.throwIfAborted();
+  const owner = { ...options.owner() };
+  const assertOwner = () => {
+    options.assertComposition?.();
+    const current = options.owner(), { accepted } = incoming;
+    if (current.profileId !== owner.profileId || current.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
+    if (accepted !== undefined && (accepted.acceptedTurn.profileId !== owner.profileId || accepted.acceptedTurn.epoch !== owner.epoch)) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
+  };
+  const original = () => ({ conversationId, messageId, text: request.message, subjectRef: request.subjectRef ?? null, attachments: request.attachments ?? [], now: now() });
+  assertOwner();
+  const history = options.history();
+  return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
+}
+
+function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
+  const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request } = ctx;
+  const selected = queued === undefined ? options.selectedModel() : { preference: queued.preference };
+  const modelCurrent = () => { try { if ('assertCurrent' in selected) selected.assertCurrent(); } catch (error) { if (closure(error)) throw error; throw new AssistantModelChangedError(); } };
+  const assertRetained = () => {
+    assertOwner(); modelCurrent();
+    if (incoming.accepted !== undefined && !history.sending(incoming.accepted, now())) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
+  };
+  const assertCurrent = () => {
+    signal.throwIfAborted(); assertRetained();
+  };
+  assertCurrent();
+  const table = references.table(conversationId, owner, history.nextOrdinal(conversationId, now()));
+  const masked = table.assemble(() => maskOperatorText(request.message, table));
+  return { ...ctx, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
+}
+
+function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
+  const { options, conversationId, queued, answerCommand, request, liveAnswers, messageId } = ctx;
+  const open = options.proposals?.open(conversationId), shown = open?.snapshot;
+  const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
+  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
+  const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
+  const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
+  const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
+  return { shown, lostAnswer, retryChain, typedYes, includeAnyway };
+}
+
+function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
+  const { history, conversationId, now, skipped, owner } = ctx;
+  const intent = answerIntent(ctx);
+  const { shown, typedYes, includeAnyway } = intent;
+  const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
+  const candidate = skipped.get(conversationId);
+  const include = candidate !== undefined && candidate.replyId === latest?.id && candidate.epoch === owner.epoch ? candidate.include : undefined;
+  const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
+    ? { proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId: shown.renderedMessageId, renderedDigest: shown.renderedDigest } : null;
+  const failedReply = latest?.payload.recording.kind === "reply" && latest.payload.parts.some(part => part.kind === "text" && part.runs[0]?.kind === "failure");
+  return { ...intent, include, proposalAnswer, failedReply };
+}
+
+export function admitTurn(state: ServiceState, incoming: Incoming) {
+  const ownerContext = turnOwner(state, incoming);
+  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic, liveAnswers, messageId, controller, live, skipped } = ownerContext;
+  const prior = history.repeat(original());
+  if (prior !== undefined) {
+    if (prior.acceptedTurn.profileId !== owner.profileId || prior.acceptedTurn.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
+    assertOwner();
+    return { repeat: AssistantM1RespondEnvelopeSchema.parse(repeated(prior)) };
+  }
+  const ctx = prepareRequest(ownerContext, incoming);
+  const { masked } = ctx;
+  const answer = bindAnswer(ctx);
+  const { shown, proposalAnswer, retryChain } = answer;
+  const { acceptance, priorChain } = atomic(() => {
+    const acceptance = history.accept({ ...original(), expectedRevision: request.expectedRevision, modelText: masked, proposalAnswer,
+      ...(queued === undefined ? {} : { queued: true as const }) });
+    if (acceptance.state === "accepted" && shown !== undefined && proposalAnswer === null) {
+      options.proposals?.supersede(conversationId);
+      if (shown.chainSteps !== undefined) options.chains?.stopWaitingForAnswer(conversationId, shown.id);
+    }
+    const priorChain = retryChain || proposalAnswer !== null && shown?.chainSteps !== undefined ? options.chains?.latest(conversationId) : undefined;
+    return { acceptance, priorChain };
+  });
+  if (acceptance.state === "repeat") return { repeat: AssistantM1RespondEnvelopeSchema.parse(repeated(acceptance)) };
+  incoming.accepted = acceptance;
+  if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
+  live.set(conversationId, { messageId, controller });
+  skipped.delete(conversationId);
+  const calls: (AssistantCallUsage | undefined)[] = [];
+  return { active: { ...ctx, ...answer, calls, acceptance, priorChain, effectful: false } };
+}
+
+export type ActiveTurn = NonNullable<ReturnType<typeof admitTurn>["active"]>;

@@ -29,7 +29,7 @@ const noProof = "I don’t have a finished check that proves this record saved i
 const conflict = "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
 
 export function prepareRunAction(input: z.output<typeof runActionParameters>, run: RunRecord, context: AssistantToolContext,
-  workflow: string, display: () => AssistantProposalRow["display"], read: ReadSaveDecision | undefined): AssistantProposalDraft {
+  ...[workflow, display, read]: [workflow: string, display: () => AssistantProposalRow["display"], read: ReadSaveDecision | undefined]): AssistantProposalDraft {
   const runId = run.envelope.runId, expectedVersion = run.version;
   const base = { dryRun: false, options: null } as const;
   if (input.action !== "answer-save") {
@@ -38,10 +38,20 @@ export function prepareRunAction(input: z.output<typeof runActionParameters>, ru
     return { ...base, label: `${verb} ${workflow}`, effect: "Changes only this run in the queue.", rows: [{ title: run.displayName ?? workflow,
       display: display(), operation: { kind: "run-action", runId, expectedVersion, action: input.action } }] };
   }
+  return prepareSaveAnswer(input, run, context, read);
+}
+
+function prepareSaveAnswer(input: z.output<typeof runActionParameters>, run: RunRecord, context: AssistantToolContext, read: ReadSaveDecision | undefined): AssistantProposalDraft {
   if (run.lifecycle.state !== "parked-write") return refusal("I can only answer a waiting UCPath save decision.");
   if (hasProtectedSubject(run.input.parsed.protectedBindings)) return refusal(noProof);
   const check = input.check === null ? null : context.references.resolve(input.check, ["R"]);
-  const proof = read?.(runId, check?.target ?? null);
+  const proof = read?.(run.envelope.runId, check?.target ?? null);
+  return saveAnswer(run, check, proof);
+}
+
+function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: SaveDecisionReview | undefined): AssistantProposalDraft {
+  const runId = run.envelope.runId, expectedVersion = run.version;
+  const base = { dryRun: false, options: null } as const;
   if (proof?.state === "ineligible") return refusal("I can only answer a waiting UCPath save decision.");
   if (proof?.state === "unbound") return refusal("I can’t prove which UCPath transaction belongs to this decision.");
   if (proof?.state === "conflict") return refusal(conflict);

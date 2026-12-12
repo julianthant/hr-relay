@@ -13,11 +13,8 @@ const searchProof = schemaBoundValueSchema(SearchPersonOrgOutputSchema, deriveSc
 const unavailable = () => new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
 type UcpathCheckIdentity = Readonly<{ id: string; version: number }>;
 
-export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord, workflow: UcpathCheckIdentity) {
-  const { envelope, lifecycle, completion } = run;
-  if (envelope.workflow !== workflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== workflow.version
-    || hasProtectedSubject(run.input.parsed.protectedBindings)) throw unavailable();
-  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return null;
+function finishedResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord) {
+  const { envelope, completion } = run;
   const result = repositories.runResults.get(envelope.runId);
   if (result === undefined || completion?.kind !== "done" || completion.resultDigest !== result.resultDigest
     || result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
@@ -29,6 +26,25 @@ export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, 
   return parsed.data;
 }
 
+export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord, workflow: UcpathCheckIdentity) {
+  const { envelope, lifecycle } = run;
+  if (envelope.workflow !== workflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== workflow.version
+    || hasProtectedSubject(run.input.parsed.protectedBindings)) throw unavailable();
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return null;
+  return finishedResult(repositories, run);
+}
+
+function searchCandidate(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord) {
+  const { envelope, claimGeneration } = run;
+  const search = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, "search-person", envelope.attempt, claimGeneration, envelope.runId);
+  if (search?.runId !== envelope.runId || search.descriptorVersion !== envelope.descriptorVersion || search.contractFingerprint !== envelope.contractFingerprint)
+    throw unavailable();
+  const evidence = searchProof.safeParse(search.output);
+  if (!evidence.success) throw unavailable();
+  const { results, selection } = evidence.data.value;
+  return { results, selection };
+}
+
 export function readCrossCheckResult(repositories: Pick<AuthorityRepositories, "runResults" | "runCheckpoints">,
   run: RunRecord, workflow: UcpathCheckIdentity): CrossCheckResult | null {
   const input = UcpathCheckInput.safeParse(run.input.parsed.value), settled = readUcpathCheckResult(repositories, run, workflow);
@@ -38,13 +54,7 @@ export function readCrossCheckResult(repositories: Pick<AuthorityRepositories, "
   if (!parsed.success) throw unavailable();
   const result = parsed.data;
   if (result.state !== "found") return result;
-  const { envelope, claimGeneration } = run;
-  const search = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, "search-person", envelope.attempt, claimGeneration, envelope.runId);
-  if (search?.runId !== envelope.runId || search.descriptorVersion !== envelope.descriptorVersion || search.contractFingerprint !== envelope.contractFingerprint)
-    throw unavailable();
-  const evidence = searchProof.safeParse(search.output);
-  if (!evidence.success) throw unavailable();
-  const { results, selection } = evidence.data.value;
+  const { results, selection } = searchCandidate(repositories, run);
   const [candidate] = results;
   if (results.length !== 1 || candidate === undefined || candidate.emplId !== input.data.emplId || selection.status !== "resolved"
     || selection.selected.emplId !== candidate.emplId || candidate.employeeStatus !== result.jobStatus

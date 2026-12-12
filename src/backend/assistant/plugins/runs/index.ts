@@ -30,40 +30,29 @@ function runRow(result: CrossDateSearchResult, context: AssistantToolContext, wo
     version: result.metadata.version, dryRun: result.dryRun, failureCode: result.metadata.failureCode });
 }
 
-export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin {
-  const findParameters = z.strictObject({ workflow: WorkflowIdSchema.nullable(), status: CrossDateSearchStateFacetSchema.nullable(), day: z.iso.date().nullable(), limit: z.number().int().min(1).max(20) });
-  const runParameters = z.strictObject({ run: referenceSchema("R") });
-  const logsParameters = z.strictObject({ run: referenceSchema("R"), last: z.number().int().min(1).max(40) });
-  const ReadRun = z.strictObject({
-    run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: QueueStatusSchema,
-    attempt: z.number().int().positive(), version: z.number().int().positive(),
-    gate: z.strictObject({ state: z.enum(["absent", "open", "resolved"]), label: z.string().nullable(), resolution: OperatorGateResolutionSchema.nullable(), reason: z.string().nullable() }),
-    outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: RunReceiptResultSchema.nullable(),
-      dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
-    failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
-    ucpathCheck: UcpathCheckResult.nullable(),
-  });
-  const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
-    at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
-    skipped: TerminalNotRunReasonSchema.nullable() })) });
-  /** A pinned reference (the selected run) refuses once its row has moved on, before any fact is read out. */
+const findParameters = z.strictObject({ workflow: WorkflowIdSchema.nullable(), status: CrossDateSearchStateFacetSchema.nullable(), day: z.iso.date().nullable(), limit: z.number().int().min(1).max(20) });
+const runParameters = z.strictObject({ run: referenceSchema("R") });
+const logsParameters = z.strictObject({ run: referenceSchema("R"), last: z.number().int().min(1).max(40) });
+const ReadRun = z.strictObject({
+  run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: QueueStatusSchema,
+  attempt: z.number().int().positive(), version: z.number().int().positive(),
+  gate: z.strictObject({ state: z.enum(["absent", "open", "resolved"]), label: z.string().nullable(), resolution: OperatorGateResolutionSchema.nullable(), reason: z.string().nullable() }),
+  outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: RunReceiptResultSchema.nullable(),
+    dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
+  failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
+  ucpathCheck: UcpathCheckResult.nullable(),
+});
+const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
+  at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
+  skipped: TerminalNotRunReasonSchema.nullable() })) });
+function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin["tools"] {
   const currentDetail = (token: string, context: AssistantToolContext) => {
     const entry = context.references.resolve(token, ["R"]), detail = deps.runDetail(entry.target);
     if (entry.version !== undefined && detail.rowRevision !== entry.version) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
     return { id: entry.target, detail };
   };
   const indexed = (id: string) => deps.search({ q: id, scope: "run", facets: {}, limit: 1 }).results.find(result => result.runId === id);
-  return { domain: "runs", tools: [
-    { kind: "read", tier: "read", name: "find_runs",
-      description: "List recent runs, newest first, filtered by workflow id, status or day (all nullable). Returns run and person references; use find_people to search by a person's name.",
-      parameters: findParameters, output: z.strictObject({ runs: z.array(RunRow), more: z.boolean() }), privacy: [],
-      async invoke(value, context) {
-        const input = findParameters.parse(value);
-        const page = deps.search({ q: "", scope: "all", limit: input.limit, facets: {
-          ...(input.workflow === null ? {} : { workflow: input.workflow }), ...(input.status === null ? {} : { state: input.status }), ...(input.day === null ? {} : { day: input.day }) } });
-        context.assertCurrent();
-        return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
-      } },
+  return [
     { kind: "read", tier: "read", name: "read_run",
       description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results.",
       parameters: runParameters, output: ReadRun,
@@ -104,5 +93,21 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
             skipped: event.notRun.state === "present" ? event.notRun.reason : null };
         }) });
       } },
+  ];
+}
+
+export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin {
+  return { domain: "runs", tools: [
+    { kind: "read", tier: "read", name: "find_runs",
+      description: "List recent runs, newest first, filtered by workflow id, status or day (all nullable). Returns run and person references; use find_people to search by a person's name.",
+      parameters: findParameters, output: z.strictObject({ runs: z.array(RunRow), more: z.boolean() }), privacy: [],
+      async invoke(value, context) {
+        const input = findParameters.parse(value);
+        const page = deps.search({ q: "", scope: "all", limit: input.limit, facets: {
+          ...(input.workflow === null ? {} : { workflow: input.workflow }), ...(input.status === null ? {} : { state: input.status }), ...(input.day === null ? {} : { day: input.day }) } });
+        context.assertCurrent();
+        return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
+      } },
+    ...detailTools(deps, workflowLabel),
   ] };
 }

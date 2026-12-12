@@ -58,21 +58,19 @@ export function assistantPersonBinding(table: AssistantReferenceTable, reference
   return deepFreeze(binding);
 }
 
-function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTable): AssistantInline {
-  const entry = table.resolve(binding.reference, ASSISTANT_REFERENCE_KINDS);
-  if (canonicalJsonStringify(entry) !== canonicalJsonStringify(binding.entry) || binding.value !== entry.display) refuse("ASSISTANT_READ_STALE");
+function valueInline(binding: Extract<ServerReplyBinding, { kind: "value-only" }>, protectedSubject: boolean): AssistantInline {
   const row = binding.run;
-  if (row !== undefined && ((binding.rowRevision ?? entry.version) !== row.version || entry.version !== undefined && entry.version !== row.version)) refuse("ASSISTANT_READ_STALE");
-  const protectedSubject = row !== undefined && hasProtectedSubject(row.input.parsed.protectedBindings);
-  if (binding.kind === "value-only") {
-    if (protectedSubject) refuse();
-    const source = binding.source === undefined ? undefined : AssistantValueSourceSchema.parse(binding.source);
-    if (source !== undefined && source.valueFingerprint !== fingerprint(binding.value)) refuse("ASSISTANT_READ_STALE");
-    if (source?.kind === "run-input" && (row === undefined || source.runId !== row.envelope.runId || source.inputSchemaHash !== row.input.parsed.schemaHash
-      || source.inputFingerprint !== fingerprint(row.input.parsed.value))) refuse("ASSISTANT_READ_STALE");
-    return AssistantInlineSchema.parse({ kind: "value", value: binding.value,
-      ...(binding.previous === undefined ? {} : { previous: binding.previous }), ...(source === undefined ? {} : { source }) });
-  }
+  if (protectedSubject) refuse();
+  const source = binding.source === undefined ? undefined : AssistantValueSourceSchema.parse(binding.source);
+  if (source !== undefined && source.valueFingerprint !== fingerprint(binding.value)) refuse("ASSISTANT_READ_STALE");
+  if (source?.kind === "run-input" && (row === undefined || source.runId !== row.envelope.runId || source.inputSchemaHash !== row.input.parsed.schemaHash
+    || source.inputFingerprint !== fingerprint(row.input.parsed.value))) refuse("ASSISTANT_READ_STALE");
+  return AssistantInlineSchema.parse({ kind: "value", value: binding.value,
+    ...(binding.previous === undefined ? {} : { previous: binding.previous }), ...(source === undefined ? {} : { source }) });
+}
+
+function targetInline(binding: Extract<ServerReplyBinding, { kind: "target" }>, entry: AssistantReferenceEntry, protectedSubject: boolean): AssistantInline {
+  const row = binding.run;
   const target = AssistantDataTargetSchema.parse(binding.target);
   if (target.kind === "person") {
     if (row === undefined || canonicalJsonStringify(personIdentity(row, entry)) !== canonicalJsonStringify(target.identityRef)) refuse("ASSISTANT_READ_STALE");
@@ -81,6 +79,15 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
       || target.day !== searchPartitionDay(new Date(row.envelope.enqueuedAt))) refuse("ASSISTANT_READ_STALE");
   } else refuse();
   return AssistantInlineSchema.parse({ kind: "link", label: protectedSubject ? "Protected test subject" : binding.value, target });
+}
+
+function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTable): AssistantInline {
+  const entry = table.resolve(binding.reference, ASSISTANT_REFERENCE_KINDS);
+  if (canonicalJsonStringify(entry) !== canonicalJsonStringify(binding.entry) || binding.value !== entry.display) refuse("ASSISTANT_READ_STALE");
+  const row = binding.run;
+  if (row !== undefined && ((binding.rowRevision ?? entry.version) !== row.version || entry.version !== undefined && entry.version !== row.version)) refuse("ASSISTANT_READ_STALE");
+  const protectedSubject = row !== undefined && hasProtectedSubject(row.input.parsed.protectedBindings);
+  return binding.kind === "value-only" ? valueInline(binding, protectedSubject) : targetInline(binding, entry, protectedSubject);
 }
 
 export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[]): readonly AssistantReplyPart[] {
@@ -136,16 +143,20 @@ export function assistantSessionPart(row: RunRecord, workflowLabel: string) {
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: row.displayName ?? workflowLabel })).title, meta: deriveRunStatus(row) }));
 }
 
+function sessionStop(row: RunRecord, surface: QueueSurfaceWire, stored: z.infer<typeof AssistantSessionPartSchema>) {
+  const eligible = surface.actions.filter(action => action.kind === "command" && action.command === "cancel");
+  if (eligible.length > 1 || eligible.some(action => action.kind !== "command" || action.expectedVersion !== row.version)) refuse("ASSISTANT_READ_STALE");
+  return row.lifecycle.state === "terminal" || row.cancelRequested === true || TERMINAL_QUEUE_STATUSES.has(surface.status) || surface.status === "cancelling" || eligible.length === 0
+    ? null : { runId: stored.runId, descriptor: eligible[0] };
+}
+
 export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire }> | undefined) {
   const stored = AssistantSessionPartSchema.parse(part), current = readCurrent(stored.runId);
   if (current === undefined) return refuse();
   const row = current.run, surface = QueueSurfaceWireSchema.parse(current.surface);
   if (row.envelope.runId !== stored.runId || surface.runId !== stored.runId || surface.itemId !== row.envelope.itemId
     || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow) || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
-  const eligible = surface.actions.filter(action => action.kind === "command" && action.command === "cancel");
-  if (eligible.length > 1 || eligible.some(action => action.kind !== "command" || action.expectedVersion !== row.version)) refuse("ASSISTANT_READ_STALE");
-  const stop = row.lifecycle.state === "terminal" || row.cancelRequested === true || TERMINAL_QUEUE_STATUSES.has(surface.status) || surface.status === "cancelling" || eligible.length === 0
-    ? null : { runId: stored.runId, descriptor: eligible[0] };
+  const stop = sessionStop(row, surface, stored);
   return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, rowRevision: row.version,
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, meta: surface.status, state: surface.status, stop }));
 }

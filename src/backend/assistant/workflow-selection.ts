@@ -1,7 +1,6 @@
 import { operatorValueSpans } from "./references.js";
 
 type Workflow = Readonly<{ id: string; label: string }>;
-// The catalog supplies workflow names; these two also share colloquial UCPath requests.
 const lookup = "person-lookup", ucpath = "ucpath-check";
 export const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const names = ({ id, label }: Workflow) => [workflowWords(id), workflowWords(label)];
@@ -15,7 +14,15 @@ export function workflowArgument(value: string, workflows: readonly Workflow[]):
   return matching.length === 1 ? matching[0].id : undefined;
 }
 
-/** Resolve a workflow request using only the latest operator wording and the served catalog. */
+function startIntent(text: string, named: readonly Workflow[]) {
+  const personCheck = /^check\b/u.test(text) && (text === "check"
+    || /^check (?:on |for |if |whether )?(?:the )?(?:employment|employee|job|person|termination|eid|ucpath)\b/u.test(text));
+  const asksToStart = /^(?:start|run|use|prepare|dry run|perform|do(?! you\b)|check (?:in )?ucpath|look up|look .* up|lookup|find)\b/u.test(text)
+    || personCheck || named.some(workflow => names(workflow).some(name => text === name
+      || (text.startsWith(`${name} `) && /^(?:(?:for|with|on)\b|please$)/u.test(text.slice(name.length + 1)))));
+  return { personCheck, asksToStart };
+}
+
 export function requestedWorkflows(operatorText: string, workflows: readonly Workflow[]): readonly Workflow[] {
   const text = workflowWords(operatorValueSpans(operatorText).join(" "))
     .replace(/^(?:(?:please|(?:can|could|would|will) you|i (?:want|need|d like)(?: you)? to) )+/u, "");
@@ -23,11 +30,7 @@ export function requestedWorkflows(operatorText: string, workflows: readonly Wor
   const named = workflows.filter(workflow => names(workflow).some(name => hasPhrase(text, name)));
   const checkUcpath = /\bcheck (?:in )?ucpath\b/u.test(text);
   const lookUp = /\b(?:lookup|look(?: [\p{L}\p{N}]+){0,4} up|find (?:the |a )?person)\b/u.test(text);
-  const personCheck = /^check\b/u.test(text) && (text === "check"
-    || /^check (?:on |for |if |whether )?(?:the )?(?:employment|employee|job|person|termination|eid|ucpath)\b/u.test(text));
-  const asksToStart = /^(?:start|run|use|prepare|dry run|perform|do(?! you\b)|check (?:in )?ucpath|look up|look .* up|lookup|find)\b/u.test(text)
-    || personCheck || named.some(workflow => names(workflow).some(name => text === name
-      || (text.startsWith(`${name} `) && /^(?:(?:for|with|on)\b|please$)/u.test(text.slice(name.length + 1)))));
+  const { personCheck, asksToStart } = startIntent(text, named);
   if (!asksToStart) return [];
   if (checkUcpath || named.length > 0) {
     const lookupAlternative = checkUcpath && lookUp && /\b(?:or|and|then|followed by)\b/u.test(text);

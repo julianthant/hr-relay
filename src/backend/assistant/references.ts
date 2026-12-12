@@ -1,14 +1,10 @@
-/** Opaque `[[K<n>.g<generation>]]` references: the model sees tokens, never the personal values behind them. */
 export const ASSISTANT_REFERENCE_KINDS = ["P", "E", "R", "N", "S", "A", "T", "U", "X"] as const;
 export type AssistantReferenceKind = typeof ASSISTANT_REFERENCE_KINDS[number];
 export interface AssistantReferenceEntry {
   readonly kind: AssistantReferenceKind;
   readonly target: string;
-  /** Operator-facing text the server substitutes for the token in an answer. */
   readonly display: string;
-  /** Text a tool argument becomes when it names this reference (an EID's digits, a person's name). */
   readonly expand: string;
-  /** The exact row revision this reference was issued for, when the reference pins one (the selected run). */
   readonly version?: number;
 }
 export class AssistantReferenceError extends Error {
@@ -20,12 +16,11 @@ const TOKEN_SHAPED = /\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/gu;
 const EXACT_TOKEN = /^\[\[([PERNSATUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]$/u;
 const MAX_ENTRIES = 500;
 
-export function createAssistantReferenceTable(generation: number) {
-  if (!Number.isSafeInteger(generation) || generation < 1) throw new Error("assistant-reference-generation-invalid");
+function referenceEntries(generation: number) {
   const entries = new Map<string, AssistantReferenceEntry>(), byTarget = new Map<string, string>();
   const counters = new Map<AssistantReferenceKind, number>();
   let journal: { token: string; key: string }[] | undefined;
-  function issue(kind: AssistantReferenceKind, target: string, display: string, expand: string = display, version?: number): string {
+  function issue(kind: AssistantReferenceKind, target: string, display: string, ...[expand = display, version]: [expand?: string | undefined, version?: number | undefined]): string {
     const key = `${kind}:${target}:${String(version ?? "")}`, existing = byTarget.get(key);
     if (existing !== undefined) return existing;
     if (entries.size >= MAX_ENTRIES) throw new AssistantReferenceError("reference-limit");
@@ -37,7 +32,6 @@ export function createAssistantReferenceTable(generation: number) {
     journal?.push({ token, key });
     return token;
   }
-  /** Runs the synchronous `build`; when it throws or `keep` rejects its value, the references it issued are withdrawn, so a request that never left uses none of the table. */
   function assemble<T>(build: () => T, keep: (value: T) => boolean = () => true): T {
     if (journal !== undefined) return build();
     const issued: { token: string; key: string }[] = [], before = new Map(counters);
@@ -54,6 +48,12 @@ export function createAssistantReferenceTable(generation: number) {
     } catch (error) { withdraw(); throw error; }
     finally { journal = undefined; }
   }
+  return { entries, issue, assemble };
+}
+
+export function createAssistantReferenceTable(generation: number) {
+  if (!Number.isSafeInteger(generation) || generation < 1) throw new Error("assistant-reference-generation-invalid");
+  const { entries, issue, assemble } = referenceEntries(generation);
   function resolve(token: string, kinds: readonly AssistantReferenceKind[]): AssistantReferenceEntry {
     const match = EXACT_TOKEN.exec(token.trim());
     if (match === null) throw new AssistantReferenceError("reference-unknown");
@@ -63,7 +63,6 @@ export function createAssistantReferenceTable(generation: number) {
     if (!kinds.includes(entry.kind)) throw new AssistantReferenceError("reference-kind");
     return entry;
   }
-  /** Replaces this generation's issued tokens; any other token text stays as written. */
   function replace(text: string, pick: (entry: AssistantReferenceEntry) => string): string {
     return text.replace(TOKEN, (whole, _kind: string, _n: string, tokenGeneration: string) => {
       const entry = Number(tokenGeneration) === generation ? entries.get(whole) : undefined;
@@ -72,7 +71,6 @@ export function createAssistantReferenceTable(generation: number) {
   }
   return Object.freeze({
     generation, issue, resolve, assemble,
-    /** Strict segments for server reply construction; literal wording has no markup authority. */
     segments(text: string): ({ kind: "text"; text: string } | { kind: "reference"; token: string; entry: AssistantReferenceEntry })[] {
       const segments: ({ kind: "text"; text: string } | { kind: "reference"; token: string; entry: AssistantReferenceEntry })[] = [];
       let at = 0;
@@ -86,14 +84,12 @@ export function createAssistantReferenceTable(generation: number) {
     },
     display: (text: string) => replace(text, entry => entry.display),
     issued: (): readonly (readonly [string, AssistantReferenceEntry])[] => [...entries],
-    /** A tool argument with every token-shaped part resolved strictly; an unknown, expired or wrong-kind reference refuses. */
     expandArgument: (text: string, kinds: readonly AssistantReferenceKind[]) => text.replace(TOKEN_SHAPED, token => resolve(token, kinds).expand),
   });
 }
 export type AssistantReferenceTable = ReturnType<typeof createAssistantReferenceTable>;
 
 const CONVERSATION_LIMIT = 20;
-/** One table per conversation per process; a new owner or a new process starts a strictly later generation. */
 export function createAssistantReferences() {
   const tables = new Map<string, { owner: string; table: AssistantReferenceTable }>();
   return Object.freeze({
@@ -111,9 +107,7 @@ export function createAssistantReferences() {
 }
 
 const UUID = /(?<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/u.source;
-// Every SSN form Relay's diagnostic `maskSsnText` masks: hyphens, spaces or none, in any mix.
 const SSN = /(?<ssn>(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d))/u.source;
-// Order matters: an earlier alternative wins at the same position, so UUIDs and emails are never split into digit runs.
 const MASK = new RegExp([
   UUID,
   /(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/u.source,
@@ -123,7 +117,6 @@ const MASK = new RegExp([
   /(?<digits>(?<!\d)\d+(?!\d))/u.source,
 ].join("|"), "giu");
 
-/** Model text for operator-supplied text (a message or a decoded text attachment): typed token brackets neutralized, EIDs as `E` references, other identifiers as fixed markers. */
 export function maskOperatorText(text: string, table: AssistantReferenceTable): string {
   return text.replaceAll("[[", "[ [").replaceAll("]]", "] ]").replace(MASK, (whole, ...rest: unknown[]) => {
     const groups = rest.at(-1) as Record<string, string | undefined>;
@@ -139,13 +132,11 @@ export function maskOperatorText(text: string, table: AssistantReferenceTable): 
   });
 }
 
-/** Literal spans in the masked turn, excluding substitutions and neutralized token brackets. */
 export function operatorValueSpans(masked: string): readonly string[] {
   return masked.split(/\[redacted [a-z]+\]|\[\[[^\r\n]*?\]\]|\[ \[|\] \]/giu);
 }
 
 const STORED_SSN = new RegExp([/(?<token>\[\[[PERNSATVUX][1-9][0-9]{0,3}\.g[1-9][0-9]{0,8}\]\])/u.source, UUID, SSN].join("|"), "giu");
-/** Stored operator model text as it replays: any SSN form an earlier mask let through is masked; issued tokens and UUIDs stay as stored. */
 export function maskStoredSsn(text: string): string {
   return text.replace(STORED_SSN, (whole, ...rest: unknown[]) => (rest.at(-1) as Record<string, string | undefined>).ssn === undefined ? whole : "[redacted SSN]");
 }
