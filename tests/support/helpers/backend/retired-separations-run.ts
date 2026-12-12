@@ -33,10 +33,15 @@ export function simulatePreviousSeparationsInputGeneration(): () => void {
   return () => { vi.doUnmock(CANONICAL_INPUT); vi.resetModules(); };
 }
 
-type Composition = typeof import("../separations-composition-fixtures.js");
+async function openRetiredComposition() {
+  const { compositionHarness, compositionQueuedRun, compositionClaimRunning, compositionContext,
+    COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE } = await import("../separations-composition-fixtures.js");
+  return { h: await compositionHarness(), compositionQueuedRun, compositionClaimRunning, compositionContext,
+    COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE };
+}
 
-async function commitRetiredRun(h: Awaited<ReturnType<Composition["compositionHarness"]>>, composition: Composition) {
-  const { compositionQueuedRun, compositionClaimRunning, compositionContext, COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE } = composition;
+async function commitRetiredRun(composition: Awaited<ReturnType<typeof openRetiredComposition>>) {
+  const { h, compositionQueuedRun, compositionClaimRunning, compositionContext, COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE } = composition;
   const { FINALIZATION_SCOPE_OUTPUTS } = await import("../kuali-finalization-fixtures.js");
   const { RunRecordSchema } = await import("../../../../src/models/run/record.js");
   const { RunCheckpointRecordSchema } = await import("../../../../src/models/workflow/checkpoint.js");
@@ -79,11 +84,11 @@ async function commitRetiredRun(h: Awaited<ReturnType<Composition["compositionHa
 
 export async function retiredSeparationsRun() {
   const restoreBuild = simulatePreviousSeparationsInputGeneration();
-  const composition = await import("../separations-composition-fixtures.js");
-  const h = await composition.compositionHarness();
+  const composition = await openRetiredComposition();
+  const { h } = composition;
   try {
     const { run, descriptor, context, FINALIZE_NODE, buildNodeFailureRecord, NodeIdSchema,
-      buildTerminalAuthorization, requireLifecycleApplied, testRunLifecycle } = await commitRetiredRun(h, composition);
+      buildTerminalAuthorization, requireLifecycleApplied, testRunLifecycle } = await commitRetiredRun(composition);
     const current = h.database.authority.runs.get(run.envelope.runId); assert.ok(current);
     const failure = buildNodeFailureRecord({ writes: [], run: current, failureId: randomUUID(), nodeId: NodeIdSchema.parse(FINALIZE_NODE), taskId: context.node.commit.uses.id,
       error: new Error("synthetic post-completion diagnostic failure"), occurredAt: h.clock.now().toISOString() });
