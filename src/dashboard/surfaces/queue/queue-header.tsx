@@ -4,9 +4,10 @@ import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-r
 import { BareButton, Calendar, IconButton, Tooltip, dsFocus } from "../../ds/ui.js";
 import { cn } from "../../lib/class-names.js";
 import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../ds/primitives/dropdown-menu.js";
+import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
 import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-model.js";
 import { needsYouCount, statusCount, totalCount, type StatusBucket, type StatusCountWire } from "../shell/shell-model.js";
 import { nonDefaultOptionCount, QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter } from "./queue-filter-model.js";

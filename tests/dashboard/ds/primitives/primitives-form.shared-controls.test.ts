@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
-import { Input, SearchInput, SecretField } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
+import { Input, SearchInput } from "../../../../src/dashboard/ds/primitives/primitives-text-input.js";
+import { SecretField } from "../../../../src/dashboard/ds/primitives/primitives-secret-field.js";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
 

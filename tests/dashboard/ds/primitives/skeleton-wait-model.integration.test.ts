@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, it, vi } from "vitest";
-import { Skeleton } from "../../../../src/dashboard/ds/primitives/primitives-core.js";
+import { Skeleton } from "../../../../src/dashboard/ds/primitives/primitives-atoms.js";
 import { SKELETON_WAIT_MS } from "../../../../src/dashboard/ds/primitives/skeleton-wait-model.js";
 import { LoadingRegion } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
 

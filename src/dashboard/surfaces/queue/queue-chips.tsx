@@ -1,6 +1,7 @@
 import { useState, type ComponentPropsWithoutRef } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
 import { BareButton, Chip, dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";

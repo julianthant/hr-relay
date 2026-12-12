@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe,it } from "vitest";
-import { RankedList } from "../../../../src/dashboard/ds/primitives/primitives-data.js";
-import { Field,SearchInput,SecretField,UnitField } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
+import { RankedList } from "../../../../src/dashboard/ds/primitives/primitives-ranked-list.js";
+import { Field } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
+import { SearchInput,UnitField } from "../../../../src/dashboard/ds/primitives/primitives-text-input.js";
+import { SecretField } from "../../../../src/dashboard/ds/primitives/primitives-secret-field.js";
 import { BodySection,Disclosure,DsBodyScope,FormGroup,PageHeading,ResultRow } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
 
 describe("shared body and field primitives", () => {

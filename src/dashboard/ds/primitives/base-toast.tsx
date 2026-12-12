@@ -1,20 +1,9 @@
 import { dsLayer } from "../theme/tokens.js"
-import * as React from "react"
+import type { ReactNode } from "react"
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import { cn } from "../../lib/class-names.js"
 
-import { Button } from "./primitives-core.js"
-import { OctagonAlertIcon, XIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react"
-
-const toast = ToastPrimitive.createToastManager()
-
-function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
-  return <ToastPrimitive.Provider {...props} />
-}
-
-function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
-  return <ToastPrimitive.Portal data-slot="toast-portal" {...props} />
-}
+import { OctagonAlertIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react"
 
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
@@ -34,7 +23,6 @@ function Toast({ className, ...props }: ToastPrimitive.Root.Props) {
   return (
     <ToastPrimitive.Root
       data-slot="toast"
-      // Its exit is upward, so the swipe is too (the library swipes down by default).
       swipeDirection={["up", "left", "right"]}
       className={cn(
         "group/toast pointer-events-auto absolute top-0 left-0 w-full origin-top cursor-pointer rounded-xl border bg-popover text-popover-foreground shadow-[0_1px_4px_0_rgb(0_0_0/0.4),0_2px_4px_-1px_rgb(0_0_0/0.4)] will-change-transform outline-none select-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
@@ -92,62 +80,16 @@ function ToastDescription({
   )
 }
 
-function ToastClose({
-  className,
-  children,
-  render = <Button variant="ghost" size="sm" />,
-  ...props
-}: ToastPrimitive.Close.Props) {
-  return (
-    <ToastPrimitive.Close
-      data-slot="toast-close"
-      aria-label="Close toast"
-      render={render}
-      className={cn(
-        "relative shrink-0 text-muted-foreground after:absolute after:-inset-2 after:content-[''] hover:text-foreground",
-        className
-      )}
-      {...props}
-    >
-      {children ?? (
-        <XIcon aria-hidden className="size-4" />
-      )}
-    </ToastPrimitive.Close>
-  )
+const TOAST_ICONS: Record<string, ReactNode> = {
+  success: <CircleCheckIcon aria-hidden className="size-4" />,
+  info: <InfoIcon aria-hidden className="size-4" />,
+  warning: <TriangleAlertIcon aria-hidden className="size-4" />,
+  error: <OctagonAlertIcon aria-hidden className="size-4 text-[color:var(--ds-danger)]" />,
+  loading: <Loader2Icon aria-hidden className="size-4" />,
 }
 
 function ToastIcon({ type }: { type: string | undefined }) {
-  let icon: React.ReactNode = null
-
-  if (type === "success") {
-    icon = (
-      <CircleCheckIcon aria-hidden className="size-4" />
-    )
-  }
-
-  if (type === "info") {
-    icon = (
-      <InfoIcon aria-hidden className="size-4" />
-    )
-  }
-
-  if (type === "warning") {
-    icon = (
-      <TriangleAlertIcon aria-hidden className="size-4" />
-    )
-  }
-
-  if (type === "error") {
-    icon = (
-      <OctagonAlertIcon aria-hidden className="size-4 text-[color:var(--ds-danger)]" />
-    )
-  }
-
-  if (type === "loading") {
-    icon = (
-      <Loader2Icon aria-hidden className="size-4" />
-    )
-  }
+  const icon = type === undefined ? null : Object.hasOwn(TOAST_ICONS, type) ? TOAST_ICONS[type] : null
 
   if (!icon) {
     return null
@@ -163,55 +105,4 @@ function ToastIcon({ type }: { type: string | undefined }) {
   )
 }
 
-function ToastList() {
-  const { toasts } = ToastPrimitive.useToastManager()
-
-  return toasts.map((toastItem) => (
-    <Toast key={toastItem.id} toast={toastItem}>
-      <ToastContent>
-        <ToastIcon type={toastItem.type} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <ToastTitle />
-          <ToastDescription />
-        </div>
-        <ToastClose />
-      </ToastContent>
-    </Toast>
-  ))
-}
-
-function Toaster({
-  children,
-  toastManager = toast,
-  ...props
-}: ToastPrimitive.Provider.Props) {
-  return (
-    <ToastProvider toastManager={toastManager} {...props}>
-      {children}
-      <ToastPortal>
-        <ToastViewport>
-          <ToastList />
-        </ToastViewport>
-      </ToastPortal>
-    </ToastProvider>
-  )
-}
-
-const createToastManager = ToastPrimitive.createToastManager
-const useToastManager = ToastPrimitive.useToastManager
-
-export {
-  Toaster,
-  Toast,
-  ToastClose,
-  ToastContent,
-  ToastDescription,
-  ToastIcon,
-  ToastPortal,
-  ToastProvider,
-  ToastTitle,
-  ToastViewport,
-  createToastManager,
-  toast,
-  useToastManager,
-}
+export { Toast, ToastContent, ToastDescription, ToastIcon, ToastTitle, ToastViewport }

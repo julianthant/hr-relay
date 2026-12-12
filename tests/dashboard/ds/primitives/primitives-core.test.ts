@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
-import { Button, Chip, IconButton, Kbd } from "../../../../src/dashboard/ds/primitives/primitives-core.js";
+import { Button, IconButton } from "../../../../src/dashboard/ds/primitives/primitives-core.js";
+import { Chip } from "../../../../src/dashboard/ds/primitives/primitives-chip.js";
+import { Kbd } from "../../../../src/dashboard/ds/primitives/primitives-atoms.js";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
 

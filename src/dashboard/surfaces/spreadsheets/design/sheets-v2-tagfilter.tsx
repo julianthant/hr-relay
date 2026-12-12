@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Tag as TagIcon } from 'lucide-react';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
+import { DropdownMenuCheckboxItem, DropdownMenuSeparator } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { SearchInput, dsIcon, dsText } from '../../../ds/ui.js';
 import { Picker, WorkflowIcon } from './sheets-v2-ui.js';
 import { MENU } from './sheets-v2-menu.js';

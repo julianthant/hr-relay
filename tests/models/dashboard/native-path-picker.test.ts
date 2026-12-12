@@ -5,7 +5,7 @@ import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { middleTruncatePath } from "../../../src/dashboard/ds/primitives/primitives-form.js";
+import { middleTruncatePath } from "../../../src/dashboard/ds/primitives/path-truncation.js";
 import { SettingsPathPicker } from "../../../src/dashboard/surfaces/settings/general/settings-path-picker.js";
 import { type NativePathPickerResponse } from "../../../src/models/dashboard/native-path-picker.js";
 

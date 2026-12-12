@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { DsBodyScope } from "./primitives-layout.js";
-import { Switch } from "./primitives-form.js";
-import { Skeleton } from "./primitives-core.js";
+import { Switch } from "./primitives-toggles.js";
+import { Skeleton } from "./primitives-atoms.js";
 import { cn } from "../../lib/class-names.js";
 
 const TITLE = "text-[length:var(--ds-row-title)] font-normal leading-[var(--ds-row-title-lh)] text-[color:var(--ds-fg)]";

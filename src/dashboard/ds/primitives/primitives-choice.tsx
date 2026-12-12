@@ -4,9 +4,13 @@ import { cn } from "../../lib/class-names.js";
 import { dsIcon, dsText } from "../theme/tokens.js";
 import { Button } from "./primitives-core.js";
 import { useTabIndicator } from "./tab-indicator-model.js";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./dropdown-menu.js";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from "./dropdown-menu.js";
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu-selection.js";
 
-/** Shared value picker with library-owned keyboard and focus behavior. */
+function ChoiceOptionText({ label, description }: { label: string; description: string | undefined }) {
+  return <span className="flex min-w-0 flex-col gap-0.5"><span>{label}</span>{description && <span className="text-caption text-ui-muted">{description}</span>}</span>;
+}
+
 export function ChoicePicker({ label, value, options, onChange, disabled, hideLabel = false, className }: {
   label: string;
   value: string;
@@ -29,7 +33,7 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
       <DropdownMenuContent aria-label={label} className="w-[var(--anchor-width)]">
         <DropdownMenuGroup><DropdownMenuRadioGroup value={value} onValueChange={next => { onChange(next); setOpen(false); }}>
           {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} aria-label={option.label} aria-description={option.description}>
-            <span className="flex min-w-0 flex-col gap-0.5"><span>{option.label}</span>{option.description && <span className="text-caption text-ui-muted">{option.description}</span>}</span>
+            <ChoiceOptionText label={option.label} description={option.description} />
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuGroup>
       </DropdownMenuContent>
@@ -37,7 +41,6 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   </div>;
 }
 
-/** Two- or three-way switch: a rounded track whose thumb slides under the selected option. Arrow keys follow the selected radio. `hideLabel` keeps the legend for screen readers when a Field names it. */
 export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false }: {
   label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean;
 }) {
