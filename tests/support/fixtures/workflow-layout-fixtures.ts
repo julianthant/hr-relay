@@ -193,6 +193,11 @@ export function stepHelperFiles(source = 'import "./read-input.js";') {
   };
 }
 
+export const outsideNonTargets = [
+  'void import("./public.js" as string | "../workflows/combo/steps/step-one/read-input.js");',
+  'void import(check("../workflows/combo/steps/step-one/read-input.js") ? "./a.js" : "./b.js");',
+];
+
 export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/tasks/input.ts", 'type Input = import("../steps/step-one/read-input.js").Input;'],
   ["src/workflows/combo/index.ts", 'void import("./steps/step-one/read-input.js");'],
@@ -200,6 +205,7 @@ export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
   ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
   ["src/backend/other.ts", 'void import(("../workflows/combo/steps/step-one/read-input.js"));'],
+  ["src/backend/choice.ts", 'void import(flag ? "./public.js" : "../workflows/combo/steps/step-one/read-input.js" as string);'],
   ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
   ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
   ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
