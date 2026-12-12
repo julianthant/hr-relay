@@ -526,8 +526,11 @@ Fixture servers that serve built frontend files validate the regular dashboard b
 In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, log storage and HTTP serving.
 `served-fixtures/` builds queue state and outcomes and runs scripted workflows with their workbook references.
 The run-start dialog harness uses `run-start-dialog-fixtures.ts` for data and `run-start-dialog-controls.ts` for interactions.
-The state gallery is under `tests/smoke/`.
+The state gallery is under `tests/smoke/`. In that folder, `dashboard-workflow-trace.smoke.ts` registers
+the workflow cases and uses `document-traces.ts` and `employment-traces.ts` for their Playwright callbacks.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
+The graph budget compiles `tests/types/flow-graph.typecheck.ts`, which imports the contracts and workflow inputs
+from `flow-graph-inputs.ts` and the invalid builder calls from `flow-graph-negative.ts`.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.
 
