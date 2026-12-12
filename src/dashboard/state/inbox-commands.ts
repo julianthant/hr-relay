@@ -43,7 +43,7 @@ export interface InboxSession {
 
 export const ownsInbox = ({ live, request }: Pick<InboxSession, "live" | "request">): boolean => live.current.request === request;
 
-function usableInbox(session: InboxSession): boolean {
+export function usableInbox(session: InboxSession): boolean {
   return session.request.enabled && ownsInbox(session) && session.live.current.usable;
 }
 
@@ -84,7 +84,7 @@ function unhide(session: InboxSession, entries: readonly ClearEntry[]): void {
   applyCleared(session, new Map([...(session.live.current.cleared ?? [])].filter(([id]) => !ids.has(id))));
 }
 
-function heldAttempt({ live, request }: InboxSession, ids?: ReadonlySet<string>) {
+export function heldAttempt({ live, request }: InboxSession, ids?: ReadonlySet<string>) {
   return live.current.binding.executor.retainedAttempts().find(attempt => {
     if ("targets" in attempt.request || attempt.request.family !== "notification") return false;
     const { target } = attempt.request;
@@ -93,7 +93,7 @@ function heldAttempt({ live, request }: InboxSession, ids?: ReadonlySet<string>)
   });
 }
 
-function notificationCommand({ request }: InboxSession, owner: DashboardCommandBinding, type: string, target: object) {
+export function notificationCommand({ request }: InboxSession, owner: DashboardCommandBinding, type: string, target: object) {
   return NotificationCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: owner.authority.now(), requestedBy: request.scope.actorId,
     source: "dashboard", family: "notification", type, target });
 }
@@ -104,7 +104,7 @@ export function executeNotification(session: InboxSession, owner: DashboardComma
     publish: outcome => { if (ownsInbox(session)) publish(outcome); } });
 }
 
-function publishAction(session: InboxSession, owner: DashboardCommandBinding, action: InboxAction, outcome: CommandOutcome): void {
+export function publishAction(session: InboxSession, owner: DashboardCommandBinding, action: InboxAction, outcome: CommandOutcome): void {
   if (outcome.kind === "confirmed") {
     overlayReceipt(session, outcome.readback, action);
     session.notify("");

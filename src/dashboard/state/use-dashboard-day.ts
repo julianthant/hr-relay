@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationArrival } from "../../models/dashboard/subscription.js";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import type { MonthCountsState } from "../client/subscriptions/month-counts.js";
-import { createRowStore, type DashboardClient, type RowStore, type SubscriptionState } from "../client/index.js";
+import { createRowStore, type DashboardClient, type RowStore, type RowStoreWriter, type SubscriptionState } from "../client/index.js";
 import { protocolError } from "../client/errors.js";
 import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource, type KeptResult } from "./async-resource.js";
 import { useDashboardClient } from "./client-context.js";
@@ -61,7 +61,8 @@ export function keptDayFrame(client: object, authorityEpoch: object | undefined,
   return keptDays.get(client, [authorityEpoch, actorId], day)?.value;
 }
 
-interface DayRequest extends Pick<DashboardDayState, "rows" | "subscribePublications"> {
+interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
+  readonly rows: RowStoreWriter;
   readonly client: DashboardClient;
   readonly day: string | undefined;
   readonly revision: number;

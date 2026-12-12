@@ -1,4 +1,5 @@
-import type { ReviewPage } from "../../models/dashboard/run-detail.js";
+import type { z } from "zod";
+import type { ReviewPageSchema } from "../../models/dashboard/run-detail.js";
 import { blankOperatorOcrFields, ocrSnapshotDigest, operatorOcrRecordId } from "../../models/ocr/review.js";
 import type { CommandRequest, DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
@@ -6,7 +7,7 @@ import { checkedCommandResult } from "../client/commands/shared-commands.js";
 import { unslottedReads, type DashboardClient } from "../client/index.js";
 
 type OcrRequest = Extract<CommandRequest, { family: "ocr-review" }>;
-type OcrReview = NonNullable<ReviewPage["ocr"]>;
+type OcrReview = NonNullable<z.infer<typeof ReviewPageSchema.shape.ocr>>;
 type OcrRecord = OcrReview["revision"]["records"][number];
 
 const same = (left: unknown, right: unknown): boolean => canonicalJsonStringify(left) === canonicalJsonStringify(right);
