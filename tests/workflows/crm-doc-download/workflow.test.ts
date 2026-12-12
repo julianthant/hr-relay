@@ -4,11 +4,9 @@ import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.j
 import { workflowPlanning } from "../../../src/workflow-kit/workflow.js";
 import { crmDocDownloadWorkflow } from "../../../src/workflows/crm-doc-download/workflow.js";
 
-const { title } = workflowPlanning(compileWorkflow(crmDocDownloadWorkflow).descriptor);
-
-it.each([
-  ["fixture@example.test", "1 person"],
-  ["fixture@example.test; second@example.test", "2 people"],
-])("titles the CRM download for %s as %s", (people, expected) => {
-  expect(title(CrmDocDownloadInput.parse({ people }))).toBe(expected);
+it("switches the CRM download title from singular to plural when a second person is added", () => {
+  const { title } = workflowPlanning(compileWorkflow(crmDocDownloadWorkflow).descriptor);
+  const first = "fixture@example.test";
+  expect(title(CrmDocDownloadInput.parse({ people: first }))).toBe("1 person");
+  expect(title(CrmDocDownloadInput.parse({ people: `${first}; second@example.test` }))).toBe("2 people");
 });
