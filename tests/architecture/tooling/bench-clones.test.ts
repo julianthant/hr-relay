@@ -229,6 +229,10 @@ it("keeps clone preparation, isolated launches and fresh backends with their ben
 
 it.each([
   ['import { mkdtempSync as temp } from "node:fs"; temp(root)', "mkdtempSync"],
+  ['import { exec } from "node:child_process"; exec("node bench.js")', "child_process"],
+  ['import { exec as run } from "child_process"; run("node bench.js")', "child_process"],
+  ['import * as child from "node:child_process"; child.exec("node bench.js")', "child_process"],
+  ['const { exec } = await import("node:child_process"); exec("node bench.js")', "child_process"],
   ["execFileSync(process.execPath, args)", "unowned child"],
   ["fs.promises.mkdtemp(root)", "mkdtemp"],
   ["copyDisposableProfile(source, temp)", "copyDisposableProfile"],
@@ -273,6 +277,22 @@ it.each([
   ["queue-day", "${String(port)}/api", "3940/api"],
   ["queue-day", "${String(port)}/events", "${String(sharedPort)}/events"],
   ["queue-day", "await listen(server)", "3940"],
+  ["clone-browser", "const port = await ready.promise", "const port = 3940"],
+  ["footprint-bench", "const port = await Promise.race", "const port = 3940; await Promise.race"],
+  ["read-lanes", "const { port } = CloneDashboardReadySchema", "const port = 3940; CloneDashboardReadySchema"],
+  ["read-lanes-queue-backend", "async port => {", "async () => { const port = 3940;"],
+  ["clone-browser", "ready.resolve(parsed.data.port)", "ready.resolve(3940)"],
+  ["read-lanes", "rebaseCloneSettings({ person", "if (false) rebaseCloneSettings({ person"],
+  ["footprint-bench", "const outside = rebaseCloneSettings", "const outside = false && rebaseCloneSettings"],
+  ["footprint-bench", "await trial(workspace,", "await trial(otherWorkspace,"],
+  ["read-lanes", "measureG4(shape, profile, clone,", "measureG4(shape, profile, other,"],
+  ["read-lanes", "startG4AdmissionBackend({ profile, workspace,", "startG4AdmissionBackend({ profile, workspace: other,"],
+  ["read-lanes-queue-admission", "deps.startBackend(workspace,", "deps.startBackend(other,"],
+  ["read-lanes-queue-admission", "measure(run, workspace,", "measure(run, other,"],
+  ["read-lanes-queue-backend", '"--cloned-workspace", workspace', '"--cloned-workspace", other'],
+  ["footprint-bench", 'built ? [workspace]', 'built ? [other]'],
+  ["clone-browser", "env: benchServeEnvironment(workspace, seeded !== undefined),", "env: benchServeEnvironment(workspace, seeded !== undefined), ...options,"],
+  ["seeded-store", 'env: seededStoreBuilderEnvironment(), stdio: "inherit"', 'env: seededStoreBuilderEnvironment(), ...options, stdio: "inherit"'],
 ] as const)("rejects a benchmark bypass in %s replacing %s with %s", (file, before, after) => {
   const source = readFileSync(`scripts/bench/${file}.ts`, "utf8");
   const changed = source.replace(before, after);
