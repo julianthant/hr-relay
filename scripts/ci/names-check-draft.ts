@@ -65,12 +65,18 @@ function jsonEntries(path: string, data: unknown): Entries {
     for (const row of data) entries.set(`${field(row, "path")} ${field(row, "text")}`, JSON.stringify(row));
   } else if (Array.isArray(data)) {
     for (const row of data) entries.set(typeof row === "string" ? row : JSON.stringify(row), JSON.stringify(row));
-  } else {
-    for (const [key, value] of Object.entries(record(data))) {
-      if (Array.isArray(value)) {
-        for (const row of value) entries.set(`${key} ${JSON.stringify(row)}`, JSON.stringify(row));
-      } else entries.set(key, JSON.stringify(value));
+  } else return groupedEntries(record(data));
+  return entries;
+}
+
+function groupedEntries(data: Record<string, unknown>): Entries {
+  const entries: Entries = new Map();
+  for (const [key, value] of Object.entries(data)) {
+    if (!Array.isArray(value)) {
+      entries.set(key, JSON.stringify(value));
+      continue;
     }
+    for (const row of value) entries.set(`${key} ${JSON.stringify(row)}`, JSON.stringify(row));
   }
   return entries;
 }
