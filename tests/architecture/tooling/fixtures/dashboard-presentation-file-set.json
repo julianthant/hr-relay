@@ -47,6 +47,7 @@
   "src/dashboard/surfaces/intake/manifest.tsx",
   "src/dashboard/surfaces/intake/mapping.tsx",
   "src/dashboard/surfaces/intake/outcome.tsx",
+  "src/dashboard/surfaces/intake/rejected-rows.tsx",
   "src/dashboard/surfaces/intake/rerun.tsx",
   "src/dashboard/surfaces/intake/source.tsx",
   "src/dashboard/surfaces/intake/validation.tsx",
