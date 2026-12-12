@@ -33,3 +33,12 @@ it("distinguishes a graph-visible sibling import from a child launch", () => {
   expect(hiddenFixturePath(parentPath, 'await import("./cases.js")')).toBe(false);
   expect(hiddenFixturePath(parentPath, 'fork("./cases.js")')).toBe(true);
 });
+
+it.each([
+  'const dir = "tests/support/processes"; fork(join(dir, "debug-event-child.ts"));',
+  'const dir = "../processes"; fork(path.resolve(base, dir, "debug-event-child.ts"));',
+  'const child = "../processes/debug-event-child.ts"; fork(new URL(child, import.meta.url));',
+  'const child = "../processes/debug-event-child.ts"; const alias = child; fork(alias);',
+])("rejects a second consumer with a variable path in %s", text => {
+  expect(hiddenFixturePath("tests/support/helpers/extra.ts", text)).toBe(true);
+});

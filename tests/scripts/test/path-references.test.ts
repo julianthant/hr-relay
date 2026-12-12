@@ -15,7 +15,7 @@ it("resolves every fixture path reference in the tracked files, including relati
   const literalsOf = (file: string) => pathReferenceLiterals(readFileSync(join(process.cwd(), file), "utf8"));
   addPathReferences(importers, files, literalsOf);
 
-  for (const [consumer, stem] of [[helper, "credential-source-retention-worker"], [`${folder}/relay-launcher-parent.ts`, "relay-drain-child"]] as const) {
+  for (const [consumer, stem] of [["tests/scripts/dev/relay.windows-native.integration.test.ts", "relay-launcher-parent"], [helper, "credential-source-retention-worker"], [`${folder}/relay-launcher-parent.ts`, "relay-drain-child"]] as const) {
     const owner = `tests/support/helpers/process-urls/${stem}.ts`;
     const specifier = posix.relative(posix.dirname(consumer), owner).replace(/\.ts$/u, ".js");
     expect(readFileSync(consumer, "utf8")).toContain(`from "${specifier.startsWith(".") ? "" : "./"}${specifier}"`);

@@ -80,3 +80,43 @@ describe("task ticket selection", () => {
     expect(() => verifyProofs(plan, { ...results, macos: success })).not.toThrow();
   });
 });
+
+it("requires transitive native and past-cap portable fixture consumers without ticket names", () => {
+  const native = "tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts";
+  const portable = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
+  const first = Array.from({ length: 8 }, (_, i) => `tests/a${i}.integration.test.ts`);
+  const { root, write, commit } = createFixture(roots, Object.fromEntries([...first, portable].map(file => [file, 300])));
+  const child = ["tests/support", "processes/ec-member-retry-controller.ts"].join("/");
+  write(child, "export const value = 1;");
+  write("tests/support/helpers/process-urls/ec-member-retry-controller.ts", 'export const url = new URL("../../processes/ec-member-retry-controller.ts", import.meta.url);');
+  write("tests/support/helpers/launch.ts", 'import "./process-urls/ec-member-retry-controller.js";');
+  write(native, 'import "../../support/helpers/launch.js";');
+  write(portable, 'import "../../../../support/helpers/launch.js";');
+  const base = commit();
+  write(child, "export const value = 2;");
+  const onlyFixture = commit();
+  const select = createAffectedTestsPlanner(root, undefined, { branch, number: 12, body: "" });
+  for (const file of first) write(file, "");
+  const full = commit();
+  expect(createAffectedTestsPlanner(root)(base, full).pastCap).toContain(portable);
+  for (const head of [onlyFixture, full]) {
+    const affected = select(base, head);
+    expect(affected.ticket?.required).toEqual(expect.arrayContaining([native, portable]));
+    expect(affected.excluded).toEqual([]);
+    expect(affected.pastCap).toEqual([]);
+    const plan = createCiPlan({ ...context, affected });
+    expect(plan.macos.include).toHaveLength(5);
+    expect(plan.ubuntu.include.flatMap(row => row.files)).toEqual(head === full ? [...first, portable] : [portable]);
+  }
+});
+
+it.each([...NATIVE_FILES, ...SERIAL_FILES].filter(file => file.includes(".windows-native.")))("rejects a required suite with no Windows runner %s", file => {
+  expect(() => planFor([file])).toThrow(file);
+});
+
+it.each(["*", "**", "***", "_", "__"])("resolves Markdown emphasis %s and keeps glob patterns out", mark => {
+  const file = "tests/backend/storage/sqlite/authority-database.change-log.integration.test.ts";
+  const body = `Checks: ${mark}${file}${mark} tests/**/*.test.ts *change-log.integration.test.ts`;
+  expect(requiredTests(body, [file])).toEqual([file]);
+  expect(() => requiredTests(body, [])).toThrow(file);
+});
