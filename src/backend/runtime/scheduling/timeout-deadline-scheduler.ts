@@ -1,4 +1,3 @@
-
 import type { Clock } from "../../../rules/time/clock.js";
 import type {
   MonotonicDeadlineHandle,
@@ -8,7 +7,11 @@ import type {
 export function createTimeoutDeadlineScheduler(clock: Clock): MonotonicDeadlineScheduler {
   return Object.freeze({
     schedule(deadlineMonotonicMs: number, onDeadline: () => void): MonotonicDeadlineHandle {
-      const delayMs = Math.max(0, deadlineMonotonicMs - clock.monotonicMs());
+      const remaining = deadlineMonotonicMs - clock.monotonicMs();
+      if (!Number.isFinite(remaining) || remaining > 2_147_483_647) {
+        throw new RangeError(`Unsupported monotonic timer delay: ${String(remaining)} ms`);
+      }
+      const delayMs = Math.max(0, Math.ceil(remaining));
       const handle = setTimeout(onDeadline, delayMs);
       return Object.freeze({
         cancel: (): void => {
