@@ -20,7 +20,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/images/` | The dashboard screenshot and SVG diagrams. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
-| `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. |
+| `scripts/build/mac-package.ts` | `npm run app:package:mac` writes ad-hoc-signed arm64 and x64 DMG and ZIP artifacts to `dist/mac-package` with a prebuilt backend generation, Node 26, and pinned Chromium. The Intel task CI proof passes `x64 --store` for a read-only uncompressed DMG and an uncompressed ZIP. |
 | `scripts/build/mac-update-pair.ts` | `npm run app:package:mac:update-pair` builds two arm64 packages that bundle a one-run Ed25519 key and signs build 2's manifest with it in `dist/mac-update-pair/`, for loopback update tests. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/` | Development, build, test, and release commands enter through the root `package.json` scripts. |

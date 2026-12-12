@@ -26,7 +26,6 @@ function command(file: string, args: readonly string[], env?: NodeJS.ProcessEnv)
 }
 
 function copyTrackedRuntime(runtime: string): void {
-  // The dashboard verifies the same source inputs at startup. Keep private local config out.
   const files = execFileSync("git", ["ls-files", "-z", "--", "src", "fast-duo/src", "fast-duo/*-manifest.json",
     "fast-duo/LICENSE", "fast-duo/THIRD_PARTY_NOTICES.md", "config/dashboard-workflow-sources.json", "config/test-data.json",
     "tests/support/fixtures/documents/synthetic-sample.pdf", "package.json", "package-lock.json", "tsconfig.json",
@@ -73,7 +72,7 @@ function installRuntimeDependencies(runtime: string, arch: MacArch): void {
   }
 }
 
-async function packageMac(arch: MacArch): Promise<void> {
+async function packageMac(arch: MacArch, store: boolean): Promise<void> {
   const stage = mkdtempSync(join(output, `stage-${arch}-`));
   const cleanStage = () => rm(stage, { recursive: true, force: true, maxRetries: 5 });
   try {
@@ -101,9 +100,9 @@ async function packageMac(arch: MacArch): Promise<void> {
       targets: Platform.MAC.createTarget(["dmg", "zip"], targets[arch].builder),
       publish: "never",
       config: { ...structuredClone(builderConfig), electronVersion: project.devDependencies.electron, directories: { output },
+        ...(store ? { compression: "store" as const } : {}),
         beforeBuild: () => false,
         afterPack: ({ appOutDir }) => {
-          // Builder's file rules omit node_modules from extraResources, including the browser cache.
           const resources = join(appOutDir, "Relay.app", "Contents", "Resources");
           command("ditto", [runtime, join(resources, "relay")]);
           command("ditto", [node, join(resources, "node")]);
@@ -119,15 +118,14 @@ async function packageMac(arch: MacArch): Promise<void> {
 }
 
 if (process.platform !== "darwin") throw new Error("Relay macOS packages must be built on macOS");
-const requested = process.argv.slice(2);
-const arch = requested[0];
-if (requested.length > 1 || (arch !== undefined && arch !== "arm64" && arch !== "x64")) {
-  throw new Error("Usage: npm run app:package:mac -- [arm64|x64]");
+const [arch, option, ...extra] = process.argv.slice(2);
+const store = arch === "x64" && option === "--store";
+if (extra.length > 0 || (option !== undefined && !store) || (arch !== undefined && arch !== "arm64" && arch !== "x64")) {
+  throw new Error("Usage: npm run app:package:mac -- [arm64|x64] or npm run app:package:mac -- x64 --store");
 }
 const architectures: readonly MacArch[] = arch === undefined ? ["arm64", "x64"] : [arch];
 mkdirSync(output, { recursive: true });
 command("npm", ["run", "web:build"]);
-// shortcut: the pinned signer opens files concurrently, remove this when its scanner bounds file opens.
 const signerHooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "fs" && context.parentURL?.endsWith("/node_modules/isbinaryfile/lib/index.js")) {
@@ -137,7 +135,7 @@ const signerHooks = registerHooks({
   },
 });
 try {
-  for (const target of architectures) await packageMac(target);
+  for (const target of architectures) await packageMac(target, store);
 } finally {
   signerHooks.deregister();
 }
