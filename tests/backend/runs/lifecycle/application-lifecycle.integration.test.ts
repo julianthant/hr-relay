@@ -388,7 +388,14 @@ it("updates quit eligibility at the peer sequence when a parked write returns to
   assert.equal(queued.update, "deferred");
   await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
   assert.equal(f.db.authority.runs.admission().state, "open");
-  assert.equal(queued.targets[0]?.runId, f.run.envelope.runId);
+  const target = queued.targets[0];
+  assert.ok(target);
+  assert.equal(target.runId, f.run.envelope.runId);
+  assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
+  const service = testRunService(f.db, manualClock(new Date(LATEST)));
+  requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId: target.runId, expectedVersion: target.expectedVersion,
+    lifecycle: { state: "terminal", outcome: "discarded", endedAt: LATEST } }));
+  assert.equal((await lifecycle.snapshot()).update, "pending");
   assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
 });
 
