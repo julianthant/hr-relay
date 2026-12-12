@@ -1,11 +1,5 @@
-/** Which employment row a separation is filed against: the job the form's Student Title Code names, else exactly one active row or the only record when UCPath shows no status for it, else refuse; computed from the classification while the operator still sees every row at the gate. */
 import { z } from "zod";
 import type { UcpathJobRow } from "../../models/ui/ucpath-job-summary.js";
-import { UcpathJobCellSchema } from "../../models/ui/ucpath-job-summary.js";
-import {
-  KualiPayrollTitleCodeSchema,
-  KualiPayrollTitleSchema,
-} from "../../models/ui/kuali-separation-finalization.js";
 import {
   KUALI_BLANK_OPTION_TEXT,
   KualiOptionFieldSchema,
@@ -14,60 +8,9 @@ import {
 import type { JobSummaryClassification } from "./job-summary-classification.js";
 import { classifyJobSummary } from "./job-summary-classification.js";
 
-export const EMPLOYMENT_SELECTION_REFUSAL_CODES = [
-  /** No active employment remains to end. */
-  "no-active-employment",
-  /** Multiple active rows cannot identify the job to end. */
-  "concurrent-active-employments",
-  /** HR status falls outside the accepted vocabulary. */
-  "indeterminate-employment-status",
-  /** The active Job Code is blank or cannot be staged. */
-  "payroll-title-code-unreadable",
-  /** The active Job Title is blank or cannot be staged. */
-  "payroll-title-unreadable",
-  /** The Student Title Code is filled with something that is not a title code. */
-  "requested-title-unreadable",
-  /** The comments and the Student Title Code name different jobs. */
-  "requested-title-conflict",
-  /** The job the form names is no longer active. */
-  "requested-employment-inactive",
-  /** No row carries the title the form names, and no single student job stands in for it. */
-  "requested-title-not-found",
-] as const;
-const EmploymentSelectionRefusalCodeSchema = z.enum(EMPLOYMENT_SELECTION_REFUSAL_CODES);
-type EmploymentSelectionRefusalCode = z.infer<typeof EmploymentSelectionRefusalCodeSchema>;
+import { EmploymentSelectionSchema, stageEmployment, type EmploymentSelection, type EmploymentSelectionRefusalCode } from "./employment-staging.js";
+export { EMPLOYMENT_SELECTION_REFUSAL_CODES, SelectedEmploymentSchema } from "./employment-staging.js";
 
-export const SelectedEmploymentSchema = z.strictObject({
-  /** The row's position in the grid as rendered — its read identity. */
-  rowIndex: z.number().int().nonnegative(),
-  /** The `Empl Record` the UCPath termination is filed against. */
-  emplRecord: z.string().min(1),
-  /** HR Status, VERBATIM — the word UCPath used, which is what the operator reads — or why no status shows. */
-  hrStatus: z.string().min(1),
-  businessUnit: z.string().min(1),
-  /** The Dept ID cell, PASSED THROUGH — `match-department-option` owns its refusal. */
-  deptId: UcpathJobCellSchema,
-  department: UcpathJobCellSchema,
-  /** Staged into the Kuali document, so an unreadable one refuses here. */
-  payrollTitleCode: KualiPayrollTitleCodeSchema,
-  payrollTitle: KualiPayrollTitleSchema,
-  /** The row's own effective date cell, carried for the operator. */
-  effectiveDate: UcpathJobCellSchema,
-  /** How many employment rows the grid held — the context for "exactly one". */
-  rowCount: z.number().int().positive(),
-});
-
-const EmploymentSelectionSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("selected"), employment: SelectedEmploymentSchema }),
-  z.strictObject({
-    state: z.literal("refused"),
-    code: EmploymentSelectionRefusalCodeSchema,
-    reason: z.string().min(1),
-  }),
-]);
-type EmploymentSelection = z.infer<typeof EmploymentSelectionSchema>;
-
-/** What the Kuali form says about WHICH job ends: its Student Title Code and the comments that may name a STDT level. */
 export const EmploymentRequestSchema = z.strictObject({
   studentTitleCode: KualiOptionFieldSchema,
   additionalComments: KualiTextFieldSchema,
@@ -83,7 +26,6 @@ function refuse(code: EmploymentSelectionRefusalCode, reason: string): Refusal {
   return { state: "refused", code, reason };
 }
 
-/** `4920` and `004920` are the same title code; anything else is not one. */
 function normalizeJobCode(code: string): string | undefined {
   const digits = /^(\d{4,6})$/u.exec(code.trim())?.[1];
   return digits === undefined ? undefined : digits.padStart(6, "0");
@@ -156,7 +98,6 @@ function tierOf(classification: JobSummaryClassification, row: UcpathJobRow) {
   return classified.tier;
 }
 
-/** The form names a title: it must name the person's one open job; several open jobs refuse, because the termination's pending-transaction sweep and duplicate check are scoped to the person, not to one empl record. */
 function selectByTitle(
   rows: readonly UcpathJobRow[],
   classification: JobSummaryClassification,
@@ -227,48 +168,4 @@ function selectWithoutTitle(
     );
   }
   return { row };
-}
-
-function stageEmployment(active: UcpathJobRow, rowCount: number): EmploymentSelection {
-  const payrollTitleCode = KualiPayrollTitleCodeSchema.safeParse(
-    active.jobCode.state === "present" ? active.jobCode.value : undefined,
-  );
-  if (!payrollTitleCode.success) {
-    return EmploymentSelectionSchema.parse({
-      state: "refused",
-      code: "payroll-title-code-unreadable",
-      reason: `the active employment (empl record ${active.emplRecord}) carries no usable Job Code `
-        + `(${active.jobCode.state === "absent" ? active.jobCode.reason : JSON.stringify(active.jobCode.value)}). `
-        + "It is staged into the Kuali document as the Payroll Title Code, and legacy fails loud on a "
-        + "blank one too (S24).",
-    });
-  }
-  const payrollTitle = KualiPayrollTitleSchema.safeParse(
-    active.jobTitle.state === "present" ? active.jobTitle.value : undefined,
-  );
-  if (!payrollTitle.success) {
-    return EmploymentSelectionSchema.parse({
-      state: "refused",
-      code: "payroll-title-unreadable",
-      reason: `the active employment (empl record ${active.emplRecord}) carries no usable Job Title `
-        + `(${active.jobTitle.state === "absent" ? active.jobTitle.reason : JSON.stringify(active.jobTitle.value)}). `
-        + "It is staged into the Kuali document as the Payroll Title.",
-    });
-  }
-
-  return EmploymentSelectionSchema.parse({
-    state: "selected",
-    employment: {
-      rowIndex: active.rowIndex,
-      emplRecord: active.emplRecord,
-      hrStatus: active.hrStatus.state === "present" ? active.hrStatus.value : `Not shown (${active.hrStatus.reason})`,
-      businessUnit: active.businessUnit,
-      deptId: active.deptId,
-      department: active.department,
-      payrollTitleCode: payrollTitleCode.data,
-      payrollTitle: payrollTitle.data,
-      effectiveDate: active.effectiveDate,
-      rowCount,
-    },
-  });
 }

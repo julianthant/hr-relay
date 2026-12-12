@@ -50,6 +50,10 @@ async function readPreflightBody(request: Request): Promise<PreflightBodyRead> {
   } finally {
     reader.releaseLock();
   }
+  return parsePreflightBody(chunks, bytesRead);
+}
+
+function parsePreflightBody(chunks: Uint8Array[], bytesRead: number): PreflightBodyRead {
   const bytes = new Uint8Array(bytesRead);
   let offset = 0;
   for (const chunk of chunks) {
