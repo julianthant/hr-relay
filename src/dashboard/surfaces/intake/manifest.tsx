@@ -23,7 +23,6 @@ import { cn } from "../../lib/utils.js";
 import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
 
-/* ── manifest + rerun stages ─────────────────────────────────────────────── */
 
 export function EvidencePager<T>({
   label,
@@ -60,6 +59,27 @@ export function EvidencePager<T>({
   );
 }
 
+function ManifestRow({ row }: { row: ManifestStageRow }) {
+  return (
+    <TR>
+      <TD numeric align="right">{String(row.sourceRow)}</TD>
+      <TD><Badge tone={row.tone}>{row.disposition}</Badge></TD>
+      <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
+      <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
+      <TD className="max-w-[var(--ds-w-member-detail)]">
+        <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
+          <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
+          <IdentifierPopover
+            label={`Show full evidence for source row ${String(row.sourceRow)}`}
+            title={`Source row ${String(row.sourceRow)} evidence`}
+            facts={manifestRowDetailFacts(row)}
+          />
+        </div>
+      </TD>
+    </TR>
+  );
+}
+
 function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly ManifestStageRow[] }) {
   const page = useIntakeListPage(`manifest:${manifestId}:source-rows`, rows);
   return (
@@ -76,24 +96,7 @@ function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly
             </TR>
           </THead>
           <TBody>
-            {page.items.map((row) => (
-              <TR key={row.sourceRow}>
-                <TD numeric align="right">{String(row.sourceRow)}</TD>
-                <TD><Badge tone={row.tone}>{row.disposition}</Badge></TD>
-                <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
-                <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
-                <TD className="max-w-[var(--ds-w-member-detail)]">
-                  <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-                    <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
-                    <IdentifierPopover
-                      label={`Show full evidence for source row ${String(row.sourceRow)}`}
-                      title={`Source row ${String(row.sourceRow)} evidence`}
-                      facts={manifestRowDetailFacts(row)}
-                    />
-                  </div>
-                </TD>
-              </TR>
-            ))}
+            {page.items.map((row) => <ManifestRow key={row.sourceRow} row={row} />)}
           </TBody>
         </Table>
       </div>
@@ -148,7 +151,6 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   );
 }
 
-/** Full identifiers belong in accessible disclosure and must wrap rather than be clipped again. */
 export function IdentifierPopover({
   label,
   title,

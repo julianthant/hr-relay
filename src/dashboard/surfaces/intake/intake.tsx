@@ -1,10 +1,8 @@
 import { IntakeOutcomeSkeleton, IntakeSkeleton } from "../shared/loading/loading.js";
 import { useIntakeWiringAdapter } from "../../state/intake-wiring-adapter.js";
-/** The spreadsheet intake workspace — ref data-intake-and-edit-data's upload → map → validate →
- * run, and ref dashboard-surfaces's surface contract . */
 
 import { CheckCircle2, GitCompare, X } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState } from "react";
 import {
   Button,
   dsIcon,
@@ -37,7 +35,130 @@ function ProblemNotice({ problem }: { problem: CommandProblem }) {
   return <FailureNotice sentence={problem.message} />;
 }
 
-/* ── the workspace ────────────────────────────────────────────────────────── */
+type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
+type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
+type ReviewKey = Readonly<{ reviewed: boolean; setKey: (key: string | undefined) => void }>;
+
+function MappingPanel({ session, wiring }: Readonly<{ session: Session; wiring: Wiring }>) {
+  const { busy, pending, issue, setProblem } = wiring;
+  return <MappingGrid
+    session={session}
+    busy={busy}
+    pending={pending}
+    onConfirm={(targetFieldId, sourceColumnId) => {
+      const headerFingerprint = session.headerFingerprint;
+      if (headerFingerprint === null) {
+        setProblem({
+          kind: "transport",
+          message: "this file has no settled layout to confirm a binding against",
+        });
+        return;
+      }
+      issue(
+        session,
+        { type: "confirm-intake-mapping", payload: { targetFieldId, sourceColumnId, headerFingerprint } },
+        `bind:${targetFieldId}`,
+      );
+    }}
+  />;
+}
+
+function ReviewPanel({ session, wiring, review }: Readonly<{ session: Session; wiring: Wiring; review: ReviewKey }>) {
+  const { busy, pending, issue } = wiring;
+  return <ValidationReview
+    session={session}
+    busy={busy}
+    pending={pending}
+    reviewed={review.reviewed}
+    onReviewed={(next) => {
+      if (!next) {
+        review.setKey(undefined);
+        return;
+      }
+      const eligibility = rejectionReviewEligibility(session, undefined);
+      if (eligibility.kind !== "required") {
+        throw new Error(`intake session ${session.intakeSessionId} requested a rejection acknowledgement with no rejected rows`);
+      }
+      review.setKey(eligibility.reviewKey);
+    }}
+    onCorrect={(sourceRow, field, correctedValue) =>
+      issue(
+        session,
+        { type: "correct-intake-row", payload: { sourceRow, field, correctedValue } },
+        `fix:${String(sourceRow)}:${field}`,
+      )}
+    onExclude={(sourceRow, reason) =>
+      issue(
+        session,
+        { type: "exclude-intake-row", payload: { sourceRow, reason } },
+        `exclude:${String(sourceRow)}`,
+      )}
+  />;
+}
+
+type StageProps = Readonly<{ wiring: Wiring; tab: IntakeTab | undefined; setTab: (tab: IntakeTab) => void; review: ReviewKey; onEnqueued: () => void }>;
+
+function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StageProps & Readonly<{ session: Session }>) {
+  return <Tabs
+    value={tab ?? (session.validation.state === "validated" ? "review" : "mapping")}
+    onValueChange={(next) => setTab(intakeTab(next))}
+  >
+    <TabList label="Intake stage">
+      <Tab value="mapping" count={session.bindings.length}>
+        Mapping
+      </Tab>
+      <Tab
+        value="review"
+        count={session.validation.state === "validated" ? session.validation.rejected.length : undefined}
+      >
+        Review
+      </Tab>
+      <Tab value="manifest" icon={<CheckCircle2 aria-hidden className={dsIcon.sm} />}>
+        Manifest
+      </Tab>
+      <Tab value="rerun" icon={<GitCompare aria-hidden className={dsIcon.sm} />}>
+        Rerun diff
+      </Tab>
+    </TabList>
+    <TabPanel value="mapping">
+      <MappingPanel session={session} wiring={wiring} />
+    </TabPanel>
+    <TabPanel value="review">
+      <ReviewPanel session={session} wiring={wiring} review={review} />
+    </TabPanel>
+    <TabPanel value="manifest" className="p-[var(--ds-space-base)]">
+      <ManifestStageView session={session} />
+      {session.state === "enqueued" && (
+        <div className="mt-[var(--ds-space-cozy)] flex">
+          <Button size="sm" onClick={onEnqueued}>Show the runs</Button>
+        </div>
+      )}
+    </TabPanel>
+    <TabPanel value="rerun" className="p-[var(--ds-space-base)]">
+      <PriorImportComparison session={session} busy={wiring.busy} onSelect={comparisonManifestId => wiring.issue(session, { type: "inspect-intake", payload: { comparisonManifestId } }, "comparison")} />
+      <RerunStageView session={session} />
+    </TabPanel>
+  </Tabs>;
+}
+
+function SessionBody(props: StageProps) {
+  const { resource, busy, issue, problem, recovery, pending } = props.wiring;
+  if (resource.state === "loading") return <IntakeSkeleton />;
+  if (resource.state === "failed") return <FailureNotice sentence="Session not readable; reload and try again." />;
+  const session = resource.session;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
+      <SourceBand
+        session={session}
+        busy={busy}
+        onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
+      />
+      {problem !== null && <ProblemNotice problem={problem} />}
+      {recovery !== null && <Button variant="secondary" disabled={pending !== null} onClick={recovery.retry}>Retry the last step</Button>}
+      <StageTabs session={session} {...props} />
+    </div>
+  );
+}
 
 export function IntakeWorkspace(props: Parameters<typeof IntakeSessionWorkspace>[0]) {
   return <IntakeSessionWorkspace key={props.sessionId} {...props} />;
@@ -50,150 +171,31 @@ function IntakeSessionWorkspace({
   onClose,
   onEnqueued,
 }: {
-  /** Name the target workflow above mapping; unlabeled bindings would be guesses. */
   workflowLabel: string;
   actorId: string;
-  /** the descriptor's own dry-run boundary; the kernel refuses a claim it lacks */
   supportsDryRun: boolean;
-  /** Routing here requires a real session created by the upload dialog. */
   sessionId: string;
   onClose: () => void;
-  /** the fan-out landed — the queue now holds runs the operator should see */
   onEnqueued: () => void;
 }) {
   const client = useDashboardClient();
-  /** Acknowledgement belongs to the served rejection set. */
   const [reviewedRejectionKey, setReviewedRejectionKey] = useState<string | undefined>(undefined);
   const applied = useCallback((command: { type: string }) => {
     if (command.type === "validate-intake") setTab("review");
     if (command.type === "enqueue-intake-manifest") setTab("manifest");
   }, []);
-  const { resource, issue, pending, problem, setProblem, recovery, busy } = useIntakeWiringAdapter(client, sessionId, applied);
+  const wiring = useIntakeWiringAdapter(client, sessionId, applied);
+  const { resource, issue, pending, busy } = wiring;
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
-  /** Validated sessions open on rejection review until the operator selects another tab. */
   const [tab, setTab] = useState<IntakeTab | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
   const rejectionReview = resource.state === "loaded"
     ? rejectionReviewEligibility(resource.session, reviewedRejectionKey)
     : undefined;
-
-  const body = ((): ReactNode => {
-    if (resource.state === "loading") {
-      return <IntakeSkeleton />;
-    }
-    if (resource.state === "failed") {
-      return (
-        <FailureNotice sentence="Session not readable; reload and try again." />
-      );
-    }
-    const session = resource.session;
-    return (
-      <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
-        <SourceBand
-          session={session}
-          busy={busy}
-          onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
-        />
-
-        {problem !== null && <ProblemNotice problem={problem} />}
-        {recovery !== null && <Button variant="secondary" disabled={pending !== null} onClick={recovery.retry}>Retry the last step</Button>}
-
-        <Tabs
-          value={tab ?? (session.validation.state === "validated" ? "review" : "mapping")}
-          onValueChange={(next) => setTab(intakeTab(next))}
-        >
-          <TabList label="Intake stage">
-            <Tab value="mapping" count={session.bindings.length}>
-              Mapping
-            </Tab>
-            <Tab
-              value="review"
-              count={session.validation.state === "validated" ? session.validation.rejected.length : undefined}
-            >
-              Review
-            </Tab>
-            <Tab value="manifest" icon={<CheckCircle2 aria-hidden className={dsIcon.sm} />}>
-              Manifest
-            </Tab>
-            <Tab value="rerun" icon={<GitCompare aria-hidden className={dsIcon.sm} />}>
-              Rerun diff
-            </Tab>
-          </TabList>
-          <TabPanel value="mapping">
-            <MappingGrid
-              session={session}
-              busy={busy}
-              pending={pending}
-              onConfirm={(targetFieldId, sourceColumnId) => {
-                const headerFingerprint = session.headerFingerprint;
-                // Header confirmation must use the exact layout fingerprint; stale basis refuses instead of guessing.
-                if (headerFingerprint === null) {
-                  setProblem({
-                    kind: "transport",
-                    message: "this file has no settled layout to confirm a binding against",
-                  });
-                  return;
-                }
-                issue(
-                  session,
-                  { type: "confirm-intake-mapping", payload: { targetFieldId, sourceColumnId, headerFingerprint } },
-                  `bind:${targetFieldId}`,
-                );
-              }}
-            />
-          </TabPanel>
-          <TabPanel value="review">
-            <ValidationReview
-              session={session}
-              busy={busy}
-              pending={pending}
-              reviewed={rejectionReview?.kind === "required" && rejectionReview.reviewed}
-              onReviewed={(next) => {
-                if (!next) {
-                  setReviewedRejectionKey(undefined);
-                  return;
-                }
-                const review = rejectionReviewEligibility(session, undefined);
-                if (review.kind !== "required") {
-                  throw new Error(`intake session ${session.intakeSessionId} requested a rejection acknowledgement with no rejected rows`);
-                }
-                setReviewedRejectionKey(review.reviewKey);
-              }}
-              onCorrect={(sourceRow, field, correctedValue) =>
-                issue(
-                  session,
-                  { type: "correct-intake-row", payload: { sourceRow, field, correctedValue } },
-                  `fix:${String(sourceRow)}:${field}`,
-                )}
-              onExclude={(sourceRow, reason) =>
-                issue(
-                  session,
-                  { type: "exclude-intake-row", payload: { sourceRow, reason } },
-                  `exclude:${String(sourceRow)}`,
-                )}
-            />
-          </TabPanel>
-          <TabPanel value="manifest" className="p-[var(--ds-space-base)]">
-            <ManifestStageView session={session} />
-            {session.state === "enqueued" && (
-              <div className="mt-[var(--ds-space-cozy)] flex">
-                <Button size="sm" onClick={onEnqueued}>Show the runs</Button>
-              </div>
-            )}
-          </TabPanel>
-          <TabPanel value="rerun" className="p-[var(--ds-space-base)]">
-            <PriorImportComparison session={session} busy={busy} onSelect={comparisonManifestId => issue(session, { type: "inspect-intake", payload: { comparisonManifestId } }, "comparison")} />
-              <RerunStageView session={session} />
-          </TabPanel>
-        </Tabs>
-      </div>
-    );
-  })();
+  const review = { reviewed: rejectionReview?.kind === "required" && rejectionReview.reviewed, setKey: setReviewedRejectionKey };
 
   return (
-
     <TakeoverFrame label="Spreadsheet intake">
-      {/* Closing the workspace preserves its durable session; it cancels no uploaded file. */}
       <PanelHeader
         title="Spreadsheet intake"
         headingLevel={2}
@@ -206,18 +208,18 @@ function IntakeSessionWorkspace({
         }
       />
       <PanelBody className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)] overflow-y-auto p-[var(--ds-space-loose)]">
-        {body}
+        <SessionBody wiring={wiring} tab={tab} setTab={setTab} review={review} onEnqueued={onEnqueued} />
       </PanelBody>
       {resource.state === "loading" && <IntakeOutcomeSkeleton />}
       {resource.state === "loaded" && (
         <OutcomeBand
           session={resource.session}
           busy={busy}
-          supportsDryRun={supportsDryRun}
-          dryRun={dryRun}
-          onDryRun={setDryRun}
-          confirmed={resource.session.reviewBinding !== undefined && confirmedReview === `${resource.session.reviewBinding}:${String(dryRun)}`}
-          onConfirm={next => setConfirmedReview(next && resource.session.reviewBinding !== undefined ? `${resource.session.reviewBinding}:${String(dryRun)}` : undefined)}
+          dryRun={{ supported: supportsDryRun, checked: dryRun, onChange: setDryRun }}
+          confirmation={{
+            confirmed: resource.session.reviewBinding !== undefined && confirmedReview === `${resource.session.reviewBinding}:${String(dryRun)}`,
+            onConfirm: next => setConfirmedReview(next && resource.session.reviewBinding !== undefined ? `${resource.session.reviewBinding}:${String(dryRun)}` : undefined),
+          }}
           pending={pending}
           rejectionReview={rejectionReviewEligibility(resource.session, reviewedRejectionKey)}
           onValidate={() => issue(resource.session, { type: "validate-intake" }, "validate")}
