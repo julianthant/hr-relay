@@ -1,0 +1,73 @@
+import type { RefObject } from "react";
+import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { readBack } from "../../../app/commands/command-readback.js";
+import type { DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
+import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
+import type { useToasts } from "../../../ds/ui.js";
+
+export interface DuoKeysPort {
+  read(signal?: AbortSignal): Promise<DuoKeysSnapshot>;
+  change(change: DuoKeyChange): Promise<DuoKeyChangeResult>;
+}
+
+export type SecurityKey = DuoKeysSnapshot["keys"][number];
+export type KeyList = { readonly owner: DuoKeysPort; readonly state: "ready"; readonly snapshot: DuoKeysSnapshot }
+  | { readonly owner: DuoKeysPort; readonly state: "failed" };
+export type PendingKey = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly keyId: string; readonly name: string };
+type KeyChangeDeps = Readonly<{
+  currentOwner: RefObject<DuoKeysPort | undefined>;
+  setList: (list: KeyList) => void;
+  refresh: () => void;
+  toast: ReturnType<typeof useToasts>["toast"];
+}>;
+
+export function withPending(keys: readonly SecurityKey[], pending: readonly PendingKey[]): readonly SecurityKey[] {
+  return pending.reduce((shown, change) => change.kind === "remove" ? shown.filter(key => key.id !== change.keyId)
+    : shown.map(key => key.id === change.keyId ? { ...key, name: change.name } : key), keys);
+}
+
+function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string, description?: string): void {
+  deps.toast({ key: `duo-key-${keyId}`, tone: "danger", title, ...(description === undefined ? {} : { description }) });
+}
+
+function settleKeyResult(change: PendingKey, revision: number, result: DuoKeyChangeResult, deps: KeyChangeDeps): number {
+  const { owner, kind, keyId } = change;
+  const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
+  if (result.state === "name-in-use") { keyChangeFailed(deps, keyId, notDone, "Another security key already uses this name."); return revision; }
+  if (result.state === "refused") {
+    if (result.code === "DUO_CREDENTIAL_CONFLICT") deps.refresh();
+    keyChangeFailed(deps, keyId, notDone, operatorFailureSentence(result.code));
+    return revision;
+  }
+  deps.setList({ owner, state: "ready", snapshot: result.snapshot });
+  deps.toast({ key: `duo-key-${keyId}`, tone: "success", title: kind === "rename" ? "Security key renamed" : "Security key removed", duration: 3000 });
+  return result.snapshot.revision;
+}
+
+async function confirmKeyChange(change: PendingKey, revision: number, deps: KeyChangeDeps): Promise<number> {
+  const { owner, kind, keyId, name } = change;
+  const settled = (snapshot: DuoKeysSnapshot) => {
+    const row = snapshot.keys.find(key => key.id === keyId);
+    return snapshot.revision > revision && (kind === "remove" ? row === undefined : row?.name === name);
+  };
+  const served = await readBack(signal => owner.read(signal), settled);
+  if (deps.currentOwner.current !== owner) return revision;
+  if (served === undefined) deps.refresh();
+  else deps.setList({ owner, state: "ready", snapshot: served });
+  if (served !== undefined && settled(served)) return served.revision;
+  keyChangeFailed(deps, keyId, "Duo key change could not be confirmed");
+  return revision;
+}
+
+export async function sendKeyChange(change: PendingKey, revision: number, deps: KeyChangeDeps): Promise<number> {
+  const { owner, kind, keyId, name } = change;
+  if (deps.currentOwner.current !== owner) return revision;
+  const target = { commandId: globalThis.crypto.randomUUID(), keyId, expectedRevision: revision };
+  try {
+    const result = await owner.change(kind === "rename" ? { ...target, kind, name } : { ...target, kind });
+    if (deps.currentOwner.current !== owner) return revision;
+    return settleKeyResult(change, revision, result, deps);
+  } catch {
+    return confirmKeyChange(change, revision, deps);
+  }
+}
