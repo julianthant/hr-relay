@@ -14,7 +14,7 @@ import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-re
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
-import type { runStartGates } from "./run-start-request-model.js";
+import type { runStartGates } from "./run-start-gates.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
 import type { RunStartStepsView } from "./run-start-steps.js";
 import type { RunStartWorkflow } from "./run-start.js";

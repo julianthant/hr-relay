@@ -5,7 +5,8 @@ import type { useRunChecks } from "./run-checks-model.js";
 import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
-import { runStartGates, runStartPlanRequest, type useRunStartInputPreview } from "./run-start-request-model.js";
+import { runStartGates } from "./run-start-gates.js";
+import { runStartPlanRequest, type useRunStartInputPreview } from "./run-start-request-model.js";
 import { runStartSpreadsheetReadiness } from "./run-start-spreadsheets-model.js";
 import type { OpenStepRow, stepEntries } from "./run-steps-model.js";
 
@@ -60,8 +61,8 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, stepOmis
   const buildPlanRequest = runStartPlanRequest(draft, spreadsheets, savedRows, { workflowId, snapshot, acknowledgment,
     pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions, dryRun, captureBrowserScreenshots, priority });
   const spreadsheetReadiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, isRerun, snapshot);
-  const gates = runStartGates(draft, spreadsheets, savedRows, spreadsheetReadiness, { workflowId, inputRun, pdfSurface, pdfInput, preview, declaredInput,
-    openRows, customizeSteps, stepOmissions, handOffReason: handOffReasonOf(lifecycle), plan, snapshot, supportsDryRun, dryRun, checks, launchStages, currentStage });
+  const gates = runStartGates({ draft, spreadsheets, savedRows, readiness: spreadsheetReadiness, facts: { workflowId, inputRun, pdfSurface, pdfInput, preview, declaredInput,
+    openRows, customizeSteps, stepOmissions, handOffReason: handOffReasonOf(lifecycle), plan, snapshot, supportsDryRun, dryRun, checks, launchStages, currentStage } });
   const dialogView = runDialogView(view, gates.gates, fingerprint, {
     input: { workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, typedInputRef, preview, busy, sending, recovery, spreadsheets, savedRows },
     stepsView: { snapshot, rows, selectedStepKeys, manualRows: draft.manualRows, forcedByStep, handOffByStep, openRows, multiSubject: gates.multiSubject,

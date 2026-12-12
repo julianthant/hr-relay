@@ -17,7 +17,8 @@ import { useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { runStartDerived } from "./run-start-launch-view.js";
 import { pdfRunRequiresOcr } from "./run-start-pdfs.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
-import { useRunStartInputPreview, type runStartGates } from "./run-start-request-model.js";
+import type { runStartGates } from "./run-start-gates.js";
+import { useRunStartInputPreview } from "./run-start-request-model.js";
 import { RunStartSections } from "./run-start-sections.js";
 import { rowOpenFold, stepEntries, type OpenStepRow, type StartStep, type StepRow } from "./run-steps-model.js";
 
@@ -172,7 +173,7 @@ function useRunStartDialog(props: RunStartDialogProps) {
   const checks = useRunChecks(client, workflow?.workflowId, open && !hidden, checksStage, open, requiresOcrOf(lifecycle, typedOcr));
   const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
-  const preview = useRunStartInputPreview(draft, savedRows, inputRun, typedValues, snapshot, rerun?.source, pdfSurface, pdfInput);
+  const preview = useRunStartInputPreview({ draft, savedRows, inputRun, typedValues, snapshot, rerunSource: rerun?.source, pdfSurface, pdfInput });
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft: rowDraft }) =>
     rowOpenFold(row, form, rowDraft, { submissions: preview.submissions })),
     [openRowDrafts, preview.submissions]);
