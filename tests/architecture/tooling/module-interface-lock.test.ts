@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
-import ts from "typescript";
+import { isReexportOnly, parse, resolveImport, specifiers } from "./module-imports.js";
 import { describe, it } from "vitest";
 import { z } from "zod";
 import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
@@ -27,42 +27,8 @@ type Manifest = z.infer<typeof manifestSchema>;
 type Module = Manifest["modules"][number];
 type Sources = ReadonlyMap<string, string>;
 
-function parse(path: string, text: string): ts.SourceFile {
-  const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, kind);
-}
-
-function specifiers(source: ts.SourceFile): string[] {
-  const found: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) found.push(node.moduleSpecifier.text);
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) found.push(node.arguments[0].text);
-    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) &&
-      ts.isStringLiteral(node.argument.literal)) found.push(node.argument.literal.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
-}
-
-function resolveImport(importer: string, specifier: string, sources: { has(path: string): boolean }): string | undefined {
-  const raw = specifier.startsWith("@/") ? `src/dashboard/${specifier.slice(2)}`
-    : specifier.startsWith(".") ? posix.join(posix.dirname(importer), specifier) : undefined;
-  if (raw === undefined) return undefined;
-  return [raw, raw.replace(/\.js$/u, ".ts"), raw.replace(/\.js$/u, ".tsx"), `${raw}/index.ts`, `${raw}/index.tsx`]
-    .find(candidate => sources.has(candidate));
-}
-
 function isPrivate(file: string, module: Module): boolean {
   return !module.interfaces.includes(file) && module.private.some(glob => posix.matchesGlob(file, glob));
-}
-
-// A side-effect import (`import "x";`) runs code, so its file is more than a re-export layer.
-function isReexportOnly(source: ts.SourceFile): boolean {
-  return source.statements.some(ts.isExportDeclaration) && source.statements.every(node =>
-    ts.isExportDeclaration(node) || (ts.isImportDeclaration(node) && node.importClause !== undefined));
 }
 
 function auditManifest(manifest: Manifest, sources: Sources): string[] {
@@ -114,14 +80,15 @@ function auditSources(manifest: Manifest, sources: Sources): string[] {
   const frozenImports = new Map(manifest.modules.map(module => [
     module, new Set(module.frozenImports.map(entry => importKey(entry.importer, entry.target))),
   ]));
-  for (const [importer, text] of sources) {
-    // Resolution preserves the basename stem except for directory indexes and escaped specifiers.
-    const checkImports = privateIndex || text.includes("\\") ||
-      privateNames.some(name => text.includes(name) || importer.includes(name));
-    const checkReexports = REEXPORT_ROOTS.some(root => importer.startsWith(root)) && !allowed.has(importer);
-    if (!checkImports && !checkReexports) continue;
-    const source = parse(importer, text);
-    for (const specifier of checkImports ? specifiers(source) : []) {
+  function auditReexport(importer: string, reexportOnly: boolean) {
+    if (reexportOnly && !frozenReexports.has(importer)) {
+      reexportViolations.push(`${importer}: only re-exports. Import the owning file directly, or list it as a module interface in ${MANIFEST_PATH}.`);
+    } else if (!reexportOnly && frozenReexports.has(importer)) {
+      reexportViolations.push(`${importer}: frozen re-export-only file no longer only re-exports. Remove the entry.`);
+    }
+  }
+  function auditImports(importer: string, imports: string[]) {
+    for (const specifier of imports) {
       const target = resolveImport(importer, specifier, sources);
       if (target === undefined) continue;
       for (const module of privateOwners.get(target) ?? []) {
@@ -131,19 +98,21 @@ function auditSources(manifest: Manifest, sources: Sources): string[] {
         else importViolations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
       }
     }
+  }
+  for (const [importer, text] of sources) {
+    const checkImports = privateIndex || text.includes("\\") ||
+      privateNames.some(name => text.includes(name) || importer.includes(name));
+    const checkReexports = REEXPORT_ROOTS.some(root => importer.startsWith(root)) && !allowed.has(importer);
+    if (!checkImports && !checkReexports) continue;
+    const source = parse(importer, text);
+    if (checkImports) auditImports(importer, specifiers(source));
     if (!checkReexports) continue;
-    const reexportOnly = isReexportOnly(source);
-    if (reexportOnly && !frozenReexports.has(importer)) {
-      reexportViolations.push(`${importer}: only re-exports. Import the owning file directly, or list it as a module interface in ${MANIFEST_PATH}.`);
-    } else if (!reexportOnly && frozenReexports.has(importer)) {
-      reexportViolations.push(`${importer}: frozen re-export-only file no longer only re-exports. Remove the entry.`);
-    }
+    auditReexport(importer, isReexportOnly(source));
   }
   for (const module of manifest.modules) {
     for (const entry of module.frozenImports) {
-      if (!used.has(importKey(entry.importer, entry.target))) {
-        importViolations.add(`${module.folder}: frozen import ${entry.importer} -> ${entry.target} no longer exists. Remove the entry.`);
-      }
+      if (used.has(importKey(entry.importer, entry.target))) continue;
+      importViolations.add(`${module.folder}: frozen import ${entry.importer} -> ${entry.target} no longer exists. Remove the entry.`);
     }
   }
   for (const file of frozenReexports) {
@@ -160,7 +129,6 @@ function importsOnDevelopment(importer: string, target: string, development: Tre
     specifiers(parse(importer, text)).some(specifier => resolveImport(importer, specifier, development) === target);
 }
 
-// Entries new to the manifest must already exist on development; frozen lists only shrink.
 function auditShrink(head: Manifest, base: Manifest, development: Tree): string[] {
   const violations: string[] = [];
   for (const file of head.frozenReexportFiles) {
