@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { PublicProfileStateSchema, type PublicProfileState } from "../../../../src/models/profiles/public-profile.js";
-import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const active = (epoch = 1) => PublicProfileStateSchema.parse({ state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch, duoState: "ready" });

@@ -5,11 +5,10 @@ import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { MappingGrid } from './sheets-v2-grid.js';
 import { sameHeaderWorksheets } from '../../../../rules/spreadsheets/column-mapping.js';
-import { datasetOf, mappingOf, matchedCount, stamp, syncFailureWhy, type Field, type Mapping, type Sheet } from './sheets-v2-model.js';
+import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
+import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
 
-/** The opened sheet's page. Its breadcrumbs, name, source line and actions come from the library row, so they show at once
- * and stay mounted while the content below goes from the opening frame to the grid or to the read failure. */
 export function SheetDetail({ sheet, onBack, onMenu, children }: { sheet: Sheet; onBack: () => void; onMenu: (action: MenuAction) => void; children: ReactNode }) {
   return <div className="min-w-0">
     <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
@@ -22,7 +21,6 @@ export function SheetDetail({ sheet, onBack, onMenu, children }: { sheet: Sheet;
   </div>;
 }
 
-/** A workbook's worksheets, each read through its own mapping, with the Columns panel beside them. */
 export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false }: { document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void; copying?: boolean }) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
@@ -34,7 +32,6 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false 
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 
-/** The opened sheet's grid; a failed last sync shows once as a toast. */
 export function SheetDetailGrid({ sheet, ...grid }: { sheet: Sheet } & Parameters<typeof WorkbookGrid>[0]) {
   const { toast } = useToasts();
   const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
@@ -42,7 +39,6 @@ export function SheetDetailGrid({ sheet, ...grid }: { sheet: Sheet } & Parameter
   return <WorkbookGrid {...grid} />;
 }
 
-/** The grid of a sheet that is still opening: its search, grid and Columns panel at a large sheet's settled size. */
 export function SheetDetailGridSkeleton({ name }: { name: string }) {
   return <LoadingRegion label={`Opening ${name}`}><div aria-hidden>
     <div className="ds-toolbar-row mb-2 flex items-center gap-2"><Skeleton className="h-8 min-w-0 flex-1 rounded-full" /></div>

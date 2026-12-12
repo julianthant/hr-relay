@@ -343,12 +343,7 @@
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
     "src/dashboard/surfaces/shell/composer-input.tsx": 1,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding-model.ts": 6,
     "src/dashboard/surfaces/shell/onboarding-setup.tsx": 2,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 3,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.ts": 1,
     "src/models/artifacts/generated-artifact.ts": 1,
     "src/models/dashboard/activity.ts": 1,
     "src/models/dashboard/assistant/messages.ts": 4,
@@ -663,7 +658,6 @@
     "src/dashboard/surfaces/run-start/run-start-model.ts": 1,
     "src/dashboard/surfaces/sessions/session-preview-command-model.ts": 2,
     "src/dashboard/surfaces/settings/general/chatgpt-account-model.ts": 7,
-    "src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.ts": 1,
     "src/models/dashboard/explorer-review-spec.ts": 8,
     "src/models/dashboard/explorer.ts": 6,
     "src/models/dashboard/workbook-library.ts": 1,
@@ -1100,12 +1094,6 @@
     "src/dashboard/surfaces/shell/assistant-panel-model.ts": 1,
     "src/dashboard/surfaces/shell/composer-model.ts": 1,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding-model.ts": 3,
-    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.ts": 1,
     "src/models/config/settings.ts": 1,
     "src/models/dashboard/activity.ts": 1,
     "src/models/dashboard/explorer-review-spec.ts": 1,
@@ -1280,7 +1268,6 @@
     "src/backend/systems/ucpath/driver/person-org-detail.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-spreadsheets-model.ts": 1,
-    "src/dashboard/surfaces/shell/onboarding-model.ts": 1,
     "src/models/dashboard/workbook-library.ts": 3,
     "tests/smoke/dashboard-sign-in.smoke.ts": 1,
     "tests/smoke/dashboard-skeletons.smoke.ts": 25,
@@ -1580,10 +1567,7 @@
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 8,
     "src/dashboard/surfaces/shell/composer-input.tsx": 2,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 2,
-    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 3,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 8,
-    "src/dashboard/surfaces/shell/search/search-palette.tsx": 7,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 3
+    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 3
   },
   "react/no-unstable-nested-components": {
     "src/dashboard/surfaces/activity/analytics-charts.tsx": 2,
@@ -1616,10 +1600,7 @@
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/composer-input.tsx": 1,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 1
+    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1
   },
   "shape/component-props": {
     "src/dashboard/app/dashboard-takeovers.tsx": 1,
@@ -1646,9 +1627,7 @@
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
     "src/dashboard/surfaces/shell/composer-input.tsx": 1,
-    "src/dashboard/surfaces/shell/hub-shell.tsx": 1,
-    "src/dashboard/surfaces/shell/search/search-palette.tsx": 1,
-    "src/dashboard/surfaces/shell/workspace-rail.tsx": 1
+    "src/dashboard/surfaces/shell/hub-shell.tsx": 1
   },
   "shape/effect-hooks": {
     "src/dashboard/app/confirm-close-during-run.ts": 1,
@@ -1736,15 +1715,17 @@
     "src/dashboard/surfaces/shell/composer-model.ts": 6,
     "src/dashboard/surfaces/shell/hub-shell-model.ts": 2,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 7,
-    "src/dashboard/surfaces/shell/onboarding-model.ts": 9,
+    "src/dashboard/surfaces/shell/onboarding-duo-model.ts": 2,
+    "src/dashboard/surfaces/shell/onboarding-page-model.ts": 5,
+    "src/dashboard/surfaces/shell/onboarding-reenrol-model.ts": 2,
+    "src/dashboard/surfaces/shell/onboarding-session-model.ts": 4,
     "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 6,
     "src/dashboard/surfaces/shell/search/navbar-view.tsx": 1,
-    "src/dashboard/surfaces/shell/search/search-palette.tsx": 2,
+    "src/dashboard/surfaces/shell/search/search-palette.tsx": 1,
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.ts": 3,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-detail.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 3,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 2
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-library-model.ts": 1,
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1
   },
   "shape/generic-file-name": {
     "src/dashboard/lib/utils.ts": 1,
@@ -1791,7 +1772,8 @@
     "src/dashboard/surfaces/shared/actions/actions.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-launcher-model.ts": 1,
     "src/dashboard/surfaces/shell/composer-model.ts": 1,
-    "src/dashboard/surfaces/shell/onboarding-model.ts": 4
+    "src/dashboard/surfaces/shell/onboarding-duo-model.ts": 1,
+    "src/dashboard/surfaces/shell/onboarding-session-model.ts": 1
   },
   "shape/value-exports": {
     "src/backend/app/registries/test-data.ts": 1,
@@ -1825,8 +1807,6 @@
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 11,
     "src/dashboard/surfaces/run-start/run-start-model.ts": 12,
     "src/dashboard/surfaces/sessions/session-panel-model.ts": 3,
-    "src/dashboard/surfaces/shell/shell-model.ts": 15,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts": 6,
     "src/workflows/separations/steps/identity-check/step.ts": 6
   },
   "vitest/no-identical-title": {

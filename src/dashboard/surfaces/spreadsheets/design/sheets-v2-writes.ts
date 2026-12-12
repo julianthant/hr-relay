@@ -4,7 +4,7 @@ import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
-import { withMapping } from './sheets-v2-model.js';
+import { withSheetMapping } from './sheets-v2-dataset-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
@@ -44,7 +44,7 @@ export const pendingImportName = (adapter: Adapter): string | undefined => sessi
 export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null>): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   const writes = writesOf(adapter), current = adapter.draft(id)?.document;
   if (!current) return Promise.resolve({ latest: true });
-  adapter.change(id, { ...current, sheets: current.sheets.map(item => item.id === worksheet ? withMapping(item, patch) : item) }, true);
+  adapter.change(id, withSheetMapping(current, worksheet, patch), true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
     await settleEarlier(adapter, id);
