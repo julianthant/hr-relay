@@ -197,9 +197,9 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 }
 
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
-  const { timeline, runTerminal, runCancelled, wait, typed, untaken, referenceReviews } = input;
+  const { runTerminal, runCancelled, wait, typed, untaken, referenceReviews } = input;
   const memberOf = memberReader(input);
-  const steps = timeline.flatMap((category) => {
+  const steps = input.timeline.flatMap((category) => {
     const members = category.nodes.filter(node =>
       referenceComparisonForGate(node.id) === undefined ? !untaken.has(node.id) : referenceReviews.has(node.id)).map(memberOf);
     if (members.length === 0) return [];

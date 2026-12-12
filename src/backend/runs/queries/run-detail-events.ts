@@ -59,8 +59,8 @@ export function readDetailTimeline({ deps, authority, row, descriptorView, evide
   return { timeline, descriptorDrift, nativeRecords };
 }
 
-function eventIdentity({ authority, runId, nativeRecords, timeline, descriptorDrift }: EventInput) {
-  const nativeOf = (record: (typeof nativeRecords)[number], nodeId?: string): NativeRunEventWire => {
+function eventIdentity({ authority, runId, timeline, descriptorDrift }: EventInput) {
+  const nativeOf = (record: EventInput["nativeRecords"][number], nodeId?: string): NativeRunEventWire => {
     if (record.payload.kind !== "span" || !("runId" in record.payload.event)) throw new LogIdentityRefusedError("timeline event has no run identity");
     const event = record.payload.event;
     if (event.runId !== runId || event.traceId !== authority.envelope.traceId || event.attempt > authority.envelope.attempt) {
@@ -143,7 +143,7 @@ function taskRecord(nativeById: ReadonlyMap<string, TimelineEventRecord>, span: 
   return record;
 }
 
-export function timelineEvents(input: EventInput) {
+export function projectDetailEvents(input: EventInput) {
   const { nativeRecords, runId, workflowAvailable } = input;
   const identity = eventIdentity(input);
   const { nativeOf, categoryOf, omitUnownedReference } = identity;

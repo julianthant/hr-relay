@@ -74,14 +74,18 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   descriptor: AnyWorkflowDescriptor | undefined, capabilities?: Readonly<{ retryBatchMembers?: boolean }>): boolean {
   if (capabilities?.retryBatchMembers !== true || run.envelope.parent !== undefined || run.sessionId === undefined
     || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed" || descriptor === undefined
-    || descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint || repositories.runs.admission().state !== "open") return false;
+    || !matchesBatchWorkflow(run, descriptor) || repositories.runs.admission().state !== "open") return false;
   if (!currentConfiguration(repositories, run)) return false;
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
     .some(attempt => attempt.lifecycle.state !== "terminal")) return false;
   const batch = repositories.runSessions.get(run.sessionId);
   if (batch === undefined || batch.workflow !== run.envelope.workflow) throw new Error("run-retry-batch-unavailable");
   return batch.groupInQueue;
+}
+
+function matchesBatchWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
+  return descriptor.id === run.envelope.workflow && descriptor.version === run.envelope.descriptorVersion
+    && descriptor.contractFingerprint === run.envelope.contractFingerprint;
 }
 
 function currentConfiguration(repositories: AuthorityRepositories, run: RunRecord) {

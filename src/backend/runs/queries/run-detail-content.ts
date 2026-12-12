@@ -11,7 +11,7 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import { buildTimelineSteps, replaySourceOf } from "./run-detail-steps.js";
-import type { timelineEvents } from "./run-detail-events.js";
+import type { projectDetailEvents } from "./run-detail-events.js";
 import type { DetailFacts } from "./run-detail.js";
 
 export function detailOutcome({ authority, status }: DetailFacts, omittedSteps: readonly string[]) {
@@ -77,14 +77,14 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
   };
 }
 
-export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof timelineEvents>) {
-  const { timeline, row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
+export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
+  const { row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
   const { timelineWire, untaken, referenceReviews } = events;
   return {
     events: timelineWire,
-    ...(timeline === undefined || row === undefined ? {} : {
+    ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
-        timeline, row,
+        timeline: facts.timeline, row,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
         replaySource: (nodeId) => replaySourceOf(checkpoints, authority, nodeId),

@@ -14,7 +14,7 @@ import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js"
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireCanonicalRun } from "./run-read.js";
 import { requestRunRead } from "./run-detail/read-lane.js";
-import { readDetailTimeline, timelineEvents } from "./run-detail-events.js";
+import { readDetailTimeline, projectDetailEvents } from "./run-detail-events.js";
 import { runLevelDecision, detailHeader, detailTimeline, detailOutcome, detailContext, detailCancellation } from "./run-detail-content.js";
 import { readPanel } from "./run-detail-reads.js";
 
@@ -65,10 +65,10 @@ function detailFacts(deps: RunDetailQueryDeps, runId: string) {
   const workflowAvailable = storedWorkflow.state === "registered";
   const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   const { readCheckpoints, checkpoints } = checkpointSource(deps, authority, runId, workflowAvailable);
-  const { timeline, descriptorDrift, nativeRecords } = readDetailTimeline({ deps, authority, row, descriptorView,
+  const timelineFacts = readDetailTimeline({ deps, authority, row, descriptorView,
     evidence: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) } });
   return { deps, runId, row, authority, delegationWait, status, storedWorkflow, workflowAvailable, descriptorView,
-    checkpoints, readCheckpoints, timeline, descriptorDrift, nativeRecords };
+    checkpoints, readCheckpoints, ...timelineFacts };
 }
 
 function reviewControls(facts: DetailFacts) {
@@ -117,7 +117,7 @@ export function buildRunDetail(
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
-  const events = timelineEvents(facts);
+  const events = projectDetailEvents(facts);
   const gate = buildRunGate(deps, runId, row, authority);
   const outcome = detailOutcome(facts, omittedSteps);
   const cancellation = detailCancellation(facts);

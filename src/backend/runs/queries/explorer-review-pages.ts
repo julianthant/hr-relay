@@ -46,9 +46,9 @@ function samples({ runtimeNode, decisionReads }: ReviewStep) {
   return { outputSample, byDecision };
 }
 
-type Page = NonNullable<ReviewStep["review"]>["pages"][number];
+type ReviewPage = NonNullable<ReviewStep["review"]>["pages"][number];
 
-function pageRows(step: ReviewStep, page: Page) {
+function pageRows(step: ReviewStep, page: ReviewPage) {
   const { descriptor, group, sources, systemOf, known, nodeGate, run } = step;
   const { outputSample, byDecision } = samples(step);
   return page.fields.map(field => {
