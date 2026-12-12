@@ -32,6 +32,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/assistant-scenario.ts` | scripted assistant conversations over seeded history with synthetic provider requests and token budgets |
 | `helpers/assistant-session-claims.ts` | in-memory session claims with the durable once-only rules, and the real session owner over fake plan, submit and run ports |
 | `helpers/assistant-typed-proposals.ts` | the typed-proposal owner over the real M2 store with fake plan, submit and run ports |
+| `fixtures/dry-run-gate-evidence.ts` | Scenario manifests and gate evidence for dry-run execution and evidence tests. |
+| `fixtures/person-task-contracts.ts` | Synthetic read, prepare and commit contracts for task model tests. |
 | `fixtures/person-lookup-presentation.ts` | fictional served Person Lookup presentation evidence |
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
