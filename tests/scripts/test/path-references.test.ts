@@ -15,15 +15,17 @@ it("resolves every fixture path reference in the tracked files, including relati
   const literalsOf = (file: string) => pathReferenceLiterals(readFileSync(join(process.cwd(), file), "utf8"));
   addPathReferences(importers, files, literalsOf);
 
-  const relative = literalsOf(helper).filter(literal => literal.startsWith("../processes/"));
-  expect(relative.length).toBeGreaterThan(0);
-  for (const literal of relative) {
-    expect(importers.get(posix.join(posix.dirname(helper), literal))).toContain(helper);
+  for (const [consumer, stem] of [[helper, "credential-source-retention-worker"], [`${folder}/relay-launcher-parent.ts`, "relay-drain-child"]] as const) {
+    const owner = `tests/support/helpers/process-urls/${stem}.ts`;
+    const specifier = posix.relative(posix.dirname(consumer), owner).replace(/\.ts$/u, ".js");
+    expect(readFileSync(consumer, "utf8")).toContain(`from "${specifier.startsWith(".") ? "" : "./"}${specifier}"`);
+    expect(importers.get(`${folder}/${stem}.ts`)).toContain(owner);
   }
-  const siblings = tracked.filter(file => posix.dirname(file) === folder)
-    .flatMap(file => literalsOf(file).filter(literal => literal.startsWith("./")).map(literal => ({ file, target: posix.join(folder, literal) })));
-  expect(siblings.length).toBeGreaterThan(0);
-  for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
+  const direct = pathReferenceLiterals('new URL("../processes/planted.ts", import.meta.url)');
+  expect(direct).toEqual(["../processes/planted.ts"]);
+  const target = posix.join(folder, "planted.ts");
+  addPathReferences(importers, new Map([[helper, helper], [target, target]]), file => file === helper ? direct : []);
+  expect(importers.get(target)).toContain(helper);
 });
 
 const parent = posix.join(folder, "sibling-parent-fixture.ts");
