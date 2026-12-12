@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
@@ -122,6 +122,72 @@ const disclosureLink = cn(
   "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
 );
 
+type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
+type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
+type RowsProps = Readonly<{ workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
+
+function RecordMemberLine({ line, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
+  const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
+  return <MemberLine line={line} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
+    onOpenMember={handlers.onOpenMember}
+    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(line.member)} />;
+}
+
+function ItemMemberLine({ line, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
+  const item = line.item;
+  const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
+  const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
+  return <>
+    <MemberLine line={line} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
+      onSelect={() => handlers.onSelect(String(visible.runId))}
+      onSelectRun={handlers.onSelect} />
+    {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
+      {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
+    </div></td></tr>}
+  </>;
+}
+
+function MemberRows({ ordered, ...rows }: RowsProps & Readonly<{ ordered: readonly QueueMemberLine[] }>) {
+  return <>
+    {ordered.length === 0 && <tr><td colSpan={2} className={cn(dsText.body, "px-[var(--ds-space-base)] py-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>Members not loaded</td></tr>}
+    {ordered.map(line => line.kind === "record" ? <RecordMemberLine key={line.key} line={line} {...rows} /> : <ItemMemberLine key={line.key} line={line} {...rows} />)}
+  </>;
+}
+
+function WellHeader({ batch, loaded, total }: Readonly<{ batch: boolean; loaded: number; total: number }>) {
+  const partial = loaded > 0 && loaded < total;
+  if (!batch && !partial) return null;
+  return <div className={cn(dsText.meta, "flex flex-wrap items-center gap-[var(--ds-space-base)] border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)]")}>
+    {batch && <span>{plural(total, "person", "people")} on this day</span>}
+    {!batch && partial && <span>
+      {loaded} of {plural(total, "member")} loaded
+    </span>}
+  </div>;
+}
+
+function WellFooter({ surface, itemKey, wellOpen, canExpand, canOpenRoster, handlers }: Readonly<{
+  surface: OperationSurfaceWire | QueueBatch; itemKey: string; wellOpen: boolean; canExpand: boolean; canOpenRoster: boolean; handlers: QueueHandlers;
+}>) {
+  const { onToggleWell, onOpenRoster } = handlers;
+  const canToggle = canExpand && onToggleWell !== undefined;
+  if (!canToggle && !canOpenRoster) return null;
+  return <div className={cn(
+    "grid shrink-0 border-t border-[color:var(--ds-border-subtle)] bg-[var(--ds-surface-2)]",
+    canExpand && canOpenRoster ? "grid-cols-2" : "grid-cols-1",
+    "[&>button]:h-[var(--ds-h-member-line)] [&>button]:w-full [&>button]:justify-center",
+    "[&>button+button]:border-l [&>button+button]:border-[color:var(--ds-border-subtle)]",
+  )}>
+    {canToggle && <BareButton type="button" aria-expanded={wellOpen} onClick={event => { event.stopPropagation(); onToggleWell(itemKey); }} className={disclosureLink}>
+      {wellOpen ? <ChevronUp aria-hidden className={dsIcon.sm} /> : <ChevronDown aria-hidden className={dsIcon.sm} />}
+      {wellOpen ? "Collapse" : "Expand"}
+    </BareButton>}
+    {canOpenRoster && onOpenRoster !== undefined && <BareButton type="button" onClick={event => { event.stopPropagation(); if (!("kind" in surface)) onOpenRoster(surface.runId); }} className={disclosureLink}>
+      <ArrowRight aria-hidden className={dsIcon.sm} />
+      View full list
+    </BareButton>}
+  </div>;
+}
+
 export function GroupMemberList({
   surface,
   itemKey,
@@ -143,71 +209,15 @@ export function GroupMemberList({
   const rollup = queueMemberRollup(surface, members, membersOf);
   const wellOpen = state.openWells.has(itemKey);
   const canExpand = ordered.length > MEMBER_WELL_LINES;
-  const batch = "kind" in surface ? surface : undefined;
+  const batch = "kind" in surface;
   const title = "kind" in surface ? "Person Lookup" : queueRowTitle(surface);
   const workflowLabel = "kind" in surface ? title : workflowLabelOf(surface.workflowId);
-  const canOpenRoster = batch === undefined && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
-  const { onToggleWell, onOpenRoster } = handlers;
-
-  const disclosures = (
-    <>
-      {canExpand && onToggleWell !== undefined && (
-        <BareButton
-          type="button"
-          aria-expanded={wellOpen}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleWell(itemKey);
-          }}
-          className={disclosureLink}
-        >
-          {wellOpen ? <ChevronUp aria-hidden className={dsIcon.sm} /> : <ChevronDown aria-hidden className={dsIcon.sm} />}
-          {wellOpen ? "Collapse" : "Expand"}
-        </BareButton>
-      )}
-      {canOpenRoster && onOpenRoster !== undefined && (
-        <BareButton
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!("kind" in surface)) onOpenRoster(surface.runId);
-          }}
-          className={disclosureLink}
-        >
-          <ArrowRight aria-hidden className={dsIcon.sm} />
-          View full list
-        </BareButton>
-      )}
-    </>
-  );
-
-  const showDisclosures = (canExpand && onToggleWell !== undefined) || canOpenRoster;
-
+  const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
   return (
     <MemberWell
       open={wellOpen && canExpand}
-      header={(batch !== undefined || ordered.length > 0 && ordered.length < rollup.total) && (
-        <div className={cn(dsText.meta, "flex flex-wrap items-center gap-[var(--ds-space-base)] border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)]")}>
-          {batch !== undefined && <span>{plural(rollup.total, "person", "people")} on this day</span>}
-          {batch === undefined && ordered.length > 0 && ordered.length < rollup.total && <span>
-            {ordered.length} of {plural(rollup.total, "member")} loaded
-          </span>}
-        </div>
-      )}
-      footer={
-        showDisclosures ? (
-          <div
-            className={cn(
-              "grid shrink-0 border-t border-[color:var(--ds-border-subtle)] bg-[var(--ds-surface-2)]",
-              canExpand && canOpenRoster ? "grid-cols-2" : "grid-cols-1",
-              "[&>button]:h-[var(--ds-h-member-line)] [&>button]:w-full [&>button]:justify-center",
-              "[&>button+button]:border-l [&>button+button]:border-[color:var(--ds-border-subtle)]",
-            )}
-          >
-            {disclosures}
-          </div>
-        ) : undefined
-      }
+      header={<WellHeader batch={batch} loaded={ordered.length} total={rollup.total} />}
+      footer={<WellFooter surface={surface} itemKey={itemKey} wellOpen={wellOpen} canExpand={canExpand} canOpenRoster={canOpenRoster} handlers={handlers} />}
     >
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left [&_tbody>tr:last-child>td]:border-b-0">
         <thead className="sticky top-0 bg-[var(--ds-surface-2)]">
@@ -217,26 +227,7 @@ export function GroupMemberList({
           </tr>
         </thead>
         <tbody>
-          {ordered.length === 0 && <tr><td colSpan={2} className={cn(dsText.body, "px-[var(--ds-space-base)] py-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>Members not loaded</td></tr>}
-          {ordered.map(line => {
-            if (line.kind === "record") {
-              const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
-              return <MemberLine key={line.key} line={line} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
-                onOpenMember={handlers.onOpenMember}
-                onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(line.member)} />;
-            }
-            const item = line.item;
-            const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
-            const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
-            return <Fragment key={line.key}>
-              <MemberLine line={line} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
-                onSelect={() => handlers.onSelect(String(visible.runId))}
-                onSelectRun={handlers.onSelect} />
-              {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
-                {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-              </div></td></tr>}
-            </Fragment>;
-          })}
+          <MemberRows ordered={ordered} workflowLabel={workflowLabel} state={state} handlers={handlers} />
         </tbody>
       </table>
     </MemberWell>

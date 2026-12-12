@@ -52,9 +52,7 @@ export function HeaderChips({
       <QueueStatusBadge
         surface={surface}
         nowIso={nowIso}
-        {...badge}
-        outcome={outcome}
-        presentation="queue"
+        badge={{ ...badge, outcome, presentation: "queue" }}
       />
       {surface.surfaceKind === "operation" && (() => {
         const counts = rollup ?? surface.memberRollup;
@@ -189,7 +187,7 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
   </DropdownMenu>;
 }
 
-function QueueStatusBadge({ surface, nowIso, ...props }: ComponentPropsWithoutRef<typeof StatusBadge> & { surface: QueueSurfaceWire; nowIso: string }) {
+function QueueStatusBadge({ surface, nowIso, badge }: Readonly<{ surface: QueueSurfaceWire; nowIso: string; badge: ComponentPropsWithoutRef<typeof StatusBadge> }>) {
   const age = useServedView(nowIso, now => queueGateAge(surface, now));
-  return <StatusBadge {...props} {...(age === undefined ? {} : { age })} />;
+  return <StatusBadge {...badge} {...(age === undefined ? {} : { age })} />;
 }
