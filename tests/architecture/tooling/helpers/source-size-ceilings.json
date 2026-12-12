@@ -122,7 +122,7 @@
     "src/dashboard/ds/primitives/dropdown-menu.tsx": 283,
     "src/dashboard/ds/primitives/primitives-core.tsx": 529,
     "src/dashboard/ds/primitives/primitives-data.tsx": 521,
-    "src/dashboard/ds/primitives/primitives-form.tsx": 746,
+    "src/dashboard/ds/primitives/primitives-form.tsx": 715,
     "src/dashboard/ds/primitives/primitives-layout.tsx": 734,
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 889,
     "src/dashboard/ds/primitives/primitives-panel.tsx": 278,
