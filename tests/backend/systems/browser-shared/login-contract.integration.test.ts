@@ -31,7 +31,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
         }
       },
     });
-    const manager = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const manager = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     const result = await manager.withDriver(NEED, "prod", new AbortController().signal, async () => "recovered");
     assert.equal(result, "recovered");
     assert.equal(a.opens(), 2, "the burned context was replaced by a fresh one");
@@ -54,7 +54,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
         throw new DuoTerminalRefusalError(SYSTEM, "Duo REFUSED the WebAuthn assertion (fixture)", context.page.url());
       },
     });
-    const manager = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const manager = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
       manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
       (error: unknown) => {
@@ -81,7 +81,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
         throw new DuoTerminalRefusalError(SYSTEM, "Duo REFUSED the WebAuthn assertion (fixture)", context.page.url());
       },
     }, { withDiscard: false });
-    const manager = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const manager = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
       manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
       /cannot discard the burned browser profile \(no discardProfile\)/,

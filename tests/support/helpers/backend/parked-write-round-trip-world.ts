@@ -36,127 +36,13 @@ interface RoundTrip {
   readonly spans: RecordingEmitter["events"];
 }
 
+function parkedIntent(database: AuthorityDatabase) {
+  const intent = database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
+  assert.ok(intent, "the fence must have created a permanent-key intent");
+  return intent;
+}
 
-
-export function createParkedWriteRoundTripTestWorld() {
-  const roots: string[] = [];
-  const profiles = new Map<AuthorityDatabase, Awaited<ReturnType<typeof createBoundProfileFixture>>>();
-
-  const openDatabases: AuthorityDatabase[] = [];
-
-  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor): Promise<RoundTrip> {
-    const profile = await createBoundProfileFixture();
-    roots.push(profile.workspace);
-    const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
-    let database: AuthorityDatabase;
-    try {
-      database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-        clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
-    } catch (error) {
-      const failures: unknown[] = [error];
-      try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }
-      if (failures.length > 1) throw new AggregateError(failures, "parked fixture opening cleanup failed", { cause: error });
-      throw error;
-    }
-    profiles.set(database, profile);
-    openDatabases.push(database);
-    const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, hostConfigFacts({}), clock,
-      { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
-    const active = database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config,
-      fingerprint: resolved.fingerprint, provenance: resolved.provenance });
-
-    const world = createWriteFixtureWorld();
-    const stores = buildWriteFixtureRegistry(world);
-    const sessions = writeFixtureSessions(world);
-    const scheduler = new ManualScheduler(clock);
-    const ids = sequentialIdFactory("c");
-    const log = recordingLogger().log;
-    const recorded = recordingEmitter(), emitter = recorded.emitter;
-
-    const kernel = createCommandKernel({
-      lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
-      appVersion: "0.1.0",
-      configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
-      intakeParser: UNWIRED_INTAKE_PARSER,
-      intakeProjections: NO_INTAKE_PROJECTIONS,
-      authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
-      clock,
-      ids: sequentialIdFactory("d"),
-      descriptors: {
-        resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
-      },
-      writeResolution: createWriteResolutionExecutor({
-        hooks: resolutionHooks,
-        continuation: testRunContinuation(database, clock),
-        descriptors: {
-          resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
-        },
-        ids
-      }),
-      workerRuntime: { pool: unusedWorkerPool() },
-    });
-
-    const enqueue = (runId?: string, attempt = 1) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
-      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
-        ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
-        configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
-      assert.equal(database.authority.runs.enqueue(run).state, "inserted");
-      createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
-        runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
-    };
-    const park = async (failCommit = true) => {
-      enqueue();
-      // The write lands nowhere provable: probe says absent, then the click
-      // throws AFTER the fence — the canonical post-fence unknown.
-      world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-      if (failCommit) world.commitThrows = new Error("browser crashed mid-click");
-      return resume();
-    };
-    const resume = () => runWorkerLoop({
-        ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
-        workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
-        workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
-        descriptor: executionDescriptor,
-        stores,
-        authority: database,
-        sessionFactory: sessions.factory,
-        emitter,
-        clock,
-        ids,
-        scheduler,
-        taskDeadlineMs: 60_000,
-        sessionAcquireMs: 20_000,
-        duoCeremony: duoCeremonyGatesOver(database, clock, scheduler),
-        heartbeatIntervalMs: 600_000,
-        idleRepollMs: 1_000,
-        log,
-        stopSignal: new AbortController().signal,
-        exitWhenIdle: true,
-        writeSequencerFor: (manager) => createWriteSequencer({
-          lifecycle: testRunLifecycle(database, clock),
-          stores,
-          authority: database,
-          sessions: manager,
-          emitter,
-          clock,
-          ids,
-          scheduler,
-          taskDeadlineMs: 60_000,
-          operator: "local-operator",
-          log
-        }),
-      });
-
-    return { profile, database, clock, world, kernel, enqueue, park, resume, spans: recorded.events };
-  }
-
-  function parkedIntent(database: AuthorityDatabase) {
-    const intent = database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
-    assert.ok(intent, "the fence must have created a permanent-key intent");
-    return intent;
-  }
-
+function resolutionCommands(openDatabases: AuthorityDatabase[]) {
   let commandSequence = 0;
 
   function nextCommandId(): string {
@@ -189,6 +75,37 @@ export function createParkedWriteRoundTripTestWorld() {
       payload: { ...payload, occurrenceKeyDigest: intent.idempotencyKeyDigest },
     };
   }
+  return { nextCommandId, resolutionCommand };
+}
+
+function fixtureResources() {
+  const roots: string[] = [];
+  const profiles = new Map<AuthorityDatabase, Awaited<ReturnType<typeof createBoundProfileFixture>>>();
+
+  const openDatabases: AuthorityDatabase[] = [];
+
+  async function open() {
+    const profile = await createBoundProfileFixture();
+    roots.push(profile.workspace);
+    const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
+    let database: AuthorityDatabase;
+    try {
+      database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
+        clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    } catch (error) {
+      const failures: unknown[] = [error];
+      try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }
+      if (failures.length > 1) throw new AggregateError(failures, "parked fixture opening cleanup failed", { cause: error });
+      throw error;
+    }
+    profiles.set(database, profile);
+    openDatabases.push(database);
+    const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, hostConfigFacts({}), clock,
+      { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
+    const active = database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config,
+      fingerprint: resolved.fingerprint, provenance: resolved.provenance });
+    return { profile, database, clock, active };
+  }
   async function cleanup(): Promise<void> {
     const failures: unknown[] = [];
     for (const database of openDatabases.splice(0)) {
@@ -198,5 +115,106 @@ export function createParkedWriteRoundTripTestWorld() {
     roots.splice(0);
     if (failures.length > 0) throw new AggregateError(failures, "parked write fixture cleanup failed");
   }
-  return { roots, openDatabases, cleanup, roundTrip, parkedIntent, resolutionCommand, nextCommandId };
+  return { roots, openDatabases, cleanup, open };
+}
+
+function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
+  resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks) {
+  const world = createWriteFixtureWorld();
+  const stores = buildWriteFixtureRegistry(world);
+  const sessions = writeFixtureSessions(world);
+  const scheduler = new ManualScheduler(clock);
+  const ids = sequentialIdFactory("c");
+  const log = recordingLogger().log;
+  const recorded = recordingEmitter(), emitter = recorded.emitter;
+
+  const kernel = createCommandKernel({
+    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    appVersion: "0.1.0",
+    configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
+    intakeParser: UNWIRED_INTAKE_PARSER,
+    intakeProjections: NO_INTAKE_PROJECTIONS,
+    authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
+    clock,
+    ids: sequentialIdFactory("d"),
+    descriptors: {
+      resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
+    },
+    writeResolution: createWriteResolutionExecutor({
+      hooks: resolutionHooks,
+      continuation: testRunContinuation(database, clock),
+      descriptors: {
+        resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
+      },
+      ids
+    }),
+    workerRuntime: { pool: unusedWorkerPool() },
+  });
+  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, recorded, emitter, kernel };
+}
+
+function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
+  executionDescriptor: typeof writeFixtureDescriptor) {
+  return () => runWorkerLoop({
+      ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
+      workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
+      workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+      descriptor: executionDescriptor,
+      stores,
+      authority: database,
+      sessionFactory: sessions.factory,
+      emitter,
+      clock,
+      ids,
+      scheduler,
+      taskDeadlineMs: 60_000,
+      sessionAcquireMs: 20_000,
+      duoCeremony: duoCeremonyGatesOver(database, clock, scheduler),
+      heartbeatIntervalMs: 600_000,
+      idleRepollMs: 1_000,
+      log,
+      stopSignal: new AbortController().signal,
+      exitWhenIdle: true,
+      writeSequencerFor: (manager) => createWriteSequencer({
+        lifecycle: testRunLifecycle(database, clock),
+        stores,
+        authority: database,
+        sessions: manager,
+        emitter,
+        clock,
+        ids,
+        scheduler,
+        taskDeadlineMs: 60_000,
+        operator: "local-operator",
+        log
+      }),
+    });
+}
+
+export function createParkedWriteRoundTripTestWorld() {
+  const { roots, openDatabases, cleanup, open } = fixtureResources();
+  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor): Promise<RoundTrip> {
+    const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks);
+    const { profile, database, clock, active, world, kernel, recorded } = prepared;
+    const enqueue = (runId?: string, attempt = 1) => {
+      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
+      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+        ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
+        configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
+      assert.equal(database.authority.runs.enqueue(run).state, "inserted");
+      createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
+        runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
+    };
+    const park = async (failCommit = true) => {
+      enqueue();
+
+      world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      if (failCommit) world.commitThrows = new Error("browser crashed mid-click");
+      return resume();
+    };
+    const resume = workerResume(prepared, executionDescriptor);
+    return { profile, database, clock, world, kernel, enqueue, park, resume, spans: recorded.events };
+  }
+
+  return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };
 }

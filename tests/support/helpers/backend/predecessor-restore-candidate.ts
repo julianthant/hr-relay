@@ -34,14 +34,7 @@ function fileIdentity(path: string) {
   return { byteSize: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-export async function capturePredecessorRestoreFixture(replaced: boolean) {
-  const f = await createBoundProfileFixture(), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
-  const browserPath = join(f.machine.stateRoot, "machine", "browser-roots.json"), profileId = f.admission.profileBinding.profileId;
-  const profileRoot = join(f.stateRoot, "browsers"), directory = commandProfileDirectory(profileRoot);
-  const capability = admitCommandBrowser(f.admission, { profileRoot, commandId: randomUUID(), requestDigest: "a".repeat(64) });
-  const roots = createBrowserRoots(f.admission), launch = roots.beginLaunch({ profileId, profileRoot, profileDirectory: directory,
-    owner: { kind: "command", capability }, credentialFingerprint: null });
-  mkdirSync(directory, { recursive: true, mode: 0o700 }); launch.closing(); launch.closed();
+async function backupParkedWrite(f: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "predecessor-restore" },
     systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
   let manifest: Awaited<ReturnType<AuthorityBackupService["request"]>>["manifests"][number];
@@ -63,6 +56,18 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).manifests[0];
     assert.ok(manifest);
   } finally { database.close(); }
+  return manifest;
+}
+
+async function stageRestore(replaced: boolean) {
+  const f = await createBoundProfileFixture(), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
+  const browserPath = join(f.machine.stateRoot, "machine", "browser-roots.json"), profileId = f.admission.profileBinding.profileId;
+  const profileRoot = join(f.stateRoot, "browsers"), directory = commandProfileDirectory(profileRoot);
+  const capability = admitCommandBrowser(f.admission, { profileRoot, commandId: randomUUID(), requestDigest: "a".repeat(64) });
+  const roots = createBrowserRoots(f.admission), launch = roots.beginLaunch({ profileId, profileRoot, profileDirectory: directory,
+    owner: { kind: "command", capability }, credentialFingerprint: null });
+  mkdirSync(directory, { recursive: true, mode: 0o700 }); launch.closing(); launch.closed();
+  const manifest = await backupParkedWrite(f);
   const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   operation.consume();
   await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
@@ -98,6 +103,12 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
     renameSync(stagedPath, f.path);
   }
   operation.release(); stopped.release(); await f.closeController();
+  return { f, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences, processLockRoot, operationId };
+}
+
+export async function capturePredecessorRestoreFixture(replaced: boolean) {
+  const { f, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences,
+    processLockRoot, operationId } = await stageRestore(replaced);
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   let recoveryOperation: OfflineMaintenanceOperation | undefined, recovery: ReturnType<typeof acquireRecoveryRuntimeRestore> | undefined;
   return { f, lifetime, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences,

@@ -34,7 +34,6 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 4; i += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-/** Advance both halves of the clock and fire every scheduler entry that came due, to a fixpoint. */
 async function advance(clock: TestClock, scheduler: ManualScheduler, ms: number): Promise<void> {
   clock.advanceMonotonic(ms);
   clock.advanceWall(ms);
@@ -64,7 +63,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const database = await sharedAuthority(clock);
     const timeline = database.authority.timelineEvents;
     const logs = captureLogs(database);
-    // The log writer owns the debug budget: at capacity it refuses an unpinned event and still takes a pinned one.
     const full = { ...timeline, append: (input: unknown) => {
       if (!(input as { payload: { event?: { pinned?: boolean } } }).payload.event?.pinned) throw new TimelineDiagnosticBudgetError();
       return timeline.append(input);
@@ -108,8 +106,8 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const b = recipeFactory(WORKER_B, {
       onCeremony: async () => { events.push("B:ceremony-begin"); },
     });
-    const managerA = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
-    const managerB = managerFor(WORKER_B, b.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor(WORKER_B, b.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => {
       events.push("A:verifier-returned+driver");
@@ -121,7 +119,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
       return "b";
     });
     await flush();
-    // B polls while A is inside its ceremony: several poll intervals pass and B never begins.
     for (let i = 0; i < 8; i += 1) await advance(clock, scheduler, POLL_MS);
     assert.deepEqual(events, ["A:ceremony-begin"]);
     assert.equal(leaseRow(database).holder.workerId, WORKER_A);
@@ -130,7 +127,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     holdA.resolve();
     await flush();
     assert.equal(await runA, "a");
-    // A released; B's NEXT poll acquires at generation 2 and only then begins.
     await advance(clock, scheduler, POLL_MS);
     assert.equal(await runB, "b");
     assert.deepEqual(events, [
@@ -154,19 +150,16 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const a = recipeFactory(WORKER_A, { onCeremony: async () => holdA.promise });
     const bCeremonies: number[] = [];
     const b = recipeFactory(WORKER_B, { onCeremony: async () => { bCeremonies.push(clock.monotonicMs()); } });
-    const managerA = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
-    const managerB = managerFor(WORKER_B, b.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor(WORKER_B, b.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => "a");
     await flush();
     const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => "b");
     const refusal = runB.then(() => undefined, (error: unknown) => error);
-    // B's envelope and its first poll both start NOW, before any time passes.
     await flush();
-    // Just inside the budget: still waiting.
     await advance(clock, scheduler, BUDGET_MS - POLL_MS);
     assert.equal(await Promise.race([refusal.then(() => "settled"), flush().then(() => "pending")]), "pending");
-    // At the budget: refused — 20 s before the 60 s envelope would have fired.
     await advance(clock, scheduler, POLL_MS);
     const error = await refusal;
     assert.ok(error instanceof DuoCeremonyLeaseHeldError, `expected DuoCeremonyLeaseHeldError, got ${String(error)}`);
@@ -178,7 +171,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     assert.ok(clock.monotonicMs() < FIXTURE_SESSION_ACQUIRE_MS, "the refusal landed inside the envelope");
     assert.deepEqual(bCeremonies, [], "B never reached its ceremony");
     assert.equal(b.closes(), 1, "B's opened resource was closed with proof");
-    // A still holds; no retry loop re-entered the lease for B.
     assert.equal(leaseRow(database).holder.workerId, WORKER_A);
     holdA.resolve();
     assert.equal(await runA, "a");
@@ -193,7 +185,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const holdA = deferred();
     const a = recipeFactory(WORKER_A, { onCeremony: async () => holdA.promise });
     const b = recipeFactory(WORKER_B, { onCeremony: async () => undefined });
-    // B first waits on an exclusive lease another worker is actively using, extending its acquisition as the session factory does.
     const leaseWait = deferred();
     let extend: (() => void) | undefined;
     const waitingFactory: typeof b.factory = { ...b.factory, async open(input) {
@@ -201,21 +192,19 @@ describe("two workers, one credential, one ceremony at a time", () => {
       await leaseWait.promise;
       return b.factory.open(input);
     } };
-    const managerA = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
-    const managerB = managerFor(WORKER_B, waitingFactory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor(WORKER_B, waitingFactory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => "b");
     const outcome = runB.then(value => value, (error: unknown) => error);
     await flush();
     assert.ok(extend !== undefined, "the manager hands the factory its acquisition extension");
     for (let step = 0; step < 4; step += 1) { await advance(clock, scheduler, FIXTURE_SESSION_ACQUIRE_MS / 2); extend(); }
-    // A starts its ceremony only now, so its own acquisition bound outlasts the rest of the test.
     const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => "a");
     await flush();
     assert.equal(leaseRow(database).holder.workerId, WORKER_A);
     leaseWait.resolve();
     await flush();
-    // B now meets A's Duo lease two envelopes after it started: it waits instead of being refused at once.
     assert.equal(await Promise.race([outcome.then(value => `settled: ${String(value)}`), flush().then(() => "pending")]), "pending");
     await advance(clock, scheduler, BUDGET_MS - POLL_MS);
     assert.equal(await Promise.race([outcome.then(value => `settled: ${String(value)}`), flush().then(() => "pending")]), "pending");
@@ -237,7 +226,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const envelopeA = clock.monotonicMs() + 10 * TTL_MS;
     const gateA = gatesA.openGate({
       workerId: WORKER_A, system: SYSTEM,
-      // The envelope deliberately sits BEYOND the TTL here, so the TTL is the arm under test.
       envelopeDeadlineMonotonicMs: () => envelopeA,
       cancelCeremony: (reason) => cancellations.push(reason),
       signal: new AbortController().signal,
@@ -267,8 +255,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     assert.equal(tokenB?.holder.workerId, WORKER_B);
     assert.equal(leaseRow(database).generation, 2);
 
-    // Poison-on-supersede: A's ceremony finally settles and its release finds
-    // the row moved on — loud, never a silent write over B's row.
     holdA.resolve();
     await assert.rejects(ceremonyA, /generation 1 was superseded by generation 2 \(worker person-lookup-worker-2, crm\)/);
     assert.equal(leaseRow(database).generation, 2, "the successor's row is untouched");
@@ -295,7 +281,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
         signal.throwIfAborted();
       },
     });
-    const manager = managerFor(WORKER_A, browser.factory, clock, scheduler, gates);
+    const manager = managerFor(WORKER_A, browser.factory, { clock, scheduler, duoCeremony: gates });
     let usedDriver = false;
     const result = manager.withDriver(NEED, "prod", new AbortController().signal, async () => {
       usedDriver = true;
@@ -303,7 +289,6 @@ describe("two workers, one credential, one ceremony at a time", () => {
     try {
       await flush();
       assert.equal(leaseRow(database).state, "held");
-      // The lease timer fires before the independent worker acquisition deadline.
       await advance(clock, scheduler, leaseSessionAcquireMs + graceMs);
       hold.resolve();
       const failure = await result;
@@ -327,7 +312,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const a = recipeFactory(WORKER_A, {
       onCeremony: async () => { throw new Error("the SSO form never rendered (fixture)"); },
     });
-    const manager = managerFor(WORKER_A, a.factory, clock, scheduler, duoCeremonyGatesOver(database, clock, scheduler));
+    const manager = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
       manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
       /the SSO form never rendered \(fixture\)/,
@@ -375,8 +360,6 @@ describe("Gate#release preserves the original error when the store's release() i
     });
     const ceremonyError = new Error("SSO form never rendered (fixture)");
 
-    // (a) The thrown error must expose the ceremony's ORIGINAL error via `cause` rather than
-    // silently replacing it with the release failure.
     await assert.rejects(
       gate.withCeremony(async () => { throw ceremonyError; }),
       (error: unknown) => {
@@ -389,8 +372,6 @@ describe("Gate#release preserves the original error when the store's release() i
     );
     assert.equal(releaseCalls, 1);
 
-    // (b) #hold is still set (the store never confirmed the release), so the row is still `held` and
-    // a second dispose()/release call retries the UPDATE instead of stranding the row for its TTL.
     assert.equal(leaseRow(database).state, "held", "the row must still be held after the failed release");
     gate.dispose();
     assert.equal(releaseCalls, 2, "a later dispose() retried the UPDATE rather than finding #hold already cleared");
@@ -429,8 +410,6 @@ describe("Gate#release preserves the original error when the store's release() i
       cancelCeremony: () => undefined,
       signal: new AbortController().signal,
     });
-    // Get a held-but-never-released gate the SAME way §10.5 recovery does: the first terminal
-    // refusal keeps #hold without ever calling leases.release — no flaky release involved yet.
     await assert.rejects(
       gate.withCeremony(async () => {
         throw new DuoTerminalRefusalError(SYSTEM, "Duo REFUSED the WebAuthn assertion (fixture)", "https://app.example/");

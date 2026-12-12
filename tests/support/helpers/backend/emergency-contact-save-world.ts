@@ -48,77 +48,93 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" } = {}) {
+type SaveOptions = { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" };
+function contactState(options: SaveOptions) {
+  const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
+  const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
+  let ticks = Date.parse(page.observedAt);
+  const persistence = createDeterministicContactPersistence(page, () => new Date(++ticks).toISOString());
+  let entered = (): void => undefined, release = (): void => undefined;
+  const inFlight = new Promise<void>(resolve => { entered = resolve; });
+  const maySettle = new Promise<void>(resolve => { release = resolve; });
+  return { page, persistence, ports, captures, inFlight, release, entered, maySettle, wrongPerson: false, reads: 0, providerCalls: 0 };
+}
+
+type ContactState = ReturnType<typeof contactState>;
+
+function contactSave({ persistence, page, entered, maySettle }: ContactState, options: SaveOptions,
+  session: ReturnType<ContactState["persistence"]["session"]>) {
+  return { async save(capability: Parameters<typeof session.save.save>[0]) {
+    if (options.failure === "save-before") throw new Error("fixture-save-failed");
+    await session.save.save(capability);
+    if (options.interrupt === true) { entered(); await maySettle; }
+    if (options.failure === "partial") {
+      const saved = persistence.snapshot();
+      persistence.replacePersisted({ ...saved, totalRows: saved.totalRows - 1, rows: saved.rows.slice(1).map((row, rowIndex) => ({ ...row, rowIndex })) });
+    }
+    if (options.failure === "primary-conflict" || options.failure === "mismatch") {
+      const saved = persistence.snapshot();
+      persistence.replacePersisted({ ...saved, rows: saved.rows.map(row => row.rowIndex === 0 ? { ...row,
+        ...(options.failure === "primary-conflict" ? { primary: true } : { phone: "2025550101" }) } : row) });
+    }
+    if (options.failure === "save-after" || options.failure === "timeout" || options.failure === "lost-page" || options.failure === "unknown-response") throw new Error(`fixture-${options.failure}`);
+  }, async readPersisted(subject: Parameters<typeof session.save.readPersisted>[0]) {
+    const observed = await session.save.readPersisted(subject);
+    if (options.failure === "unreadable") throw new Error("fixture-readback-unreadable");
+    if (options.failure === "staged-readback") return { ...observed, observation: "staged" as const };
+    if (options.failure === "stale-readback") return { ...observed, observedAt: IsoInstantSchema.parse(page.observedAt) };
+    if (options.failure === "foreign-eid") return { ...observed, emplId: EidSchema.parse("10000002") };
+    if (options.failure === "foreign-name") return { ...observed, displayedName: "Another Person" };
+    return observed;
+  } };
+}
+
+function contactDriver(state: ContactState, options: SaveOptions): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> {
+  const { persistence, ports } = state;
+  const session = persistence.session();
+  const port: UcpathContactPagePort = { ...session.port, async snapshot() {
+    const observed = await session.port.snapshot();
+    return state.wrongPerson ? { ...observed, displayedEid: "10000002" } : observed;
+  } };
+  ports.push(port);
+  const save = contactSave(state, options, session);
+  const driver = createDeterministicUcpathPersonOrgDriver(undefined, undefined, port, options.failure === "pending" ? undefined : save);
+  return { ...driver,
+    async readEmergencyContacts(input: Parameters<typeof driver.readEmergencyContacts>[0]) {
+      state.reads++;
+      if (options.failure === "read" || options.failure === "probe" && state.reads > 1) throw new Error("fixture-contact-read-failed");
+      if (options.failure === "verifier" && persistence.submissions.length > 0) throw new Error("fixture-native-verifier-failed");
+      return driver.readEmergencyContacts(input);
+    },
+    async stageEmergencyContact(input: Parameters<typeof driver.stageEmergencyContact>[0], plan: Parameters<typeof driver.stageEmergencyContact>[1]) {
+      if (options.failure === "prepare") throw new Error("fixture-prepare-failed");
+      const staged = await driver.stageEmergencyContact(input, plan);
+      return options.failure === "drift" ? { ...staged, rows: staged.rows.map(row => row.kind === "contact" && row.rowIndex === 0
+        ? { ...row, effect: { ...row.effect, phone: "2025550101" } } : row) } : staged;
+    },
+    async read(id: Parameters<typeof driver.read>[0]) {
+      if (options.failure === "identity") return "Another Employee";
+      return driver.read(id);
+    },
+  };
+}
+
+async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
     stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => !["ucpath", "ocr", "workflow:emergency-contact-member"].includes(store.namespace)), browser, service, emergencyContactMemberStore];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
-  const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
-  let wrongPerson = false;
-  const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
-  let reads = 0, providerCalls = 0, ticks = Date.parse(page.observedAt);
-  const persistence = createDeterministicContactPersistence(page, () => new Date(++ticks).toISOString());
-  let entered = (): void => undefined, release = (): void => undefined;
-  const inFlight = new Promise<void>(resolve => { entered = resolve; });
-  const maySettle = new Promise<void>(resolve => { release = resolve; });
+  const state = contactState(options);
+  const { ports, captures } = state;
   const filing = await onbaseFilingFixture();
-  const sessions = sessionFactoryHarness({ onbase: options.onbaseUnavailable === true ? () => { throw new Error("fixture-onbase-unavailable"); } : filing.session(() => h.authority.clock), ucpath: () => {
-    const session = persistence.session();
-    const port: UcpathContactPagePort = { ...session.port, async snapshot() {
-      const observed = await session.port.snapshot();
-      return wrongPerson ? { ...observed, displayedEid: "10000002" } : observed;
-    } };
-    ports.push(port);
-    const save = { async save(capability: Parameters<typeof session.save.save>[0]) {
-      if (options.failure === "save-before") throw new Error("fixture-save-failed");
-      await session.save.save(capability);
-      if (options.interrupt === true) { entered(); await maySettle; }
-      if (options.failure === "partial") {
-        const saved = persistence.snapshot();
-        persistence.replacePersisted({ ...saved, totalRows: saved.totalRows - 1, rows: saved.rows.slice(1).map((row, rowIndex) => ({ ...row, rowIndex })) });
-      }
-      if (options.failure === "primary-conflict" || options.failure === "mismatch") {
-        const saved = persistence.snapshot();
-        persistence.replacePersisted({ ...saved, rows: saved.rows.map(row => row.rowIndex === 0 ? { ...row,
-          ...(options.failure === "primary-conflict" ? { primary: true } : { phone: "2025550101" }) } : row) });
-      }
-      if (options.failure === "save-after" || options.failure === "timeout" || options.failure === "lost-page" || options.failure === "unknown-response") throw new Error(`fixture-${options.failure}`);
-    }, async readPersisted(subject: Parameters<typeof session.save.readPersisted>[0]) {
-      const observed = await session.save.readPersisted(subject);
-      if (options.failure === "unreadable") throw new Error("fixture-readback-unreadable");
-      if (options.failure === "staged-readback") return { ...observed, observation: "staged" as const };
-      if (options.failure === "stale-readback") return { ...observed, observedAt: IsoInstantSchema.parse(page.observedAt) };
-      if (options.failure === "foreign-eid") return { ...observed, emplId: EidSchema.parse("10000002") };
-      if (options.failure === "foreign-name") return { ...observed, displayedName: "Another Person" };
-      return observed;
-    } };
-    const driver = createDeterministicUcpathPersonOrgDriver(undefined, undefined, port, options.failure === "pending" ? undefined : save);
-    return { ...driver,
-      async readEmergencyContacts(input: Parameters<typeof driver.readEmergencyContacts>[0]) {
-        reads++;
-        if (options.failure === "read" || options.failure === "probe" && reads > 1) throw new Error("fixture-contact-read-failed");
-        if (options.failure === "verifier" && persistence.submissions.length > 0) throw new Error("fixture-native-verifier-failed");
-        return driver.readEmergencyContacts(input);
-      },
-      async stageEmergencyContact(input: Parameters<typeof driver.stageEmergencyContact>[0], plan: Parameters<typeof driver.stageEmergencyContact>[1]) {
-        if (options.failure === "prepare") throw new Error("fixture-prepare-failed");
-        const staged = await driver.stageEmergencyContact(input, plan);
-        return options.failure === "drift" ? { ...staged, rows: staged.rows.map(row => row.kind === "contact" && row.rowIndex === 0
-          ? { ...row, effect: { ...row.effect, phone: "2025550101" } } : row) } : staged;
-      },
-      async read(id: Parameters<typeof driver.read>[0]) {
-        if (options.failure === "identity") return "Another Employee";
-        return driver.read(id);
-      },
-    };
-  } });
+  const sessions = sessionFactoryHarness({ onbase: options.onbaseUnavailable === true ? () => { throw new Error("fixture-onbase-unavailable"); } : filing.session(() => h.authority.clock), ucpath: () => contactDriver(state, options) });
   const h = await world.executorHarness({ descriptor: contactSaveMember.descriptor, stores, sessions, screenshotCapture: { capture: async context => {
     assert.equal(context.screenshot.state, "available");
     const port = ports.at(-1); assert.ok(port);
     const snapshot = await port.snapshot(); captures.push(snapshot);
-    if (options.failure === "identity-before-click" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") wrongPerson = true;
+    if (options.failure === "identity-before-click" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
     if (options.failure === "staged-page-drift" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") {
       await port.demotePrimary(1, defaultEmergencyContactCountry(desired));
     }
@@ -126,6 +142,10 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     if (options.failure === "capture-before" && context.trigger.kind === "task-point" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");
     if (options.failure === "capture-after" && context.trigger.kind === "task-point" && context.trigger.boundary === "after-submit") throw new Error("fixture-after-capture-failed");
   } } });
+  return { h, stores, state, sessions, filing };
+}
+
+function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof openMember>>, options: SaveOptions) {
   const { database, clock, path } = h.authority;
   const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
@@ -152,7 +172,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     undefined, { workbooks, resources: (_reader, run) => ({ providers: {
       configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID }, adapters: {
         "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
-          providerCalls++;
+          state.providerCalls++;
           const request = schemaBoundValueSchema(OcrApprovalReadRequestSchema, deriveSchemaHash(OcrApprovalReadRequestSchema, "output")).parse(_request.payload).value;
           assert.equal(request.kind, "record");
           const record = { ...approved.record, recordId: request.kind === "record" ? request.recordId : approved.record.recordId };
@@ -164,6 +184,15 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
             readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
       },
     } }) });
+  return { execution, workbooks, reference };
+}
+
+async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions = {}) {
+  const opened = await openMember(world, options);
+  const { h, stores, state, sessions, filing } = opened;
+  const { database, clock } = h.authority;
+  const { page, ports, captures, persistence, inFlight, release } = state;
+  const { execution, workbooks, reference } = memberExecution(opened, options);
   const prior = options.priorWrite === undefined ? undefined : seedUnknownContactWrite(database, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), desired) }, clock.now().toISOString(), options.priorWrite === "parked");
   const member = (recordId: string = approved.record.recordId, sourcePage: number | null = options.sourcePage === undefined ? 2 : options.sourcePage) => ({ ...approved, record: { ...approved.record, recordId }, document: filing.document, sourcePage, onbaseFiling: options.onbaseFiling ?? "file" });
   const run = execution.start(contactSaveMember.descriptor, member(), { dryRun: options.dryRun ?? false,
@@ -187,6 +216,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
   const result = await running;
   const failures = database.authority.failures.listByRun(run.envelope.runId);
   const children = () => database.authority.runs.listChildren(run.envelope.runId);
+  const { reads, providerCalls } = state;
   return { ...h, clock, database, run, result, failures, ports, captures, providerCalls, reads, prior, execution, stores, persistence, filing, member, children };
 }
 

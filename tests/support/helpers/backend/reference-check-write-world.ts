@@ -34,37 +34,81 @@ import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
 import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 
-/** The queue row's own cancel descriptor, as the run's row actions serve it. */
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
-/** Runs a writing workflow through the real start plan, start command, write sequencer and executor against real library spreadsheets. */
+function reviewActions({ database, clock, execution, h, descriptor, resolve }: Awaited<ReturnType<typeof prepareWrite>>) {
+  const current = (run: RunRecord) => { const stored = database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
+  const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
+    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", ...request }));
+
+  const continueAnyway = (run: RunRecord) => {
+    const answer = GateArmAnswerRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+      family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId: referenceGateId(current(run)), expectedVersion: current(run).version }, payload: { arm: "continue" } });
+    const resolution = resolveGateArmAnswer(gateDeps, answer, undefined);
+    assert.ok(resolution.state === "accepted", JSON.stringify(resolution));
+    return execution.kernel.execute(resolution.request);
+  };
+
+  const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
+    const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
+    assert.ok(comparison);
+    const approval = IdentityApprovalResultSchema.parse({ decision: "approved", eid, chosenFrom, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
+    return command(run, { source: "dashboard", family: "gate", type: "resolve-gate", target: { runId: run.envelope.runId, gateId: "identity-approval", expectedVersion: current(run).version },
+      payload: { result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: approval } } });
+  };
+  const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
+  const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
+  const events = (run: RunRecord) => {
+    using logs = bindFixtureLogFiles(database, h.authority.profile, true);
+    return logs.reader.page({ runId: run.envelope.runId });
+  };
+
+  const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
+  const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
+    && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
+  const reader = testRunService(database, clock);
+  const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
+    projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
+    canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
+  return { current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, gateDeps };
+}
+
+async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
+  sessions: SessionFactoryHarness, { resolve, artifacts }: {
+    resolve: (id: string) => AnyWorkflowDescriptor | undefined;
+    artifacts?: RunExecutorDependencies["artifacts"];
+  }) {
+  const h = await world.executorHarness({ descriptor, sessions });
+  const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
+  const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
+    { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
+  const snapshot = ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: settings.revision,
+    fingerprint: resolved.fingerprint, config: resolved.config, provenance: resolved.provenance, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
+  database.authority.configSnapshots.insert(snapshot);
+  database.authority.runtimeConfig.activate({ settingsRevision: settings.revision, settingsFingerprint: settings.settingsFingerprint,
+    configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
+  const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
+  const runWorkbooks = createRunWorkbookService({ database, clock });
+  const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
+    sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
+    operator: "local-operator", log: h.deps.log });
+  const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
+    ...(artifacts === undefined ? {} : { artifacts }) };
+  const execution = canonicalChildExecution(deps, database, path, resolve, undefined, { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
+    resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
+      adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+        references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
+          readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) });
+  return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
+}
+
 export function createReferenceCheckWriteWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
     artifacts?: RunExecutorDependencies["artifacts"]) {
-    const h = await world.executorHarness({ descriptor, sessions });
-    const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
-    const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
-      { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
-    const snapshot = ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: settings.revision,
-      fingerprint: resolved.fingerprint, config: resolved.config, provenance: resolved.provenance, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
-    database.authority.configSnapshots.insert(snapshot);
-    database.authority.runtimeConfig.activate({ settingsRevision: settings.revision, settingsFingerprint: settings.settingsFingerprint,
-      configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
-    const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
-    const runWorkbooks = createRunWorkbookService({ database, clock });
-    const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
-      sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
-      operator: "local-operator", log: h.deps.log });
-    const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
-      ...(artifacts === undefined ? {} : { artifacts }) };
-    const execution = canonicalChildExecution(deps, database, path, resolve, undefined, { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
-      resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
-        adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
-          references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
-            readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) });
-    /** Saves one library spreadsheet; `rows` follow the header row, so the first data row is sheet row 2. */
+    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts });
+    const { database, clock, stateRoot, library, execution } = prepared;
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
@@ -80,39 +124,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    const current = (run: RunRecord) => { const stored = database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
-    const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
-      requestedAt: clock.now().toISOString(), requestedBy: "local-operator", ...request }));
-    /** Answers the parked reference review as the dashboard does: the card's "continue" arm, translated by the served gate-arm answer path, then applied. */
-    const continueAnyway = (run: RunRecord) => {
-      const answer = GateArmAnswerRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-        family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId: referenceGateId(current(run)), expectedVersion: current(run).version }, payload: { arm: "continue" } });
-      const resolution = resolveGateArmAnswer(gateDeps, answer, undefined);
-      assert.ok(resolution.state === "accepted", JSON.stringify(resolution));
-      return execution.kernel.execute(resolution.request);
-    };
-    /** Approves the parked `identity-approval` gate on the evidence the run's comparison stored, as the operator's one-click approval does. */
-    const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
-      const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
-      assert.ok(comparison);
-      const approval = IdentityApprovalResultSchema.parse({ decision: "approved", eid, chosenFrom, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
-      return command(run, { source: "dashboard", family: "gate", type: "resolve-gate", target: { runId: run.envelope.runId, gateId: "identity-approval", expectedVersion: current(run).version },
-        payload: { result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: approval } } });
-    };
-    const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-    const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-    const events = (run: RunRecord) => {
-      using logs = bindFixtureLogFiles(database, h.authority.profile, true);
-      return logs.reader.page({ runId: run.envelope.runId });
-    };
-    /** The check's observed Logs lines, in the order the run recorded them. */
-    const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
-    const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
-      && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
-    const reader = testRunService(database, clock);
-    const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
-      projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
-      canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-    return { database, clock, stateRoot, start, execute, current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, spreadsheet, gateDeps };
+    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
   } };
 }
