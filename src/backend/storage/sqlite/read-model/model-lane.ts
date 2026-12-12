@@ -5,6 +5,7 @@ import { noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica } from "./model-replica.js";
+import { loadRunView } from "./run-views.js";
 
 const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
 
@@ -23,14 +24,17 @@ export function provedModelStep(input: { readonly withProvedSource: <Result>(rea
   } finally { input.outbox.length = 0; }
 }
 
-export function runModelLane(port: MessagePort, input: unknown): void {
+export async function runModelLane(port: MessagePort, input: unknown): Promise<void> {
+  const factory = await loadRunView();
   const { start, gate, activity } = LaneDataSchema.parse(input);
   if (gate.length !== laneGate.GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-model-gate-invalid");
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const model = createModelReplica({ database: native, history, emit: frame => { outbox.push(frame); } });
+  const retained: { close(): void }[] = [];
+  const runView = factory?.({ native, history, start, retain: resource => { retained.push(resource); } });
+  const model = createModelReplica({ runView, database: native, history, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
@@ -57,6 +61,7 @@ export function runModelLane(port: MessagePort, input: unknown): void {
     if (request.kind === "close") {
       closed = true;
       clearImmediate(work);
+      for (const resource of retained.reverse()) resource.close();
       native.close();
       port.close();
       noteLaneActivity(activity, "closed");

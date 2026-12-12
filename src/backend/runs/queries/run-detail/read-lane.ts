@@ -1,13 +1,7 @@
 import { z } from "zod";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import {
-  WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema, WorkerHeldReasonSchema,
-  WorkerMemberStateSchema, WorkerExitSettlementSchema, WorkerDirectiveSchema,
-} from "../../../../models/run/worker-control.js";
-import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
-import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { WorkerActivitySchema, WorkerStopReasonSchema } from "../../../runtime/workers/worker-messages.js";
-import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import { RunIdSchema } from "../../../../rules/identity/ids.js";
+import { ProcessFactsSchema } from "./process-facts.js";
 import { readStoredRunWorkflow } from "../stored-run-read.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
@@ -19,7 +13,8 @@ import { RUN_PANEL_BATCH_LIMIT } from "../../../../models/dashboard/run-panel-ba
 import { ProjectionDegradedError, LogIdentityRefusedError, LogDisplayRefusedError, DiagnosticBundleCorruptError,
   DiagnosticBundleBytesMissingError, TargetNotFoundError, SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
-import type { buildRunDetail } from "../run-detail.js";
+import type { RunViewInput } from "../../../storage/sqlite/read-model/run-views.js";
+import { openRunBodies } from "./model-bodies.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, searchRunStepNotes, type RunNoteScanCache } from "../run-logs.js";
 import { buildRunSection } from "../run-sections.js";
@@ -32,34 +27,19 @@ import type { Clock } from "../../../../rules/time/clock.js";
 
 export const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"] as const;
 
-const workerExitBase = {
-  code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: WorkerExitSettlementSchema,
-};
-const WorkerExitSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),
-  z.strictObject({ ...workerExitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
-  z.strictObject({ ...workerExitBase, outcome: z.literal("setup-refused"), failureCode: WorkerSetupRefusalCodeSchema }),
-]);
-const WorkerMemberSchema = z.strictObject({
-  member: WorkerPoolMemberSchema, lifetimeId: z.string().min(1), version: z.int().nonnegative(),
-  state: WorkerMemberStateSchema, directive: WorkerDirectiveSchema,
-  pid: z.int().positive().optional(), startedAt: IsoInstantSchema, activity: WorkerActivitySchema.optional(),
-  browsers: z.array(WorkerBrowserObservationSchema), browserSystems: z.array(BrowserSystemIdSchema).optional(),
-  exit: WorkerExitSchema.optional(), held: WorkerHeldReasonSchema.optional(),
-}).transform((view): WorkerMemberView => ({
-  ...view, pid: view.pid, activity: view.activity, exit: view.exit, held: view.held,
-}));
-const ProcessFactsSchema = z.strictObject({ operatorName: z.string(), workers: z.array(WorkerMemberSchema) });
 type ProcessFacts = z.output<typeof ProcessFactsSchema>;
 
 const RunPanelTargetSchema = z.strictObject({ runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema });
-const RunReadRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("detail"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
+const AuxiliaryRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: RunDetailSectionSchema, cursor: z.string().optional() }),
-  RunPanelTargetSchema.extend({ kind: z.literal("panel") }),
-  z.strictObject({ kind: z.literal("panels"), targets: z.array(RunPanelTargetSchema).min(1).max(RUN_PANEL_BATCH_LIMIT) }),
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
   z.strictObject({ kind: z.literal("attempt-history"), runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
+]);
+const RunReadRequestSchema = z.discriminatedUnion("kind", [
+  ...AuxiliaryRequestSchema.options,
+  RunPanelTargetSchema.extend({ kind: z.literal("detail") }),
+  RunPanelTargetSchema.extend({ kind: z.literal("panel") }),
+  z.strictObject({ kind: z.literal("panels"), targets: z.array(RunPanelTargetSchema).min(1).max(RUN_PANEL_BATCH_LIMIT) }),
 ]);
 const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
   ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
@@ -85,7 +65,7 @@ type ServedLanePanel = { detail: ServedRunProjection<RunDetailWire>; logs: Serve
 type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema> | ItemAttemptHistoryResponse>
   | ServedLanePanel | readonly ServedLanePanel[];
 
-function laneReply(build: () => ServedLaneProjection): LaneReply {
+export function laneReply(build: () => ServedLaneProjection): LaneReply {
   try {
     return { state: "served", body: JSON.stringify(build()) };
   } catch (error: unknown) {
@@ -108,13 +88,13 @@ function throwLaneRefusal(name: string, message: string): never {
   throw new Refusal(message);
 }
 
-interface RunDetailLaneResources {
+export interface RunDetailLaneResources {
   readonly deps: RunDetailQueryDeps;
   update(facts: ProcessFacts, logsPosition: number): void;
-  forRun(runId: string): RunDetailQueryDeps;
+  forRun(runId: string, input?: RunViewInput): RunDetailQueryDeps;
 }
 
-type LaneComposeContext = Pick<LaneReadContext, "native" | "history" | "start" | "logs">;
+export type LaneComposeContext = Pick<LaneReadContext, "native" | "history" | "start" | "logs">;
 type ComposedLaneResources = RunDetailLaneResources & { noteScanCache: RunNoteScanCache; facts: ProcessFacts };
 
 function composedResources(laneResources: WeakMap<AuthorityDatabase, ComposedLaneResources>, context: LaneComposeContext,
@@ -127,10 +107,10 @@ function composedResources(laneResources: WeakMap<AuthorityDatabase, ComposedLan
   return resources;
 }
 
-export function defineRunDetailLaneRead(module: string, projectDetail: typeof buildRunDetail, compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources) {
+export function defineRunDetailLaneRead(module: string, compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources) {
   const laneResources = new WeakMap<AuthorityDatabase, ComposedLaneResources>();
   return defineLaneRead(module, "run-detail", {
-    lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
+    lane: "navigation", priority: "interactive", processFacts: true, args: AuxiliaryRequestSchema,
     prebuild(context) {
       const timeline = context.logs.timeline();
       timeline.withReadSnapshot(() => composedResources(laneResources, context, compose));
@@ -149,25 +129,13 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
         if (request.kind === "attempt-history") return attemptHistoryOf(deps).read(request.runId, request.request);
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
-        if (request.kind === "section") {
-          return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
-        }
-        if (request.kind === "detail") return projectDetail(resources.forRun(request.runId), request.runId, request.captures);
-        const panel = ({ runId, captures }: z.output<typeof RunPanelTargetSchema>): ServedLanePanel => {
-          const scoped = resources.forRun(runId);
-          const detail = projectDetail(scoped, runId, captures);
-          const logs = readWholePanelLogs(scoped, runId, detail);
-          const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
-            .map(name => buildRunSection(scoped, runId, name));
-          return { detail, logs, logsPosition, sections };
-        };
-        return request.kind === "panel" ? panel(request) : request.targets.map(panel);
+        return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
       }));
     },
   });
 }
 
-type RunLaneDefinition = LaneReadDefinition<z.output<typeof RunReadRequestSchema>, LaneReply>;
+type RunLaneDefinition = LaneReadDefinition<z.output<typeof AuxiliaryRequestSchema>, LaneReply>;
 const runReadBindings = new WeakMap<RunDetailQueryDeps, {
   lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForRunLogs?: LogWriter["waitForRunLogs"];
 }>();
@@ -209,6 +177,15 @@ const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
   ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
 });
 
+function workersOf(deps: RunDetailQueryDeps) {
+  return deps.workerMembers?.() ?? [];
+}
+
+function needsWorkers(request: z.output<typeof RunReadRequestSchema>) {
+  return request.kind === "panel" || request.kind === "panels" || request.kind === "detail"
+    || (request.kind === "section" && request.section === "parked-write");
+}
+
 function runReadTarget(request: z.output<typeof RunReadRequestSchema>) {
   if (request.kind === "panels") {
     const runIds = request.targets.map(target => target.runId);
@@ -229,24 +206,32 @@ export async function requestRunRead(
   markRunReadPhase(signal, "log-batch");
   await binding.waitForRunLogs?.(runIds, signal);
   signal?.throwIfAborted();
-  const withWorkers = parsed.kind === "panel" || parsed.kind === "panels" || (parsed.kind === "section" && parsed.section === "parked-write");
   if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
-  const facts = { operatorName: deps.operatorName(), workers: withWorkers ? deps.workerMembers?.() ?? [] : [] };
+  const facts = { operatorName: deps.operatorName(), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
   const key = JSON.stringify(facts);
   if (key !== binding.facts) {
     binding.facts = key;
     binding.revision++;
   }
   markRunReadPhase(signal, "lane");
+  if ("captures" in parsed || parsed.kind === "panels") {
+    const body = await openRunBodies(binding.lanes.model, parsed, key, { signal, unwrap: unwrapRunReply, panel: LanePanelSchema.parse });
+    markRunReadPhase(signal, "finish");
+    return body;
+  }
   const response = await binding.lanes.read(binding.definition, parsed, {
     ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
   markRunReadPhase(signal, "finish");
-  const reply = LaneReplySchema.parse(JSON.parse(response.body));
+  return unwrapRunReply(response.body, parsed.kind === "section" && parsed.section === "receipt");
+}
+
+function unwrapRunReply(body: string, receipt = false) {
+  const reply = LaneReplySchema.parse(JSON.parse(body));
   switch (reply.state) {
     case "served": return reply.body;
     case "receipt-missing": {
-      if (parsed.kind !== "section" || parsed.section !== "receipt") throw new Error("run-read-lane-unexpected-receipt-refusal");
+      if (!receipt) throw new Error("run-read-lane-unexpected-receipt-refusal");
       return undefined;
     }
     case "workbook-refused": throw new WorkbookLibraryError(reply.code);
@@ -267,6 +252,14 @@ export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: strin
 function attemptHistoryOf(deps: RunDetailQueryDeps) {
   if (deps.itemAttemptHistory === undefined) throw new SectionUnavailableError("same-item attempt history is not composed");
   return deps.itemAttemptHistory;
+}
+
+export function buildModelPanel(deps: RunDetailQueryDeps, detail: ServedRunProjection<RunDetailWire>, logsPosition: number): ServedLanePanel {
+  const { runId } = detail;
+  const logs = readWholePanelLogs(deps, runId, detail);
+  const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
+    .map(name => buildRunSection(deps, runId, name));
+  return { detail, logs, logsPosition, sections };
 }
 
 export function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: RunDetailWire) {

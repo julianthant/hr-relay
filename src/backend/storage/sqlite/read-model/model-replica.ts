@@ -7,6 +7,7 @@ import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, ViewBody, ViewKey } from "./model-protocol.js";
+import { affectedRuns, type RunView } from "./run-views.js";
 
 const STARTUP_PAGE_SIZE = 25;
 const REBUILD_DEADLINE_MS = 120_000;
@@ -55,11 +56,15 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   }
   const id = runKey(key);
   if (id !== undefined) {
-    if (!entities.archived.has(id)) return entities.runs.get(id) ?? null;
     return currentHistoryView(replica, () => {
-      const run = replica.history.authority.runs.get(id);
-      if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
-      return runEvidence(replica.history.authority, run);
+      let entity = entities.runs.get(id);
+      if (entities.archived.has(id)) {
+        const run = replica.history.authority.runs.get(id);
+        if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
+        entity = runEvidence(replica.history.authority, run);
+      }
+      if (replica.runView === undefined) return entity ?? null;
+      return replica.runView.render({ entities, entity, id, panel: key.startsWith("run-panel:") });
     });
   }
   const day = key.slice("queue-day:".length);
@@ -69,13 +74,13 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   ...[...entities.archived].filter(([, run]) => matches(run.enqueuedAt)).map(([runId, run]) => ({ runId, revision: run.version }))];
 }
 
-function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities): boolean {
+function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities, affected: (id: string) => boolean): boolean {
   const { tables } = changed;
   if (key === "notifications") return tables.has("notifications") || tables.has("notification_states");
   if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
-  if (id !== undefined) return changed.changed.has(id);
+  if (id !== undefined) return affected(id);
   const day = key.slice("queue-day:".length);
   for (const [runId, next] of changed.changed) {
     const previous = entities.runs.get(runId);
@@ -85,6 +90,10 @@ function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>,
 }
 
 interface Replica {
+  readonly runView?: RunView | undefined;
+  readonly repin: Set<ViewKey>;
+  through?: number;
+  facts?: string;
   readonly database: AuthorityDatabase;
   readonly history: AuthorityDatabase;
   readonly emit: (frame: ModelFrame) => void;
@@ -101,6 +110,10 @@ interface Replica {
   rebuildStartedAt: number | undefined;
 }
 
+function invalidateRuns(replica: Replica): void {
+  for (const key of replica.observed) if (runKey(key) !== undefined) replica.dirty.add(key);
+}
+
 function request(replica: Replica, message: ModelRequest): void {
   if (message.kind === "model-touch") {
     replica.bodies.get(message.key);
@@ -109,11 +122,16 @@ function request(replica: Replica, message: ModelRequest): void {
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
   const { key } = message;
+  if (message.kind === "model-open" && message.facts !== undefined && message.facts !== replica.facts) {
+    replica.runView?.updateFacts?.(message.facts);
+    replica.facts = message.facts;
+    invalidateRuns(replica);
+  }
   const count = replica.opened.get(key) ?? 0;
   if (message.kind === "model-open") replica.opened.set(key, count + 1);
   else if (count <= 1) replica.opened.delete(key);
   else replica.opened.set(key, count - 1);
-  replica.dirty.add(key);
+  replica.repin.add(key);
 }
 
 function addActiveViews(dirty: Set<ViewKey>, id: string): void {
@@ -125,15 +143,28 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
+  if (!replica.dirty.has(key) && id !== undefined) {
+    const held = replica.bodies.get(key);
+    if (held !== undefined) return { ...held, pinned };
+  }
   const view = modelView(replica, model, key);
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
+function discardView(replica: Replica, model: ModelEntities, key: ViewKey): boolean {
+  if (replica.opened.has(key)) return false;
+  if (key.startsWith("startup:")) return true;
+  const id = runKey(key);
+  if (id === undefined || !replica.dirty.has(key)) return false;
+  const run = model.runs.get(id)?.run;
+  return run === undefined || runClaim(run) === undefined;
+}
+
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
-  const { dirty, bodies, observed, opened } = replica;
+  const { dirty, bodies, observed } = replica;
   const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
-  for (const key of dirty) {
-    const released = key.startsWith("startup:") && !opened.has(key);
+  for (const key of new Set([...dirty, ...replica.repin])) {
+    const released = discardView(replica, model, key);
     const item = released ? undefined : renderView(replica, model, key);
     if (item !== undefined) { rendered.push(item); continue; }
     if (!released) retry.add(key);
@@ -144,6 +175,7 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   for (const key of removed) observed.delete(key);
   const views = rendered.filter(({ key }) => !removed.has(key));
   for (const { key } of views) observed.add(key);
+  replica.repin.clear();
   dirty.clear();
   for (const key of retry) dirty.add(key);
   if (rebuildExpired(replica)) { invalidate(replica, true); return; }
@@ -184,7 +216,8 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   });
   const { current, changed, entries } = page;
   if (changed !== undefined) {
-    for (const key of observed) if (invalidated(key, changed, model)) dirty.add(key);
+    const affected = affectedRuns(model, changed);
+    for (const key of observed) if (invalidated(key, changed, model, affected)) dirty.add(key);
     for (const [id, entity] of changed.changed) {
       if (entity === undefined) {
         model.runs.delete(id);
@@ -198,7 +231,18 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   const seq = entries.at(-1)?.seq ?? after.seq;
   replica.cursor = { ...current, seq };
   if (seq < current.seq) return true;
-  if (dirty.size > 0 || seq !== after.seq || replica.rebuildStartedAt !== undefined) publishViews(replica, model, seq);
+  const publish = () => publishCurrent(replica, model, seq, after.seq);
+  return replica.runView?.withSnapshot === undefined ? publish() : replica.runView.withSnapshot(publish);
+}
+
+function publishCurrent(replica: Replica, model: ModelEntities, seq: number, previous: number): boolean {
+  const { dirty } = replica;
+  const through = replica.runView?.highWaterMark();
+  if (through !== undefined && through !== replica.through) {
+    replica.through = through;
+    invalidateRuns(replica);
+  }
+  if (dirty.size > 0 || replica.repin.size > 0 || seq !== previous || replica.rebuildStartedAt !== undefined) publishViews(replica, model, seq);
   return dirty.size > 0;
 }
 
@@ -209,6 +253,7 @@ function resetScan(replica: Replica): void {
   replica.bodies.clear();
   replica.observed.clear();
   replica.dirty.clear();
+  replica.repin.clear();
 }
 
 function invalidate(replica: Replica, degraded: boolean): boolean {
@@ -241,10 +286,10 @@ function step(replica: Replica): boolean {
 }
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
-  readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
+  readonly runView?: RunView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
   const clock = input.clock ?? systemClock;
   const replica: Replica = { database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
-    observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
+    runView: input.runView, repin: new Set(), observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }

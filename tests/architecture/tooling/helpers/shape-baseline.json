@@ -122,7 +122,6 @@
     "src/backend/runs/queries/run-detail.ts": 1,
     "src/backend/runs/queries/run-detail/availability.ts": 1,
     "src/backend/runs/queries/run-detail/gate-park.ts": 7,
-    "src/backend/runs/queries/run-detail/read-lane.ts": 1,
     "src/backend/runs/queries/run-detail/receipts-failures.ts": 2,
     "src/backend/runs/queries/run-detail/typed-values.ts": 1,
     "src/backend/runs/queries/run-detail/ucpath-findings.ts": 1,

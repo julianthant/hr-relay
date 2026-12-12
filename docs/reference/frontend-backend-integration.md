@@ -457,10 +457,10 @@ waits for queued timeline work that affects its requested runs before opening th
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
-Once ready, an idle
-read lane loads the lazily loaded read modules declared for that lane and runs their prebuilds, so the
-first run panel finds the run-detail resources already built. A lane loads another lane's modules only
-when a read asks for one. A refusal the read returned is not retried. Overflow, close and
+The model lane keeps active and open run details and panels pinned. It refreshes them after
+committed run-tree and item changes and when the presentation log advances. A read waits for a live
+model within its deadline or fails with `DASHBOARD_READ_MODEL_UNAVAILABLE`. Capture availability
+is verified for each request. Navigation serves lazy sections, log search and attempt history. A refusal the read returned is not retried. Overflow, close and
 generation change empty the outbox and abort reads nobody else is owed.
 
 Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.

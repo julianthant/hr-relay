@@ -1,13 +1,17 @@
+import type { ProcessFactsSchema } from "../../../runs/queries/run-detail/process-facts.js";
+import { runDetailView } from "../../../runs/projections/read-model/run-detail-view.js";
 import { readFileSync } from "node:fs";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, descriptorSetHash } from "../../registries/workflow-registry.js";
 import { stepProofDescriptorOf, stepProofModuleOf } from "../../registries/step-proof-modules.js";
 
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { readLaneLogSources } from "../../../storage/sqlite/read-lane-admission.js";
+import type { RunViewInput } from "../../../storage/sqlite/read-model/run-views.js";
 import type { LaneReadContext } from "../../../storage/sqlite/dashboard-read-host.js";
 
 import { buildRunDetail, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
-import { defineRunDetailLaneRead, MissingLaneReceipt } from "../../../runs/queries/run-detail/read-lane.js";
+import { defineRunDetailLaneRead, MissingLaneReceipt, type LaneComposeContext, type RunDetailLaneResources } from "../../../runs/queries/run-detail/read-lane.js";
 import { gateNodeViewsOf, writeContractViewsOf, dataOriginViewsOf } from "./run-detail-descriptors.js";
 import { createItemAttemptHistoryQuery, createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
@@ -74,7 +78,11 @@ function replayRunLogs(projection: Pick<ReturnType<typeof createOperatorProjecti
   if (projection.logPosition() !== through) throw new ProjectionDegradedError("run read lane timeline position changed during replay");
 }
 
-export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
+function gateReader(input: RunViewInput, read: RunDetailQueryDeps["authority"]["listGateResults"]) {
+  return (id: string) => (id === input.id ? input.entity : input.entities.runs.get(id))?.gates ?? read(id);
+}
+
+function composeRunReads({ native, history, start, logs }: LaneComposeContext, initialFacts: ReturnType<typeof ProcessFactsSchema.parse>): RunDetailLaneResources {
   let facts = initialFacts;
   let through: number | undefined;
   const { stateRoot } = start;
@@ -115,10 +123,19 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDe
       facts = next;
       through = logsPosition;
     },
-    forRun(runId) {
+    forRun(runId, input) {
       scope = runId;
       replayRunLogs(projection, through);
-      return deps;
+      if (input === undefined) return deps;
+      return { ...deps, authority: { ...deps.authority, listGateResults: gateReader(input, deps.authority.listGateResults) } };
     },
   };
-});
+}
+
+export const runDetailLane = defineRunDetailLaneRead(import.meta.url, composeRunReads);
+
+export function createRunDetailView(context: LaneComposeContext | Pick<LaneReadContext, "native" | "history" | "start" | "retain">) {
+  const logs = "logs" in context ? context.logs : readLaneLogSources(context.start, 250, context.retain);
+  const facts = { operatorName: "", workers: [] };
+  return runDetailView(composeRunReads({ ...context, logs }, facts), buildRunDetail);
+}

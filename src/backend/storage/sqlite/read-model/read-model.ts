@@ -19,6 +19,12 @@ export interface ReadModel {
   open(view: ViewKey, signal: AbortSignal): Promise<string>;
 }
 
+const runFacts = new WeakMap<ReadModel, string>();
+
+export function setRunViewFacts(model: ReadModel, facts: string): void {
+  runFacts.set(model, facts);
+}
+
 const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
 function unavailable(cause?: unknown): Error {
   return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
@@ -32,6 +38,7 @@ interface Host {
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
   readonly pending: Set<() => void>;
   readonly opens: Map<ViewKey, number>;
+  readonly facts: () => string | undefined;
   readonly send: (request: ModelRequest) => void;
 }
 
@@ -44,7 +51,8 @@ function bodyOf(host: Host, view: ViewKey): ReadyBody | undefined {
 
 function issue(host: Host, request: RequestBody): number {
   host.issued += 1;
-  host.send(request.kind === "model-tick" ? { kind: request.kind, request: host.issued } : { ...request, request: host.issued });
+  const facts = request.kind === "model-open" && request.key.startsWith("run-") ? host.facts() : undefined;
+  host.send({ ...request, request: host.issued, ...(facts === undefined ? {} : { facts }) });
   return host.issued;
 }
 
@@ -106,7 +114,7 @@ function reopen(host: Host): void {
 
 export function createReadModel(send: (request: ModelRequest) => void, maxBodyBytes?: number) {
   const host: Host = { position: Object.freeze({ generation: 1, seq: 0, state: "rebuilding" }), issued: 0, acknowledged: 0,
-    bodies: createModelBodyCache<ReadyBody>(maxBodyBytes), pending: new Set(), opens: new Map(), send };
+    bodies: createModelBodyCache<ReadyBody>(maxBodyBytes), pending: new Set(), opens: new Map(), facts: () => runFacts.get(readModel), send };
   const readModel: ReadModel = Object.freeze({
     position: () => host.position,
     body: (view: ViewKey) => bodyOf(host, view),

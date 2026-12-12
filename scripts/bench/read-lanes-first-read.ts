@@ -176,7 +176,7 @@ function argsFor(name: LaneName, ctx: Ctx): unknown {
     case "notification-source-scan": return {};
     case "notifications": return { kind: "list", actor: ctx.actor };
     case "dashboard-queue-day": return { day: ctx.day };
-    case "run-detail": return { kind: "panel", runId: ctx.runId, captures: { state: "absent", reason: "bench" } };
+    case "run-detail": return { kind: "section", runId: ctx.runId, section: "logs" };
     case "settings-store-part": return { hostFacts: { primaryDisplay: null } };
     case "calendar": return { month: ctx.day.slice(0, 7), day: ctx.day };
     case "assistant-failure-patterns": return { workflow: null, range: 7 };

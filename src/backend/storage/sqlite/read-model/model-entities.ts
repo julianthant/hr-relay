@@ -8,18 +8,20 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 const RUN_PAGE = 200;
 export const KEYLESS_MODEL_TABLES = ["notifications", "notification_states", "worker_pools", "worker_slots", "auth_leases"] as const;
 
-type Family = "run" | "fact" | "intents" | "failures" | "receipts" | "result" | "checkpoints" | "edges";
-const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "receipts", "result", "checkpoints", "edges"];
+type Family = "run" | "fact" | "intents" | "failures" | "receipts" | "result" | "checkpoints" | "edges" | "gates";
+const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "receipts", "result", "checkpoints", "edges", "gates"];
 const runFamilies: Partial<Record<ChangeEntry["table"], readonly Family[]>> = {
   runs: ["run"], deleted_runs: ["run"], run_state_facts: ["fact"], write_intents: ["intents"], run_failures: ["failures"],
   run_receipts: ["receipts"], run_results: ["result"], run_checkpoints: ["checkpoints"], run_delegations: EVERY_FAMILY,
-  delegation_dependencies: ["edges"],
+  delegation_dependencies: ["edges"], gate_results: ["gates"], run_evidence: [], write_attempts: [],
+  ocr_review_revisions: [], ocr_approved_snapshots: [],
 };
 
 export function runEvidence(authority: AuthorityRepositories, run: RunRecord) {
   const { runId, workflow, itemId, parent } = run.envelope;
   return {
     run,
+    gates: authority.gateResults.listByRun(runId),
     fact: authority.runStateFacts.list(runId).at(-1),
     intents: authority.writeIntents.listByRun(runId),
     failures: authority.failures.listByRun(runId),
@@ -41,6 +43,7 @@ function refreshRun(authority: AuthorityRepositories, runId: string, held: RunEn
   const read = <Value>(family: Family, current: Value, load: () => Value): Value => families.has(family) ? load() : current;
   return {
     run,
+    gates: read("gates", held.gates, () => authority.gateResults.listByRun(runId)),
     fact: read("fact", held.fact, () => authority.runStateFacts.list(runId).at(-1)),
     intents: read("intents", held.intents, () => authority.writeIntents.listByRun(runId)),
     failures: read("failures", held.failures, () => authority.failures.listByRun(runId)),
@@ -84,7 +87,7 @@ function readGlobals(database: AuthorityDatabase) {
 
 export interface ModelEntities {
   readonly runs: Map<string, RunEntity>;
-  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string }>;
+  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string; readonly item: string; readonly parentId: string | undefined }>;
   globals: ReturnType<typeof readGlobals>;
 }
 
@@ -97,9 +100,9 @@ export function readColdModelPage(database: AuthorityDatabase, history: Authorit
     const page = history.authority.runs.listPage({ offset, limit: RUN_PAGE });
     const rows = [], archive = [];
     for (const run of page) {
-      const { runId, enqueuedAt } = run.envelope;
+      const { runId, enqueuedAt, workflow, itemId, parent } = run.envelope;
       const native = database === history ? run : database.authority.runs.get(runId);
-      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version });
+      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version, item: JSON.stringify([workflow, itemId]), parentId: parent?.runId });
       else rows.push(runEvidence(database.authority, native));
     }
     return { rows, archive, next: page.length === RUN_PAGE ? offset + RUN_PAGE : undefined };
@@ -142,12 +145,12 @@ function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntit
     const families = items.get(JSON.stringify([envelope.workflow, envelope.itemId]));
     if (families !== undefined) addFamilies(runs, id, [...families]);
   }
-  return { runs, tables };
+  return { runs, tables, items };
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
   const { authority } = database;
-  const { runs, tables } = modelDependencies(entries, entities, authority);
+  const { runs, tables, items } = modelDependencies(entries, entities, authority);
   const changed = new Map<string, RunEntity | undefined>();
   for (const [id, families] of runs) changed.set(id, refreshRun(authority, id, entities.runs.get(id), families));
   const globals = { ...entities.globals };
@@ -157,5 +160,5 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  return { changed, globals, tables };
+  return { changed, globals, tables, items };
 }

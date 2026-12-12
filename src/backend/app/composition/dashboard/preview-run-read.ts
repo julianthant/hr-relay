@@ -3,7 +3,11 @@ import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/qu
 import type { DashboardReadLanes, LaneReadContext, ReadPosition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { authoritySourceDatabaseIdentity } from "../../../storage/sqlite/database-identity.js";
 import type { PreviewStore } from "./preview-store.js";
-import { runDetailLane } from "./run-detail.js";
+import { provedModelStep } from "../../../storage/sqlite/read-model/model-lane.js";
+import type { ModelFrame } from "../../../storage/sqlite/read-model/model-protocol.js";
+import { createModelReplica } from "../../../storage/sqlite/read-model/model-replica.js";
+import { createReadModel } from "../../../storage/sqlite/read-model/read-model.js";
+import { createRunDetailView, runDetailLane } from "./run-detail.js";
 
 export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore): void {
   const { database: native, history, logs, lane, presentationTimeline, retain } = store;
@@ -11,6 +15,7 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
   const source = authoritySourceDatabaseIdentity({ kind: "profile", binding: start.binding });
   let sequence = 0;
   const lanes: DashboardReadLanes = {
+    model: previewModel(store),
     ready: Promise.resolve(),
     status: () => ({ walPeakBytes: 0, checkpoints: [], restarts: 0, retryPending: false, bootMs: [] }),
     close: () => Promise.resolve(),
@@ -32,4 +37,34 @@ export function bindPreviewRunRead(deps: RunDetailQueryDeps, store: PreviewStore
     },
   };
   bindRunDetailReadLane(deps, lanes, runDetailLane);
+}
+
+function previewModel(store: PreviewStore) {
+  const { database: native, history, logs, lane, retain } = store;
+  const { start } = lane;
+  const outbox: ModelFrame[] = [];
+  let scheduled = false, closed = false;
+  const host = createReadModel(message => {
+    replica.request(message);
+    if (message.kind !== "model-touch") schedule();
+  });
+  const replica = createModelReplica({ database: native, history, emit: frame => { outbox.push(frame); },
+    runView: createRunDetailView({ native, history, start, logs }) });
+  function schedule() {
+    if (scheduled || closed) return;
+    scheduled = true;
+    setImmediate(() => {
+      scheduled = false;
+      if (closed) return;
+      try {
+        if (provedModelStep({ withProvedSource: lane.withProvedSource, step: replica.step, outbox, send: host.publish })) schedule();
+      } catch {
+        closed = true;
+        host.publish({ state: "degraded" });
+      }
+    });
+  }
+  retain({ close() { closed = true; } });
+  schedule();
+  return host.readModel;
 }
