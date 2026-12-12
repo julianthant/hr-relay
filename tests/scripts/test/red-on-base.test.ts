@@ -119,12 +119,12 @@ import { expect, it } from "vitest"; ${cases}
 if (!existsSync(".collected")) it("covered", () => expect(1).toBe(2));
 ${sibling}
 writeFileSync(".collected", "yes");`;
-function workflowFixture() {
+function workflowFixture(attempts = 0) {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
   repo.write("vitest.config.ts", `import { defineConfig } from "vitest/config";
-    export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.ts"] } }] } });`);
+    export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", retry: ${attempts}, repeats: ${attempts}, include: ["tests/**/*.test.ts"] } }] } });`);
   repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   repo.git("update-ref", "refs/remotes/origin/development", repo.commit());
   repo.git("checkout", "-b", "task/fixture");
@@ -275,26 +275,26 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain(`hook-failed (${hook})`);
   });
   function checkHook(phase: string, ran = phase !== "beforeEach", throws = true) {
-    const repo = workflowFixture();
-    const marker = join(repo.root, ".ran");
-    const named = ["beforeEach", "afterAll"].includes(phase);
-    const fixture = phase === "fixture";
     const option = ["retry", "repeats"].includes(phase);
-    const accepted = ran && ["callback", "fixture", "retry", "repeats"].includes(phase);
+    const repo = workflowFixture(option ? 1 : 0);
+    const marker = join(repo.root, ".ran");
+    const hook = ["beforeEach", "afterAll"].includes(phase) ? phase + "(fail)" : phase;
+    const fixture = phase === "fixture";
+    const accepted = option || (ran && ["callback", "fixture"].includes(phase));
     const result = proveFile(`import { describe, test as base, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
       import { appendFileSync } from "node:fs";
       describe("nested", () => {
         const fail = () => { throw new Error("broken hook"); };
         const it = ${fixture ? `base.extend({ item: async ({}, use) => { if (!${ran}) fail(); await use("ran"); } })` : "base"};
-        ${named ? phase + "(fail)" : phase.includes("(") ? phase : ""};
+        ${hook.includes("(") ? hook : ""};
         it("proof", ${option ? `{ ${phase}: 1 },` : ""} (${fixture ? "{ item }" : ""}) => {
           appendFileSync(${JSON.stringify(marker)}, ${fixture ? "item" : '"ran"'}); if (${throws}) throw new Error("callback red");
         });
       });`, newFile, repo);
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe(ran ? "ran" : "");
     expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
-    expect(result.summary).toContain(accepted ? '"proof": failed' : "ambiguous");
-    if (named) expect(result.summary).toContain(`hook-failed (${phase})`);
+    const failure = hook === phase ? "ambiguous" : `ambiguous: hook-failed (${phase})`;
+    expect(result.summary).toContain(accepted ? '"proof": failed' : failure);
   }
   it.each([
     ["beforeEach(() => fail)", true, false],
