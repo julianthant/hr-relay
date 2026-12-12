@@ -402,10 +402,12 @@ and plays the configured sound when enabled.
 
 ### Production observations
 
-`src/backend/app/composition/dashboard/notification-sources.ts` reads canonical live runs inside
-one authority snapshot. It observes failures, subject mismatch, gate parks, write parks, repeating
-failures, and qualifying stored receipts. It checks exact failure and receipt identities before
-projecting events. A verified-done notification requires a non-dry-run terminal `done` run and a
+`src/backend/app/composition/dashboard/notification-sources.ts` opens the live notification view.
+`src/backend/runs/projections/read-model/notification-view.ts` indexes candidates from committed
+run data. It checks failure and receipt identities before projecting failures, subject mismatch,
+gate parks, write parks, repeating failures and qualifying stored receipts.
+
+A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
