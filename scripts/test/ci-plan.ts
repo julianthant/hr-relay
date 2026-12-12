@@ -43,6 +43,7 @@ function taskSelection(context: z.infer<typeof contextSchema>) {
   checkUbuntu(ubuntu);
   const selected = { native: false, unit: false, architecture: false, integration: false };
   for (const file of ticket.required) {
+    if (file.includes(".windows-native.")) throw new Error(`No Windows task runner for ${file}`);
     const isolated = isolatedTests.has(file);
     if (isolated) selected.native = true;
     if (file.startsWith("tests/architecture/")) selected.architecture = true;

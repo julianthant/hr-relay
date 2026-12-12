@@ -38,6 +38,35 @@ function hiddenLiteral(node: ts.Node, path: string): boolean {
   return path.startsWith(processes) && /^\.\/[\w.-]+\.[cm]?[jt]s$/u.test(value);
 }
 
+function boundFixturePath(source: ts.SourceFile, path: string): boolean {
+  const bindings = new Map<string, ts.Expression[]>();
+  const argumentsToCheck: ts.Node[] = [];
+  function collect(node: ts.Node): void {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const name = node.name.text;
+      bindings.set(name, [...bindings.get(name) ?? [], node.initializer]);
+    }
+    if ((ts.isCallExpression(node) || ts.isNewExpression(node))
+      && /(?:^|\.)(?:fork|spawnSync|spawn|execFileSync|execFile|URL|fileURLToPath)$/u.test(node.expression.getText())) {
+      argumentsToCheck.push(...node.arguments ?? []);
+    }
+    ts.forEachChild(node, collect);
+  }
+  collect(source);
+  const seen = new Set<ts.Node>();
+  function referencesFixture(node: ts.Node): boolean {
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (ts.isIdentifier(node)) return bindings.get(node.text)?.some(referencesFixture) ?? false;
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      const value = node.text.replaceAll("\\", "/");
+      return /(?:^|\/)processes(?:\/|$)/u.test(value) || (path.startsWith(processes) && /^\.\/[\w.-]+\.[cm]?[jt]s$/u.test(value));
+    }
+    return ts.forEachChild(node, referencesFixture) === true;
+  }
+  return argumentsToCheck.some(referencesFixture);
+}
+
 export function hiddenFixturePath(path: string, text: string): boolean {
   if (path.startsWith(owners)) {
     const file = posix.basename(path);
@@ -48,5 +77,5 @@ export function hiddenFixturePath(path: string, text: string): boolean {
   function visit(node: ts.Node): boolean {
     return hiddenLiteral(node, path) || ts.forEachChild(node, visit) === true;
   }
-  return visit(source);
+  return visit(source) || boundFixturePath(source, path);
 }

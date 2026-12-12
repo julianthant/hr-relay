@@ -80,6 +80,24 @@ function distancesFrom(changed: readonly string[], importers: Importers): Map<st
   return distances;
 }
 
+function fixtureConsumers(changed: readonly string[], importers: Importers): string[] {
+  const fixtures = changed.filter(file => file.startsWith("tests/support/processes/"));
+  return [...distancesFrom(fixtures, importers).keys()].filter(file => file.startsWith("tests/") && file.endsWith(".test.ts"));
+}
+
+function taskRequirements(ticket: TaskTicket, files: FileTree, consumers: readonly string[]): string[] {
+  const required = new Set(requiredTests(ticket.body, [...files.keys()]));
+  for (const file of consumers) {
+    if (!files.has(file)) continue;
+    if (file === "tests/scripts/dev/relay.windows-native.integration.test.ts") {
+      const proof = "tests/scripts/test/path-references.test.ts";
+      if (!files.has(proof)) throw new Error(`Missing launcher chain proof: ${proof}`);
+      required.add(proof);
+    } else required.add(file);
+  }
+  return [...required];
+}
+
 function pack(files: readonly string[], durations: Readonly<Record<string, number>>): string[][] {
   const measured = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const middle = (measured.length - 1) / 2;
@@ -191,10 +209,14 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       .toString().split("\0").filter(Boolean);
 
     const files = tree(after);
-    const distances = distancesFrom(changed, reverseImports(after, files));
+    const current = reverseImports(after, files);
+    const distances = distancesFrom(changed, current);
+    const consumers = fixtureConsumers(changed, current);
     const removed = changed.filter(file => !files.has(file));
     if (removed.length > 0) {
-      for (const [file, distance] of distancesFrom(removed, reverseImports(before, tree(before)))) {
+      const previous = reverseImports(before, tree(before));
+      consumers.push(...fixtureConsumers(removed, previous));
+      for (const [file, distance] of distancesFrom(removed, previous)) {
         if (distance < (distances.get(file) ?? Infinity)) distances.set(file, distance);
       }
     }
@@ -208,7 +230,7 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
     const shards = pack(ordered.filter(file => !excludedTests.has(file)), durations);
     const selected = shards.slice(0, limit);
     const scheduled = new Set(selected.flat());
-    const required = ticket ? requiredTests(ticket.body, [...files.keys()]) : [];
+    const required = ticket ? taskRequirements(ticket, files, consumers) : [];
     const extra = required.filter(file => file.endsWith(".integration.test.ts") && !excludedTests.has(file) && !scheduled.has(file));
     const pastCap = shards.slice(limit).map(shard => shard.filter(file => !extra.includes(file))).filter(shard => shard.length);
     selected.push(...pack(extra, durations));

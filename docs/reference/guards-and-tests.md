@@ -288,9 +288,14 @@ dispatches bypass the draft limit.
 Select the union for mixed changes. For a task push, the planner reads the repository's open
 GitHub issues and requires one trusted issue with an exact `Branch:` match. It resolves explicit
 test filenames in the body against the pushed tree. Missing or ambiguous matches fail planning.
+Markdown emphasis around a filename counts. Glob patterns do not name individual tests.
+The same selection rules apply to transitive test consumers of changed child fixtures.
 Named unit and architecture tests enable their suites. Named portable integrations outside the
 usual eight shards get additional duration-packed shards. Named native or serial tests require
-the existing macOS jobs with their normal isolation. The task gate checks those job results.
+the existing macOS jobs with their normal isolation. Explicit Windows-only requirements fail
+planning because task CI has no Windows runner. For the Windows launcher fixture, task CI
+checks the import chain and types. The Windows suite stays excluded on other platforms.
+The task gate checks the selected job results.
 
 Child-process callers import the URL from the matching module in
 `tests/support/helpers/process-urls/`. Each module exports one URL relative to its own
