@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -13,25 +13,8 @@ function world(archive = false) {
   const child = runRecordOf({ seed: 42, parentSeed: 41, workflow: "ocr" });
   const page = runRecordOf({ seed: 43, parentSeed: 42, workflow: "ocr-page" });
   const rows = [root, child, page];
-  const entries: ChangeEntry[] = [];
-  const gates: string[] = [], checkpoints: string[] = [];
   let through = 0;
-  const empty = () => [];
-  const list = { listByRun: empty };
-  const database = {
-    withAuthorityReadSnapshot: (read: () => unknown) => read(),
-    getMeta: () => ({ authorityGeneration: 1 }),
-    changes: { capturedChangeKey: () => ({ changeLogSeq: entries.length, schemaCookie: 1 }), readChangePage: (seq: number) => entries.slice(seq) },
-    dashboard: { readApplicationActivity: empty },
-    authority: {
-      runs: { listPage: () => rows, get: (id: string) => rows.find(row => row.envelope.runId === id) },
-      notifications: { listByActor: empty }, notificationHealth: { get: () => undefined },
-      workerPools: { list: empty }, workerSlots: { list: empty }, runSessions: { list: empty },
-      writeIntents: list, evidenceReceipts: list, failures: list, runStateFacts: { list: empty },
-      runResults: { get: () => undefined }, dependencies: { listByParentRun: empty },
-      gateResults: { listByRun: () => [...gates] }, runCheckpoints: { listByItem: () => [...checkpoints] },
-    },
-  } as unknown as AuthorityDatabase;
+  const { database, gates, checkpoints, entries } = runViewSource(rows);
   let historyReads = 0;
   const native = archive ? Object.assign({}, database, { authority: { ...database.authority,
     runs: { ...database.authority.runs, get: (id: string) => id === root.envelope.runId ? undefined : database.authority.runs.get(id) } } }) : database;

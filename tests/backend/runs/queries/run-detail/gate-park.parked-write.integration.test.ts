@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { z } from "zod";
+import { runDetailView } from "../../../../../src/backend/runs/projections/read-model/run-detail-view.js";
+import { serveRunProjection } from "../../../../../src/backend/runs/projections/served-run-projection.js";
+import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel, setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { detail, selection } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 import { buildGateParkSection } from "../../../../../src/backend/runs/queries/run-detail/gate-park.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import type { WorkerMemberView } from "../../../../../src/backend/runtime/workers/worker-pool.js";
@@ -59,7 +68,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedSection({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -72,20 +81,27 @@ function parkedSection({ readBack = false, stale }: { readBack?: boolean; stale?
   const worker: WorkerMemberView = { member: workerPoolMember(slot), lifetimeId: uuidOf(9802), version: 3,
     state: stale === "worker" ? "exited" : "running", directive: "run", pid: undefined, startedAt: at,
     activity: undefined, browsers: [], exit: undefined, held: undefined };
+  const live = { evidence: true, attempt, workers: [worker] };
   const deps = {
-    runReader: { read: () => ({ state: "present", run }) },
+    runReader: { read: () => ({ state: "present", run }), list: () => [run], withRunTreeSnapshot: <T>(read: () => T) => read() },
+    projection: { runFold: () => undefined, runLogSnapshot: () => ({ entries: [] }) },
     authority: { getWriteIntent: () => intent },
-    workerMembers: () => [worker],
+    workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
-    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => [event] },
+    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => live.evidence ? [event] : [] },
     descriptors: { resolve: () => descriptor },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
       runs: { listByWorker: () => [], get: () => stale === "run" ? { ...run, version: run.version + 1 } : run },
       writeIntents: { get: () => stale === "intent" ? { ...intent, version: intent.version + 1 } : intent },
-      writeAttempts: { get: () => attempt }, workerSlots: { list: () => [slot] },
+      writeAttempts: { get: () => live.attempt }, workerSlots: { list: () => [slot] },
       commandAudits: { parkedWriteChecks: () => [] },
     } } },
   } as unknown as RunDetailQueryDeps;
+  return { run, runId, deps, live, worker, event };
+}
+
+function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
+  const { deps, runId } = parkedFixture(options);
   const response = buildGateParkSection(deps, runId, "parked-write");
   assert.ok(response.section === "parked-write");
   return response.payload;
@@ -130,4 +146,48 @@ it("binds read-back and confirmed absence to separate actions after a failed rea
     ["Withdrawn in UCPath, file again", { via: "action", actionKey: "resolve-write-absent" }],
     ["Mark as failed", { via: "action", actionKey: "fail-read-back" }],
   ]);
+});
+
+it("renders new evidence, worker eligibility and attempt decisions on the same pinned panel", async () => {
+  const { run, runId, deps, live, worker, event } = parkedFixture();
+  live.evidence = false;
+  const { database, entries } = runViewSource([run]);
+  const host = createReadModel(request => replica.request(request));
+  const runView = runDetailView({ deps, update(facts) { live.workers = facts.workers; }, forRun: () => deps },
+    () => serveRunProjection(RunDetailWireSchema, { ...detail(selection(runId)), availableSections: ["logs", "parked-write"] }, run));
+  const replica = createModelReplica({ database, history: database, runView, emit: host.publish });
+  const key = `run-panel:${runId}` as const;
+  const signal = new AbortController().signal;
+  const current = () => {
+    for (let index = 0; index < 10; index++) if (!replica.step()) break;
+    const body = host.readModel.body(key);
+    assert.equal(body?.seq, entries.length);
+    const reply = z.object({ state: z.literal("served"), body: z.string() }).parse(JSON.parse(body?.body ?? "null"));
+    const panel = LanePanelSchema.parse(JSON.parse(reply.body));
+    assert.equal(panel.logsPosition, 7);
+    const section = panel.sections.find(row => row.section === "parked-write");
+    assert.ok(section?.section === "parked-write");
+    return section.payload;
+  };
+  const open = async (member: WorkerMemberView) => {
+    setRunViewFacts(host.readModel, JSON.stringify({ operatorName: "", workers: [member] }));
+    const pending = host.readModel.open(key, signal);
+    const panel = current();
+    await pending;
+    return panel;
+  };
+  const initial = await open(worker);
+  assert.equal(initial.native, undefined);
+  assert.equal(initial.check?.state, "unavailable");
+  live.evidence = true;
+  entries.push({ seq: 1, table: "run_evidence", op: "insert", rowKey: [event.cursor], keys: [`run:${runId}`] });
+  const recorded = current();
+  assert.equal(recorded.native?.eventId, event.eventId);
+  assert.equal(recorded.check?.state, "available");
+  const stopped = await open({ ...worker, state: "exited" });
+  assert.equal(stopped.check?.state, "unavailable");
+  assert.ok(!stopped.actions.some(action => action.key === "check-parked-write"));
+  live.attempt = parkedOccurrence(true).attempt;
+  entries.push({ seq: 2, table: "write_attempts", op: "update", rowKey: [live.attempt.writeAttemptId], keys: [`run:${runId}`] });
+  assert.equal(current().decision?.title, "Termination saved, but the read-back failed");
 });
