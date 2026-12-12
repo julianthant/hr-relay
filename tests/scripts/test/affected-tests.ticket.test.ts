@@ -123,12 +123,13 @@ it.each(["*", "**", "***", "_", "__"])("resolves Markdown emphasis %s and keeps 
 
 it("requires the Windows launcher chain proof without crediting macOS for Windows execution", () => {
   const { root, write, commit } = createFixture(roots);
-  const parent = ["tests/support", "processes/relay-launcher-parent.ts"].join("/");
+  const stem = "relay-launcher-parent";
+  const parent = `tests/support/processes/${stem}.ts`;
   const windows = "tests/scripts/dev/relay.windows-native.integration.test.ts";
   const proof = "tests/scripts/test/path-references.test.ts";
   write(parent, "export const value = 1;");
-  write("tests/support/helpers/process-urls/relay-launcher-parent.ts", 'export const url = new URL("../../processes/relay-launcher-parent.ts", import.meta.url);');
-  write(windows, 'import "../../support/helpers/process-urls/relay-launcher-parent.js";');
+  write(`tests/support/helpers/process-urls/${stem}.ts`, `export const url = new URL("../../processes/${stem}.ts", import.meta.url);`);
+  write(windows, `import "../../support/helpers/process-urls/${stem}.js";`);
   write(proof, "");
   const base = commit();
   write(parent, "export const value = 2;");
