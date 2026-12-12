@@ -2,12 +2,15 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { ActorIdSchema } from "../../../src/rules/identity/ids.js";
 import type { FrontendBootstrapWire } from "../../../src/models/dashboard/bootstrap.js";
-import type { DashboardClient } from "../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
+import { createShellQueries } from "../../../src/dashboard/client/queries/shell-queries.js";
+import { dayStreamPath, withDayStreamPrestart } from "../../../src/dashboard/client/subscriptions/day-stream-prestart.js";
+import { createDashboardTransport, type SseMessage } from "../../../src/dashboard/client/transport.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { useBootstrap } from "../../../src/dashboard/state/use-bootstrap.js";
+import { STARTUP_READ_DEADLINE_MS, useBootstrap } from "../../../src/dashboard/state/use-bootstrap.js";
 import { FIXTURE_BOOTSTRAP } from "../../support/fixtures/dashboard/fixture-bootstrap.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -49,4 +52,53 @@ it("does not read selected bootstrap before explicit public session admission", 
     await render(true); assert.equal(calls, 1); assert.equal(current().state, "loaded");
     await render(false); assert.equal(calls, 1); assert.equal(current().state, "loading");
   } finally { await act(async () => root.unmount()); }
+});
+
+it.each(["unclaimed", "claimed"])("aborts the stalled bootstrap GET with a %s day stream at the startup deadline", async ownership => {
+  const day = "2026-08-03";
+  const baseUrl = "http://fixture.test";
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const streams: { send: (message: SseMessage) => void; closed: boolean }[] = [];
+  const transport = withDayStreamPrestart({
+    ...createDashboardTransport({ baseUrl }),
+    requestJson(path, init) {
+      assert.equal(path, "/api/v1/bootstrap");
+      signals.push(init?.signal);
+      return new Promise<unknown>(() => undefined);
+    },
+    openStream(_path, options) {
+      const stream = { send: options.onMessage, closed: false };
+      streams.push(stream);
+      const done = Promise.withResolvers<void>();
+      return { done: done.promise, close() { stream.closed = true; done.resolve(); } };
+    },
+  }, () => day);
+  const client = { ...createDashboardClient({ baseUrl }), ...createShellQueries(transport) };
+  const seen: ReturnType<typeof useBootstrap>[] = [];
+  function Probe() { seen.push(useBootstrap()); return null; }
+  const messages: string[] = [];
+  const claim = () => transport.openStream(dayStreamPath(day), { onMessage: message => messages.push(message.data) });
+  const root = createRoot(document.createElement("div"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(Probe) })));
+    streams[0].send({ data: "buffered" });
+    const claimed = ownership === "claimed" ? claim() : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS - 1); });
+    assert.equal(seen.at(-1)?.state, "loading");
+    assert.equal(streams[0].closed, false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    assert.equal(seen.at(-1)?.state, "failed");
+    assert.equal(streams[0].closed, ownership === "unclaimed");
+    const handle = claimed ?? claim();
+    await Promise.resolve();
+    streams.at(-1)?.send({ data: "live" });
+    assert.deepEqual(messages, claimed ? ["buffered", "live"] : ["live"]);
+    assert.equal(streams.length, claimed ? 1 : 2);
+    assert.equal(signals[0]?.aborted, true);
+    handle.close();
+  } finally {
+    vi.useRealTimers();
+    await act(async () => root.unmount());
+  }
 });

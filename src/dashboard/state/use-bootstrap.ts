@@ -4,7 +4,6 @@ import { observeAsyncResource, LOADING, type AsyncResource } from "./async-resou
 import { useDashboardClient } from "./client-context-model.js";
 import { readWithDeadline } from "../client/read-deadline.js";
 
-/** A startup read that has not answered by now fails into its notice instead of holding the loader. */
 export const STARTUP_READ_DEADLINE_MS = 20_000;
 
 export function useBootstrap(authority: unknown = true, enabled = true): AsyncResource<FrontendBootstrapWire> {
@@ -14,7 +13,7 @@ export function useBootstrap(authority: unknown = true, enabled = true): AsyncRe
 
   useEffect(() => {
     if (!enabled) return;
-    return observeAsyncResource(() => readWithDeadline(() => client.bootstrap(), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS), resource => setResult({ request, resource }));
+    return observeAsyncResource(() => readWithDeadline(signal => client.bootstrap(signal), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS), resource => setResult({ request, resource }));
   }, [client, request, enabled]);
 
   return result?.request === request ? result.resource : LOADING;
