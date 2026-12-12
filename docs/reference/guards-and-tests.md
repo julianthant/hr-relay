@@ -464,6 +464,13 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) checks which
+scripts create temporary directories, prepare settings and launch isolated children on fresh ports.
+[Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
+launcher and child with synthetic workspaces. A matching closure receipt releases the working
+copy even when a timing gate fails. A started child without proof of closure keeps its copy
+for [manual verification](../../scripts/bench/README.md).
+
 The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
 restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
 Read deadlines abort the underlying request.
