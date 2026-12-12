@@ -3,7 +3,6 @@ import { createOperatorRunDetail, detailDescriptors } from "../../../../src/back
 import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
 import { readRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { randomUUID } from "node:crypto";
@@ -14,7 +13,7 @@ import { expect, it, vi } from "vitest";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { isStartupProfileHeld, startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
