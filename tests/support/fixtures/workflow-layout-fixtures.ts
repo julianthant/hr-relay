@@ -184,16 +184,18 @@ export const FIXTURES: readonly LayoutFixture[] = [
 ];
 
 export const step = "src/workflows/combo/steps/step-one";
-export const stepHelperFiles = {
-  ...cleanFixtureFiles(),
-  [step + "/step.ts"]: 'import "./read-input.js";\n' + cleanFixtureFiles()[step + "/step.ts"],
-  [step + "/read-input.ts"]: 'export type Input = string; export { value } from "./parse.js";',
-  [step + "/parse.ts"]: "export const value = 1;",
-};
+export function stepHelperFiles(source = 'import "./read-input.js";') {
+  return {
+    ...cleanFixtureFiles(),
+    [step + "/step.ts"]: source + "\n" + fixtureWorkflow("combo-harness"),
+    [step + "/read-input.ts"]: 'export type Input = string; export { value } from "./parse.js";',
+    [step + "/parse.ts"]: "export const value = 1;",
+  };
+}
 
 export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/tasks/input.ts", 'type Input = import("../steps/step-one/read-input.js").Input;'],
-  ["src/workflows/combo/index.ts", 'void import(`./steps/step-one/read-input.js`);'],
+  ["src/workflows/combo/index.ts", 'void import("./steps/step-one/read-input.js");'],
   ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
   ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
   ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
@@ -204,15 +206,27 @@ export const outsideHelperImports: [string, string][] = [
 ];
 
 export const localHelperImports = [
-  'void import(("./read-input.js"));',
+  'void import("./read-input.js");',
   'type Input = import("./read-input.js").Input;',
+];
+
+export const invalidWorkflowImports = [
+  'void import(("./read-input.js"));',
+  'void import("./read-input.js" as string);',
+  'void import("./read-input.js" satisfies string);',
+  'void import("./read-input.js"!);',
+  'void import(target);',
+  'type Input = import(`./read-input.js`).Input;',
+  'type Input = import(("./read-input.js")).Input;',
+  'type Input = import(Target).Input;',
   'void import(`./read-input.js`);',
 ];
 
 const forbiddenPackage = "playwright";
 
 export const unsafeHelperImports: [string, RegExp][] = [
-  ['void import(`../../../../backend/systems/crm/driver.js`);', /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u],
+  ['void import(`../../../../backend/systems/crm/driver.js`);', /read-input\.ts:1: .*bare string literal/u],
+  ['void import("../../../../backend/systems/crm/driver.js");', /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u],
   [`void import("${forbiddenPackage}");`, /read-input\.ts: value-imports "playwright" outside zod/u],
-  [`void import((\`${forbiddenPackage}\`));`, /read-input\.ts: value-imports "playwright" outside zod/u],
+  [`void import((\`${forbiddenPackage}\`));`, /read-input\.ts:1: .*bare string literal/u],
 ];

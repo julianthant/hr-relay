@@ -13,8 +13,8 @@ import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../.
 import { declaredWorkflowId, literalModuleName } from "../../../scripts/build/workflow-source.js";
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 import {
-  cleanFixtureFiles, cleanFixtureModules, FIXTURES, localHelperImports, outsideHelperImports,
-  step, stepHelperFiles as helpers, type WorkflowLayoutModule,
+  cleanFixtureFiles, cleanFixtureModules, FIXTURES, invalidWorkflowImports, localHelperImports, outsideHelperImports,
+  step, stepHelperFiles, type WorkflowLayoutModule,
 } from "../../support/fixtures/workflow-layout-fixtures.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
@@ -289,6 +289,7 @@ function registeredLayoutModules(): readonly WorkflowLayoutModule[] {
 }
 
 describe("workflow-layout — the src/workflows/ tree IS the rail and the timeline", () => {
+  const helpers = stepHelperFiles();
   const repositoryTree = collectWorkflowLayoutTree(REPO_ROOT);
 
   it("arms (a) and (b): the real tree and the real registry agree, in both directions", () => {
@@ -332,10 +333,13 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
   });
 
   it.each(localHelperImports)("allows the same-step reference %s", source => {
-    assert.deepEqual(fixtureViolations({
-      ...helpers,
-      [step + "/step.ts"]: source + cleanFixtureFiles()[step + "/step.ts"],
-    }), []);
+    assert.deepEqual(fixtureViolations(stepHelperFiles(source)), []);
+  });
+
+  it.each(invalidWorkflowImports)("names the workflow file and line for %s without helpers", source => {
+    const path = "src/workflows/solo/index.ts";
+    const violations = fixtureViolations({ ...cleanFixtureFiles(), [path]: "const target = 'x';\n" + source });
+    assert.deepEqual(violations, [path + ":2: module reference must be a bare string literal"]);
   });
 
   it.each(outsideHelperImports)("names the outside importer %s and the private step helper", (path, source) => {
