@@ -1,3 +1,4 @@
+import { instrumentModelLaunch, instrumentNotificationRefresh } from "../../../scripts/bench/read-lanes-notification-probe.js";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
@@ -98,6 +99,11 @@ it("reports the G4 worker log cause using only safe diagnostic detail", () => {
 it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
   const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
     { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
+  const model = instrumentModelLaunch(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"));
+  expect(model).toContain('lane.name === "model"');
+  const refresh = instrumentNotificationRefresh(compiled("../../../src/backend/runs/projections/read-model/notification-view.ts"));
+  expect(refresh).toContain('globalThis[Symbol.for("relay.g4.refresh")]');
+  expect(() => transformSync(refresh, { loader: "js", format: "esm" })).not.toThrow();
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));

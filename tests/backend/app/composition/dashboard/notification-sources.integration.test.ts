@@ -156,7 +156,7 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
-  it("tracks peer failures, publications and current receipt evidence at the committed sequence", async () => {
+  it("tracks peer failures, publications, gate resolution and current receipt evidence at the committed sequence", async () => {
     const f = await fixture();
     const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
     try {
@@ -175,6 +175,12 @@ describe("canonical notification producers", () => {
       const [failure] = readNotificationSources(f.db).observations;
       expect(await current()).toMatchObject({ sources: { observations: [failure] }, list: [] });
       await f.inbox.publish(failure.event, failure.source);
+      expect(await current()).toMatchObject({ sources: { observations: [] }, list: [{ trigger: "failed" }] });
+      const parked = seedRun(f, runRecordOf({ seed: 7, lifecycle: { state: "parked-gate", gateId: "confirm",
+        parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } }));
+      expect(await current()).toMatchObject({ sources: { observations: [{ event: { kind: "gate-opened" } }] } });
+      expect(f.reader.transition({ commandId: id(7), runId: parked.envelope.runId,
+        expectedVersion: parked.version, lifecycle: { state: "queued" } }).state).toBe("applied");
       expect(await current()).toMatchObject({ sources: { observations: [] }, list: [{ trigger: "failed" }] });
       const { run } = seedPersonLookupExitRun(f.db);
       expect(await current()).toMatchObject({ sources: { diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] } });
@@ -414,9 +420,14 @@ it("indexes ordered observations and diagnostics across run states and retained 
     const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
     expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
     const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
-    expect(readNotificationSources(f.db)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
-    f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
-    expect(readNotificationSources(f.db)).toEqual({ observations: ordered(), diagnostics: [] });
+    const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
+    try {
+      if (lanes.model === undefined) throw new Error("missing notification model");
+      const read = createModelNotificationSourceReader(lanes.model);
+      expect(await read()).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
+      f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
+      expect(await read()).toEqual({ observations: ordered(), diagnostics: [] });
+    } finally { await lanes.close(); }
   } finally { await f.close(); }
 });
 
