@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { createSharedBrowserHost, withinDeadline, type BrowserTabLease } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
 import { createTimeoutDeadlineScheduler } from "../../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
@@ -302,14 +302,25 @@ it("reports the live sibling blocking recovery when the combined budget exceeds 
     const lease = await host.acquire({ ...request, system: "onbase" });
     const sibling = await host.acquire({ ...request, system: "crm", owner: "worker-two" });
     const sessionAcquireMs = 2_147_480_000, closeProofMs = 15_000;
-    await assert.rejects(withinDeadline({ clock, scheduler: createTimeoutDeadlineScheduler(clock) }, {
-      work: lease.recover(),
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ready = Promise.withResolvers<void>();
+    const recovery = withinDeadline({ clock, scheduler: createTimeoutDeadlineScheduler(clock) }, {
+      work: ready.promise.then(() => lease.recover()),
       deadlineMs: sessionAcquireMs + 4 * closeProofMs,
       failure: () => new Error("Recovery timed out"),
-    }), error => error instanceof BrowserSessionClosureUnprovedError && /finish or stop the other workers/iu.test(error.message));
+    });
+    clock.advanceMonotonic(1);
+    vi.advanceTimersByTime(1);
+    ready.resolve();
+    await assert.rejects(recovery, error => error instanceof BrowserSessionClosureUnprovedError
+      && /finish or stop the other workers/iu.test(error.message));
+    assert.equal(vi.getTimerCount(), 0);
     sibling.assertCurrent();
     assert.equal(processes[0]?.closed, false);
     await sibling.release({ closeTab: true });
     await lease.recover();
-  } finally { await host.close(); }
+  } finally {
+    vi.useRealTimers();
+    await host.close();
+  }
 });
