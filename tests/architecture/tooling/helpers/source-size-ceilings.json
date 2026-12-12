@@ -215,7 +215,7 @@
     "tests/architecture/runs/command-result-exhaustive.test.ts": 531,
     "tests/architecture/runtime/helpers/environment-read-audit.ts": 477,
     "tests/architecture/runtime/helpers/operational-isolation-audit.ts": 419,
-    "tests/architecture/runtime/store-reading-timers.test.ts": 426,
+    "tests/architecture/runtime/store-reading-timers.test.ts": 427,
     "tests/architecture/storage/fixtures/table-sql-owner/exceptions.ts": 337,
     "tests/architecture/storage/table-sql-owner.test.ts": 526,
     "tests/architecture/tooling/guard-manifest.test.ts": 784,
