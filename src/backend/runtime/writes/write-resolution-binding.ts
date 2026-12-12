@@ -1,35 +1,18 @@
-import { originalCheckpoint, readContinuationGate, readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
-import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
-import { loadCheckpoint } from "../../../models/workflow/checkpoint.js";
-import { evaluateNodeCondition, nodeConditionDependency, type NodeCondition } from "../../../models/workflow/node-condition.js";
-import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
-import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
-import { repeatOccurrenceKey } from "../../../models/run/rerun.js";
-// Resolve only the same workflow, node, schemas, permanent key and binding proof; whole-closure identity is sufficient, not necessary.
+import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
-import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { FingerprintSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
-import {
-  deriveIdempotencyKeyDigest,
-  IdempotencyKeySchema,
-  type WriteIntentRecord,
-} from "../../../rules/write-safety/write-safety.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
-import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
+import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { currentBuildId } from "../build-id.js";
 import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
+import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild, rebuildCommitInput } from "./write-input-rebuild.js";
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
-/** The durable-state readers a binding evaluation needs; nothing writes here. */
 export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "runs">;
 
 export const WriteResolutionArmSchema = z.enum([
@@ -38,7 +21,6 @@ export const WriteResolutionArmSchema = z.enum([
   "operator-confirmed-absent",
 ]);
 export type WriteResolutionArm = z.infer<typeof WriteResolutionArmSchema>;
-
 
 export const WriteBindingCheckSchema = z.enum([
   "workflow-identity",
@@ -50,35 +32,12 @@ export const WriteBindingCheckSchema = z.enum([
 ]);
 export type WriteBindingCheck = z.infer<typeof WriteBindingCheckSchema>;
 
-export const WriteCommitInputRebuildFailureSchema = z.strictObject({
-  category: z.enum(["missing-evidence", "schema-failure", "key-drift"]),
-  evidenceDigest: FingerprintSchema,
-});
+export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput };
 export type WriteCommitInputRebuildFailure = z.infer<typeof WriteCommitInputRebuildFailureSchema>;
-
-export class WriteCommitInputRebuildError extends Error {
-  readonly failure: WriteCommitInputRebuildFailure;
-
-  constructor(category: WriteCommitInputRebuildFailure["category"], detail: string, cause?: unknown) {
-    const evidenceDigest = FingerprintSchema.parse(sha256Hex(
-      `hrauto:write-input-rebuild-failure:v1\0${category}\0${detail}`,
-    ));
-    super(`commit-input re-derivation refused (${category}; evidence ${evidenceDigest.slice(0, 12)}…)`,
-      cause === undefined ? undefined : { cause });
-    this.name = "WriteCommitInputRebuildError";
-    this.failure = WriteCommitInputRebuildFailureSchema.parse({ category, evidenceDigest });
-  }
-}
-
-class UnprovedRetiredTargetError extends WriteCommitInputRebuildError {
-  constructor() {
-    super("missing-evidence", "retired-key-without-full-target-proof");
-  }
-}
 
 export const WriteBindingCheckResultSchema = z.strictObject({
   check: WriteBindingCheckSchema,
-  // Not-evaluated means a prerequisite moved; it never counts as held.
+
   state: WriteBindingStateSchema,
   detail: z.string().min(1),
   rederiveFailure: WriteCommitInputRebuildFailureSchema.optional(),
@@ -107,7 +66,7 @@ export type WriteResolutionBinding =
     storedContractFingerprint: string;
     currentContractFingerprint: string;
     checks: readonly WriteBindingCheckResult[];
-    /** The first check that moved — the headline of the refusal. */
+
     moved: WriteBindingCheck;
     message: string;
   }>;
@@ -119,8 +78,6 @@ export interface WriteResolutionBindingInput {
   readonly intent: WriteIntentRecord;
   readonly repositories: WriteBindingRepositories;
 }
-
-/* ── node + commit-input reconstruction (shared with recovery) ───────────── */
 
 function lookupTransactionNode(
   descriptor: AnyWorkflowDescriptor,
@@ -135,152 +92,6 @@ function lookupTransactionNode(
       || intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${candidate.id}/prepare`;
   });
 }
-
-function sameContractAndBuild(descriptor: AnyWorkflowDescriptor, run: RunRecord): boolean {
-  return descriptor.contractFingerprint === run.envelope.contractFingerprint && run.envelope.buildId === currentBuildId();
-}
-
-function matchesFencedKey(key: string, node: TransactionRuntimeNode, intent: WriteIntentRecord): boolean {
-  const digest = deriveIdempotencyKeyDigest(intent.system, key);
-  const occurrence = intent.status === "observed-present" ? undefined : intent.occurrence;
-  if (occurrence === undefined) return key === intent.idempotencyKey && digest === intent.idempotencyKeyDigest;
-  return digest === occurrence.businessKeyDigest && occurrence.nodeId === node.id
-    && occurrence.taskId === intent.taskId && occurrence.system === intent.system
-    && intent.idempotencyKey === repeatOccurrenceKey(digest, occurrence.confirmationCommandId, occurrence.nodeId)
-    && intent.idempotencyKeyDigest === deriveIdempotencyKeyDigest(intent.system, intent.idempotencyKey);
-}
-
-function matchesRunConfirmation(
-  run: RunRecord,
-  node: TransactionRuntimeNode,
-  intent: Extract<WriteIntentRecord, { status: "parked" }>,
-): boolean {
-  const { occurrence } = intent;
-  const source = run.envelope.sourceBound;
-  const businessKeyDigest = occurrence?.businessKeyDigest ?? intent.idempotencyKeyDigest;
-  const consent = source?.warnings.find(warning => warning.nodeId === node.id && warning.taskId === intent.taskId
-    && warning.system === intent.system && warning.businessKeyDigest === businessKeyDigest);
-  if (occurrence === undefined) return consent === undefined;
-  return source !== undefined && consent !== undefined && source.confirmationCommandId === occurrence.confirmationCommandId
-    && source.warningDigest === occurrence.warningDigest && source.acknowledgment === occurrence.warningDigest
-    && source.source.runId === occurrence.sourceRunId && source.source.expectedVersion === occurrence.sourceVersion
-    && consent.writeIntentId === occurrence.writeIntentId && consent.evidenceDigest === occurrence.evidenceDigest;
-}
-
-// A retired rule can identify the old fence without identifying all rows it targeted.
-export function rebuildCommitInput(
-  repositories: WriteBindingRepositories,
-  descriptor: AnyWorkflowDescriptor,
-  node: TransactionRuntimeNode,
-  run: RunRecord,
-  intent: WriteIntentRecord,
-  arm: WriteResolutionArm = "recovery-probe",
-): unknown {
-  try {
-    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, run);
-    const policy = node.commit.uses.writeSafety.idempotency;
-    const deriveKey = (rule: typeof policy.key) =>
-      IdempotencyKeySchema.parse(Reflect.apply(rule, undefined, [commitInput]));
-    const currentKey = deriveKey(policy.key);
-    if (intent.status === "parked" && arm !== "recheck" && policy.retiredKeys?.length) {
-      if (policy.retiredKeys.some(rule => matchesFencedKey(deriveKey(rule.key), node, intent))) {
-        throw new UnprovedRetiredTargetError();
-      }
-      if (run.lifecycle.state === "parked-write" && !matchesRunConfirmation(run, node, intent)) {
-        throw new WriteCommitInputRebuildError("key-drift", "parked-confirmation-binding-moved");
-      }
-    }
-    if (!matchesFencedKey(currentKey, node, intent)) {
-      throw new WriteCommitInputRebuildError("key-drift", "permanent-key-binding-moved");
-    }
-    return commitInput;
-  } catch (error) {
-    if (error instanceof WriteCommitInputRebuildError) throw error;
-    throw new WriteCommitInputRebuildError(
-      "schema-failure",
-      "commit-input-rebuild-failed",
-      error,
-    );
-  }
-}
-
-function rebuildCommitInputWithoutFence(
-  repositories: WriteBindingRepositories,
-  descriptor: AnyWorkflowDescriptor,
-  node: TransactionRuntimeNode,
-  run: RunRecord,
-): unknown {
-  const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
-  const nodesById = new Map(descriptorRuntimeNodes(descriptor).map(candidate => [String(candidate.id), candidate]));
-
-  function conditionHolds(when: NodeCondition): boolean {
-    const source = nodeConditionDependency(when);
-    const value = source === undefined ? undefined : dependencyOutput(source, true);
-    return evaluateNodeCondition(when, {
-      input, outputs: source !== undefined && value !== undefined ? { [source]: value } : {},
-      references: runWorkbookReferenceTypeIds(run.input.workbookReferences),
-    });
-  }
-
-  function dependencyOutput(id: string, conditionSource: boolean): JsonValue | undefined {
-    const dependency = nodesById.get(id);
-    if (dependency === undefined) throw new Error(`transaction "${node.id}" depends on unknown node "${id}"`);
-    if (dependency.kind === "task") {
-      const checkpoint = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
-        : readRunCheckpoint(repositories, run.envelope, id, true);
-      if (checkpoint === undefined) {
-        if (conditionSource && dependency.when !== undefined && !conditionHolds(dependency.when)) return undefined;
-        throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
-      }
-      if (!conditionSource) return JsonValueSchema.parse(checkpoint.output.value);
-      const loaded = loadCheckpoint(checkpoint, {
-        descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint,
-        implFingerprint: taskImplFingerprint(dependency.uses), outputSchemaHash: deriveSchemaHash(dependency.uses.output, "output"),
-      }, dependency.uses.output);
-      if (!loaded.found) throw new WriteCommitInputRebuildError("schema-failure", `condition-checkpoint:${id}:${loaded.reason}`);
-      return JsonValueSchema.parse(loaded.output);
-    }
-    if (dependency.kind === "transaction") {
-      if (orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, String(node.id), id)) return undefined;
-      const checkpoint = readRunCheckpoint(repositories, run.envelope, id, true);
-      if (checkpoint === undefined) throw new WriteCommitInputRebuildError("missing-evidence", `transaction-checkpoint:${id}`);
-      const loaded = loadCheckpoint(checkpoint, {
-        descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
-        implFingerprint: taskImplFingerprint(dependency.commit.uses), outputSchemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"),
-      }, TransactionOutcomeSchema);
-      if (!loaded.found) throw new WriteCommitInputRebuildError("schema-failure", `transaction-checkpoint:${id}:${loaded.reason}`);
-      return JsonValueSchema.parse(projectTransactionOutcome(dependency.commit.uses, loaded.output, "Write resolution", { checkpoint }));
-    }
-    if (dependency.kind === "gate") {
-      const originalGraph = sameContractAndBuild(descriptor, run);
-      const stored = originalGraph && run.envelope.continuation !== undefined
-        ? readContinuationGate(repositories, run.envelope, id)
-        : repositories.gateResults.get(`${run.envelope.runId}:${id}`);
-      if (stored !== undefined) {
-        if (conditionSource && (stored.nodeId !== dependency.id || stored.result.schemaHash !== deriveSchemaHash(dependency.result, "output"))) {
-          throw new WriteCommitInputRebuildError("schema-failure", `condition-gate:${id}`);
-        }
-        return JsonValueSchema.parse(dependency.result.parse(stored.result.value));
-      }
-      // Only the original declaration can prove that this run never owed a gate result.
-      if (dependency.resolvedBy === "operator" && dependency.when !== undefined && originalGraph
-        && !conditionHolds(dependency.when)) return undefined;
-      throw new WriteCommitInputRebuildError("missing-evidence", `gate-result:${id}`);
-    }
-    throw new WriteCommitInputRebuildError("missing-evidence", `unsupported-dependency:${dependency.kind}:${id}`);
-  }
-
-  const outputs: Record<string, JsonValue> = {};
-  for (const dependency of node.dependsOn) {
-    const value = dependencyOutput(String(dependency), false);
-    if (value !== undefined) outputs[String(dependency)] = value;
-  }
-  const scope: RuntimeScope = { input, outputs: Object.freeze(outputs), protectedInputBindings: retainedRunProtectedBindings(run) };
-  const commitContract = node.commit.uses;
-  return commitContract.input.parse(node.commit.bind(scope));
-}
-
-/* ── the evaluation ──────────────────────────────────────────────────────── */
 
 function held(check: WriteBindingCheck, detail: string): WriteBindingCheckResult {
   return WriteBindingCheckResultSchema.parse({ check, state: "held", detail });
@@ -312,7 +123,6 @@ function short(fingerprint: string): string {
   return `${fingerprint.slice(0, SHORT)}…`;
 }
 
-
 export function renderWriteBindingChecks(checks: readonly WriteBindingCheckResult[]): string {
   const label = (result: WriteBindingCheckResult) =>
     result.state === "held" ? "[held] " : result.state === "moved" ? "[MOVED]" : "[skip] ";
@@ -323,7 +133,7 @@ export function evaluateWriteResolutionBinding(input: WriteResolutionBindingInpu
   const { arm, descriptor, run, intent } = input;
   const stored = run.envelope.contractFingerprint;
   const current = descriptor.contractFingerprint;
-  // Equal contracts prove equal code only under the same build; otherwise every identity check runs.
+
   const sameBuild = sameContractAndBuild(descriptor, run);
   const checks: WriteBindingCheckResult[] = [];
 
@@ -360,6 +170,13 @@ export function evaluateWriteResolutionBinding(input: WriteResolutionBindingInpu
   }
   checks.push(held("transaction-node", `node "${node.id}" still commits ${intent.taskId}`));
 
+  return checkTarget(input, node, checks, sameBuild);
+}
+
+function checkTarget(input: WriteResolutionBindingInput, node: TransactionRuntimeNode, checks: WriteBindingCheckResult[], sameBuild: boolean): WriteResolutionBinding {
+  const { arm, descriptor, run, intent } = input;
+  const stored = run.envelope.contractFingerprint;
+  const current = descriptor.contractFingerprint;
   const hasRetiredKeys = (node.commit.uses.writeSafety.idempotency.retiredKeys?.length ?? 0) > 0;
   if (sameBuild && !(intent.status === "parked" && hasRetiredKeys)) {
     for (const check of ["canonical-input", "permanent-key-identity", "binding-proof-identity"] as const) {
@@ -382,6 +199,17 @@ export function evaluateWriteResolutionBinding(input: WriteResolutionBindingInpu
   }
   checks.push(held("canonical-input", `both bind canonical schema ${short(currentInputHash)}`));
 
+  const keyCheck = checkKey(input, node);
+  checks.push(keyCheck);
+  if (keyCheck.state === "moved") {
+    checks.push(skipped("binding-proof-identity", "permanent-key-identity"));
+    return refuse(arm, stored, current, checks);
+  }
+  return checkProof(input, node, checks, sameBuild);
+}
+
+function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNode): WriteBindingCheckResult {
+  const { descriptor, run, intent, arm } = input;
   try {
     rebuildCommitInput(input.repositories, descriptor, node, run, intent, arm);
   } catch (error) {
@@ -392,25 +220,28 @@ export function evaluateWriteResolutionBinding(input: WriteResolutionBindingInpu
         evidenceDigest: sha256Hex("commit-input-rebuild-failed"),
       });
     const keyReference = idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(run));
-    checks.push(moved(
+    return moved(
       "permanent-key-identity",
       error instanceof UnprovedRetiredTargetError
         ? `the fenced ${intent.system} ${keyReference} matches a retired rule. The retired key cannot prove the complete original target.`
-          + " The intent stays parked for review."
+        + " The intent stays parked for review."
         : `this build cannot re-derive intent ${intent.writeIntentId}'s fenced ${intent.system} ${keyReference} from the exact durable input; `
-          + `${keyFailure.category} (evidence ${keyFailure.evidenceDigest.slice(0, 12)}…)`,
+        + `${keyFailure.category} (evidence ${keyFailure.evidenceDigest.slice(0, 12)}…)`,
       keyFailure,
-    ));
-    checks.push(skipped("binding-proof-identity", "permanent-key-identity"));
-    return refuse(arm, stored, current, checks);
+    );
   }
-  checks.push(held(
+  return held(
     "permanent-key-identity",
     `this build re-derives the exact fenced ${intent.system} `
     + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(run))} from the run's durable input — the write still names the `
     + "same external transaction",
-  ));
+  );
+}
 
+function checkProof(input: WriteResolutionBindingInput, node: TransactionRuntimeNode, checks: WriteBindingCheckResult[], sameBuild: boolean): WriteResolutionBinding {
+  const { arm, descriptor, run, intent } = input;
+  const stored = run.envelope.contractFingerprint;
+  const current = descriptor.contractFingerprint;
   if (!("bindingProof" in intent)) {
     checks.push(moved(
       "binding-proof-identity",
@@ -468,7 +299,6 @@ function refuse(
       + "target this build cannot prove is the same one",
   });
 }
-
 
 export function requireWriteResolutionBinding(
   input: WriteResolutionBindingInput,

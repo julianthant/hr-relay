@@ -149,7 +149,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/runtime/workers/worker-pool.ts",
     reason: "A failed spawn releases the prior worker reservation and propagates the failure.",
     statements: [
-      statement("try", "1d80392a765f5b88bd188fb97f28377e942a17f5f7416f27bb6c53ab133c79b2", 1)
+      statement("try", "fb4f886fb6cd7f8cdb75dae182edec221a91b9987fb8675bd3b3d26640c17440", 1)
     ]
   },
   {

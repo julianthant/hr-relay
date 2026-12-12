@@ -48,8 +48,6 @@ export const RunnableTaskSchema = z.custom<(args: {
   ctx: Readonly<Record<string, unknown>>;
 }) => Promise<unknown>>((value) => typeof value === "function", "task implementation requires run");
 
-/* ── bounded task invocation + the shared idempotency-probe read ─────────── */
-
 export interface BoundedTaskDeps {
   readonly clock: Clock;
   readonly scheduler: MonotonicDeadlineScheduler;
@@ -72,23 +70,20 @@ type BoundedTaskSettlement =
   | Readonly<{ state: "rejected"; error: unknown }>;
 
 export interface BoundedTaskInvocation {
-  /** The ordinary deadline/cancellation race used by non-fenced task lanes. */
   readonly bounded: Promise<BoundedTaskResult>;
-  /** The callback itself, including a non-cooperative tail that ignores abort. */
+
   readonly settlement: Promise<BoundedTaskSettlement>;
 }
 
-export function beginBoundedTask(
-  deps: BoundedTaskDeps,
-  taskId: TaskId,
-  signal: AbortSignal,
+type TaskExecution = [
   run: (
     innerSignal: AbortSignal,
     recordData: (point: DataPoint | readonly DataPoint[]) => void,
   ) => Promise<unknown>,
   onRecord?: (batch: BoundedTaskRecordBatch) => void,
-): BoundedTaskInvocation {
-  z.number().int().positive().parse(deps.taskDeadlineMs);
+];
+
+function taskRecorder(deps: BoundedTaskDeps, taskId: TaskId, onRecord: TaskExecution[1]) {
   const recorded: DataPoint[] = [];
   const recordData = (pointInput: DataPoint | readonly DataPoint[]): void => {
     const batch = Array.isArray(pointInput) ? pointInput : [pointInput];
@@ -96,12 +91,21 @@ export function beginBoundedTask(
     const points = Object.freeze(batch.map((point) => DataPointSchema.parse(point)));
     recorded.push(...points);
     if (onRecord !== undefined) {
-      // ONE wall-clock read per call. The sink reuses this instant for both
-      // `ts` and `observedAt`; it never asks the clock again.
       const recordedAt = IsoInstantSchema.parse(deps.clock.now().toISOString());
       onRecord(Object.freeze({ recordedAt, points }));
     }
   };
+  return { recorded, recordData };
+}
+
+export function beginBoundedTask(
+  deps: BoundedTaskDeps,
+  taskId: TaskId,
+  signal: AbortSignal,
+  ...[run, onRecord]: TaskExecution
+): BoundedTaskInvocation {
+  z.number().int().positive().parse(deps.taskDeadlineMs);
+  const { recorded, recordData } = taskRecorder(deps, taskId, onRecord);
   const controller = new AbortController();
   const forwardAbort = (): void => {
     controller.abort(signal.reason instanceof Error ? signal.reason : new Error(`${taskId} was aborted`));
@@ -137,16 +141,11 @@ export function beginBoundedTask(
   return { bounded, settlement };
 }
 
-/** Every task invocation races a mandatory injected monotonic deadline (ref execution-and-sessions ). */
 export async function invokeBoundedTask(
   deps: BoundedTaskDeps,
   taskId: TaskId,
   signal: AbortSignal,
-  run: (
-    innerSignal: AbortSignal,
-    recordData: (point: DataPoint | readonly DataPoint[]) => void,
-  ) => Promise<unknown>,
-  onRecord?: (batch: BoundedTaskRecordBatch) => void,
+  ...[run, onRecord]: TaskExecution
 ): Promise<BoundedTaskResult> {
   return await beginBoundedTask(
     deps,
