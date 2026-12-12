@@ -37,7 +37,8 @@ vi.mock("zod", async importOriginal => {
   return { ...actual, z: { ...z,
     strictObject(...args: Parameters<typeof z.strictObject>) {
       const schema = z.strictObject(...args);
-      if ("request_digest" in args[0] && "outcome_json" in args[0]) projectionSchemas.set("command", schema);
+      if (Object.keys(args[0]).join(",") === "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at")
+        projectionSchemas.set("command", schema);
       if ("continuationOwnerRunId" in args[0]) projectionSchemas.set("lookup", schema);
       return schema;
     },

@@ -41,7 +41,7 @@ function invariants(b: ReadCounts) {
   expectStatement(b, sql.diagnosticBundleAttachmentsAreIndexed, { diagnostic_files: 1, diagnostic_snapshots: 2 });
   expectStatement(b, sql.startedDryRunScenarioResultBindsRun, { dryrun_results: 5, runs: 7 });
   expectStatement(b, sql.attemptingWriteHasCurrentAttempt, { write_intents: 4, write_attempts: 3 });
-  expectStatement(b, "SELECT id, request_json, parent_id FROM commands ORDER BY id", { commands: 3 });
+  expectStatement(b, "SELECT id, request_json, parent_id FROM commands ORDER BY id", { commands: 4 });
 }
 
 function coverage(b: ReadCounts, n: number) {
@@ -63,7 +63,7 @@ function metadata(b: ReadCounts) {
   for (const name of ["application_id", "foreign_keys", "page_count", "quick_check(1)", "foreign_key_check"]) {
     expectStatement(b, "PRAGMA " + name, {});
   }
-  expectStatement(b, "PRAGMA user_version", {}, 7);
+  expectStatement(b, "PRAGMA user_version", {}, 8);
   expectStatement(b, sql.schema, { sqlite_master: 8 });
   expectStatement(b, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name", { sqlite_master: 4 });
   expectStatement(b, sql.metadata, { database_states: 6 });
@@ -71,7 +71,7 @@ function metadata(b: ReadCounts) {
   expectStatement(b, sql.unresolvedWriteIntents, { write_intents: 1 });
   expectStatement(b, sql.artifactOutbox, { artifacts: 2, json_each: 1 });
   expectStatement(b, "SELECT v FROM run_search_fts_config WHERE k='secure-delete'", { run_search_fts_config: 2 });
-  expectStatement(b, sql.fts, { run_search: 7, run_search_fts: 8 });
+  expectStatement(b, sql.fts, { run_search: 7, run_search_fts: 8, run_search_fts_config: 2 });
 }
 
 export function startupBudget(rows: number, ready: boolean, audits: number) {
@@ -93,7 +93,7 @@ export function startupBudget(rows: number, ready: boolean, audits: number) {
   expectStatement(b, "SELECT * FROM assistant_model_preference WHERE id='current'", { assistant_model_preference: 8 });
   expectStatement(b, sql.preference, { commands: 5, command_audits: 2 });
   expectStatement(b, sql.references, { commands: 12, command_audits: 6, workbook_operations: 12, write_intents: 6, json_tree: 36, run_references: 6 });
-  expectStatement(b, "SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id", { notifications: 5 });
+  expectStatement(b, "SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id", { notifications: 6 });
   expectStatement(b, "SELECT * FROM notification_states", { notification_states: 3 });
   expectStatement(b, "SELECT authority_generation,search_generation,search_state FROM database_states WHERE id=1", { database_states: 4 });
   return b;
@@ -105,7 +105,7 @@ export function startupValidations(fixture: {
 }) {
   const { rows, indexed, commands, audits, native, objects, tables, slots, facts, notifications, health, evidence } = fixture;
   const parse = {
-    pragma: 8, user_version: 1, quick_check: 1, page_count: 1, count: 17,
+    pragma: 9, user_version: 1, quick_check: 1, page_count: 1, count: 17,
     "type,name,table,sql": objects, name: tables,
     "schema_version,authority_generation,updated_at,installation_id,profile_id": 1,
     "id,schema_version,authority_generation,updated_at,search_generation,search_state,installation_id,profile_id": 1,

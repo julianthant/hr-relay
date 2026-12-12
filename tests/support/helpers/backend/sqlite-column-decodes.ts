@@ -12,7 +12,7 @@ import { addCount, emptyCounts, expectStatement, jsonColumns } from "./sqlite-re
 type Parses = Parameters<typeof jsonColumns>[0];
 type Selection = {
   commands: string[]; audits: string[]; runs: number; candidates: number;
-  manifests?: number; pauses?: number; archive?: boolean; resumes?: number;
+  bindings?: number; manifests?: number; pauses?: number; archive?: boolean; resumes?: number;
 };
 
 function journalBudget(selection: Selection) {
@@ -25,6 +25,10 @@ function journalBudget(selection: Selection) {
     expectStatement(b, sql.nativeRun, { commands: 36, run_references: 3 }, runs);
     expectStatement(b, sql.nativeManifest, { commands: 36, run_references: 3 }, manifests);
   }
+  const bindings = selection.bindings ?? audits.length;
+  expectStatement(b, "SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1",
+    { database_states: 3 }, bindings);
+  addCount(b.parse, "installationId,profileId", bindings);
   expectStatement(b, "SELECT * FROM command_audits WHERE command_id = ? ORDER BY id", { command_audits: archive ? 16 : 6 }, audits.length);
   expectStatement(b, "SELECT * FROM commands WHERE id = ?", { commands: archive ? 34 : 12 }, pauses);
   addCount(b.json, "lookup_json", candidates);

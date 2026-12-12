@@ -109,9 +109,11 @@ export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: R
   const repeated = [...fixture.commands];
   const cached = [...fixture.pauses, ...fixture.invocations];
   const audits = new Set<string>(fixture.pauses);
+  let bindings = fixture.commands.length + fixture.pauses.length;
   for (const run of expected.runs) {
     for (const audit of [run.resume, run.continuation]) {
       if (audit === undefined) continue;
+      bindings++;
       repeated.push(audit.request.commandId);
       audits.add(audit.request.commandId);
     }
@@ -123,9 +125,9 @@ export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: R
   assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
   const resumes = expected.runs.filter(run => run.resume !== undefined).length;
   return {
-    first: { commands: [...repeated, ...cached], audits: [...audits], archive, resumes, runs: expected.runs.length,
+    first: { commands: [...repeated, ...cached], audits: [...audits], bindings, archive, resumes, runs: expected.runs.length,
       manifests: fixture.invocations.length, candidates: fixture.candidates + Number(archive), pauses: fixture.commands.length },
-    second: { commands: repeated, audits: [], runs: 0, candidates: 0, resumes, pauses: fixture.commands.length - fixture.pauses.length },
+    second: { commands: repeated, audits: [], bindings, runs: 0, candidates: 0, resumes, pauses: fixture.commands.length - fixture.pauses.length },
   };
 }
 
