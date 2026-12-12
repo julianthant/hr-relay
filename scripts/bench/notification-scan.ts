@@ -42,7 +42,7 @@ export const notificationScanClick = defineLaneRead(import.meta.url, "notificati
 
 export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
 async function measuredNotifications() {
-  const { notificationView } = await import("../../src/backend/app/composition/dashboard/notification-wiring.js");
+  const { notificationView } = await import("../../src/backend/app/composition/dashboard/notification-model.js");
   const buffer: unknown = getEnvironmentData(refreshKey);
   if (buffer === undefined) return { notificationView };
   if (!(buffer instanceof SharedArrayBuffer)) throw new Error("notification-scan-bench-invalid-buffer");

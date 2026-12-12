@@ -1,4 +1,4 @@
-import { notificationInboxView, notificationView } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
+import { notificationInboxView, notificationView } from "../../../../../src/backend/app/composition/dashboard/notification-model.js";
 import { startColdModel, readModelChanges } from "../../../../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
