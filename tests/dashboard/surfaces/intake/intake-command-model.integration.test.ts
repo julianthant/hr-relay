@@ -65,11 +65,11 @@ describe("Intake effect readback through the typed transport", () => {
       [{ ...validated(before), expectedVersion: before.expectedVersion + 2 }, "conflict"],
       [{ ...before, expectedVersion: before.expectedVersion + 1 }, "mismatch"],
     ] as const) {
-      assert.equal((await verifyIntakeCommand(clientFor(() => next), before, sent, applied(sent), FIXTURE_BOOTSTRAP.serverClock.zone)).state, expected);
+      assert.equal((await verifyIntakeCommand(clientFor(() => next), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, applied(sent))).state, expected);
     }
-    await assert.rejects(verifyIntakeCommand(clientFor(() => ({ ...validated(before), intakeSessionId: FIXTURE_INTAKE_VALIDATED.intakeSessionId })), before, sent, applied(sent), FIXTURE_BOOTSTRAP.serverClock.zone), /intake session identity mismatch/);
+    await assert.rejects(verifyIntakeCommand(clientFor(() => ({ ...validated(before), intakeSessionId: FIXTURE_INTAKE_VALIDATED.intakeSessionId })), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, applied(sent)), /intake session identity mismatch/);
     const foreign = { ...applied(sent), affectedTargets: [{ family: "intake" as const, intakeSessionId: FIXTURE_INTAKE_VALIDATED.intakeSessionId }] };
-    assert.equal((await verifyIntakeCommand(clientFor(() => validated(before)), before, sent, foreign, FIXTURE_BOOTSTRAP.serverClock.zone)).state, "mismatch");
+    assert.equal((await verifyIntakeCommand(clientFor(() => validated(before)), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, foreign)).state, "mismatch");
   });
 
   it("proves mapping, correction, exclusion and layout clearing, including a real no-op", async () => {
@@ -77,19 +77,19 @@ describe("Intake effect readback through the typed transport", () => {
     const held = before.bindings[0];
     assert.ok(held);
     const mapping = request(before, { type: "confirm-intake-mapping", payload: { targetFieldId: held.targetFieldId, sourceColumnId: held.sourceColumnId, headerFingerprint: before.headerFingerprint } });
-    assert.equal((await verifyIntakeCommand(clientFor(() => before), before, mapping, applied(mapping), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => before), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, mapping, applied(mapping))).state, "matched");
     const changedVersion = { ...before, expectedVersion: before.expectedVersion + 1 };
-    assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), before, mapping, applied(mapping), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "conflict");
+    assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, mapping, applied(mapping))).state, "conflict");
     const correction = request(before, { type: "correct-intake-row", payload: { sourceRow: 1, field: held.targetFieldId, correctedValue: "10456712" } });
     const corrected = { ...changedVersion, corrections: [{ sourceRow: 1, field: held.targetFieldId, correctedValue: "10456712", correctedAt: NOW }] };
-    assert.equal((await verifyIntakeCommand(clientFor(() => corrected), before, correction, applied(correction), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
-    assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), before, correction, applied(correction), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "mismatch");
+    assert.equal((await verifyIntakeCommand(clientFor(() => corrected), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, correction, applied(correction))).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, correction, applied(correction))).state, "mismatch");
     const exclusion = request(before, { type: "exclude-intake-row", payload: { sourceRow: 1, reason: "Reviewed fixture exclusion" } });
     const excluded = { ...changedVersion, exclusions: [{ sourceRow: 1, reason: "Reviewed fixture exclusion", excludedAt: NOW }] };
-    assert.equal((await verifyIntakeCommand(clientFor(() => excluded), before, exclusion, applied(exclusion), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => excluded), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, exclusion, applied(exclusion))).state, "matched");
     const inspect = request(before, { type: "inspect-intake", payload: { headerRowIndex: 1 } });
-    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1, bindings: [] })), before, inspect, applied(inspect), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
-    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1 })), before, inspect, applied(inspect), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "mismatch");
+    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1, bindings: [] })), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, inspect, applied(inspect))).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1 })), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, inspect, applied(inspect))).state, "mismatch");
   });
 
   it("distinguishes automatic prior comparison from explicit persisted selection and exact no-op", async () => {
@@ -98,10 +98,10 @@ describe("Intake effect readback through the typed transport", () => {
     const before = { ...FIXTURE_INTAKE_MAPPING, rerun };
     const sent = request(before, { type: "inspect-intake", payload: { comparisonManifestId: rerun.intakeManifestId } });
     const selected = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 1, comparisonManifestId: rerun.intakeManifestId });
-    assert.equal((await verifyIntakeCommand(clientFor(() => selected), before, sent, applied(sent), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
-    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...before, expectedVersion: selected.expectedVersion })), before, sent, applied(sent), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "mismatch");
+    assert.equal((await verifyIntakeCommand(clientFor(() => selected), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, applied(sent))).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...before, expectedVersion: selected.expectedVersion })), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, applied(sent))).state, "mismatch");
     const repeated = request(selected, { type: "inspect-intake", payload: { comparisonManifestId: rerun.intakeManifestId } });
-    assert.equal((await verifyIntakeCommand(clientFor(() => selected), selected, repeated, applied(repeated), FIXTURE_BOOTSTRAP.serverClock.zone)).state, "matched");
+    assert.equal((await verifyIntakeCommand(clientFor(() => selected), { before: selected, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, repeated, applied(repeated))).state, "matched");
   });
 
   it("confirms enqueue only with the reserved manifest and every exact run relationship", async () => {
@@ -131,9 +131,9 @@ describe("Intake effect readback through the typed transport", () => {
       [rows.map(row => ({ ...row, actorId: "other-operator" })), "mismatch"],
     ] as const) {
       const queue = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: surfaces });
-      assert.equal((await verifyIntakeCommand(clientFor(() => terminal, undefined, queue), before, sent, reply, FIXTURE_BOOTSTRAP.serverClock.zone)).state, expected);
+      assert.equal((await verifyIntakeCommand(clientFor(() => terminal, undefined, queue), { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, reply)).state, expected);
     }
-    assert.equal((await verifyIntakeCommand(clientFor(() => terminal), IntakeSessionWireSchema.parse({ ...before, reservedManifestId: COMMAND_ID }), sent, reply, FIXTURE_BOOTSTRAP.serverClock.zone)).state, "mismatch");
+    assert.equal((await verifyIntakeCommand(clientFor(() => terminal), { before: IntakeSessionWireSchema.parse({ ...before, reservedManifestId: COMMAND_ID }), zone: FIXTURE_BOOTSTRAP.serverClock.zone }, sent, reply)).state, "mismatch");
   });
 });
 
