@@ -93,9 +93,9 @@ export function TypedInput({
       {dates.length > 0 && <RunList title="Dates">
         {dates.map(control =>
           <RunListRow key={control.field} title={control.label} description={INPUT_NOTES[control.field]}>
-            <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" hideLabel disabled={locked} label={control.label} required={control.required} textEntry textDateFormat="MM/DD/YYYY"
+            <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" disabled={locked} label={{ text: control.label, hidden: true }} required={control.required}
               value={typeof values[control.field] === "string" ? String(values[control.field]) : ""} onChange={next => onValue?.(control.field, next)}
-              {...(preview.dateProblems?.[control.field] === undefined ? {} : { errorId: `${errorBase}-${control.field}` })} />
+              text={{ entry: true, ...(preview.dateProblems?.[control.field] === undefined ? {} : { errorId: `${errorBase}-${control.field}` }) }} />
               {preview.dateProblems?.[control.field] !== undefined && <p id={`${errorBase}-${control.field}`} role="alert" className="m-0 mt-1 text-caption text-ui-danger">{preview.dateProblems[control.field]}</p>}</div>
           </RunListRow>)}
       </RunList>}
