@@ -1,4 +1,3 @@
-/** Page object for the served dashboard: the shell, queue, run panel and Run dialog as an operator reaches them. */
 import { expect, type Locator, type Page, type Request } from "@playwright/test";
 import type { SeededServer } from "../served-fixtures/seeded-bff.js";
 import { CommandResultSchema, type CommandResult } from "../../../../../src/rules/commands/commands.js";
@@ -7,28 +6,51 @@ import { noBannedText, type StateRuleContext } from "./state-rules.js";
 export const WORKFLOW_LABELS = ["Person Lookup", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact"] as const;
 const QUIET_MS = 300;
 export const DATA_PAGE_LABELS = ["Spreadsheets", "Explorer", "Analytics"] as const;
-/** The supported minimum canvas and the default one. */
+
 export const DESKTOP_VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }] as const;
 
-export class DashboardPage {
+class DashboardToasts {
+  readonly toasts: Locator;
+
+  constructor(readonly page: Page) {
+    this.toasts = page.locator('[data-slot="toast"]');
+  }
+
+  async clearToasts(): Promise<void> {
+    for (const close of await this.page.getByRole("button", { name: "Close toast" }).all()) await close.click();
+    await expect(this.toasts).toHaveCount(0);
+  }
+
+  async expectOneToast({ title, line }: { readonly title: string; readonly line: string }, standing?: string): Promise<void> {
+    await expect(this.toasts.filter({ has: this.page.getByText(title, { exact: true }) }).filter({ has: this.page.getByText(line, { exact: true }) })).toHaveCount(1);
+    if (standing !== undefined) await expect(this.toasts.filter({ hasText: standing })).toHaveCount(1);
+    await expect(this.toasts, "no other toast").toHaveCount(standing === undefined ? 1 : 2);
+    expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
+  }
+
+  async expectNoToast(): Promise<void> {
+    await expect(this.toasts).toHaveCount(0);
+    expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
+  }
+
+}
+
+export class DashboardPage extends DashboardToasts {
   readonly sidebar: Locator;
   readonly workflows: Locator;
   readonly queue: Locator;
   readonly runPanel: Locator;
   readonly startRunButton: Locator;
   readonly dialog: Locator;
-  readonly toasts: Locator;
 
-  constructor(readonly page: Page, private readonly server: SeededServer) {
+  constructor(page: Page, private readonly server: SeededServer) {
+    super(page);
     this.sidebar = page.getByRole("complementary", { name: "Workspace" });
     this.workflows = page.getByRole("navigation", { name: "Workflows" });
     this.queue = page.getByRole("region", { name: "Queue" });
     this.runPanel = page.getByRole("region", { name: "Selected run logs" });
-    // An empty queue offers a second Start run in its body; the toolbar's is always present.
     this.startRunButton = page.locator('[aria-label="Queue header"]').getByRole("button", { name: "Start run", exact: true });
     this.dialog = page.getByRole("dialog", { name: "Start run", exact: true });
-    this.toasts = page.locator('[data-slot="toast"]');
-    // A running run arms the leave-page prompt; a test that reloads or navigates away means to leave.
     page.on("dialog", dialog => { if (dialog.type() === "beforeunload") void dialog.accept(); });
     page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/")) { this.reads.add(request); this.lastReadAt = Date.now(); } });
     page.on("requestfinished", request => { this.reads.delete(request); this.lastReadAt = Date.now(); });
@@ -38,7 +60,6 @@ export class DashboardPage {
   private readonly reads = new Set<Request>();
   private lastReadAt = 0;
 
-  /** Leaving a page aborts its open reads and the browser reports each abort; a test that navigates waits until no read has been open or finished for QUIET_MS, so a chained read cannot slip through. */
   async settleReads(): Promise<void> {
     await expect
       .poll(() => this.reads.size === 0 && Date.now() - this.lastReadAt >= QUIET_MS, { message: "API reads never went quiet" })
@@ -61,7 +82,6 @@ export class DashboardPage {
     await expect(this.pageHeading(`${label} queue`)).toBeVisible();
   }
 
-  /** Data pages are Settings sections; the Settings button is reachable from every page, the section list only while Settings is open. */
   async openDataPage(label: string): Promise<void> {
     const sections = this.page.getByRole("navigation", { name: "Settings sections" });
     if (!(await sections.isVisible())) await this.page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -86,7 +106,6 @@ export class DashboardPage {
     await expect(this.runPanel).toBeVisible();
   }
 
-  /** Reloads with the run open and waits for the reads the reloaded page starts, so a test never ends with one open. */
   async reloadRun(runId: string): Promise<void> {
     await this.settleReads();
     await this.page.reload();
@@ -99,7 +118,6 @@ export class DashboardPage {
     await expect(this.dialog.getByRole("heading", { name: "Start run" })).toBeVisible();
   }
 
-  /** Fills the Work-Study Start run dialog for one employee ID and stops on the Start stage, ready to press Start. */
   async fillStartDialog(eid: string): Promise<void> {
     await this.dialog.locator("textarea").fill(eid);
     await this.dialog.getByRole("button", { name: "Choose effective date" }).click();
@@ -109,32 +127,11 @@ export class DashboardPage {
     await expect(this.dialog.getByText("Ready to start")).toBeVisible();
   }
 
-  async clearToasts(): Promise<void> {
-    for (const close of await this.page.getByRole("button", { name: "Close toast" }).all()) await close.click();
-    await expect(this.toasts).toHaveCount(0);
-  }
-
-  /** The press raised exactly one toast; `standing` names a state toast the page shows regardless of the press (a workflow with no worker). Nothing on the page reads as internal text. */
-  async expectOneToast({ title, line }: { readonly title: string; readonly line: string }, standing?: string): Promise<void> {
-    await expect(this.toasts.filter({ has: this.page.getByText(title, { exact: true }) }).filter({ has: this.page.getByText(line, { exact: true }) })).toHaveCount(1);
-    if (standing !== undefined) await expect(this.toasts.filter({ hasText: standing })).toHaveCount(1);
-    await expect(this.toasts, "no other toast").toHaveCount(standing === undefined ? 1 : 2);
-    expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
-  }
-
-  /** The press raised no toast, and nothing on the page reads as internal text. */
-  async expectNoToast(): Promise<void> {
-    await expect(this.toasts).toHaveCount(0);
-    expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
-  }
-
-  /** A second press on a control already pressed: Enter, then a click on the button if it is still there. */
   async pressAgain(button: Locator): Promise<void> {
     await this.page.keyboard.press("Enter");
     await button.dispatchEvent("click", undefined, { timeout: 500 }).catch(() => undefined);
   }
 
-  /** Holds every command of `type` in flight until `release`, counting how many were sent. */
   async holdCommands(type: string): Promise<{ readonly sent: () => number; readonly release: () => void; readonly result: () => Promise<CommandResult> }> {
     let sent = 0;
     let answer: (result: CommandResult) => void = () => undefined;
@@ -152,7 +149,6 @@ export class DashboardPage {
     return { sent: () => sent, release, result: () => answered };
   }
 
-  /** The document must not scroll sideways at a supported desktop size. */
   async expectNoSidewaysScroll(): Promise<void> {
     await expect.poll(() => this.page.evaluate(() => {
       const root = document.scrollingElement ?? document.documentElement;
