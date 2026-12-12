@@ -4,14 +4,14 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, Dropdown
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
-import { withMapping, type Field, type ImportDraft } from './sheets-v2-model.js';
+import type { Field, ImportDraft } from './sheets-v2-model.js';
+import { withMapping } from './sheets-v2-dataset-model.js';
 import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
 import './sheets-v2.css';
 
 const Option = ({ icon, title, note }: { icon: ReactNode; title: string; note: string }) =>
   <span className="flex items-start gap-2.5">{icon}<span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
-/** Import is a menu: a file from this computer opens a draft page, a SharePoint link opens its small dialog. */
 export function ImportMenu({ onFile, onSharePoint }: { onFile: (file: File) => void; onSharePoint: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
@@ -25,7 +25,6 @@ export function ImportMenu({ onFile, onSharePoint }: { onFile: (file: File) => v
   </>;
 }
 
-/** A picked file as a page: its name, tags and preview. Nothing is in the library until Add to library. */
 export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
   const { document } = draft;
@@ -46,7 +45,6 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   </div>;
 }
 
-/** A SharePoint workbook joins the library as soon as Relay reads it, so it needs only its link and a name. */
 export function SharePointImport({ onClose, onAdd }: { onClose: () => void; onAdd: (request: { url: string; name: string }) => Promise<boolean> }) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');

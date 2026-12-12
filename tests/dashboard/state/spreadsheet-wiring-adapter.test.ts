@@ -5,7 +5,7 @@ import { describe, it, vi } from 'vitest';
 import { createSpreadsheetWiringAdapter } from '../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { newEditableWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { closeDraft, editMapping, importWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
-import { datasetOf } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.js';
+import { datasetOf } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.js';
 import { prepareSpreadsheetColumns } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';

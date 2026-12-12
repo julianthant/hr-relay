@@ -4,7 +4,7 @@ import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
-import { withMapping } from './sheets-v2-model.js';
+import { withMapping } from './sheets-v2-dataset-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
