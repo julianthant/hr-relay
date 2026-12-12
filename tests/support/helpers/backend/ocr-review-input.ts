@@ -16,7 +16,7 @@ import { i9PageSubmission } from "../../fixtures/i9-check-start.js";
 
 import type { Review } from "./ocr-review-runtime.js";
 
-export function adoptedReview({ database, root, ocrRoot, rendered, canonical }: Review) {
+export function adoptedReview({ database, root, ocrRoot, rendered }: Review) {
   const parentRun = database.authority.runs.listByWorkflow(root.descriptor.id)[0];
   assert.ok(parentRun);
   const run = root === ocrRoot ? parentRun : database.authority.runs.listChildren(parentRun.envelope.runId).find(child => child.envelope.workflow === "ocr");
@@ -40,7 +40,7 @@ export function adoptedReview({ database, root, ocrRoot, rendered, canonical }: 
   const { reading, corrected } = first;
   rendered.value = { pageCount: readings.length, pages: readings.map(({ reading }) => ({ sourcePage: reading.input.sourcePage, image: reading.input.image })) };
   const pageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
-  const result: Awaited<ReturnType<typeof canonical.execute>> = { run: database.authority.runs.get(parentRun.envelope.runId), outcomes: [] };
+  const result: Awaited<ReturnType<Review["canonical"]["execute"]>> = { run: database.authority.runs.get(parentRun.envelope.runId), outcomes: [] };
   return { run, parentRun, result, readings, reading, corrected, pageBytes, worksheetContinuation: undefined };
 }
 

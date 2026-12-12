@@ -106,8 +106,8 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const b = recipeFactory(WORKER_B, {
       onCeremony: async () => { events.push("B:ceremony-begin"); },
     });
-    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
-    const managerB = managerFor(WORKER_B, b.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor({ workerId: WORKER_B, factory: b.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => {
       events.push("A:verifier-returned+driver");
@@ -150,8 +150,8 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const a = recipeFactory(WORKER_A, { onCeremony: async () => holdA.promise });
     const bCeremonies: number[] = [];
     const b = recipeFactory(WORKER_B, { onCeremony: async () => { bCeremonies.push(clock.monotonicMs()); } });
-    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
-    const managerB = managerFor(WORKER_B, b.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor({ workerId: WORKER_B, factory: b.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => "a");
     await flush();
@@ -192,8 +192,8 @@ describe("two workers, one credential, one ceremony at a time", () => {
       await leaseWait.promise;
       return b.factory.open(input);
     } };
-    const managerA = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
-    const managerB = managerFor(WORKER_B, waitingFactory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const managerB = managerFor({ workerId: WORKER_B, factory: waitingFactory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
     const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => "b");
     const outcome = runB.then(value => value, (error: unknown) => error);
@@ -281,7 +281,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
         signal.throwIfAborted();
       },
     });
-    const manager = managerFor(WORKER_A, browser.factory, { clock, scheduler, duoCeremony: gates });
+    const manager = managerFor({ workerId: WORKER_A, factory: browser.factory, clock, scheduler, duoCeremony: gates });
     let usedDriver = false;
     const result = manager.withDriver(NEED, "prod", new AbortController().signal, async () => {
       usedDriver = true;
@@ -312,7 +312,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const a = recipeFactory(WORKER_A, {
       onCeremony: async () => { throw new Error("the SSO form never rendered (fixture)"); },
     });
-    const manager = managerFor(WORKER_A, a.factory, { clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
+    const manager = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
       manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
       /the SSO form never rendered \(fixture\)/,

@@ -184,6 +184,7 @@ function enqueueFromComparison(
   value: FinalizationHarness,
   suppliedEid = false,
   dryRun = false,
+) {
   const raw = RunRecordSchema.parse(
     finalizationQueuedRun({ startAt: COMPARISON_NODE, dryRun }),
   );

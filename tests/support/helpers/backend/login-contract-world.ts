@@ -6,8 +6,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
-import { type DuoCeremonyGateFactory } from "../../../../src/backend/runtime/gates/duo-ceremony-gate.js";
-import { WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import { WorkerSessionManager, type WorkerSessionManagerOptions } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { defineVerifiedLoginRecipe } from "../../../../src/backend/systems/browser-shared/authenticated-application.js";
 import { type SystemLoginContext } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { type BrowserSystemId, type WorkerId, BrowserSessionIdSchema, FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -15,7 +14,7 @@ import { type TestClock, manualClock } from "../../../../src/rules/time/clock.js
 import { type DuoCeremonyLeaseToken } from "../../../../src/workflow-kit/duo-ceremony-lease.js";
 import { type BrowserSessionCloseProof, type WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
 import { FIXTURE_DUO_CREDENTIAL_KEY, openDuoCeremonyLeaseDatabase } from "../duo-ceremony-fixtures.js";
-import { FIXTURE_SESSION_ACQUIRE_MS, ManualScheduler } from "../phase1f-executor-harness.js";
+import { FIXTURE_SESSION_ACQUIRE_MS } from "../phase1f-executor-harness.js";
 import { type AuthorityDatabase } from "../synthetic-storage-admission.js";
 
 interface CeremonyScript {
@@ -127,20 +126,13 @@ export function createLoginContractTestWorld() {
 
   const CONFIG = resolveConfigWithProvenance({}, hostConfigFacts({}), manualClock(T0)).config;
   const recipeFactory = recipes(SYSTEM, CONFIG);
-  function managerFor(
-    workerId: WorkerId,
-    factory: WorkerBrowserSessionFactory,
-    { clock, scheduler, duoCeremony }: { clock: TestClock; scheduler: ManualScheduler; duoCeremony: DuoCeremonyGateFactory },
-  ): WorkerSessionManager {
+  function managerFor(options: Pick<WorkerSessionManagerOptions,
+    "workerId" | "factory" | "clock" | "scheduler" | "duoCeremony">): WorkerSessionManager {
     const manager = new WorkerSessionManager({
-      workerId,
+      ...options,
       workflowId: WORKFLOW_ID,
       stores: taskStoreRegistry,
-      factory,
-      clock,
-      scheduler,
       acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS,
-      duoCeremony,
     });
     manager.bindRunConfigFingerprint(RUN_FINGERPRINT);
     return manager;
