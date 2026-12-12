@@ -1,4 +1,3 @@
-
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import {
   activityErrorRatePercent,
@@ -13,25 +12,8 @@ export function activityReportCsvFileName(report: ActivityReportWire): string {
   return `activity-${report.from}_${report.to}.csv`;
 }
 
-export function activityReportCsv(report: ActivityReportWire): string {
-  const blocks: string[][] = [];
-
-  blocks.push([
-    row(["Activity report"]),
-    row(["Window from", report.from]),
-    row(["Window to", report.to]),
-    row(["Generated at", report.generatedAt]),
-    row(["Wire version", report.wireVersion]),
-  ]);
-
-  // Put counting rules before totals so a partial spreadsheet view still shows their meaning.
-  blocks.push([
-    row(["How this report is counted"]),
-    row(["Rule"]),
-    ...activityReportCaveats(report).map((caveat) => row([caveat])),
-  ]);
-
-  blocks.push([
+function reportTotals(report: ActivityReportWire) {
+  return [
     row(["Totals"]),
     row(["Measure", "Value"]),
     row(["Runs in range", report.totalRuns]),
@@ -52,7 +34,7 @@ export function activityReportCsv(report: ActivityReportWire): string {
     row(["Error rate %", activityErrorRatePercent(report)]),
     row(["Measured durations", report.durations.measuredRuns]),
     row(["Unmeasured durations", report.durations.unmeasuredRuns]),
-    // Export an absent quantile reason; zero would be averaged as a real measurement.
+
     row([
       "Median duration (ms)",
       report.durations.medianMs.state === "present"
@@ -70,15 +52,11 @@ export function activityReportCsv(report: ActivityReportWire): string {
       report.durations.longestMs.state === "present" ? report.durations.longestMs.runId : "",
     ]),
     row(["Total measured duration (ms)", report.durations.totalMs]),
-  ]);
+  ];
+}
 
-  blocks.push([
-    row(["Still open — by what it is waiting on"]),
-    row(["Status", "Runs", "Sample run ids"]),
-    ...report.statuses.map((status) => row([status.status, status.runs, status.sample.join(" ")])),
-  ]);
-
-  blocks.push([
+function workflowRows(report: ActivityReportWire) {
+  return [
     row(["By workflow"]),
     row([
       "Workflow", "Code", "Label", "Category", "Runs",
@@ -87,7 +65,7 @@ export function activityReportCsv(report: ActivityReportWire): string {
     ]),
     ...report.workflows.map((workflow) => row([
       workflow.workflowId,
-      // Export short code as its own sortable column instead of embedding it in the workflow label.
+
       workflow.registration.state === "registered" ? workflow.registration.code : "",
       activityWorkflowLabel(workflow.registration),
       workflow.registration.state === "registered" ? workflow.registration.categoryId : "",
@@ -104,8 +82,11 @@ export function activityReportCsv(report: ActivityReportWire): string {
       workflow.typicalTime.measuredRuns,
       workflow.typicalTime.unmeasuredRuns,
     ])),
-  ]);
+  ];
+}
 
+function reportBreakdowns(report: ActivityReportWire) {
+  const blocks: string[][] = [];
   blocks.push([
     row(["By category"]),
     row(["Category", "Runs"]),
@@ -139,7 +120,6 @@ export function activityReportCsv(report: ActivityReportWire): string {
       ]))),
   ]);
 
-
   blocks.push([
     row(["Write ledger — what was actually filed"]),
     row(["A separate authority from every total above; confirmed entries survive Archive transfer and remain until explicit owner deletion."]),
@@ -148,6 +128,31 @@ export function activityReportCsv(report: ActivityReportWire): string {
       ? [row(["No ledger entries. Nothing in this report's reach filed anything into a real HR system."])]
       : report.ledger.systems.map((line) => row([line.system, line.entries, line.prod, line.test]))),
   ]);
+  return blocks;
+}
 
+export function activityReportCsv(report: ActivityReportWire): string {
+  const blocks: string[][] = [];
+
+  blocks.push([
+    row(["Activity report"]),
+    row(["Window from", report.from]),
+    row(["Window to", report.to]),
+    row(["Generated at", report.generatedAt]),
+    row(["Wire version", report.wireVersion]),
+  ]);
+
+  blocks.push([
+    row(["How this report is counted"]),
+    row(["Rule"]),
+    ...activityReportCaveats(report).map((caveat) => row([caveat])),
+  ]);
+  blocks.push(reportTotals(report));
+  blocks.push([
+    row(["Still open — by what it is waiting on"]),
+    row(["Status", "Runs", "Sample run ids"]),
+    ...report.statuses.map((status) => row([status.status, status.runs, status.sample.join(" ")])),
+  ]);
+  blocks.push(workflowRows(report), ...reportBreakdowns(report));
   return `${blocks.map((lines) => lines.join("\r\n")).join("\r\n\r\n")}\r\n`;
 }

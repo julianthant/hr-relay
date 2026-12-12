@@ -69,26 +69,16 @@ function runDisplayContext(run: RunRecord, deps: DisplayDependencies): Notificat
   });
 }
 
-function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
+function unavailableDisplay(run: RunRecord): NotificationDisplayContext {
+  const subject = retainedRunProtectedBindings(run).length === 0 ? run.displayName : undefined;
+  return subject === undefined ? { state: "workflow-only", workflow: UNAVAILABLE_WORKFLOW_LABEL }
+    : { state: "available", workflow: UNAVAILABLE_WORKFLOW_LABEL, subject };
+}
+
+function subjectDisplay(run: RunRecord, descriptor: AnyWorkflowDescriptor, deps: DisplayDependencies,
+  runState: () => ReturnType<typeof runStatePresentation>): NotificationDisplayContext {
   const { workflow, itemId } = run.envelope;
-  const descriptor = deps.descriptor(workflow);
-  if (descriptor === undefined) {
-    const subject = retainedRunProtectedBindings(run).length === 0 ? run.displayName : undefined;
-    return subject === undefined ? { state: "workflow-only", workflow: UNAVAILABLE_WORKFLOW_LABEL }
-      : { state: "available", workflow: UNAVAILABLE_WORKFLOW_LABEL, subject };
-  }
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
-  let state: ReturnType<typeof runStatePresentation> | undefined;
-  const runState = () => state ??= runStatePresentation(run, deps.runStateFacts);
-  if (descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-    if (descriptor.timeline === undefined) return workflowOnly;
-    try {
-      assertRunStateTimelineCompatible(run, descriptor.timeline, deps.presentation, runState().steps);
-    } catch (error) {
-      if (error instanceof LogIdentityRefusedError) return workflowOnly;
-      throw error;
-    }
-  }
   if (run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0) return { state: "available", workflow: descriptor.label, subject: run.displayName };
   if (descriptor.titleProjection !== undefined) {
     try {
@@ -107,6 +97,25 @@ function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): Notif
       .at(-1),
   } satisfies SubjectCheckpointSource) ?? runState().admission?.title ?? undefined;
   return subject === undefined ? { state: "workflow-only", workflow: descriptor.label } : { state: "available", workflow: descriptor.label, subject };
+}
+
+function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
+  const { workflow } = run.envelope;
+  const descriptor = deps.descriptor(workflow);
+  if (descriptor === undefined) return unavailableDisplay(run);
+  const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
+  let state: ReturnType<typeof runStatePresentation> | undefined;
+  const runState = () => state ??= runStatePresentation(run, deps.runStateFacts);
+  if (descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
+    if (descriptor.timeline === undefined) return workflowOnly;
+    try {
+      assertRunStateTimelineCompatible(run, descriptor.timeline, deps.presentation, runState().steps);
+    } catch (error) {
+      if (error instanceof LogIdentityRefusedError) return workflowOnly;
+      throw error;
+    }
+  }
+  return subjectDisplay(run, descriptor, deps, runState);
 }
 
 function commandRunId(request: CommandRequest | undefined): string | undefined {

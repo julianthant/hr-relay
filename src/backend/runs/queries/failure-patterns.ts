@@ -20,13 +20,35 @@ export const failurePatternResult = z.strictObject({ groups: z.array(group).max(
 type Group = z.infer<typeof group>;
 type PatternPageReader = Pick<AuthorityDatabase["dashboard"], "readFailurePatternPage">;
 
+type FailureRow = ReturnType<PatternPageReader["readFailurePatternPage"]>["rows"][number];
+type Groups = Map<string, { group: Group; examples: { run: Group["runs"][number]; at: number }[] }>;
+
+function recordFailure(groups: Groups, row: FailureRow, view: ReturnType<typeof storedWorkflowView>, at: number) {
+  const { runId, day, number, version, dry: mode, node } = row, dryRun = mode === 1;
+  const category = view.state !== "registered" || node === null ? undefined : view.descriptor.timeline.find(step => step.nodes.some(candidate => candidate.id === node));
+  const registered = ErrorCatalogCodeSchema.safeParse(row.code);
+  const code = registered.success ? registered.data : "ERROR_CATALOG_CODE_UNREGISTERED";
+  const key = JSON.stringify([view.workflowId, category?.key ?? null, code, mode]);
+  let entry = groups.get(key);
+  if (entry === undefined) {
+    entry = { group: { workflow: WorkflowIdSchema.parse(view.workflowId), workflowLabel: view.state === "registered" ? view.descriptor.label : view.label, step: category?.label ?? "Step unavailable",
+      code, dryRun, count: 0, runs: [] }, examples: [] };
+    groups.set(key, entry);
+  }
+  entry.group.count++;
+  entry.examples.push({ run: { runId, day, number, version }, at });
+  entry.examples.sort((a, b) => b.at - a.at || a.run.runId.localeCompare(b.run.runId));
+  if (entry.examples.length > FAILURE_PATTERN_EXAMPLE_LIMIT) entry.examples.pop();
+  return dryRun;
+}
+
 export function* queryFailurePatterns(database: PatternPageReader, input: FailurePatternInput, nowMs: number,
   resolve: (workflow: string) => AnyWorkflowDescriptor | undefined): Generator<void, z.infer<typeof failurePatternResult>, void> {
   const through = searchPartitionDay(new Date(nowMs)), lower = new Date(`${through}T00:00:00Z`);
   const days = input.range === "today" ? 1 : input.range;
   lower.setUTCDate(lower.getUTCDate() - days + 1);
   const since = lower.toISOString().slice(0, 10);
-  const groups = new Map<string, { group: Group; examples: { run: Group["runs"][number]; at: number }[] }>();
+  const groups: Groups = new Map();
   let live = 0, dry = 0, after: Parameters<PatternPageReader["readFailurePatternPage"]>[1];
   for (;;) {
     const { rows, next } = database.readFailurePatternPage(through, after);
@@ -35,23 +57,8 @@ export function* queryFailurePatterns(database: PatternPageReader, input: Failur
       if (at > nowMs || searchPartitionDay(new Date(at)) < since) continue;
       const view = storedWorkflowView(resolve, row.workflow);
       if (input.workflow !== null && view.workflowId !== input.workflow) continue;
-      const { runId, day, number, version, dry: mode, node } = row, dryRun = mode === 1;
-      if (dryRun) dry++;
+      if (recordFailure(groups, row, view, at)) dry++;
       else live++;
-      const category = view.state !== "registered" || node === null ? undefined : view.descriptor.timeline.find(step => step.nodes.some(candidate => candidate.id === node));
-      const registered = ErrorCatalogCodeSchema.safeParse(row.code);
-      const code = registered.success ? registered.data : "ERROR_CATALOG_CODE_UNREGISTERED";
-      const key = JSON.stringify([view.workflowId, category?.key ?? null, code, mode]);
-      let entry = groups.get(key);
-      if (entry === undefined) {
-        entry = { group: { workflow: WorkflowIdSchema.parse(view.workflowId), workflowLabel: view.state === "registered" ? view.descriptor.label : view.label, step: category?.label ?? "Step unavailable",
-          code, dryRun, count: 0, runs: [] }, examples: [] };
-        groups.set(key, entry);
-      }
-      entry.group.count++;
-      entry.examples.push({ run: { runId, day, number, version }, at });
-      entry.examples.sort((a, b) => b.at - a.at || a.run.runId.localeCompare(b.run.runId));
-      if (entry.examples.length > FAILURE_PATTERN_EXAMPLE_LIMIT) entry.examples.pop();
     }
     if (next === undefined) break;
     after = next;

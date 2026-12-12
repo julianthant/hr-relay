@@ -28,15 +28,15 @@ export interface BootstrapQueryDeps {
   readonly appVersion: string;
   readonly actorLabel: () => string;
   readonly clock: Clock;
-  /** The composition root's own tuple — never a re-listed copy of it. */
+
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
   readonly projection: Pick<RunQueueProjection, "generation">;
-  /** Probes the authority store, on a read lane when one is composed; throws or rejects when it cannot be reached. */
+
   readonly authorityMeta: () => AuthorityMetaProbe | Promise<AuthorityMetaProbe>;
   readonly workbookCompatibility: (workflows: readonly WorkbookReferenceWorkflow[]) => ReturnType<WorkbookLibraryService["compatibility"]>;
-  /** The one retained report produced by the composed preflight authority. */
+
   readonly preflightReport: () => z.infer<typeof PreflightReportSchema>;
 }
 
@@ -90,13 +90,44 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
       requiredFields: [...projection.requiredWorkbookFields] } };
 }
 
+function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: ReturnType<BootstrapQueryDeps["workbookCompatibility"]>) {
+  return deps.modules.map(({ descriptor, role, intake }) => ({
+    id: descriptor.id,
+    code: descriptor.code,
+    label: descriptor.label,
+    icon: descriptor.icon,
+    categoryId: descriptor.category,
+    descriptorFingerprint: descriptor.contractFingerprint,
+    availability: { state: "available" },
+    role,
+
+    start: {
+      readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
+      ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+      enqueue: descriptor.enqueue,
+
+      version: descriptor.version,
+      steps: projectWorkflowStartSteps(descriptor),
+      rows: projectStartRows(descriptor).map(startRowWire),
+      ...(descriptor.surfaces.inputRun === undefined
+        ? {}
+        : { inputRun: descriptor.surfaces.inputRun }),
+      ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
+
+      spreadsheetIntake: intake !== undefined,
+      requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
+      ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
+      ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
+    },
+  }));
+}
+
 export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<FrontendBootstrapWire> {
   let storageAuthority: "healthy" | "unavailable" = "healthy";
   try {
     await deps.authorityMeta();
   } catch {
-    // The wire enum is closed; the exact failure surfaces through the
-    // authority routes themselves, which throw rather than degrade.
+
     storageAuthority = "unavailable";
   }
   const preflight = PreflightReportSchema.parse(deps.preflightReport());
@@ -122,35 +153,6 @@ export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<Frontend
       ...(result.status === "pass" ? {} : { remediation: result.remediation }),
       checkedAt: preflight.checkedAt,
     })),
-
-    workflows: deps.modules.map(({ descriptor, role, intake }) => ({
-      id: descriptor.id,
-      code: descriptor.code,
-      label: descriptor.label,
-      icon: descriptor.icon,
-      categoryId: descriptor.category,
-      descriptorFingerprint: descriptor.contractFingerprint,
-      availability: { state: "available" },
-      role,
-
-      start: {
-        readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
-        ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
-        enqueue: descriptor.enqueue,
-        // The modal's Options and Confirm facts use the envelope's descriptor version.
-        version: descriptor.version,
-        steps: projectWorkflowStartSteps(descriptor),
-        rows: projectStartRows(descriptor).map(startRowWire),
-        ...(descriptor.surfaces.inputRun === undefined
-          ? {}
-          : { inputRun: descriptor.surfaces.inputRun }),
-        ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
-
-        spreadsheetIntake: intake !== undefined,
-        requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
-        ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-        ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
-      },
-    })),
+    workflows: bootstrapWorkflows(deps, workbookCompatibility),
   });
 }

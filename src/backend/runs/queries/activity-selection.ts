@@ -50,10 +50,12 @@ export function createActivitySelectionService<ReadContext = never>(input: {
 }) {
   const {database,clock}=input;
   const {encode,decode}=createActivitySnapshotSigner(ActivitySnapshotIdentitySchema,"as1",clock,input.signingKey);
-  function* select(from:string, to:string, selected:z.infer<typeof ActivitySnapshotIdentitySchema> | undefined, context:ReadContext | undefined, chunked:boolean): Generator<void, ActivityReportSelection, void> {
+
+  function* select({ from, to }: { from: string; to: string }, selected: z.infer<typeof ActivitySnapshotIdentitySchema> | undefined,
+    context: ReadContext | undefined, chunked: boolean): Generator<void, ActivityReportSelection, void> {
     ActivityRangeSchema.parse({from,to});
     const authorityGeneration=database.getMeta().authorityGeneration,sourceIdentity=input.sourceIdentity??database.backup.getSourceDatabaseIdentity();
-    if(selected!==undefined&&(selected.from!==from||selected.to!==to||selected.sourceIdentity!==sourceIdentity||selected.authorityGeneration!==authorityGeneration))throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
+    if (selected !== undefined) verifySelection(selected, { from, to, sourceIdentity, authorityGeneration });
     const generatedAt=selected?.generatedAt??clock.now().toISOString();
     const report = chunked && input.chunks !== undefined ? yield* input.chunks(from,to,generatedAt,context) : input.read(from,to,generatedAt,context);
     if (chunked) yield;
@@ -64,13 +66,20 @@ export function createActivitySelectionService<ReadContext = never>(input: {
     return ActivityReportSelectionSchema.parse({...report,snapshot:{...identity,token:encode(identity)}});
   }
   return Object.freeze({
-    read:(from:string,to:string,context?:ReadContext)=>database.withAuthorityReadSnapshot(()=>finishActivityRead(select(from,to,undefined,context,false))),
-    readSelected:(from:string,to:string,token:unknown,context?:ReadContext)=>database.withAuthorityReadSnapshot(()=>finishActivityRead(select(from,to,decode(token),context,false))),
-    readChunks:(from:string,to:string,context?:ReadContext)=>select(from,to,undefined,context,true),
-    readSelectedChunks:(from:string,to:string,token:unknown,context?:ReadContext)=>select(from,to,decode(token),context,true),
+    read:(from:string,to:string,context?:ReadContext)=>database.withAuthorityReadSnapshot(()=>finishActivityRead(select({ from, to },undefined,context,false))),
+    readSelected:(from:string,to:string,token:unknown,context?:ReadContext)=>database.withAuthorityReadSnapshot(()=>finishActivityRead(select({ from, to },decode(token),context,false))),
+    readChunks:(from:string,to:string,context?:ReadContext)=>select({ from, to },undefined,context,true),
+    readSelectedChunks:(from:string,to:string,token:unknown,context?:ReadContext)=>select({ from, to },decode(token),context,true),
   });
 }
 export interface ActivitySelectionService {
   read(from: string, to: string): ActivityReportSelection | Promise<string>;
   readSelected(from: string, to: string, token: unknown): ActivityReportSelection | Promise<ActivityReportSelection>;
+}
+
+function verifySelection(selected: z.infer<typeof ActivitySnapshotIdentitySchema>,
+  { from, to, sourceIdentity, authorityGeneration }: Pick<typeof selected, "from" | "to" | "sourceIdentity" | "authorityGeneration">) {
+  if (selected.from !== from || selected.to !== to || selected.sourceIdentity !== sourceIdentity || selected.authorityGeneration !== authorityGeneration) {
+    throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
+  }
 }

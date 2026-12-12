@@ -21,6 +21,27 @@ export class ActivityPopulationError extends Error {
 }
 
 const nameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+type Browse = ReturnType<typeof ActivityPopulationBrowseSchema.parse>;
+
+function includedInMetric(row: ActivityPopulationRun, browse: Browse) {
+  return browse.metric === "completed" ? row.status === "done" : browse.metric === "failed" ? row.status === "failed"
+    : browse.metric === "timed" ? row.status === "done" && row.parentRunId === null && row.durationMs !== null
+      : ["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"].includes(row.status);
+}
+
+function sortMatches(matches: ActivityPopulationRun[], browse: Browse) {
+  const sort = browse.sort;
+  if (sort !== undefined) matches.sort((a, b) => {
+    if (sort.column === "duration") {
+      if (a.durationMs === null && b.durationMs !== null) return 1;
+      if (b.durationMs === null && a.durationMs !== null) return -1;
+    }
+    const order = sort.column === "name" ? nameOrder.compare(a.title, b.title) : a.durationMs === null || b.durationMs === null ? 0 : a.durationMs - b.durationMs;
+    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId);
+  });
+}
+
 function* browseSelection(selection: ActivityPopulationSelection, input: unknown, chunked: boolean): Generator<void, ActivityPopulationBrowseResult, void> {
   const parsed = ActivityPopulationBrowseSchema.safeParse(input);
   if (!parsed.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID");
@@ -34,10 +55,7 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
     yield* check();
     if (browse.workflow !== undefined && row.workflowId !== browse.workflow) continue;
     workflowAvailable = true;
-    const included = browse.metric === "completed" ? row.status === "done" : browse.metric === "failed" ? row.status === "failed"
-      : browse.metric === "timed" ? row.status === "done" && row.parentRunId === null && row.durationMs !== null
-        : ["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"].includes(row.status);
-    if (!included) continue;
+    if (!includedInMetric(row, browse)) continue;
     total++;
     const text = `${row.title} ${row.runId}`.toLocaleLowerCase("en");
     if (!terms.every(term => text.includes(term))) continue;
@@ -46,15 +64,7 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
   }
   if (!workflowAvailable) throw new ActivityPopulationError("ACTIVITY_POPULATION_WORKFLOW_UNAVAILABLE");
   if (chunked) yield;
-  const sort = browse.sort;
-  if (sort !== undefined) matches.sort((a, b) => {
-    if (sort.column === "duration") {
-      if (a.durationMs === null && b.durationMs !== null) return 1;
-      if (b.durationMs === null && a.durationMs !== null) return -1;
-    }
-    const order = sort.column === "name" ? nameOrder.compare(a.title, b.title) : a.durationMs === null || b.durationMs === null ? 0 : a.durationMs - b.durationMs;
-    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId);
-  });
+  sortMatches(matches, browse);
   if (browse.page > Math.max(0, Math.ceil(matches.length / 20) - 1)) throw new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE");
   if (browse.run !== undefined && selectedRun === null) throw new ActivityPopulationError("ACTIVITY_POPULATION_RUN_UNAVAILABLE");
   const identity = { from: selection.report.from, to: selection.report.to, token: selection.snapshot.token, browse };
@@ -63,16 +73,19 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
     totalMatches: matches.length, start, rows: matches.slice(start, start + 20), run: selectedRun });
 }
 
-export function createActivityPopulationService(input: {
+type PopulationInput = {
   database: AuthorityDatabase; clock: Pick<Clock, "now" | "nowMs">;
   signingKey?: Uint8Array;
   sourceIdentity?: string;
   descriptors: Parameters<typeof queryActivitySummaries>[2]["descriptors"];
   ledger: Parameters<typeof queryActivitySummaries>[2]["ledger"];
-}) {
+};
+
+type VisitSummary = NonNullable<Parameters<typeof queryActivitySummaries>[3]>;
+
+function populationSource(input: PopulationInput) {
   const { database, clock } = input;
   const signingKey = input.signingKey ?? randomBytes(32);
-  type VisitSummary = NonNullable<Parameters<typeof queryActivitySummaries>[3]>;
   const reports = createActivitySelectionService<VisitSummary>({ database, clock, signingKey,
     ...(input.sourceIdentity === undefined ? {} : { sourceIdentity: input.sourceIdentity }),
     read: (from, to, generatedAt, visit) => queryActivitySummaries(database, { from, to, generatedAt }, input, visit),
@@ -80,8 +93,78 @@ export function createActivityPopulationService(input: {
   });
   const signer = createActivitySnapshotSigner(ActivityPopulationIdentitySchema, "ap1", clock, signingKey);
   const retained = new Map<string, ActivityPopulationSelection>();
-  let retainedPosition: ReturnType<AuthorityDatabase["dashboard"]["runSummaryReadPosition"]>;
-  function* read(rangeInput: unknown, token: { encoded: unknown } | undefined, chunked: boolean): Generator<void, ActivityPopulationSelection, void> {
+  return { database, clock, reports, signer, retained, sourceIdentity: input.sourceIdentity };
+}
+
+type Source = ReturnType<typeof populationSource>;
+type Position = ReturnType<AuthorityDatabase["dashboard"]["runSummaryReadPosition"]>;
+type SelectionToken = { encoded: unknown } | undefined;
+
+function cachedSelection(source: Source, range: string, token: SelectionToken) {
+  const { retained, clock, database } = source;
+  const cached = retained.get(range);
+  const minimumLifeMs = token === undefined ? ACTIVITY_SNAPSHOT_LIFETIME_MS / 2 : 0;
+  if (cached !== undefined && Date.parse(cached.snapshot.expiresAt) > clock.nowMs() + minimumLifeMs
+    && (token === undefined || token.encoded === cached.snapshot.token)
+    && cached.snapshot.sourceIdentity === (source.sourceIdentity ?? database.backup.getSourceDatabaseIdentity())) return cached;
+}
+
+function* buildSelection(source: Source, { from, to }: { from: string; to: string },
+  selected: ReturnType<Source["signer"]["decode"]> | undefined, chunked: boolean) {
+  const { reports, signer } = source;
+  const population: ActivityPopulationRun[] = [];
+  const seen = new Set<string>();
+  const timing = collectSuccessfulActivityTiming();
+  const digest = createHash("sha256").update('{"population":[');
+  const addToPopulation: VisitSummary = row => {
+    if (row.shape === "operation-member" || seen.has(row.runId)) throw new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH");
+    const parsed = Object.freeze(ActivityPopulationRunSchema.parse(row));
+    if (population.length > 0) digest.update(",");
+    digest.update(canonicalJsonStringify(parsed));
+    seen.add(parsed.runId);
+    population.push(parsed);
+    timing.observe(parsed);
+  };
+  const report = chunked
+    ? yield* (selected === undefined ? reports.readChunks(from, to, addToPopulation) : reports.readSelectedChunks(from, to, selected.reportToken, addToPopulation))
+    : selected === undefined ? reports.read(from, to, addToPopulation) : reports.readSelected(from, to, selected.reportToken, addToPopulation);
+  if (population.length !== report.totalRuns) throw new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH");
+  const successfulTiming = [];
+  const check = dashboardReadSlice(chunked);
+  digest.update('],"successfulTiming":[');
+  for (const { workflowId } of report.workflows) {
+    const totals = Object.freeze(ActivitySuccessfulTimingSchema.parse(timing.read(workflowId)));
+    if (successfulTiming.length > 0) digest.update(",");
+    digest.update(canonicalJsonStringify(totals));
+    successfulTiming.push(totals);
+    yield* check();
+  }
+  const populationDigest = digest.update("]}").digest("hex");
+  if (selected !== undefined && populationDigest !== selected.populationDigest) throw new ActivityPopulationError("ACTIVITY_POPULATION_CONTENT_MISMATCH");
+  const { token: reportToken, ...reportIdentity } = report.snapshot;
+  const identity = ActivityPopulationIdentitySchema.parse({ ...reportIdentity, reportToken, populationDigest });
+  const selection: ActivityPopulationSelection = { report, population, successfulTiming, snapshot: { ...identity, token: signer.encode(identity) } };
+  return selection;
+}
+
+function retainSelection({ retained }: Source, range: string, selection: ActivityPopulationSelection) {
+  const { population, successfulTiming, report } = selection;
+  retained.delete(range);
+  if (retained.size === 4) {
+    const oldest = retained.keys().next();
+    if (!oldest.done) retained.delete(oldest.value);
+  }
+  Object.freeze(population);
+  Object.freeze(successfulTiming);
+  deepFreeze(report);
+  Object.freeze(selection.snapshot);
+  retained.set(range, Object.freeze(selection));
+}
+
+function populationReader(source: Source) {
+  const { database, signer, retained } = source;
+  let retainedPosition: Position;
+  return function* read(rangeInput: unknown, token: SelectionToken, chunked: boolean): Generator<void, ActivityPopulationSelection, void> {
     const selected = token === undefined ? undefined : signer.decode(token.encoded);
     const bounds = ActivityPopulationRangeSchema.safeParse(rangeInput);
     if (!bounds.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
@@ -95,58 +178,18 @@ export function createActivityPopulationService(input: {
       retained.clear();
     }
     const range = `${from}/${to}`;
-    const cached = retained.get(range);
-    const minimumLifeMs = token === undefined ? ACTIVITY_SNAPSHOT_LIFETIME_MS / 2 : 0;
-    if (cached !== undefined && Date.parse(cached.snapshot.expiresAt) > clock.nowMs() + minimumLifeMs
-      && (token === undefined || token.encoded === cached.snapshot.token)
-      && cached.snapshot.sourceIdentity === (input.sourceIdentity ?? database.backup.getSourceDatabaseIdentity())) return cached;
-
-    const population: ActivityPopulationRun[] = [];
-    const seen = new Set<string>();
-    const timing = collectSuccessfulActivityTiming();
-    const digest = createHash("sha256").update('{"population":[');
-    const addToPopulation: VisitSummary = row => {
-      if (row.shape === "operation-member" || seen.has(row.runId)) throw new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH");
-      const parsed = Object.freeze(ActivityPopulationRunSchema.parse(row));
-      if (population.length > 0) digest.update(",");
-      digest.update(canonicalJsonStringify(parsed));
-      seen.add(parsed.runId);
-      population.push(parsed);
-      timing.observe(parsed);
-    };
-    const report = chunked
-      ? yield* (selected === undefined ? reports.readChunks(from, to, addToPopulation) : reports.readSelectedChunks(from, to, selected.reportToken, addToPopulation))
-      : selected === undefined ? reports.read(from, to, addToPopulation) : reports.readSelected(from, to, selected.reportToken, addToPopulation);
-    if (population.length !== report.totalRuns) throw new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH");
-    const successfulTiming = [];
-    const check = dashboardReadSlice(chunked);
-    digest.update('],"successfulTiming":[');
-    for (const { workflowId } of report.workflows) {
-      const totals = Object.freeze(ActivitySuccessfulTimingSchema.parse(timing.read(workflowId)));
-      if (successfulTiming.length > 0) digest.update(",");
-      digest.update(canonicalJsonStringify(totals));
-      successfulTiming.push(totals);
-      yield* check();
-    }
-    const populationDigest = digest.update("]}").digest("hex");
-    if (selected !== undefined && populationDigest !== selected.populationDigest) throw new ActivityPopulationError("ACTIVITY_POPULATION_CONTENT_MISMATCH");
-    const { token: reportToken, ...reportIdentity } = report.snapshot;
-    const identity = ActivityPopulationIdentitySchema.parse({ ...reportIdentity, reportToken, populationDigest });
-    const selection: ActivityPopulationSelection = { report, population, successfulTiming, snapshot: { ...identity, token: signer.encode(identity) } };
-    if (position !== undefined && selected === undefined) {
-      retained.delete(range);
-      if (retained.size === 4) {
-        const oldest = retained.keys().next();
-        if (!oldest.done) retained.delete(oldest.value);
-      }
-      Object.freeze(population);
-      Object.freeze(successfulTiming);
-      deepFreeze(report);
-      Object.freeze(selection.snapshot);
-      retained.set(range, Object.freeze(selection));
-    }
+    const cached = cachedSelection(source, range, token);
+    if (cached !== undefined) return cached;
+    const selection = yield* buildSelection(source, bounds.data, selected, chunked);
+    if (position !== undefined && selected === undefined) retainSelection(source, range, selection);
     return selection;
-  }
+  };
+}
+
+export function createActivityPopulationService(input: PopulationInput) {
+  const source = populationSource(input);
+  const { database, reports } = source;
+  const read = populationReader(source);
   function* readSelected(range: unknown, token: unknown, browse: unknown, chunked: boolean): Generator<void, ActivityPopulationSelectedRead, void> {
     const selection = yield* read(range, { encoded: token }, chunked);
     if (chunked) yield;
