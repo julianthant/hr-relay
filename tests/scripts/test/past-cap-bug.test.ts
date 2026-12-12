@@ -34,6 +34,16 @@ describe("past-cap run Bug", () => {
     expect(bug.body).not.toContain("ok.integration");
   });
 
+  it("masks checkout and shard temp directories before truncating published diagnostics", () => {
+    const message = "\u001b[31mMissing\u001b[0m /work/src/a.ts in /dev/shm/relay-tmp.Ab1234/cache and /tmp/log " +
+      "x".repeat(910) + " /dev/shm/relay-tmp.Zy9876/trace";
+    const { bug } = pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/a.integration.test.ts", "failed", message])] });
+    expect(bug.body).toContain("tests/a.integration.test.ts ([shard 1](https://example.test/job/1))");
+    expect(bug.body).toContain("Missing <root>/src/a.ts in <tmp>/cache and <tmp>/log");
+    expect(bug.body).toContain("<tmp>/trace");
+    expect(bug.body).not.toMatch(/\/work|\/dev\/shm|relay-tmp|\/tmp\//u);
+  });
+
   it("names no file when every test passed", () => {
     expect(pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/ok.integration.test.ts", "passed"])] }).files).toEqual([]);
   });
