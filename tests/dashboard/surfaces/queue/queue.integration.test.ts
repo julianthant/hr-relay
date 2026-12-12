@@ -548,6 +548,7 @@ describe("queue and run panel loading and status", () => {
 
   it("says Starting, not Queued, for a queued run that reports a live line", () => {
     const starting = live("queued", { state: "present", value: "Starting a UCPath session" });
+    assert.equal(rowMarkup(starting).match(/aria-label="[^"]+ — starting(?: · [^"]+)?"/gu)?.length, 2);
     assert.match(rowMarkup(starting), /Starting/);
     assert.doesNotMatch(rowMarkup(starting), />Queued</);
     assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: starting })), /Starting/);
@@ -560,10 +561,10 @@ describe("queue and run panel loading and status", () => {
     const absent = { state: "absent", reason: "none" } as const;
     const waitingOnDuo = QueueSurfaceWireSchema.parse({ ...live("awaiting-approval", { state: "present", value: "Waiting for Duo approval" }),
       operatorWait: { state: "present", kind: "duo", system: "ucpath", since: FIXTURE_NOW } });
+    assert.equal(rowMarkup(waitingOnDuo).match(/aria-label="[^"]+ — needs duo(?: · [^"]+)?"/gu)?.length, 2);
     assert.match(rowMarkup(waitingOnDuo), />Needs Duo</);
     assert.doesNotMatch(rowMarkup(waitingOnDuo), />Review</);
     assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: waitingOnDuo })), />Needs Duo</);
-    // The same status and message without the served wait stays an ordinary Review row.
     const review = QueueSurfaceWireSchema.parse({ ...live("awaiting-approval", { state: "present", value: "Waiting for Duo approval" }), operatorWait: { state: "absent" } });
     assert.match(rowMarkup(review), />Review</);
     assert.doesNotMatch(rowMarkup(review), /Needs Duo/);
@@ -579,7 +580,12 @@ describe("queue and run panel loading and status", () => {
 
   it("marks a dry run in the panel header", () => {
     const dry = QueueSurfaceWireSchema.parse({ ...single(), dryRun: true });
-    assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: dry })), /Dry run/);
+    const panel = document.createElement("div");
+    panel.innerHTML = renderToStaticMarkup(createElement(RunStateChips, { row: dry }));
+    assert.match(panel.textContent ?? "", /Dry run/);
+    const mark = panel.querySelector("span[title^='Dry run']");
+    assert.ok(mark);
+    assert.ok(mark.querySelector("svg") === null);
     const real = QueueSurfaceWireSchema.parse({ ...single(), dryRun: false });
     assert.doesNotMatch(renderToStaticMarkup(createElement(RunStateChips, { row: real })), /Dry run/);
   });

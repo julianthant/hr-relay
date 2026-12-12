@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
-import { applyNotificationReads, notificationLead, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { applyNotificationReads, notificationAge, notificationLead, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 function ready(state: NotificationsState) {
   if (state.state !== "ready") throw new Error("Expected ready notifications");
@@ -78,4 +78,18 @@ describe("notification row lead", () => {
   it("falls back to the title when no subject is known", () => {
     assert.equal(notificationLead({ ...row, subject: "", workflow: "" }).lead, "Run failed");
   });
+});
+
+it.each([
+  ["2026-08-02T00:00:00Z"],
+  ["2026-08-02T23:59:59Z"],
+])("shows one elapsed day in the singular at %s", now => {
+  assert.equal(notificationAge("2026-08-01T00:00:00Z", now), "1 day ago");
+});
+
+it.each([
+  ["2026-08-01T23:59:59Z", "23 hr ago"],
+  ["2026-08-03T00:00:00Z", "2 days ago"],
+])("keeps hours and plural days beside the singular day at %s", (now, expected) => {
+  assert.equal(notificationAge("2026-08-01T00:00:00Z", now), expected);
 });

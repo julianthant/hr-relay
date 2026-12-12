@@ -185,11 +185,9 @@ export class RunQueueProjection {
   }
 
   rebuildFromAuthority(turn: YieldTurn): Promise<void>;
-  rebuildFromAuthority(): void;
-  rebuildFromAuthority(turn?: YieldTurn): Promise<void> | undefined {
-    if (turn !== undefined) return this.#fold.rebuildInTurns(turn);
-    this.#fold.rebuild();
-    return undefined;
+  rebuildFromAuthority(preloaded?: Parameters<QueueAuthorityFold["rebuild"]>[0]): ReturnType<QueueAuthorityFold["rebuild"]>;
+  rebuildFromAuthority(input?: YieldTurn | Parameters<QueueAuthorityFold["rebuild"]>[0]): Promise<void> | ReturnType<QueueAuthorityFold["rebuild"]> {
+    return typeof input === "function" ? this.#fold.rebuildInTurns(input) : this.#fold.rebuild(input);
   }
 
   refreshRun(runId: string): void {
