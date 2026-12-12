@@ -1,3 +1,4 @@
+import { storageRestoreAttemptWorkerUrl } from "../process-urls/storage-restore-attempt-worker.js";
 import { DatabaseSync } from "node:sqlite";
 import { testProcessImport } from "../../compiled-process.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
@@ -29,7 +30,6 @@ import type { CredentialStore } from "../../../../src/models/config/credential-s
 import { AuthorityDatabase } from "../synthetic-database-admission.js";
 import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-
 function isNotOurProcess(error: unknown): boolean {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
   return code === "ESRCH" || code === "EPERM";
@@ -110,7 +110,7 @@ export function createStorageRestoreTestWorld() {
     const portOwner = await RuntimeLifetimeLock.acquire(0), port = portOwner.port;
     await portOwner.close();
     let lifetimeLock: RuntimeLifetimeLock | undefined;
-    const child = spawn(process.execPath, ['--import', testProcessImport(), fileURLToPath(new URL('../../../support/processes/storage-restore-attempt-worker.ts', import.meta.url)), String(port), options.crashedHolder === true ? 'crashed-holder' : heldRoot?.kind ?? 'root', ...(accounting === undefined ? [] : [accounting.backupAfterCommit ? 'after' : 'before'])], {
+    const child = spawn(process.execPath, ['--import', testProcessImport(), fileURLToPath(storageRestoreAttemptWorkerUrl), String(port), options.crashedHolder === true ? 'crashed-holder' : heldRoot?.kind ?? 'root', ...(accounting === undefined ? [] : [accounting.backupAfterCommit ? 'after' : 'before'])], {
       cwd: sourceRoot, env: credentialKeychainTestEnvironment({ ...process.env, TMPDIR: scratch }), detached: true,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });

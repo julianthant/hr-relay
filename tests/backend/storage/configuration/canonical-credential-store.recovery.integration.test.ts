@@ -1,3 +1,4 @@
+import { duoCredentialWorkerUrl } from "../../../support/helpers/process-urls/duo-credential-worker.js";
 import { Entry } from "@napi-rs/keyring";
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import assert from "node:assert/strict";
@@ -211,7 +212,7 @@ it("burns a real inherited process allocation when that process exits before rel
   const w = await fixture(false, true);
   let restarted: RuntimeLifetimeLock | undefined, machine: ReturnType<typeof acquireEntrypointAdmission> | undefined, admission: ReturnType<typeof w.f.machine.profiles.admitProfile> | undefined;
   try {
-    const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, new URL("../../../support/processes/duo-credential-worker.ts", import.meta.url),
+    const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, duoCredentialWorkerUrl,
       [w.f.workspace, w.profileId, w.input.credentialId, request, mode, w.clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env) });
     const [first, peer] = await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
     assert.equal(peer.status, 0); assert.equal(peer.signal, null); assert.equal(peer.stderr, "");

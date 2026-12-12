@@ -1,3 +1,4 @@
+import { ecMemberRetryControllerUrl } from "../../support/helpers/process-urls/ec-member-retry-controller.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -11,7 +12,7 @@ import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/
 import { credentialKeychainTestEnvironment } from "../../support/helpers/credential-keychain-fake.js";
 
 const launch = (args: string[]) => spawn(process.execPath,
-  ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/ec-member-retry-controller.ts", import.meta.url)), ...args],
+  ["--import", testProcessImport(), fileURLToPath(ecMemberRetryControllerUrl), ...args],
   { env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
 
 vi.setConfig({ maxConcurrency: Math.min(5, availableParallelism()) });
@@ -23,7 +24,6 @@ beforeAll(async () => {
   const started = performance.now();
   const template = await world.prepareTemplate({ failures: 2 });
   assert.equal(template.seed.failuresRemaining, 1);
-  // The seed budget only changes the next retry. Each owner reopens its own copy of the same profile.
   singleFailure = JSON.stringify({ ...template, seed: { ...template.seed, failuresRemaining: 0 } });
   twoFailures = JSON.stringify(template);
   await world.cleanup();
@@ -31,7 +31,6 @@ beforeAll(async () => {
 });
 afterAll(() => world.releaseSources());
 
-// Start settlement cases first so their extra steps overlap the other crash cases.
 for (const boundary of ["settlement", "settlement-failed", "parent-requested", "resume", "resume-rollback", "resume-failed", "before-commit", "retry", "fence", "commit"]) describe.concurrent(`EC crash at ${boundary}`, () => {
   let owner: ReturnType<typeof launch>;
   let closed: Promise<unknown[]>;

@@ -1,3 +1,4 @@
+import { chatgptCredentialWorkerUrl } from "../../../support/helpers/process-urls/chatgpt-credential-worker.js";
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
@@ -234,7 +235,7 @@ it("independent processes exclude awaited token rotations and release account au
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const repository = createChatGptCredentialRepository({ admission: profile.admission, stateRoot: profile.stateRoot });
   const record: ChatGptCredentialRecord = { schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
-  const child = fork(fileURLToPath(new URL("../../../support/processes/chatgpt-credential-worker.ts", import.meta.url)),
+  const child = fork(fileURLToPath(chatgptCredentialWorkerUrl),
     [profile.workspace, profile.admission.profileBinding.profileId, String(profile.lifetime.port)],
     { execArgv: ["--import", testProcessImport()], env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
   let stderrBytes = 0, closing = false;

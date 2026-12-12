@@ -1,3 +1,5 @@
+import { dashboardSignalChildUrl } from "../../support/helpers/process-urls/dashboard-signal-child.js";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -119,10 +121,12 @@ describe("affected integration tests", () => {
   });
 
   it("selects compose.ctrl-c-mid-run when only the real dashboard signal child changes", () => {
-    const signalChild = { prefixArgs: [join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts")] };
+    const signalChild = { prefixArgs: [fileURLToPath(dashboardSignalChildUrl)] };
     const fixturePath = relative(process.cwd(), signalChild.prefixArgs[0] ?? "");
     const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
     const { root, write, commit } = fixture();
+    const owner = "tests/support/helpers/process-urls/dashboard-signal-child.ts";
+    write(owner, readFileSync(owner, "utf8"));
     write(fixturePath, "export const value = 1;");
     write(test, readFileSync(join(process.cwd(), test), "utf8"));
     write("tests/unrelated.integration.test.ts", "export const value = 1;");

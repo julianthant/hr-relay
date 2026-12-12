@@ -1,3 +1,4 @@
+import { commandCustodyWorkerUrl } from "../../../support/helpers/process-urls/command-custody-worker.js";
 import { fork } from "node:child_process";
 import { once, on } from "node:events";
 import { tmpdir } from "node:os";
@@ -253,7 +254,7 @@ for (const changed of ["abort", "revoked"] as const) it(`leaves no unowned empty
 
 for (const scenario of ["native-close", "stale-release", "launch-rejected"] as const) it(`retains genuine command sources after ${scenario} uncertainty`, async () => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-command-custody-")));
-  const child = fork(fileURLToPath(new URL("../../../support/processes/command-custody-worker.ts", import.meta.url)), [workspace, scenario],
+  const child = fork(fileURLToPath(commandCustodyWorkerUrl), [workspace, scenario],
     { execArgv: ["--import", testProcessImport()], env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const closed = once(child, "close"), events = on(child, "message", { signal: AbortSignal.timeout(scaledMs(20_000)) });
   let stderrBytes = 0;

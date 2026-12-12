@@ -1,3 +1,5 @@
+import { workerCompositionChildUrl } from "../process-urls/worker-composition-child.js";
+import { fileURLToPath } from "node:url";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { vi } from "vitest";
@@ -23,7 +25,6 @@ import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers
 import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import type { SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
-
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -37,7 +38,6 @@ import { WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { admitFixtureSlot } from "../../fixtures/run-lifecycle-fixtures.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, type SessionFactoryHarness } from "../phase1f-executor-harness.js";
-
 
 
 export function createWorkerCompositionTestWorld() {
@@ -252,7 +252,7 @@ export function createWorkerCompositionTestWorld() {
       await logWriter.ready;
       const lifetimeLock = fixture.lifetime;
       for (const index of [1, 2, 3]) {
-        const child = spawn(process.execPath, ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/worker-composition-child.ts"),
+        const child = spawn(process.execPath, ["--import", testProcessImport(), fileURLToPath(workerCompositionChildUrl),
           repoRoot, String(index), clock.now().toISOString(), String(lifetimeLock.port)], { cwd: process.cwd(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
         children.push(child);
         const codes = new Set<string>();

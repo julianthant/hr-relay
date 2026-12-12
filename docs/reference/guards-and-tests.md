@@ -285,7 +285,20 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. For a task push, the planner reads the repository's open
+GitHub issues and requires one trusted issue with an exact `Branch:` match. It resolves explicit
+test filenames in the body against the pushed tree. Missing or ambiguous matches fail planning.
+Named unit and architecture tests enable their suites. Named portable integrations outside the
+usual eight shards get additional duration-packed shards. Named native or serial tests require
+the existing macOS jobs with their normal isolation. The task gate checks those job results.
+
+Child-process callers import the URL from the matching module in
+`tests/support/helpers/process-urls/`. Each module exports one URL relative to its own
+`import.meta.url`. The planner follows runtime imports and literal paths to the fixture.
+The process fixture guard rejects direct path construction in callers. The graph also follows
+direct, segmented and sibling paths in older trees and reports unresolved fixture paths.
+
+Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.

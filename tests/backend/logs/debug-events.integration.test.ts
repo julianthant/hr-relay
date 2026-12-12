@@ -1,3 +1,4 @@
+import { debugEventChildUrl } from "../../support/helpers/process-urls/debug-event-child.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -7,7 +8,7 @@ import { productionWorkerLaunch } from "../../../src/backend/app/composition/das
 import { testProcessImport } from "../../support/compiled-process.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const child = fileURLToPath(new URL("../../support/processes/debug-event-child.ts", import.meta.url));
+const child = fileURLToPath(debugEventChildUrl);
 
 describe("debug events in backend descendants", () => {
   it.each([

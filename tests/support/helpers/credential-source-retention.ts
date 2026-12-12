@@ -1,3 +1,4 @@
+import { credentialSourceRetentionWorkerUrl } from "./process-urls/credential-source-retention-worker.js";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
@@ -17,7 +18,6 @@ import { testProcessImport } from "../compiled-process.js";
 import { scaledMs } from "../time-scale.js";
 import { createBoundProfileFixture } from "./admission-fixture.js";
 import { credentialKeychainTestEnvironment,FakeKeyringEntry } from "./credential-keychain-fake.js";
-
 export type CredentialSourceRetentionCase = "readonly-native-close" | "worker-native-open" | "writer-close" | "duo-read-first" | "duo-read-second" | "stopped-head-close"
   | "protected-source" | "chatgpt-source" | "account-projection" | "stopped-control-snapshot-disposal" | "setup-protected-close" | "startup-upgrade-key-close" | "startup-upgrade-service-inspection"
   | "stopped-upgrade-service" | "stopped-upgrade-command"
@@ -88,7 +88,7 @@ export async function runCredentialSourceRetentionCase(scenario: CredentialSourc
   const setupNonce = stoppedUpgrade || scenario === "worker-native-open" || scenario === "setup-protected-close" || scenario.startsWith("startup-upgrade-") || scenario.startsWith("browser-root-") ? randomUUID() : undefined;
   const setupWorkspace = setupNonce === undefined ? undefined : join(profile.workspace, `.${scenario}-${setupNonce}`);
   if (setupWorkspace !== undefined) mkdirSync(setupWorkspace, { mode: 0o700 });
-  const child = fork(fileURLToPath(new URL("../processes/credential-source-retention-worker.ts", import.meta.url)),
+  const child = fork(fileURLToPath(credentialSourceRetentionWorkerUrl),
     [String(profile.lifetime.port), profile.workspace, profile.admission.profileBinding.profileId, scenario, ...(setupNonce === undefined ? [] : [setupNonce])],
     { execArgv: ["--import", testProcessImport()], env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const held = { profile, child, setupWorkspace }; retainedChildren.add(held);
@@ -155,7 +155,7 @@ export async function runCredentialPublicationCrashCase(boundary: "before" | "af
     updatedAt: "2026-09-06T12:00:00.000Z", entries: { ucpathPassword: { set: "credential-store-private-one" } } });
   const scenario = `protected-crash-${boundary}`, nonce = randomUUID();
   const marker = join(profile.workspace, `.credential-publication-${nonce}.json`);
-  const child = fork(fileURLToPath(new URL("../processes/credential-source-retention-worker.ts", import.meta.url)),
+  const child = fork(fileURLToPath(credentialSourceRetentionWorkerUrl),
     [String(profile.lifetime.port), profile.workspace, profile.admission.profileBinding.profileId, scenario, nonce],
     { execArgv: ["--import", testProcessImport()], env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const held = { profile, child }; retainedChildren.add(held);
@@ -222,7 +222,7 @@ export async function runLogoutSettlementCase(boundary: LogoutSettlementCase, pr
   const ownedSnapshots = new Set<string>();
   async function stage(scenario: string, crash: boolean): Promise<number> {
     childClosureProved = false;
-    const child = fork(fileURLToPath(new URL("../processes/credential-source-retention-worker.ts", import.meta.url)),
+    const child = fork(fileURLToPath(credentialSourceRetentionWorkerUrl),
       [String(port), profile.workspace, profileId, scenario, nonce], { execArgv: ["--import", testProcessImport()],
         env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const closed = once(child, "close");
@@ -315,7 +315,7 @@ export async function runBrowserRootUnknownHandoffCase(): Promise<void> {
   const held = { profile, workspace }; retainedChildren.add(held); let childClosureProved = true;
   async function stage(scenario: "browser-root-unknown-seed" | "browser-root-unknown-resume") {
     childClosureProved = false;
-    const child = fork(fileURLToPath(new URL("../processes/credential-source-retention-worker.ts", import.meta.url)),
+    const child = fork(fileURLToPath(credentialSourceRetentionWorkerUrl),
       [String(profile.lifetime.port), profile.workspace, profile.admission.profileBinding.profileId, scenario, nonce],
       { execArgv: ["--import", testProcessImport()], env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const closed = once(child, "close"), events = on(child, "message", { signal: AbortSignal.timeout(scaledMs(20_000)) });

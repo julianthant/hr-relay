@@ -16,7 +16,7 @@
     "scripts/profiles/seed-copy.ts": 2,
     "scripts/proof/accounts-upgrade-receipt.ts": 1,
     "scripts/release/github.ts": 1,
-    "scripts/test/affected-tests.ts": 2,
+    "scripts/test/affected-tests.ts": 1,
     "scripts/test/ci-plan.ts": 2,
     "scripts/verify/privacy.ts": 1,
     "src/backend/accounts/chatgpt-account-service.ts": 11,

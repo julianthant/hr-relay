@@ -1,3 +1,4 @@
+import { writeFenceOwnerUrl } from "../process-urls/write-fence-owner.js";
 import { testProcessImport } from "../../compiled-process.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from "../../fixtures/phase1c-contract-fixtures.js";
@@ -67,7 +68,7 @@ export async function ownedWorkerLifetimeFixture(world: ReturnType<typeof create
   const now = h.clock.now().toISOString();
   const owner = async (authorityPath = join(h.root, "state.db"), onSpawn?: (child: ChildProcess) => void) => {
     const child = options?.fenceInOwner === true
-      ? spawn(process.execPath, ["--import", testProcessImport(), fileURLToPath(new URL("../../../support/processes/write-fence-owner.ts", import.meta.url)), authorityPath, String(h.lifetime.port)], { stdio: ["pipe", "pipe", "inherit", "ipc"] })
+      ? spawn(process.execPath, ["--import", testProcessImport(), fileURLToPath(writeFenceOwnerUrl), authorityPath, String(h.lifetime.port)], { stdio: ["pipe", "pipe", "inherit", "ipc"] })
       : spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", env: {} });
     children.push(child);
     onSpawn?.(child);

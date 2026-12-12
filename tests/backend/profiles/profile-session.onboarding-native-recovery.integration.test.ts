@@ -1,3 +1,6 @@
+import { profileOnboardingAbortWorkerUrl } from "../../support/helpers/process-urls/profile-onboarding-abort-worker.js";
+import { onboardingClosureHoldWorkerUrl } from "../../support/helpers/process-urls/onboarding-closure-hold-worker.js";
+import { onboardingNativeOrphanOwnerUrl } from "../../support/helpers/process-urls/onboarding-native-orphan-owner.js";
 import { captureProfileCredentialFixture, installPredecessorProfileCredentials } from "../../support/helpers/predecessor-profile-credentials.js";
 import { StartupCrashRecoveryRefusedError } from "../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { ProfileRestoreBrowserCustodyUnprovedError } from "../../../src/backend/storage/maintenance/profile-inventory.js";
@@ -41,7 +44,6 @@ import { manualClock, systemClock } from "../../../src/rules/time/clock.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { scaledMs } from "../../support/time-scale.js";
-
 function ownedBrowserExited(pid:number):boolean {
   try{process.kill(pid,0);return false;}
   catch(error){if(error instanceof Error&&"code" in error&&error.code==="ESRCH")return true;throw error;}
@@ -49,7 +51,6 @@ function ownedBrowserExited(pid:number):boolean {
 async function requireOwnedBrowserExit(pid:number){
   await vi.waitFor(()=>assert.equal(ownedBrowserExited(pid),true,"owned fixture Chromium must exit"),{timeout:1000,interval:10});
 }
-
 it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then recovers only after native closure",async()=>{
   await runtimeLifetimeLock();
   const f=await createHistoricalIncompleteProfileFixture();
@@ -64,7 +65,7 @@ it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then
   const root=join(machine.stateRoot,"browsers","onboarding");mkdirSync(root,{recursive:true,mode:0o700});
   const allocated = createBrowserRoots(machine).beginSignupLaunch({ profileId: operation.profileId, profileRoot: root,
     credentialFingerprint: null, owner: { kind: "signup", operationId: owner.operationId, accountId: owner.accountId, providerGeneration: owner.generation } });
-  const worker=fork(join(process.cwd(),"tests/support/processes/onboarding-native-orphan-owner.ts"),[allocated.input.profileDirectory],{execArgv:["--import",testProcessImport()],stdio:["ignore","pipe","pipe","ipc"]});
+  const worker=fork(fileURLToPath(onboardingNativeOrphanOwnerUrl),[allocated.input.profileDirectory],{execArgv:["--import",testProcessImport()],stdio:["ignore","pipe","pipe","ipc"]});
   worker.stdout?.resume();worker.stderr?.resume();
   let browser:Browser|undefined,browserPid:number|undefined;
   let primary:{error:unknown}|undefined;
@@ -110,7 +111,6 @@ it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then
   if(cleanupErrors.length!==0)throw new AggregateError(primary===undefined?cleanupErrors:[primary.error,...cleanupErrors],"native-orphan-fixture-cleanup-failed");
   if(primary!==undefined)throw primary.error;
 }, scaledMs(60000));
-
 async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy = false, clock = systemClock) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "draft-duo-recovery-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
@@ -543,7 +543,7 @@ for (const boundary of ["erase-plan-fsync", "erase-head-stage"] as const) {
   it(`recovers actual dead-writer process loss after ${boundary} without treating owned abort source as a writer stage`, async () => {
     const f = await privateDraftFixture(); retainDraftBrowserDirectory(f); await f.profile.logout.close(); f.machine.release();
     const port = f.lifetime.port; await f.lifetime.close();
-    const child = fork(fileURLToPath(new URL("../../support/processes/profile-onboarding-abort-worker.ts", import.meta.url)), [f.root, boundary, String(port)],
+    const child = fork(fileURLToPath(profileOnboardingAbortWorkerUrl), [f.root, boundary, String(port)],
       { env: credentialKeychainTestEnvironment(process.env), execArgv: ["--import", testProcessImport()], detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const retained: { root: string; child: typeof child; recoveryLifetime?: RuntimeLifetimeLock } = { root: f.root, child }; retainedProcessLossFixtures.add(retained);
     const closed = once(child, "close"); let stderrBytes = 0; child.stderr?.on("data", (bytes: Buffer) => { stderrBytes += bytes.length; });
@@ -620,7 +620,7 @@ it("close and reopen recovers an unproved Duo browser hold only after the owning
   const root = realpathSync(mkdtempSync(join(tmpdir(), "closure-hold-reopen-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
   const initialLifetime = await runtimeLifetimeLock(), port = initialLifetime.port; await initialLifetime.close();
-  const child = fork(fileURLToPath(new URL("../../support/processes/onboarding-closure-hold-worker.ts", import.meta.url)), [root, String(port)], {
+  const child = fork(fileURLToPath(onboardingClosureHoldWorkerUrl), [root, String(port)], {
     env: credentialKeychainTestEnvironment(process.env), execArgv: ["--import", testProcessImport()], stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const closed = once(child, "close");
   let stderr = ""; child.stderr?.on("data", (bytes: Buffer) => { stderr += bytes.toString(); });

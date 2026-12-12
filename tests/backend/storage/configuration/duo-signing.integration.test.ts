@@ -1,3 +1,4 @@
+import { duoCredentialStoreWorkerUrl } from "../../../support/helpers/process-urls/duo-credential-store-worker.js";
 import { CanonicalCredentialHeadSchema, createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import { z } from "zod";
@@ -139,7 +140,7 @@ it("burns a failed signature request durably, refuses replay after reopening and
 const retainedChildren = new Set<object>();
 it("burns an unacknowledged signature across actual process death and refuses its request ID after restart", async () => {
   const f = await setup();
-  const child = fork(fileURLToPath(new URL("../../../support/processes/duo-credential-store-worker.ts", import.meta.url)),
+  const child = fork(fileURLToPath(duoCredentialStoreWorkerUrl),
     [f.workspace, f.admission.profileBinding.profileId, f.credentialId, f.clock.now().toISOString(), String(f.lifetime.port)],
     { env: credentialKeychainTestEnvironment(process.env), execArgv: ["--import", testProcessImport()], stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const held = { fixture: f, child }; retainedChildren.add(held);

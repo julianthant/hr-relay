@@ -1,3 +1,4 @@
+import { childExecutionCrashWorkerUrl } from "../../../support/helpers/process-urls/child-execution-crash-worker.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -140,7 +141,7 @@ async function launch(fixture: Awaited<ReturnType<typeof prepare>>, mode: "check
   const { lifetime } = profile;
   const { sessionGeneration } = profile.machine.readProfileRegistry();
   const child = spawn(process.execPath, ["--import", testProcessImport(),
-    fileURLToPath(new URL("../../../support/processes/child-execution-crash-worker.ts", import.meta.url)), profile.workspace, mode, String(lifetime.port),
+    fileURLToPath(childExecutionCrashWorkerUrl), profile.workspace, mode, String(lifetime.port),
     "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
     "--profile-id", profileId, "--session-generation", String(sessionGeneration)],
     { env: credentialKeychainTestEnvironment({}), stdio: ["ignore", "pipe", "pipe", "ipc"] });

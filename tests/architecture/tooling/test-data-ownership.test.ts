@@ -1,4 +1,4 @@
-
+import { importedUrls, ownerFor } from "./helpers/process-fixture-urls.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync,readFileSync,realpathSync } from "node:fs";
@@ -7,7 +7,6 @@ import ts from "typescript";
 import { describe,it } from "vitest";
 import { TEST_DATA_CONFIG_PATH,TEST_DATA_LOCAL_CONFIG_PATH,TEST_DATA_LOCAL_EXAMPLE_PATH } from "../../../src/models/config/test-data.js";
 import { gitVisibleFiles,repoRelative,REPO_ROOT } from "../support/helpers/guard-files.js";
-
 function isUnitTest(path: string): boolean {
   return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path)
     && !/\.integration\.test\.(?:ts|js)$/u.test(path)
@@ -26,7 +25,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/integration/separations-run-fixtures.ts",
   "tests/support/fixtures/integration/settings-runtime-corruption-fixtures.ts",
   "tests/support/helpers/integration/storage-recovery-fixture.ts",
-
   "tests/support/fixtures/preflight/corpus.ts",
   "tests/support/helpers/synthetic-storage-admission.ts",
   "tests/support/helpers/admission-fixture.ts",
@@ -50,7 +48,6 @@ const FORBIDDEN_SHARED_IMPORTS: readonly RegExp[] = [
   /^node:sqlite$/u,
 ];
 const IMPORT_SPECIFIER = /(?:from|import)\s*\(?\s*["']([^"']+)["']/gu;
-
 function sourceFiles(roots: readonly string[]): string[] {
   return gitVisibleFiles(roots).filter((path) => /\.(?:ts|tsx|mts|js|mjs)$/u.test(path) && !path.endsWith(".d.ts"));
 }
@@ -99,7 +96,7 @@ const RETENTION_CASE_FILES = [...new Set(RETENTION_CASE_IMPORTS.map(({ module })
 const PROCESS_ENTRYPOINTS = [
   { file: "ec-member-retry-controller.ts", consumers: ["tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts"] },
   { file: "relay-launcher-parent.ts", consumers: ["tests/scripts/dev/relay.windows-native.integration.test.ts"] },
-  { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
+  { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts", "tests/support/processes/relay-launcher-parent.ts"] },
   { file: "relay-acquiring-launcher.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
   { file: "output-lock-holder.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
   { file: "relay-build.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
@@ -238,6 +235,7 @@ function childEntrypointBound(path: string, text: string, file: string): boolean
   const launcherNames = new Set<string>();
   let urlShadowed = false;
   const source = parseSource(path, text);
+  const urls = importedUrls(path, source, file);
   const joinNames = new Set(["join"]);
   for (const declaration of source.statements) {
     if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) continue;
@@ -284,6 +282,7 @@ function childEntrypointBound(path: string, text: string, file: string): boolean
     if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node)
       || ts.isBindingElement(node) || ts.isClassDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node))
       && node.name !== undefined && ts.isIdentifier(node.name)) {
+      urls.delete(node.name.text);
       fileUrlNames.delete(node.name.text);
       inheritedChildNames.delete(node.name.text);
       launcherNames.delete(node.name.text);
@@ -295,12 +294,13 @@ function childEntrypointBound(path: string, text: string, file: string): boolean
   collect(source);
   function canonicalPath(node: ts.Expression, seen = new Set<string>()): boolean {
     if (ts.isIdentifier(node) && !seen.has(node.text)) {
+      if (urls.has(node.text)) return true;
       seen.add(node.text); const initializer = declarations.get(node.text);
       return initializer !== undefined && canonicalPath(initializer, seen);
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && fileUrlNames.has(node.expression.text)) {
       const url = node.arguments[0];
-      return !urlShadowed && node.arguments.length === 1 && url !== undefined && ts.isNewExpression(url) && canonicalPath(url);
+      return !urlShadowed && node.arguments.length === 1 && url !== undefined && (ts.isNewExpression(url) || ts.isIdentifier(url) && urls.has(url.text)) && canonicalPath(url);
     }
     if (ts.isNewExpression(node) && node.expression.getText(source) === "URL" && node.arguments?.length === 2) {
       return ts.isStringLiteral(node.arguments[0])
@@ -405,9 +405,9 @@ describe("test-data ownership", () => {
     }
     assert.equal(processImportViolations("tests/support/helpers/violation.ts", 'import "../processes/startup-upgrade-retention-cases.js";').length, 1);
     assert.deepEqual(files.filter((path) => path !== "tests/architecture/tooling/test-data-ownership.test.ts").flatMap((path) => processImportViolations(path, readFileSync(join(REPO_ROOT, path), "utf8"))), []);
+    const importsByPath = new Map(files.map(path => [path, new Set(importsOf(path).map(item => item.resolved))]));
     for (const entry of PROCESS_ENTRYPOINTS) {
-      const consumers = files.filter((path) => path !== "tests/architecture/tooling/test-data-ownership.test.ts" && !path.startsWith("tests/support/processes/")
-        && readFileSync(join(REPO_ROOT, path), "utf8").includes(entry.file));
+      const consumers = files.filter(path => importsByPath.get(path)?.has(ownerFor(entry.file)));
       assert.deepEqual(consumers.toSorted(), [...entry.consumers].toSorted(), entry.file);
       for (const path of consumers) assert.ok(childEntrypointBound(path, readFileSync(join(REPO_ROOT, path), "utf8"), entry.file), `${path}: ${entry.file} must bind a canonical child entrypoint`);
     }

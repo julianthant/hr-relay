@@ -1,3 +1,4 @@
+import { workbookQueuePeerUrl } from "../../support/helpers/process-urls/workbook-queue-peer.js";
 import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { DatabaseSync } from 'node:sqlite';
@@ -339,7 +340,7 @@ it('drains acknowledged durable admissions from two processes in FIFO order afte
   const { testProcessImport } = await import('../../support/compiled-process.js');
   const root = mkdtempSync(join(tmpdir(), 'relay-workbook-fifo-')); roots.push(root);
   const path = join(root, 'db.sqlite'), f = fixture(path);
-  const peer = (op: WorkbookOperation) => fork(new URL('../../support/processes/workbook-queue-peer.ts', import.meta.url), [path, f.id, JSON.stringify(op)], { execArgv: ['--import', testProcessImport()], stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  const peer = (op: WorkbookOperation) => fork(workbookQueuePeerUrl, [path, f.id, JSON.stringify(op)], { execArgv: ['--import', testProcessImport()], stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
   const first = peer(f.patch('first-peer', '001', 'first'));
   const admission = z.object({ state: z.literal('admitted'), sequence: z.number().int().positive() }).strict();
   const admitted = async (child: ReturnType<typeof peer>) => {
@@ -360,7 +361,6 @@ it('drains acknowledged durable admissions from two processes in FIFO order afte
     f.database.exec('BEGIN IMMEDIATE');
     const completed = Promise.all([exited(first), exited(second)]);
     first.send('drain'); second.send('drain');
-    // The owned transaction prevents either peer from applying its queued write.
     expect(f.database.prepare("SELECT COUNT(*) AS n FROM workbook_operations WHERE receipt_json IS NULL").get()?.n).toBe(2);
     f.database.exec('COMMIT');
     expect(await completed).toEqual([0, 0]);

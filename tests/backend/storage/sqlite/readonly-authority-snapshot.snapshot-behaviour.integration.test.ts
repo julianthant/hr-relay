@@ -1,3 +1,4 @@
+import { ownerImageCloseRetentionUrl } from "../../../support/helpers/process-urls/owner-image-close-retention.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import assert from "node:assert/strict";
 import { z } from "zod";
@@ -412,7 +413,7 @@ it("removes the owner image directory when the scope exits and a later proof rea
 
 for (const mode of ["reader", "doctor"] as const) it(`keeps the owner image and refuses admission when a pinned ${mode} close fails`, async () => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
-  const child = fork(fileURLToPath(new URL("../../../support/processes/owner-image-close-retention.ts", import.meta.url)),
+  const child = fork(fileURLToPath(ownerImageCloseRetentionUrl),
     [String(fixture.lifetime.port), fixture.workspace, fixture.admission.profileBinding.profileId, fixture.path, mode],
     { execArgv: ["--import", testProcessImport()], stdio: ["ignore", "inherit", "inherit", "ipc"] });
   let directory: string | undefined;

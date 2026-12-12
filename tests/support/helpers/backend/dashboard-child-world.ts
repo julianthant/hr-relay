@@ -1,7 +1,9 @@
+import { fixturePoolWorkerUrl } from "../process-urls/fixture-pool-worker.js";
+import { workerStubCliUrl } from "../process-urls/worker-stub-cli.js";
+import { fileURLToPath } from "node:url";
 import { testProcessImport } from "../../compiled-process.js";
 import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createNominatimGeocodeAdapter } from "../../../../src/backend/processing/providers/geocode-adapters.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -16,16 +18,14 @@ export interface RealChildRecord {
   readonly child: ChildProcess;
 }
 
-/** The production worker runtime over the pool's IPC with fixture browser sessions; a barrier directory holds its UCPath searches (see the process). */
 export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-"): WorkerCliLaunchSpec {
   return { environment: credentialKeychainTestEnvironment(process.env), command: process.execPath, cwd: process.cwd(),
-    prefixArgs: Object.freeze(["--import", testProcessImport(), join(process.cwd(), "tests", "support", "processes", "fixture-pool-worker.ts"), String(lifetime.port), barrier]) };
+    prefixArgs: Object.freeze(["--import", testProcessImport(), fileURLToPath(fixturePoolWorkerUrl), String(lifetime.port), barrier]) };
 }
 
-/** Real worker processes (the IPC stub) spawned through the production spawner and its lifetime transfer. */
 export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => void, releaseAdmissionFixture: (root: string) => void) {
   const PL = WorkflowIdSchema.parse("person-lookup");
-  const STUB_CLI_PATH = join(process.cwd(), "tests", "support", "processes", "worker-stub-cli.ts");
+  const STUB_CLI_PATH = fileURLToPath(workerStubCliUrl);
   const REPO_ROOT = process.cwd();
   const roots: string[] = [];
   const cleanups: (() => Promise<void> | void)[] = [];
@@ -81,7 +81,6 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
   }
 
   const cleanup = async () => {
-    // Every stage runs despite failures so children are killed and roots released.
     const errors: unknown[] = [];
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { errors.push(error); } }
     for (const child of liveRealChildren.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");

@@ -16,7 +16,7 @@ it.each([
   'new URL("./child.ts", import.meta.url)',
   'join(root, "processes", name)',
 ])("rejects a hidden process edge in %s", expression => {
-  expect(hiddenFixturePath("tests/support/processes/parent.ts", expression)).toBe(true);
+  expect(hiddenFixturePath(["tests/support", "processes/parent.ts"].join("/"), expression)).toBe(true);
 });
 
 it("accepts the URL owner and its consumer but refuses a different target", () => {

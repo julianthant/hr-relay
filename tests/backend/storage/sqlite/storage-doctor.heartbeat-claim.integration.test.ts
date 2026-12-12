@@ -1,3 +1,4 @@
+import { ownerImageHeartbeatPeerUrl } from "../../../support/helpers/process-urls/owner-image-heartbeat-peer.js";
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -89,7 +90,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     assert.ok(first);
     const renew = () => { first.renew(); heartbeats += 1; resolveHeartbeat?.(); };
     if (otherProcess) {
-      child = fork(fileURLToPath(new URL("../../../support/processes/owner-image-heartbeat-peer.ts", import.meta.url)),
+      child = fork(fileURLToPath(ownerImageHeartbeatPeerUrl),
         [String(a.profile.lifetime.port)],
         { execArgv: ["--import", testProcessImport()], stdio: ["ignore", "inherit", "inherit", "ipc"] });
       const peerProcess = child;
@@ -114,7 +115,7 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     let renewed = 0;
     let renewing = false;
     if (mode === "twelve") {
-      // eslint-disable-next-line @typescript-eslint/unbound-method
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy invokes the original with its receiver.
       const prepare = DatabaseSync.prototype.prepare;
       vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function renewDuringRead(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
         if (!renewing && (this.location() ?? "").includes("relay-readonly-authority-") && renewed < peers.length) {
@@ -205,7 +206,7 @@ it("applies a claim while another process renews a peer claim for the whole clai
 });
 
 it("returns an unhealthy storage-doctor pass instead of a later overlap", async () => {
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy invokes the original with its receiver.
   const run = AuthorityHealthPreflightRunner.prototype.run;
   let healthCalls = 0;
   vi.spyOn(AuthorityHealthPreflightRunner.prototype, "run").mockImplementation(async function unhealthyThenReal(

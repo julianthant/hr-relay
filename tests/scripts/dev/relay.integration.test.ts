@@ -1,3 +1,5 @@
+import { relayAcquiringLauncherUrl } from "../../support/helpers/process-urls/relay-acquiring-launcher.js";
+import { relayDrainChildUrl } from "../../support/helpers/process-urls/relay-drain-child.js";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -58,7 +60,7 @@ async function fixture(mode = "clean") {
     writePrivateStage(join(directory, "broker.interrupted.stage"), Buffer.from("{"));
   }
   const running = startRelay({ lockPort, directory, signals, prepare: async () => undefined,
-    backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, mode],
+    backendArguments: ["--import", testProcessImport(), fileURLToPath(relayDrainChildUrl), root, mode],
     openWindow: async () => { output.push("opened"); if (mode === "window-failure") throw new Error("relay-microsoft-edge-not-found"); },
     write: message => { output.push(message); }, writeError: message => { errors.push(message); },
   });
@@ -133,7 +135,7 @@ it("answers every command from a live launcher and refuses invalid arguments wit
 it("starts a successor after an acquiring launcher is killed while holding the bind", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-killed-launcher-")), directory = join(root, "launcher");
   const acquiring = spawn(process.execPath, ["--import", testProcessImport(),
-    fileURLToPath(new URL("../../support/processes/relay-acquiring-launcher.ts", import.meta.url)), directory, root, String(lockPort)], { stdio: "ignore" });
+    fileURLToPath(relayAcquiringLauncherUrl), directory, root, String(lockPort)], { stdio: "ignore" });
   const closed = new Promise<void>(resolve => { acquiring.once("close", () => { resolve(); }); });
   const signals = new EventEmitter(), output: string[] = [];
   let running: Promise<number> | undefined;
@@ -144,7 +146,7 @@ it("starts a successor after an acquiring launcher is killed while holding the b
     assert.equal(await runRelayCommand(["reopen"], { lockPort, directory }), RELAY_NOT_RUNNING);
     assert.equal(readFileSync(join(directory, "broker.json")).equals(abandoned), true, "a stale reopen leaves the dead owner's broker in place");
     running = startRelay({ lockPort, directory, signals, prepare: async () => undefined, write: () => undefined,
-      backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"],
+      backendArguments: ["--import", testProcessImport(), fileURLToPath(relayDrainChildUrl), root, "clean"],
       openWindow: async () => { output.push("opened"); } });
     await vi.waitFor(() => { assert.ok(output.includes("opened")); });
     assert.equal(readFileSync(join(directory, "broker.json")).equals(abandoned), false);
@@ -301,7 +303,7 @@ it("has a second launcher reopen the winner instead of publishing over it", asyn
   let prepare: (() => void) | undefined;
   const prepared = new Promise<void>(resolve => { prepare = resolve; });
   const opened: string[] = [];
-  const argumentsForChild = ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"];
+  const argumentsForChild = ["--import", testProcessImport(), fileURLToPath(relayDrainChildUrl), root, "clean"];
   const first = startRelay({ lockPort, directory, signals, backendArguments: argumentsForChild, openWindow: async () => { opened.push("first"); },
     prepare: () => { winner = readFileSync(join(directory, "broker.json")); return prepared; }, write: () => undefined,
   });
@@ -332,7 +334,7 @@ it("builds nothing in a start that loses the bind to a holder that has not publi
     await new Promise(resolve => { setTimeout(resolve, 500); });
     await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
     winner = startRelay({ lockPort, directory, signals, prepare: async () => undefined, write: () => undefined, openWindow: async () => { opened.push("winner"); },
-      backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"] });
+      backendArguments: ["--import", testProcessImport(), fileURLToPath(relayDrainChildUrl), root, "clean"] });
     assert.equal(await loser, 0);
     assert.deepEqual(opened, ["winner", "winner"]);
     assert.deepEqual(builds, [], "only the bind owner builds");
@@ -350,7 +352,7 @@ it("lets exactly one of two simultaneous starts build and launch while the other
   const start = (name: string) => runRelayCommand(["start"], { lockPort, directory, signals, write: () => undefined,
     prepare: async () => { builds.push(name); await new Promise(resolve => { setTimeout(resolve, 300); }); },
     openWindow: async () => { opened.push(name); },
-    backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"] });
+    backendArguments: ["--import", testProcessImport(), fileURLToPath(relayDrainChildUrl), root, "clean"] });
   const starts = [start("first"), start("second")];
   try {
     await vi.waitFor(() => { assert.equal(opened.length, 2); }, { timeout: 10_000 });
@@ -364,10 +366,8 @@ it("lets exactly one of two simultaneous starts build and launch while the other
   }
 });
 
-// Two simultaneous starts through one entry, each with no bundle in its folder: a real build writes its output line, so the lines count builds.
 async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>, builds = 1, publishEarlier: (outdir: string, events: string) => void = () => undefined) {
   const root = mkdtempSync(join(tmpdir(), "relay-cold-")), directory = join(root, "launcher"), events = join(root, "events");
-  // Inside the checkout, as dist/backend is, so the bundles resolve packages from its node_modules.
   const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-"));
   const backend = join(root, "backend.cjs");
   writeFileSync(backend, [
@@ -403,7 +403,6 @@ it("builds and launches once from two simultaneous cold relay.cmd starts", { tim
 
 it("rebuilds an incompatible published launcher under the bind before any start imports it", { timeout: 120_000 }, async () => {
   await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }), 1, (outdir, events) => {
-    // A launcher from an earlier source: importing it is recorded beside the launches, and it would answer for the start itself.
     const earlier = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(events)}, "earlier launcher imported\\n");\nexport const runRelayCommand = async () => 7;\n`;
     const generation = join(outdir, "e".repeat(64));
     mkdirSync(join(generation, "app"), { recursive: true });
@@ -423,7 +422,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     calls.push(`load ${generation}`);
     return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return answers.shift() ?? 0; } } satisfies BundledLauncher;
   } };
-  // The owner is mid-publication: another generation is whole and current, and the one it will name is not there yet.
   mkdirSync(join(outdir, "f".repeat(64)));
   writeFileSync(join(outdir, "f".repeat(64), "relay.js"), "");
   writeFileSync(join(outdir, "current"), "f".repeat(64));
@@ -436,7 +434,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     assert.equal(await loser, 0);
     assert.deepEqual(calls, [`load ${join(outdir, named)}`, "reopen without the bind"], "pinned to the named generation, and reopen only");
 
-    // The owner answers and is then lost before the reopen: the start asks the bind again instead of launching.
     calls.length = 0;
     const retried = startRelayFromCheckout(["start"], options);
     await vi.waitFor(() => { assert.equal(sockets.length, 2); });

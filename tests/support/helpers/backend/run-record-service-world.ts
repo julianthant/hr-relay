@@ -1,3 +1,4 @@
+import { runRecordRaceWorkerUrl } from "../process-urls/run-record-race-worker.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -28,7 +29,6 @@ import type { AuthorityLifecycleHooks, AuthorityTerminalizationHooks } from "../
 import { on, once } from "node:events";
 import { fork, type Serializable } from "node:child_process";
 import { z } from "zod";
-
 
 
 export const CANONICAL_WORKER_ID = "person-lookup-worker-1";
@@ -195,7 +195,7 @@ export function createRunRecordServiceTestWorld() {
   ]);
 
   async function raceConnection(data: Serializable, lifetime: RuntimeLifetimeLock) {
-    const worker = fork(new URL("../../../support/processes/run-record-race-worker.ts", import.meta.url), [String(lifetime.port)], {
+    const worker = fork(runRecordRaceWorkerUrl, [String(lifetime.port)], {
       execArgv: ["--import", testProcessImport()], stdio: ["pipe", "pipe", "pipe", "ipc"],
     });
     worker.stdout?.resume(); worker.stderr?.resume();

@@ -1,3 +1,4 @@
+import { relayLauncherParentUrl } from "../../support/helpers/process-urls/relay-launcher-parent.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,7 +24,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
   it("survives closing the launcher console and finishes a held write in its detached backend", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-console-"));
     const parent = spawn(systemPath("conhost.exe"), ["--headless", "--", process.execPath, "--import", testProcessImport(),
-      fileURLToPath(new URL("../../support/processes/relay-launcher-parent.ts", import.meta.url)), root, testProcessImport()],
+      fileURLToPath(relayLauncherParentUrl), root, testProcessImport()],
     { detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     parent.stdout.resume(); parent.stderr.resume();
     let backendPid: number | undefined;
@@ -122,7 +123,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       'process.send({ type: "hrauto-dashboard-ready" });',
       'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
       ""].join("\n"));
-    // The real start and build, pointed at this test's bind, control folder, bundle folder and backend.
     writeFileSync(join(root, "scripts", "dev", "relay-start.ts"), [
       'const { appendFileSync } = require("node:fs");',
       `void import(${JSON.stringify(new URL("../../../scripts/dev/relay-start.ts", import.meta.url).href)}).then(async ({ startRelayFromCheckout }) => {`,

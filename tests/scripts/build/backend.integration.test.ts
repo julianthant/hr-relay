@@ -1,3 +1,5 @@
+import { relayBuildUrl } from "../../support/helpers/process-urls/relay-build.js";
+import { outputLockHolderUrl } from "../../support/helpers/process-urls/output-lock-holder.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -178,8 +180,8 @@ function watched(child: ChildProcess) {
   return { child, lines, line, exited };
 }
 
-const holderProcess = fileURLToPath(new URL("../../support/processes/output-lock-holder.ts", import.meta.url));
-const buildProcess = fileURLToPath(new URL("../../support/processes/relay-build.ts", import.meta.url));
+const holderProcess = fileURLToPath(outputLockHolderUrl);
+const buildProcess = fileURLToPath(relayBuildUrl);
 
 function buildElsewhere(target: string, port: number) {
   return watched(spawn(process.execPath, ["--import", testProcessImport(), buildProcess, target, String(port)], { stdio: ["pipe", "pipe", "inherit"] }));

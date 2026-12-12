@@ -1,3 +1,4 @@
+import { failureResolutionPeerUrl } from "../process-urls/failure-resolution-peer.js";
 import { resolveWriteCommandTarget } from "../../../../src/backend/runs/commands/write-command-target.js";
 import { unusedWorkerPool } from "../backend/unused-worker-pool.js";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
@@ -138,7 +139,7 @@ import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 export async function resolutionPeer(path: string, lifetime: RuntimeLifetimeLock) {
-  const child = fork(fileURLToPath(new URL("../../../support/processes/failure-resolution-peer.ts", import.meta.url)), [path, String(lifetime.port)], { execArgv: ["--import", testProcessImport()], silent: true });
+  const child = fork(fileURLToPath(failureResolutionPeerUrl), [path, String(lifetime.port)], { execArgv: ["--import", testProcessImport()], silent: true });
   let failure = "";
   child.stderr?.on("data", chunk => { failure += String(chunk); });
   const exited = new Promise<void>((resolve, reject) => {

@@ -21,11 +21,21 @@ it("resolves every fixture path reference in the tracked files, including relati
     expect(readFileSync(consumer, "utf8")).toContain(`from "${specifier.startsWith(".") ? "" : "./"}${specifier}"`);
     expect(importers.get(`${folder}/${stem}.ts`)).toContain(owner);
   }
-  const direct = pathReferenceLiterals('new URL("../processes/planted.ts", import.meta.url)');
-  expect(direct).toEqual(["../processes/planted.ts"]);
-  const target = posix.join(folder, "planted.ts");
-  addPathReferences(importers, new Map([[helper, helper], [target, target]]), file => file === helper ? direct : []);
-  expect(importers.get(target)).toContain(helper);
+  const planted = new Map([
+    [helper, 'new URL("../processes/planted.ts", import.meta.url)'],
+    [parent, urlParent], [child, ""], [posix.join(folder, "planted.ts"), ""],
+  ]);
+  const literals = (file: string) => pathReferenceLiterals(planted.get(file) ?? "");
+  addPathReferences(importers, planted, literals);
+  const relative = literals(helper).filter(literal => literal.startsWith("../processes/"));
+  expect(relative.length).toBeGreaterThan(0);
+  for (const literal of relative) {
+    expect(importers.get(posix.join(posix.dirname(helper), literal))).toContain(helper);
+  }
+  const siblings = [...planted.keys()].filter(file => posix.dirname(file) === folder)
+    .flatMap(file => literals(file).filter(literal => literal.startsWith("./")).map(literal => ({ file, target: posix.join(folder, literal) })));
+  expect(siblings.length).toBeGreaterThan(0);
+  for (const { file, target } of siblings) expect(importers.get(target)).toContain(file);
 });
 
 const parent = posix.join(folder, "sibling-parent-fixture.ts");

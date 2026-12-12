@@ -1,3 +1,5 @@
+import { dashboardSignalChildUrl } from "../../../../support/helpers/process-urls/dashboard-signal-child.js";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -29,7 +31,7 @@ import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/o
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 
-const CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
+const CHILD = fileURLToPath(dashboardSignalChildUrl);
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const step of cleanups.splice(0).reverse()) await step(); }, 30_000);
 
