@@ -306,8 +306,14 @@ try {
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
   renameSync(h.f.executable,`${h.f.executable}.parked`);
-  assert.equal((await kernel.executeWorkerPool({ commandId: "33333333-3333-4333-8333-333333333333", requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count", target: { workflowId: personLookupDescriptor.id, expectedVersion: 0 }, payload: { desiredWorkers: 1 } })).state, "applied");
-  assert.equal(children.length, 0, "the plan's start is refused before spawn");
+  const plan = { commandId: "33333333-3333-4333-8333-333333333333", requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count", target: { workflowId: personLookupDescriptor.id, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
+  const refused = await kernel.executeWorkerPool(plan);
+  assert.strictEqual(refused.state, "rejected");
+  assert.match(refused.message, /browser\.assets/u);
+  assert.equal(h.database.authority.workerPools.get(personLookupDescriptor.id), undefined);
+  assert.deepEqual(h.database.authority.workerSlots.list(personLookupDescriptor.id), []);
+  assert.equal(children.length, 0, "the explicit addition refuses before spawn");
+  assert.equal((await kernel.executeWorkerPool({ ...plan, commandId: "33333333-3333-4333-8333-333333333334" }, true)).state, "applied");
   const slot = h.database.authority.workerSlots.list(personLookupDescriptor.id)[0]; assert.ok(slot);
   const command = (id: string) => ({ commandId: id, requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
     family: "worker-browser", type: "spawn-worker", target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version }, payload: { workerId: slot.workerId } });
@@ -325,7 +331,7 @@ await _afterEachFixture0();
 }
 });
 
-it("a planned member whose start preflight refuses serves a not-started card beside its live peer, and the card's Retry starts it", async () => {
+it("a capacity plan serves a not-started card beside its live peer, and the card's Retry requires readiness", async () => {
 try {
 
   const h = await harness(); const children: ScriptedWorkerChild[] = [];
@@ -343,13 +349,13 @@ try {
   const catalog = SERVED_CATALOG;
   const served = () => { projection.rebuildFromTimeline(); return projection.buildDashboardDayWire(h.clock.now().toISOString().slice(0, 10)); };
   const envelope = (commandId: string) => ({ commandId, requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser" });
-  const plan = (commandId: string, desiredWorkers: number) => kernel.executeWorkerPool({ ...envelope(commandId), type: "plan-worker-count",
-    target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version ?? 0 }, payload: { desiredWorkers } });
+  const plan = (commandId: string, desiredWorkers: number, planOnly = false) => kernel.executeWorkerPool({ ...envelope(commandId), type: "plan-worker-count",
+    target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version ?? 0 }, payload: { desiredWorkers } }, planOnly);
 
   assert.equal((await plan("44444444-4444-4444-8444-444444444441", 1)).state, "applied"); assert.equal(children.length, 1);
   renameSync(h.f.executable, `${h.f.executable}.parked`);
-  assert.equal((await plan("44444444-4444-4444-8444-444444444442", 2)).state, "applied", "the plan stays applied when its start is refused");
-  assert.equal(children.length, 1, "the refused member never spawns");
+  assert.equal((await plan("44444444-4444-4444-8444-444444444442", 2, true)).state, "applied", "planning capacity does not require launch readiness");
+  assert.equal(children.length, 1, "planning capacity does not spawn a worker");
 
   const day = served();
   assert.equal(day.workerAuthority.state, "present");
@@ -361,7 +367,7 @@ try {
   assert.deepEqual(added.controls, { basis: { state: "present", value: { lifetimeId: null, version: 0 } } });
   const view = sessionsFromDay(day, catalog, h.clock.now().toISOString());
   assert.equal(view.state, "ready");
-  assert.deepEqual(view.state === "ready" ? view.workers.map(worker => [worker.id, worker.state]) : [], [[peer.workerId, "idle"], [added.workerId, "failed"]]);
+  assert.deepEqual(view.state === "ready" ? view.workers.filter(worker => worker.id === added.workerId) : undefined, [], "a worker with no open window has no card");
 
   const retry = (commandId: string) => CommandRequestSchema.parse({ ...envelope(commandId), type: "retry-worker",
     target: { workerId: added.workerId, workflowId: added.workflowId, lifetimeId: null, expectedVersion: 0 } });

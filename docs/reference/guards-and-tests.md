@@ -94,10 +94,11 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
-Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
-open's injected async dependencies and give each replay fresh state. The harness discovers the
-dependency calls on a successful open, holds each call's result in a separate replay, and starts
-close before letting the open finish. After both settle it checks for retained resources and names
+Add an interleaving case for every new or changed async open, close, or teardown path. Use
+`tests/support/helpers/interleaving-harness.ts` and wrap the injected async dependencies at the
+path under test. Give each replay fresh state. The harness discovers the dependency calls on a
+successful open, holds each call's result in a separate replay, and starts close before letting
+the open finish. After both settle it checks for retained resources and names
 the failing dependency and call position. If the contract requires a resource to be gone at the
 instant close resolves, capture that state in the close callback.
 
@@ -112,6 +113,9 @@ holds the backend memory budget: on the built backend bundle, backend RSS p95 ov
 700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
 taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
 figures.
+
+Dashboard read, storage doctor and timeline log writer workers use a 24 MiB V8 young-generation
+limit. Process RSS also includes the old generation and native allocations.
 
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
@@ -295,6 +299,35 @@ serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
 and syntax errors fail planning. The command emits the plan without running any tests.
 
+On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
+`origin/development`, overlays only the listed test files from the pushed tree and runs the
+listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+classifies every changed test path, including a path with no case change, with
+`project.matchesTestGlob`. A path that no base project matches fails the job with
+`not collected by any Vitest project`. It builds exactly one specification per listed file with the
+matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
+prefix. A parameterized declaration must fail for every
+collected row. A passing, skipped or missing result fails the job unless an exception covers it.
+A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
+`fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary
+names the hook (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
+counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
+needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
+with its reason.
+The job summary records results and exclusions. An empty plan succeeds.
+
+Record one Git trailer for each exception. Match the file and case title exactly as the planner
+prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
+
+```text
+Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}
+Red-On-Base-Exception: {"all":true,"reason":"Moves tests with no behavior change"}
+```
+
+CI reads trailers from every non-merge commit in `<merge-base>..HEAD`. An exception remains in
+effect after Fleet merges development into the task branch. Malformed trailers or exceptions
+that match no planned case fail the job and name the commit.
+
 All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
 same key. Development has no shared admission lane. Staging admits one complete reusable call
@@ -428,6 +461,10 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
+restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
+Read deadlines abort the underlying request.
+
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
@@ -485,6 +522,19 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 `pr.yml`, `staging.yml` and `production.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
+
+`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
+and fails on:
+
+- `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
+  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+- a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
+- a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
+  or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
+  "relative to" folder or beside an earlier path in the cell. In other cells a path with a folder resolves from the
+  row's folder or its parents, that section folder, the root or `src/`. A bare name, and every path in prose, matches
+  the end of any tracked path. `dist/`, `node_modules/`, `.work/` and `*.local.json` are not checked.
 
 Removal names where the invariant goes and updates its inventory entry and consumers in the same
 change. The manifest protects against accidental removal or glob orphaning. It cannot prevent a

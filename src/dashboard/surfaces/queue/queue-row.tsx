@@ -23,7 +23,6 @@ import {
 import { rowPresentation, splitRowTitle, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-/** ── small row pieces ────────────────────────────────────────────────────── */
 
 function QueueProgress({ steps }: { steps: RowView["steps"] }) {
   return (
@@ -35,7 +34,6 @@ function QueueProgress({ steps }: { steps: RowView["steps"] }) {
       {steps.map((step) => (
         <span key={step.id} title={step.title} className={cn("h-1.5 min-w-0 flex-1 rounded-full", step.tone,
           step.moving && "relative overflow-hidden bg-ui-info/25")}>
-          {/* Reduced motion stops the pulse and leaves a half-filled segment, unlike done or pending. */}
           {step.moving && <span aria-hidden data-queue-step-running
             className="absolute inset-y-0 left-0 w-1/2 animate-pulse bg-ui-info motion-reduce:animate-none" />}
         </span>
@@ -44,7 +42,6 @@ function QueueProgress({ steps }: { steps: RowView["steps"] }) {
   );
 }
 
-/** One provenance line; unusually long aliases yield before the clock and controls. */
 function RowFooterLine({
   surface,
   actions,
@@ -91,7 +88,6 @@ function RowFooterLine({
           selectedRunId={String(surface.runId)}
           onSelect={onSelect}
         />
-        {/* The compact alias is display-only; the tooltip retains the exact trace. */}
         <span className="min-w-0 truncate text-[color:var(--ds-fg-secondary)] max-[1099px]:hidden" title={surface.traceId}>
           {runDisplayId(surface.runId, surface.traceId)}
         </span>
@@ -112,7 +108,6 @@ function RowFooterLine({
   );
 }
 
-/* ── the row ─────────────────────────────────────────────────────────────── */
 
 export function QueueRow({
   outcome,
@@ -146,7 +141,7 @@ export function QueueRow({
   const isOperation = memberSurface !== undefined;
   const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members, membersOf) : [];
   const membersVisible = batch !== undefined || memberLines.length > 0;
-  const view = rowPresentation(surface, { actions, batch, membersVisible });
+  const view = rowPresentation(surface, { actions, batch, membersVisible, ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }) });
   const { badge: { status }, chips, steps, subline } = view;
   const announcing = useAttentionAnnounce(status);
   const parent = batch === undefined ? surface.parent ?? undefined : undefined;
@@ -212,7 +207,6 @@ export function QueueRow({
                   <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
                   {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
                 </RenameableTitle>
-                {/* Name workflow ownership only when the surface mixes workflows. */}
                 {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
                   <span className={chips.workflow}>
                     {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
@@ -227,7 +221,7 @@ export function QueueRow({
                     <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
                   </span>}
                   <StatusBadge status={status} presentation="queue" />
-                  <span data-queue-member-count className={view.batchCount.className} title="People finished without failing on this day">
+                  <span data-queue-member-count className={view.batchCount.className} title="People who completed on this day">
                     {view.batchCount.text}
                   </span>
                 </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}
@@ -235,7 +229,6 @@ export function QueueRow({
               </div>
             </div>
 
-            {/* Group previews supply identity only while their member list is hidden; absent previews invent no names. */}
             {isOperation
               && surface.surfaceKind === "operation"
               && !membersVisible
@@ -267,7 +260,6 @@ export function QueueRow({
                   target={target}
                   {...(onAction === undefined ? {} : { onAction })}
                   className="ml-auto shrink-0"
-                  /* Do not offer jumps to evidence the current card already renders. */
                   {...(status === "failed"
                     ? { omitKeys: ["open-failure", "reupload"] }
                     : status === "parked"
@@ -299,7 +291,6 @@ export function QueueRow({
 
             {batch === undefined && <StartedByLine surface={surface} />}
 
-            {/* Render only served links and receipt facts; never infer an extracted-person count from arbitrary output arrays. */}
             {batch === undefined && (parent !== undefined || view.linkedRuns.length > 0 || surface.facts.state === "present") && (
               <div
                 className={cn(
@@ -353,7 +344,6 @@ export function QueueRow({
   );
 }
 
-/** The row names carry the gate age, so they tick here; the row inside them keeps its last render. */
 function QueueRowGroup({ surface, nowIso, ...props }: ComponentPropsWithoutRef<"div"> & { surface: QueueSurfaceWire; nowIso: string }) {
   const name = useQueueRowName(surface, nowIso);
   return <div aria-label={name} {...props} />;
@@ -363,7 +353,6 @@ function QueueRowOpen({ surface, nowIso, ...props }: ComponentPropsWithoutRef<ty
   return <BareButton {...props} aria-label={useQueueRowName(surface, nowIso)} />;
 }
 
-/** A run's elapsed or settled duration ticks here so its row does not re-render every second. */
 function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTiming>[0]; nowIso: string }) {
   const text = useServedView(nowIso, now => runTiming(surface, now, isTerminalQueueStatus)?.text);
   return <span className="shrink-0 whitespace-nowrap" title={runTiming(surface, nowIso, isTerminalQueueStatus)?.title}>{text}</span>;

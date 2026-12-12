@@ -7,7 +7,7 @@ import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflo
 import { FIXTURE_DAY_WIRE, FIXTURE_NOW, FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
-it("lists no settled worker that has no current run", () => {
+it("lists no settled worker that has no current run or window", () => {
   const day = FIXTURE_DAY_WIRE;
   const [running, , starting, settled] = day.workerCards;
   assert(settled.state === "failed" && settled.currentRun.state !== "present");
@@ -16,16 +16,16 @@ it("lists no settled worker that has no current run", () => {
   const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
   const view = sessionsFromDay({ ...day, workerCards: [running, ended, starting] }, catalog, FIXTURE_NOW);
   assert(view.state === "ready");
-  assert.deepEqual(view.workers.map(member => member.id), [running.workerId, starting.workerId]);
+  assert.deepEqual(view.workers.map(member => member.id), [running.workerId]);
   const alone = sessionsFromDay({ ...day, workerCards: [ended] }, catalog, FIXTURE_NOW);
   assert(alone.state === "ready");
   assert.equal(alone.workers.length, 0);
   const notStarted = sessionsFromDay({ ...day, workerCards: [{ ...settled, stopReason: "not-started" as const }] }, catalog, FIXTURE_NOW);
   assert(notStarted.state === "ready");
-  assert.equal(notStarted.workers.length, 1);
+  assert.equal(notStarted.workers.length, 0);
 });
 
-it("shows a newly served worker as it starts and attaches its run and browsers when ready", () => {
+it("lists a newly served worker only once its browser window opens and attaches its run and browsers", () => {
   const day = FIXTURE_DAY_WIRE;
   const [running, , starting, ended] = day.workerCards;
   assert(running.currentRun.state === "present");
@@ -36,8 +36,8 @@ it("shows a newly served worker as it starts and attaches its run and browsers w
   const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
   const first = sessionsFromDay({ ...day, workerCards: [ended, starting] }, catalog, FIXTURE_NOW);
   assert(first.state === "ready");
-  assert.deepEqual(first.workers.map(member => member.id), [starting.workerId]);
-  assert.deepEqual(sessionTallies(first.workers).filter(tally => tally.count > 0), [{ state: "starting", count: 1 }]);
+  assert.deepEqual(first.workers, []);
+  assert.deepEqual(sessionTallies(first.workers).filter(tally => tally.count > 0), []);
 
   const next = sessionsFromDay({ ...day, workerCards: [ended, { ...starting, state: "running", currentRun: running.currentRun,
     browsers: running.browsers }] }, catalog, FIXTURE_NOW);

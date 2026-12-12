@@ -71,12 +71,15 @@ it("returns a changed observation before browser preparation or claim once every
   } finally { await dispose(); }
 });
 
-it("returns a timeout refusal before browser preparation or claim, and does not throw", async () => {
+it("names only the timed-out check before browser preparation or claim", async () => {
   let armed = false, observations = 0, preparations = 0;
   try {
     const h = await harness(runners => runners.map(runner => runner.check !== "authority.health" ? runner : {
       ...runner, async run(context) {
-        if (armed) { observations++; throw new PreflightRunnerTimeoutError(runner.check, 1_000); }
+        if (armed) {
+          observations++;
+          throw new Error("Private detector context", { cause: new PreflightRunnerTimeoutError(runner.check, context.timeoutMs) });
+        }
         return runner.run(context);
       },
     }));
@@ -89,7 +92,7 @@ it("returns a timeout refusal before browser preparation or claim, and does not 
     armed = true;
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
-    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", runId: original.envelope.runId });
+    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", summary: "authority.health", runId: original.envelope.runId });
     assert.equal(observations, 1); assert.equal(preparations, 0);
     assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
     assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
@@ -221,6 +224,29 @@ it("returns a blocked refusal when preparation cannot verify readiness", async (
     assert.equal(preparations, 0);
     assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
     assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+  } finally { await dispose(); }
+});
+
+it("reports none eligible when another actor takes the selected run while detectors fail to verify readiness", async () => {
+  let armed = false, takeRun: () => void = () => undefined;
+  try {
+    const h = await harness(runners => runners.map(runner => runner.check !== "authority.health" ? runner : {
+      ...runner, async run(context) {
+        if (armed) { takeRun(); throw new Error("detector could not verify"); }
+        return runner.run(context);
+      },
+    }));
+    await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress);
+    assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
+    const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0]; assert.ok(original);
+    const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
+      workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
+    const request = { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) };
+    takeRun = () => { assert.ok(h.lifecycle.pause({ commandId: randomUUID(), runId: original.envelope.runId, expectedVersion: original.version }).state === "applied"); };
+    armed = true;
+    const result = await claimWithPreflight({ candidateCurrent: run => h.database.authority.runs.get(run.envelope.runId)?.version === run.version,
+      preflight: h.preflight, signal: signal(), claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => undefined });
+    assert.deepEqual(result, { state: "refused", refusal: { reason: "none-eligible" } });
   } finally { await dispose(); }
 });
 

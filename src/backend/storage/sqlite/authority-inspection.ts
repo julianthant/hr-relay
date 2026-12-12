@@ -45,7 +45,6 @@ export function authorityContentFingerprint(database: DatabaseSync, excludedUpgr
   }
   if (observer === undefined) return owned.finish();
 }
-
 function pendingCounts(database: DatabaseSync) {
   const count = (sql: string): number => CountRowSchema.parse(database.prepare(sql).get()).count;
   return {
@@ -74,7 +73,6 @@ export function expectedNativeSchema(version: number, withoutRunSearch: boolean)
     return schema;
   } finally { expected.close(); }
 }
-
 export function runSearchDefinitions(version: number): readonly string[] {
   const expected = new DatabaseSync(":memory:");
   try {
@@ -83,7 +81,6 @@ export function runSearchDefinitions(version: number): readonly string[] {
     return version >= RUN_SEARCH_FTS_SCHEMA_VERSION ? ["DELETE FROM run_search_fts", ...definitions] : definitions;
   } finally { expected.close(); }
 }
-
 export function nonProjectionFingerprint(database: DatabaseSync): string {
   const fingerprint = createAuthorityFingerprint();
   for (const table of migrationTableNames(readIntPragma(database, "user_version"))) {
@@ -96,7 +93,6 @@ export function nonProjectionFingerprint(database: DatabaseSync): string {
   }
   return fingerprint.finish();
 }
-
 export function assertPublishedAssistantNumbering(database: DatabaseSync): void {
   const version = readIntPragma(database, "user_version");
   if (version < 23 || version > ASSISTANT_GRANT_RETIREMENT_VERSION) return;
@@ -120,6 +116,7 @@ export const upgradeInspections = new AsyncLocalStorage<{
   active: boolean;
   images: Map<string, VerifiedUpgradeImage>;
   backupCopies: Map<string, NativeInspection>;
+  shutdownBackupSourcePath: string | undefined;
 }>();
 
 export function inspectNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas = false,
@@ -136,19 +133,26 @@ export function checkSqliteIntegrity(database: DatabaseSync): void {
   const foreignKeyFailures = database.prepare("PRAGMA foreign_key_check").all();
   if (foreignKeyFailures.length > 0) throw authorityIntegrityError(`authority database foreign-key validation failed for ${String(foreignKeyFailures.length)} row(s)`);
 }
-
 function assertRunSearchFts(database: DatabaseSync): void {
   if (database.prepare("SELECT v FROM run_search_fts_config WHERE k='secure-delete'").get()?.v !== 1)
     throw new Error("run-search-fts-secure-delete-disabled");
   if (database.prepare(RUN_SEARCH_FTS_MISMATCH_SQL).get() !== undefined) throw new Error("run-search-fts-projection-mismatch");
 }
-
 export function checkInspectionPragmas(database: DatabaseSync, requireOperationalPragmas: boolean): void {
   if (readIntPragma(database, "foreign_keys") !== 1) throw new Error("authority database foreign keys are disabled");
   if (requireOperationalPragmas) {
     if (readTextPragma(database, "journal_mode") !== "wal") throw new Error("authority database is not using WAL mode");
     if (readIntPragma(database, "synchronous") !== 2) throw new Error("authority database synchronous mode is not FULL");
   }
+}
+
+function reusableBackupInspection(scope: NonNullable<ReturnType<typeof upgradeInspections.getStore>>, digest: string,
+  database: DatabaseSync, schemaVersion: number): NativeInspection | undefined {
+  if (scope.shutdownBackupSourcePath === undefined) return scope.backupCopies.get(digest);
+  const source = scope.images.get(scope.shutdownBackupSourcePath);
+  if (source?.kind !== "snapshot" || source.digest !== digest || source.inspection.schemaVersion !== schemaVersion) return undefined;
+  checkSqliteIntegrity(database);
+  return source.inspection;
 }
 
 function inspectNativeAuthorityImage(database: DatabaseSync, expectedSchemaVersion: number, requireOperationalPragmas: boolean,
@@ -176,7 +180,7 @@ function inspectNativeAuthorityImage(database: DatabaseSync, expectedSchemaVersi
     }
   }
   const digest = backupCopy || basename(image.path) === "state.db" ? upgradeImageDigest(database) : undefined;
-  const backupInspection = backupCopy && digest !== undefined ? scope.backupCopies.get(digest) : undefined;
+  const backupInspection = backupCopy && digest !== undefined ? reusableBackupInspection(scope, digest, database, expectedSchemaVersion) : undefined;
   const verified = previous?.kind === "committed" && previous.digest === digest
     ? previous.inspection : backupInspection;
   let inspection: NativeInspection;
@@ -190,7 +194,6 @@ function inspectNativeAuthorityImage(database: DatabaseSync, expectedSchemaVersi
   scope.images.set(image.path, { kind: "snapshot", marker: image.marker, digest, inspection: structuredClone(inspection) });
   return inspection;
 }
-
 function upgradeImageDigest(database: DatabaseSync): string | undefined {
   if (!database.isTransaction) return undefined;
   const image = startupImageDigest(database);
@@ -213,7 +216,6 @@ export function commitVerifiedUpgrade(database: DatabaseSync, path: string, insp
   database.exec("COMMIT");
   if (scope?.active && verified !== undefined) scope.images.set(path, { kind: "committed", ...verified });
 }
-
 function verifyReferenceProjection(database: DatabaseSync, version: number): boolean {
   const unchanged = version === CURRENT_AUTHORITY_SCHEMA_VERSION && confirmReadinessProjections(() =>
     database.prepare(ORDERED_RUN_REFERENCES_SQL).iterate());
@@ -246,7 +248,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
     full(fingerprint);
   });
   const unchangedDependencies = verifyReferenceProjection(database, schemaVersion);
-  inspectStoredData(() => validateNotificationMetadata(database));
+  inspectStoredData(() => validateNotificationMetadata(database, schemaVersion));
   const violations = unchangedDependencies ? [] : invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {
@@ -260,7 +262,6 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
 export function assertReadLaneDatabase(database: DatabaseSync): void {
   withoutNativeRecordReadMemo(() => checkNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, false, false, true));
 }
-
 function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION, requireOperationalPragmas = false,
   missingRunSearch = false, workbookPayloads = true) {
   const fingerprint = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !missingRunSearch ? createAuthorityFingerprint() : undefined;
@@ -291,7 +292,6 @@ function verifyNativeAuthority(database: DatabaseSync, expectedSchemaVersion: nu
     counts: pendingCounts(database),
   });
 }
-
 export function inspectOpenDatabase(database: DatabaseSync, requireOperationalPragmas: boolean, workbookPayloads = true, proof?: StartupInspectionProof): AuthorityCopyInspection {
   const startup = proof?.inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? proof : undefined;
   return AuthorityCopyInspectionSchema.parse(inspectReadinessImage({ startup, digest: () => {

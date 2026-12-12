@@ -115,6 +115,26 @@ describe("Settings > Account Security group", () => {
     assert.ok(value); assert.equal(value.querySelectorAll("*").length, 1);
   });
 
+  it("cancels the stalled key read and recovers the lost removal reply", async () => {
+    let reads = 0, aborts = 0;
+    await mount({ duoKeys: { change: async () => { throw new Error("reply lost"); }, read: async (signal?: AbortSignal) => {
+      reads++;
+      if (reads === 1) return { revision: 1, keys: [key] };
+      if (reads > 2) return { revision: 2, keys: [] };
+      signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise(() => undefined);
+    } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await confirmRemoval();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+      assert.equal(aborts, 1);
+      assert.equal(button("Remove Relay Work Key") === null, true);
+      assert.ok(button("Set up"));
+      assert.doesNotMatch(text(), /Duo key change could not be confirmed/u);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("names the key in confirmation and offers setup after the last key is removed", async () => {
     const change = vi.fn(async () => ({ state: "changed" as const, snapshot: { revision: 2, keys: [] } }));
     await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change } });
