@@ -66,19 +66,21 @@ function importedHelper(path: string, specifier: string, candidates: ReadonlySet
   return candidates.has(helper) ? helper : undefined;
 }
 
+const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".mtsx", ".ctsx", ".mjsx", ".cjsx"];
+
 function stepImports(root: string, candidates: ReadonlySet<string>) {
   const importViolations: string[] = [];
   const folders = new Set([...candidates].map(path => posix.dirname(path)));
   const names = [...folders].map(folder => "/" + posix.basename(folder));
-  const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root).map(path => relative(root, path));
+  const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root, { extensions }).map(path => relative(root, path));
   const imports = new Map<string, string[]>();
   for (const raw of paths) {
     const path = normalizeSourcePath(raw);
-    if (!/\.[cm]?[jt]sx?$/u.test(path)) continue;
+    if (!extensions.includes(posix.extname(path))) continue;
     const workflow = path.startsWith(WORKFLOWS_ROOT + "/");
     if (!workflow && !candidates.size) continue;
     const content = readFileSync(join(root, path), "utf8");
-    if (!workflow && !content.includes("\\") && !names.some(name => content.includes(name))) continue;
+    if (!workflow && !/[\\+]|\$\{/u.test(content) && !names.some(name => content.includes(name))) continue;
     const local: string[] = [];
     const { references, violations } = moduleReferences(path, content);
     importViolations.push(...violations);

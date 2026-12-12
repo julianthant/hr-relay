@@ -35,34 +35,83 @@ function requireArgument(node: ts.Node) {
   return undefined;
 }
 
-function binaryTargets(node: ts.BinaryExpression) {
-  const operator = node.operatorToken.kind;
-  if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
-    return [node.left, node.right];
-  }
-  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.CommaToken
-    || operator === ts.SyntaxKind.EqualsToken || operator === ts.SyntaxKind.BarBarEqualsToken
-    || operator === ts.SyntaxKind.QuestionQuestionEqualsToken || operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) {
-    return [node.right];
-  }
-  return [];
+const unknownValue = Symbol("unknown");
+type Value = string | number | boolean | null | undefined | typeof unknownValue;
+
+function literalValue(node: ts.Node): Value {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+  if (ts.isVoidExpression(node) || (ts.isIdentifier(node) && node.text === "undefined")) return undefined;
+  return unknownValue;
 }
 
-function outsideTargets(node: ts.Node, typeOnly: boolean, references: Reference[]): void {
-  if (ts.isStringLiteralLike(node)) references.push({ specifier: node.text, typeOnly });
-  else if (ts.isParenthesizedExpression(node) || ts.isAssertionExpression(node)
-    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node)) {
-    outsideTargets(node.expression, typeOnly, references);
-  } else if (ts.isConditionalExpression(node)) {
-    outsideTargets(node.whenTrue, typeOnly, references);
-    outsideTargets(node.whenFalse, typeOnly, references);
-  } else if (ts.isParenthesizedTypeNode(node)) {
-    outsideTargets(node.type, typeOnly, references);
-  } else if (ts.isLiteralTypeNode(node)) {
-    outsideTargets(node.literal, typeOnly, references);
-  } else if (ts.isBinaryExpression(node)) {
-    for (const target of binaryTargets(node)) outsideTargets(target, typeOnly, references);
+function addValues(left: Value, right: Value): Value {
+  if (left === unknownValue || right === unknownValue) return unknownValue;
+  if (typeof left === "string" || typeof right === "string") return String(left) + String(right);
+  return Number(left) + Number(right);
+}
+
+function templateValues(node: ts.TemplateExpression): Value[] {
+  let values: Value[] = [node.head.text];
+  for (const span of node.templateSpans) {
+    const parts = outsideValues(span.expression);
+    values = values.flatMap(prefix => parts.map(part => addValues(addValues(prefix, part), span.literal.text)));
   }
+  return values;
+}
+
+function binaryValues(node: ts.BinaryExpression): Value[] {
+  const operator = node.operatorToken.kind;
+  if (operator === ts.SyntaxKind.CommaToken || operator === ts.SyntaxKind.EqualsToken
+    || operator === ts.SyntaxKind.BarBarEqualsToken || operator === ts.SyntaxKind.QuestionQuestionEqualsToken
+    || operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) return outsideValues(node.right);
+
+  const left = outsideValues(node.left);
+  if (operator === ts.SyntaxKind.PlusToken) {
+    const right = outsideValues(node.right);
+    return left.flatMap(a => right.map(b => addValues(a, b)));
+  }
+  if (operator === ts.SyntaxKind.BarBarToken) return selectValues(left, value => !value, node.right);
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return selectValues(left, Boolean, node.right);
+  if (operator === ts.SyntaxKind.QuestionQuestionToken) return selectValues(left, value => value === null || value === undefined, node.right);
+  return [unknownValue];
+}
+
+function selectValues(left: Value[], useRight: (value: Value) => boolean, right: ts.Node): Value[] {
+  const values = left.filter(value => value === unknownValue || !useRight(value));
+  if (left.some(value => value === unknownValue || useRight(value))) values.push(...outsideValues(right));
+  return values;
+}
+
+function unaryValue(operator: ts.PrefixUnaryOperator, value: Value): Value {
+  if (value === unknownValue) return unknownValue;
+  if (operator === ts.SyntaxKind.ExclamationToken) return !value;
+  if (operator === ts.SyntaxKind.MinusToken) return -Number(value);
+  if (operator === ts.SyntaxKind.PlusToken) return Number(value);
+  return unknownValue;
+}
+
+function outsideValues(node: ts.Node): Value[] {
+  if (ts.isParenthesizedExpression(node) || ts.isAssertionExpression(node)
+    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node)) {
+    return outsideValues(node.expression);
+  }
+  if (ts.isPrefixUnaryExpression(node)) return outsideValues(node.operand).map(value => unaryValue(node.operator, value));
+  if (ts.isConditionalExpression(node)) {
+    const conditions = outsideValues(node.condition);
+    const values: Value[] = [];
+    if (conditions.some(value => value === unknownValue || Boolean(value))) values.push(...outsideValues(node.whenTrue));
+    if (conditions.some(value => value === unknownValue || !value)) values.push(...outsideValues(node.whenFalse));
+    return values;
+  }
+  if (ts.isParenthesizedTypeNode(node)) return outsideValues(node.type);
+  if (ts.isLiteralTypeNode(node)) return outsideValues(node.literal);
+  if (ts.isBinaryExpression(node)) return binaryValues(node);
+  if (ts.isTemplateExpression(node)) return templateValues(node);
+  return [literalValue(node)];
 }
 
 export function moduleReferences(path: string, content: string): ModuleScan {
@@ -75,12 +124,12 @@ export function moduleReferences(path: string, content: string): ModuleScan {
     const target = argument ? argument.target : requireArgument(node);
     if (argument && target && ts.isStringLiteral(target)) {
       references.push({ specifier: target.text, typeOnly: argument.typeOnly });
-    } else if (argument || target) {
-      if (workflow) {
-        const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-        violations.push(`${path}:${line}: module reference must be a bare string literal`);
-      } else if (target) {
-        outsideTargets(target, argument?.typeOnly === true, references);
+    } else if (workflow && (argument || target)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      violations.push(`${path}:${line}: module reference must be a bare string literal`);
+    } else if (target) {
+      for (const specifier of new Set(outsideValues(target))) {
+        if (typeof specifier === "string") references.push({ specifier, typeOnly: argument?.typeOnly === true });
       }
     }
     ts.forEachChild(node, visit);
