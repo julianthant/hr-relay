@@ -191,23 +191,30 @@ function prepareRow(input: QueueRowInput) {
 
 type PreparedRow = ReturnType<typeof prepareRow>;
 
-function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
+function rowMetadata(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
   const queued = run.envelope;
-  const { admission } = state;
   return {
     runId: queued.runId,
     itemId: queued.itemId,
     ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
     traceId: queued.traceId,
     attempt: queued.attempt,
-    parent: parentWire(read, run),
-    ...(admission === undefined ? {} : { actorId: admission.actorId }),
-    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
     descriptorVersion: queued.descriptorVersion,
     descriptorHash: queued.contractFingerprint,
     configFingerprint: queued.configFingerprint,
     resolvedInstances: Object.entries(queued.resolvedInstance).map(([system, instance]) => ({ system, instance })),
+  };
+}
+
+function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
+  const queued = run.envelope;
+  const { admission } = state;
+  return {
+    ...rowMetadata(run, descriptor),
+    parent: parentWire(read, run),
+    ...(admission === undefined ? {} : { actorId: admission.actorId }),
+    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
   };
 }
 
@@ -302,11 +309,31 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
   });
 }
 
+function unreadableRow({ run, read, deps }: QueueRowInput) {
+  const { envelope } = run;
+  const status = read.status(run, null);
+  const absent = { state: "absent", reason: ERROR_CATALOG.RUN_UNREADABLE.text };
+  const warningVerdict: WarningVerdict = { kind: "withheld", reason: absent.reason };
+  const value = {
+    ...rowMetadata(run, deps.descriptors.resolve(envelope.workflow)),
+    parent: null, dryRun: envelope.dryRun, priority: envelope.priority, linkedRuns: [],
+    runNumber: run.runNumber === undefined ? absent : { state: "present", value: run.runNumber },
+    session: absent, startedAt: envelope.enqueuedAt, updatedAt: run.updatedAt, endedAt: endedAt(run, status),
+    gateOpenedAt: absent, title: "Run unreadable", displayName: absent, subtitle: absent, facts: absent,
+    status, operatorWait: { state: "absent" }, liveMessage: absent, warnings: warningSummary(warningVerdict),
+    pipeline: [], panelKind: panelKindOf(envelope.shape, false), availableSections: [], actions: [], rowRevision: run.version,
+    ...(envelope.shape === "operation" ? { surfaceKind: "operation", memberRunIds: [], memberPreview: absent,
+      memberRollup: { total: 0, terminal: 0, failed: 0 } } : { surfaceKind: envelope.shape === "operation-member" ? "single" : envelope.shape }),
+  };
+  return { warningVerdict, surface: serveRunProjection(QueueSurfaceWireSchema, value, run) };
+}
+
 export function projectQueueRow(input: QueueRowInput): Readonly<{
   surface: ServedRunProjection<QueueSurfaceWire>;
   warningVerdict: WarningVerdict;
 }> {
   const { run, read } = input;
+  if (read.unreadable.has(run)) return unreadableRow(input);
   const row = prepareRow(input);
   const base = {
     ...rowIdentity(input, row),

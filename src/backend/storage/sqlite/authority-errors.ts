@@ -1,3 +1,4 @@
+import type { RunRecord } from "../../../models/run/record.js";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -32,9 +33,18 @@ export class AuthorityWriterBusyError extends Error {
 export class RunUnreadableError extends Error {
   readonly code = "RUN_UNREADABLE";
 
-  constructor() {
+  readonly #queueRecord: RunRecord | undefined;
+
+  constructor(record?: RunRecord) {
     super(ERROR_CATALOG.RUN_UNREADABLE.text);
+    this.#queueRecord = record;
     this.name = "RunUnreadableError";
+  }
+
+  queueRecord(runId: string): RunRecord {
+    const run = this.#queueRecord;
+    if (!run || run.envelope.runId !== runId || run.lifecycle.state !== "terminal" || run.envelope.parent !== undefined) throw this;
+    return run;
   }
 }
 

@@ -91,10 +91,10 @@ function readRecord<Schema extends z.ZodType>(
     return row === undefined ? undefined : schema.parse(commandFromRow(row));
   }
   if (table === "runs") {
-    assertRunReadable(context.database, recordKey);
     const row = context.statements.get`SELECT * FROM runs WHERE id = ${recordKey}`;
-    if (row === undefined) return undefined;
-    const record = runRecordFromRow(row);
+    const record = row === undefined ? undefined : runRecordFromRow(row);
+    assertRunReadable(context.database, recordKey, record);
+    if (record === undefined) return undefined;
     return Object.is(schema, RunRecordSchema) ? structuredClone(record) as z.output<Schema> : schema.parse(record);
   }
   if (table === "run_results") {

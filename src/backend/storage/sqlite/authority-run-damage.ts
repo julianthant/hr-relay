@@ -1,3 +1,4 @@
+import type { RunRecord } from "../../../models/run/record.js";
 import { authorityContentFingerprint, checkSqliteIntegrity, inspectNativeAuthority, upgradeInspections } from "./authority-inspection.js";
 import { CheckpointDigestMismatch, admittedDamage, proveCheckpointDamage, type CheckpointDamage } from "./native-record-row.js";
 import { isAuthorityInspectionIntegrityFailure, RunUnreadableError } from "./authority-errors.js";
@@ -115,9 +116,9 @@ export function inspectServingImage(database: Database) {
   return checked.result;
 }
 
-export function assertRunReadable(database: Database, runId: unknown) {
+export function assertRunReadable(database: Database, runId: unknown, record?: RunRecord) {
   const damage = admittedDamage(database);
-  if (damage && damage.owner.runId === runId) throw new RunUnreadableError();
+  if (damage && damage.owner.runId === runId) throw new RunUnreadableError(record);
 }
 
 export function reproveDamage(database: Database, cursor?: number) {
