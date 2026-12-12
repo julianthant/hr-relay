@@ -367,11 +367,6 @@
     "tests/support/helpers/backend/http-route-harness.ts": 771,
     "tests/support/helpers/backend/ocr-review-world.ts": 436,
     "tests/support/helpers/backend/onboarding-run-world.ts": 315,
-    "tests/support/helpers/backend/run-record-service-world.ts": 329,
-    "tests/support/helpers/backend/storage-restore-world.ts": 352,
-    "tests/support/helpers/backend/worker-composition-world.ts": 317,
-    "tests/support/helpers/backend/write-sequencer-world.ts": 318,
-    "tests/support/helpers/browser/fake-login-page.ts": 316,
     "tests/support/helpers/credential-source-retention.ts": 359,
     "tests/support/helpers/dashboard/profiles/fixture-queue-setup.ts": 413,
     "tests/support/helpers/dashboard/profiles/seeded-bff-setup.ts": 339,
@@ -483,7 +478,6 @@
     "src/backend/runtime/workers/worker-sessions.ts#WorkerSessionManager": 33,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
     "src/backend/transports/http/subscriptions/stream-outbox.ts#StreamOutbox": 17,
-    "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24,
     "tests/support/helpers/dashboard/smoke/dashboard-page.ts#DashboardPage": 18
   }
 }

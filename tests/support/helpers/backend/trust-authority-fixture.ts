@@ -16,7 +16,7 @@ import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 import { makeWorld, uuidOf } from "./dashboard-harness.js";
 import { bindFixtureLogQueue } from "../storage/captured-logs.js";
 
-export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
+async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   const world = await makeWorld({ profileFixture });
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path,
@@ -45,6 +45,10 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
       getWriteIntent: id => database.authority.writeIntents.get(id),
       listGateResults: id => database.authority.gateResults.listByRun(id) },
     descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined }, trust: receipts };
+  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig };
+}
+
+function trustCommands({ world, database, workerId, service, reader, runtimeConfig }: Awaited<ReturnType<typeof openTrustWorld>>) {
   const create = (seed: number) => {
     const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
     const outcome = service.create({ commandId: uuidOf(seed), code: personLookupDescriptor.code,
@@ -90,7 +94,13 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
     assert.equal(result.state, "present"); if (result.state !== "present") throw new Error("failed fixture run missing");
     return result.run;
   };
-  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig, create, cancel, fail,
+  return { create, cancel, fail };
+}
+
+export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
+  const setup = await openTrustWorld(profileFixture);
+  const { world, profile, database } = setup;
+  return { ...setup, ...trustCommands(setup),
     async dispose() {
       const failures: unknown[] = [];
       let databaseClosed = false;

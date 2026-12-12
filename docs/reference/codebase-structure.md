@@ -422,6 +422,11 @@ Module behaviour tests mirror their source owners. For example, worker loop and 
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
+Under `tests/support/helpers/backend/`, the run and worker worlds launch their own child processes.
+`run-record-race.ts`, `storage-restore-child.ts` and `worker-composition-children.ts` handle their messages and shutdown.
+`executor-action-workflow.ts` builds the action binding workflow and its queued run.
+`write-sequencer-intent.ts` builds a write intent and its attempt.
+`tests/support/helpers/browser/fake-login-selectors.ts` maps login page queries to scripted controls.
 
 In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
 worker session acquisition, authentication, reset, and closure.

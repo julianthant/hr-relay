@@ -1,44 +1,23 @@
-
+import { classify } from "./fake-login-selectors.js";
 import type { Page } from "playwright";
 
 export type FakeElementName =
-  | "sso-submit"
-  | "sso-username"
-  | "sso-password"
-  | "campus-link"
-  | "portal-login"
-  | "login-type-select"
-  | "peoplesoft-signon"
-  | "communities-login"
-  | "kuali-app-chrome"
-  | "stale-request"
-  | "duo-refusal"
-  | "training-reminder"
-  | "i9-launch"
-  | "i9-campus"
-  | "i9-campus-select"
-  | "i9-search-options"
-  | "i9-training-dismiss"
-  | "i9-training-confirm";
-
+  | "sso-submit" | "sso-username" | "sso-password" | "campus-link"
+  | "portal-login" | "login-type-select" | "peoplesoft-signon" | "communities-login"
+  | "kuali-app-chrome" | "stale-request" | "duo-refusal" | "training-reminder"
+  | "i9-launch" | "i9-campus" | "i9-campus-select" | "i9-search-options"
+  | "i9-training-dismiss" | "i9-training-confirm";
 
 const ABSENT_UNLESS_SCRIPTED: ReadonlySet<FakeElementName> = new Set<FakeElementName>(["duo-refusal", "stale-request", "training-reminder"]);
-
 
 export const NEVER_SETTLES = "fake:never-settles";
 
 export interface FakeElementScript {
-  /** How many nodes match. Default 1. */
   readonly count?: number;
-  /** Throw instead of completing the action (a timeout, a detached node…). */
   readonly failWith?: string;
-  /** Current value for a `<select>`-style control. */
   readonly value?: string;
-  // TritON reposts the form when realm changes; verify the resulting selection independently.
   readonly valueAfterSelect?: string;
-  /** Navigate the page when this element is actioned (click/select). */
   readonly navigatesTo?: string;
-  // Count stays zero until waitFor settles, modeling Kuali client-rendered controls.
   readonly rendersAfterWait?: boolean;
 }
 
@@ -53,17 +32,11 @@ export interface FakePageScript {
   readonly elements?: Partial<Record<FakeElementName, FakeElementScript>>;
 
   readonly elementsByUrl?: Readonly<Record<string, Partial<Record<FakeElementName, FakeElementScript>>>>;
-  /** Where `goto` lands, keyed by requested URL; defaults to the requested URL. */
   readonly navigation?: Readonly<Record<string, string>>;
-  /** A navigation rejected while another page navigation takes ownership. */
   readonly navigationFailures?: Readonly<Record<string, Readonly<{ message: string; landedAt: string }>>>;
-  /** Where a `waitForURL` settles, in order. `undefined` entries time out. */
   readonly settlesTo?: readonly (string | undefined)[];
-  /** The browser context's cookie store. Empty unless a test issues one. */
   readonly cookies?: readonly FakeCookie[];
-  /** Cookies the context grows once the page reaches a given URL. */
   readonly cookiesByUrl?: Readonly<Record<string, readonly FakeCookie[]>>;
-  /** Make the cookie store unreadable, so "unprovable" can be tested. */
   readonly cookieStoreFailsWith?: string;
 }
 
@@ -72,31 +45,6 @@ export interface FakePageHarness {
   readonly url: () => string;
   readonly actions: () => readonly string[];
   readonly filled: () => readonly string[];
-}
-
-function classify(kind: string, argument: string): FakeElementName | undefined {
-  if (kind === "locator" && argument === "#divSearchOptions") return "i9-search-options";
-  if (kind === "locator" && argument === "#dropdownlist") return "i9-campus";
-  if (kind === "role" && argument === "Tracker I-9 Complete Application") return "i9-launch";
-  if (kind === "role" && argument === "Select") return "i9-campus-select";
-  if (kind === "role" && argument === "Dismiss the Notification") return "i9-training-dismiss";
-  if (kind === "role" && argument === "Yes") return "i9-training-confirm";
-  if (kind === "locator" && argument === 'input[type="submit"][value*="Continue Log In"], button:has-text("Continue Log In")') return "training-reminder";
-  if (kind === "locator" && argument.includes("_eventId_proceed")) return "sso-submit";
-  if (kind === "locator" && (argument === "select" || argument.includes("authtype"))) return "login-type-select";
-  if (kind === "locator" && argument.includes("ssousername")) return "sso-username";
-  if (kind === "locator" && argument.includes("ssopassword")) return "sso-password";
-  if (kind === "locator" && argument.includes("#userid")) return "peoplesoft-signon";
-  if (kind === "locator" && argument.includes("#username")) return "communities-login";
-  if (kind === "locator" && argument.includes("menuitem")) return "kuali-app-chrome";
-  if (kind === "label" && /account id|user ?name|email address/i.test(argument)) return "sso-username";
-  if (kind === "label" && /password/i.test(argument)) return "sso-password";
-  if (kind === "role" && /university of california, san diego/i.test(argument)) return "campus-link";
-  if (kind === "role" && /log in to ucpath/i.test(argument)) return "portal-login";
-  if (kind === "text" && /stale request/i.test(argument)) return "stale-request";
-  // The recipe passes a RegExp; match its source rather than a page sentence.
-  if (kind === "text" && /cancell?ed/i.test(argument) && /timed out/i.test(argument)) return "duo-refusal";
-  return undefined;
 }
 
 export function createFakeSsoNetwork() {
@@ -112,7 +60,7 @@ export function createFakeSsoNetwork() {
   };
 }
 
-export function fakeLoginPage(script: FakePageScript): FakePageHarness {
+function loginState(script: FakePageScript) {
   const network = createFakeSsoNetwork();
   let current = script.url;
   const actions: string[] = [];
@@ -120,6 +68,7 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
   const settlements = [...(script.settlesTo ?? [])];
   const selected = new Set<FakeElementName>();
   const rendered = new Set<FakeElementName>();
+  const makeLocator = (name: FakeElementName | undefined): Record<string, unknown> => loginLocator(state, name);
   const mainFrame = {
     url: () => current,
     getByText: (text: string | RegExp) => makeLocator(classify("text", String(text))),
@@ -140,47 +89,59 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
     script.elementsByUrl?.[current]?.[name]
     ?? script.elements?.[name]
     ?? (ABSENT_UNLESS_SCRIPTED.has(name) ? { count: 0 } : {});
+  const state = { network, script, actions, filled, settlements, selected, rendered, mainFrame, frameObservers,
+    navigate, navigationListeners, scriptFor, makeLocator,
+    get current() { return current; }, set current(url: string) { current = url; },
+    get navigationGeneration() { return navigationGeneration; },
+  };
+  return state;
+}
 
-  function makeLocator(name: FakeElementName | undefined): Record<string, unknown> {
+type LoginState = ReturnType<typeof loginState>;
+
+function loginHandle(state: LoginState, name: FakeElementName | undefined, locator: Record<string, unknown>) {
+  const generation = state.navigationGeneration;
+  return {
+    isVisible: async () => (locator.isVisible as () => Promise<boolean>)(),
+    isEditable: async () => name === "sso-username" || name === "sso-password",
+    isEnabled: async () => name === "sso-submit",
+    evaluateHandle: async () => ({ dispose: async () => undefined }),
+    evaluate: async (_fn: unknown, input: {
+      action: { kind: "arm" | "check-worker" | "prove" | "submit" } | { kind: "username" | "password"; value: string };
+      password: { fill: (value: string) => Promise<void> }; button: { click: () => Promise<void> };
+    }) => {
+      if (name !== "sso-username" || generation !== state.navigationGeneration) return false;
+      const action = input.action;
+      if (action.kind === "prove") return state.current;
+      if (action.kind === "username") await (locator.fill as (value: string) => Promise<void>)(action.value);
+      if (action.kind === "password") await input.password.fill(action.value);
+      if (action.kind === "submit") {
+        const destination = state.current;
+        await input.button.click();
+        return destination;
+      }
+      return true;
+    },
+    fill: async (value: string) => {
+      if (generation !== state.navigationGeneration) throw new Error("fake page: original element detached");
+      await (locator.fill as (value: string) => Promise<void>)(value);
+    },
+    click: async (options: unknown) => {
+      if (generation !== state.navigationGeneration) throw new Error("fake page: original element detached");
+      await (locator.click as (options: unknown) => Promise<void>)(options);
+    },
+    dispose: async () => undefined,
+  };
+}
+
+function loginLocator(state: LoginState, name: FakeElementName | undefined): Record<string, unknown> {
+  const { scriptFor, rendered } = state;
     const locator: Record<string, unknown> = {
       first: () => locator,
       filter: () => locator,
       evaluateAll: async (_fn: unknown, expectedUrl: string) =>
-        expectedUrl === current && name === "duo-refusal" && (scriptFor(name).count ?? 1) > 0,
-      elementHandle: async () => {
-        const generation = navigationGeneration;
-        return {
-          isVisible: async () => (locator.isVisible as () => Promise<boolean>)(),
-          isEditable: async () => name === "sso-username" || name === "sso-password",
-          isEnabled: async () => name === "sso-submit",
-          evaluateHandle: async () => ({ dispose: async () => undefined }),
-          evaluate: async (_fn: unknown, input: {
-            action: { kind: "arm" | "check-worker" | "prove" | "submit" } | { kind: "username" | "password"; value: string };
-            password: { fill: (value: string) => Promise<void> }; button: { click: () => Promise<void> };
-          }) => {
-            if (name !== "sso-username" || generation !== navigationGeneration) return false;
-            const action = input.action;
-            if (action.kind === "prove") return current;
-            if (action.kind === "username") await (locator.fill as (value: string) => Promise<void>)(action.value);
-            if (action.kind === "password") await input.password.fill(action.value);
-            if (action.kind === "submit") {
-              const destination = current;
-              await input.button.click();
-              return destination;
-            }
-            return true;
-          },
-          fill: async (value: string) => {
-            if (generation !== navigationGeneration) throw new Error("fake page: original element detached");
-            await (locator.fill as (value: string) => Promise<void>)(value);
-          },
-          click: async (options: unknown) => {
-            if (generation !== navigationGeneration) throw new Error("fake page: original element detached");
-            await (locator.click as (options: unknown) => Promise<void>)(options);
-          },
-          dispose: async () => undefined,
-        };
-      },
+        expectedUrl === state.current && name === "duo-refusal" && (scriptFor(name).count ?? 1) > 0,
+      elementHandle: async () => loginHandle(state, name, locator),
       or: (other: Record<string, unknown>) => (name === undefined ? other : locator),
       count: async () => {
         if (name === undefined) return 0;
@@ -201,6 +162,14 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
         if (element.failWith !== undefined) throw new Error(element.failWith);
         rendered.add(name);
       },
+      ...loginActions(state, name),
+    };
+    return locator;
+}
+
+function loginActions(state: LoginState, name: FakeElementName | undefined) {
+  const { scriptFor, filled, actions, selected, navigate } = state;
+  return {
       fill: async (value: string) => {
         if (name === undefined) throw new Error("fake page: fill on an unclassified locator");
         const element = scriptFor(name);
@@ -216,7 +185,7 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
           throw new Error(element.failWith ?? `fake page: ${name} is absent`);
         }
         actions.push(`click:${name}`);
-        if (name === "sso-submit") navigate(element.navigatesTo ?? current, "POST");
+        if (name === "sso-submit") navigate(element.navigatesTo ?? state.current, "POST");
         else if (element.navigatesTo !== undefined) navigate(element.navigatesTo);
       },
       inputValue: async () => {
@@ -234,22 +203,12 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
         selected.add(name);
         return [];
       },
-    };
-    return locator;
-  }
-
-  const browserContext = {
-    newCDPSession: network.newCDPSession,
-    cookies: async (): Promise<readonly FakeCookie[]> => {
-      if (script.cookieStoreFailsWith !== undefined) throw new Error(script.cookieStoreFailsWith);
-      return [...(script.cookies ?? []), ...(script.cookiesByUrl?.[current] ?? [])];
-    },
   };
+}
 
-  const page = {
-    url: () => current,
-    mainFrame: () => mainFrame,
-    frames: () => [mainFrame],
+function navigationEvents(state: LoginState) {
+  const { frameObservers, mainFrame, navigationListeners } = state;
+  return {
     on: (event: string, listener: (frame: typeof mainFrame) => void) => { if (event === "framenavigated") frameObservers.add(listener); },
     off: (event: string, listener: (frame: typeof mainFrame) => void) => { if (event === "framenavigated") frameObservers.delete(listener); },
     waitForNavigation: (options: { timeout: number; signal: AbortSignal }) => new Promise((resolve, reject) => {
@@ -281,13 +240,32 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
         };
         navigationListeners.add(listener);
       }),
+  };
+}
+
+export function fakeLoginPage(script: FakePageScript): FakePageHarness {
+  const state = loginState(script);
+  const { network, mainFrame, makeLocator, actions, filled, settlements, navigate } = state;
+  const browserContext = {
+    newCDPSession: network.newCDPSession,
+    cookies: async (): Promise<readonly FakeCookie[]> => {
+      if (script.cookieStoreFailsWith !== undefined) throw new Error(script.cookieStoreFailsWith);
+      return [...(script.cookies ?? []), ...(script.cookiesByUrl?.[state.current] ?? [])];
+    },
+  };
+
+  const page = {
+    url: () => state.current,
+    mainFrame: () => mainFrame,
+    frames: () => [mainFrame],
+    ...navigationEvents(state),
     title: async () => "Fixture login page",
     context: () => browserContext,
     goto: async (target: string) => {
       actions.push(`goto:${target}`);
       const failure = script.navigationFailures?.[target];
       if (failure !== undefined) {
-        current = failure.landedAt;
+        state.current = failure.landedAt;
         throw new Error(failure.message);
       }
       navigate(script.navigation?.[target] ?? target);
@@ -309,7 +287,7 @@ export function fakeLoginPage(script: FakePageScript): FakePageHarness {
 
   return {
     page: page as unknown as Page,
-    url: () => current,
+    url: () => state.current,
     actions: () => Object.freeze([...actions]),
     filled: () => Object.freeze([...filled]),
   };
