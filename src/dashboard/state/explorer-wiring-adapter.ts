@@ -39,18 +39,17 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
     if (mismatched) retry();
   }, [mismatched, retry, version, workflowId]);
   const projected = useMemo((): ExplorerWiringState => {
-    const workflow = result.value?.workflows.find(candidate => candidate.id === workflowId);
     if (result.value === undefined) return { state: "loading" };
-    if (!workflow) return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_WORKFLOW_UNAVAILABLE", {})).text };
-    if (version !== undefined && workflow.version !== version) return result.state === "loading" ? { state: "loading" } : { state: "refused", failure: createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" }), evidence: "explorer-catalog-version-mismatch" };
-    return { state: "ready", spec: workflow.reviewSpec };
-  }, [result.value, result.state, workflowId, version]);
+    if (held === undefined) return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_WORKFLOW_UNAVAILABLE", {})).text };
+    if (mismatched) return result.state === "loading" ? { state: "loading" } : { state: "refused", failure: createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" }), evidence: "explorer-catalog-version-mismatch" };
+    return { state: "ready", spec: held.reviewSpec };
+  }, [result.value, result.state, held, mismatched]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };
     if (client === undefined) return { state: "unavailable", reason: "Registered workflow data is unavailable because the dashboard client is not connected." };
-    if (result.state === "failed" && result.value === undefined) return { state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: result.error };
-    return result.state === "failed" && projected.state === "ready"
-      ? { state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: result.error, previous: projected.spec } : projected;
+    const previous = projected.state === "ready" ? { previous: projected.spec } : undefined;
+    return result.state === "failed" && (result.value === undefined || previous !== undefined)
+      ? { state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: result.error, ...previous } : projected;
   })();
   return { state, retry, workflows: result.value?.workflows };
 }

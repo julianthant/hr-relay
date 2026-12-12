@@ -10,8 +10,12 @@ type ActivityReportDuration = ActivityDurations["medianMs"] | ActivityDurations[
 
 const outstanding = new Set(["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"]);
 
+function secondsOrNull(ms: number | null): number | null {
+  return ms === null ? null : ms / 1000;
+}
+
 function presentSeconds(duration: ActivityReportDuration): number | null {
-  return duration.state === "present" ? duration.value / 1000 : null;
+  return secondsOrNull(duration.state === "present" ? duration.value : null);
 }
 
 export function runRecord(row: ActivityPopulationRun, selection: ActivityPopulationSelection): ActivityRunRecord {
@@ -19,7 +23,7 @@ export function runRecord(row: ActivityPopulationRun, selection: ActivityPopulat
   return { id: row.runId, displayId: row.runId, subject: row.title, day: row.day, workflowId: row.workflowId,
     workflowLabel: activityWorkflowLabel(registration),
     status: row.status === "done" ? "completed" : row.status,
-    seconds: row.durationMs === null ? null : row.durationMs / 1000, attempt: row.attempt, readback: row.readback };
+    seconds: secondsOrNull(row.durationMs), attempt: row.attempt, readback: row.readback };
 }
 
 function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData {
@@ -48,9 +52,10 @@ export function projectActivityPopulation(selection: ActivityPopulationSelection
       completed: count(row => row.workflowId === workflow.workflowId && row.status === "done"),
       outstanding: count(row => row.workflowId === workflow.workflowId && outstanding.has(row.status)),
       failed: workflow.failed, total: workflow.runs,
-      successfulTiming: { totalSeconds: timing.totalMs === null ? null : timing.totalMs / 1000, measured: timing.measured, unmeasured: timing.unmeasured } };
+      successfulTiming: { totalSeconds: secondsOrNull(timing.totalMs), measured: timing.measured, unmeasured: timing.unmeasured } };
   });
   const knownReadback = completed.every(row => row.readback !== null);
+  const readbacks = (value: boolean) => knownReadback ? completed.filter(row => row.readback === value).length : null;
   const failures = new Map<string, number>();
   for (const row of report.failures) failures.set(row.code, (failures.get(row.code) ?? 0) + row.runs);
   return { runs: population.map(row => runRecord(row, selection)), range: { from: report.from, to: report.to }, timeZone: report.volume.timeZone,
@@ -62,8 +67,8 @@ export function projectActivityPopulation(selection: ActivityPopulationSelection
       longestSeconds: presentSeconds(report.durations.longestMs),
       totalSeconds: report.durations.measuredRuns === 0 && report.durations.unmeasuredRuns > 0 ? null : report.durations.totalMs / 1000, measured: report.durations.measuredRuns, unmeasured: report.durations.unmeasuredRuns },
     failures: [...failures].map(([label, runs]) => ({ label, runs })),
-    evidence: { verified: knownReadback ? completed.filter(row => row.readback === true).length : null, unread: knownReadback ? completed.filter(row => row.readback === false).length : null },
+    evidence: { verified: readbacks(true), unread: readbacks(false) },
     workflows, durationWorkflows: workflows.map(row => ({ ...row, completed: row.successfulTiming.measured + row.successfulTiming.unmeasured })),
-    transactions: report.ledger.systems.flatMap(row => ([{ id: `${row.system}:prod`, label: row.system, count: row.prod, environment: "production" as const }, { id: `${row.system}:test`, label: row.system, count: row.test, environment: "test" as const }])),
+    transactions: report.ledger.systems.flatMap(({ system, prod, test }) => ([{ id: `${system}:prod`, label: system, count: prod, environment: "production" as const }, { id: `${system}:test`, label: system, count: test, environment: "test" as const }])),
     volume: report.volume, analytics: projectAnalytics(selection) };
 }

@@ -37,36 +37,37 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const { resource, read: base } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`);
   const selection = enabled ? base.value : undefined;
+  const activeClient = enabled ? client : undefined;
   const authority = useDashboardCommandBinding()?.authority.epoch ?? client;
   const rangeKey = `${range.from}:${range.to}`;
   const revision = useMemo(() => {
-    const kept = enabled && client !== undefined ? keptActivityRanges.get(client, [authority], rangeKey) : undefined;
+    const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, [authority], rangeKey);
     return kept?.value.revision ?? { from: request.from, to: request.to, version: 0 };
-  }, [client, enabled, authority, rangeKey, request]);
-  const subscribe = useCallback((listener: () => void) => enabled && client !== undefined
-    ? subscribeRunData(client, revision, listener) : () => undefined, [client, enabled, revision]);
+  }, [activeClient, authority, rangeKey, request]);
+  const subscribe = useCallback((listener: () => void) => activeClient === undefined
+    ? () => undefined : subscribeRunData(activeClient, revision, listener), [activeClient, revision]);
   const snapshot = useCallback(() => revision.version, [revision]);
   const version = useSyncExternalStore(subscribe, snapshot, snapshot);
   const settledReport = useRef<{ authority: object | undefined; selection: ActivityPopulationSelection } | undefined>(undefined);
   if (selection !== undefined) settledReport.current = { authority, selection };
-  const held = enabled && client !== undefined && selection === undefined && base.state !== "failed" && settledReport.current !== undefined && settledReport.current.authority === authority ? settledReport.current.selection : undefined;
+  const held = activeClient !== undefined && selection === undefined && base.state !== "failed" && settledReport.current?.authority === authority ? settledReport.current?.selection : undefined;
   useEffect(() => {
-    if (!enabled || client === undefined) return;
+    if (activeClient === undefined) return;
     const owner = [authority];
-    const kept = keptActivityRanges.get(client, owner, rangeKey)?.value;
+    const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
     if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
     const controller = new AbortController();
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
       const readAt = systemClock.monotonicMs();
-      void resource.read(signal => client.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
-        keptActivityRanges.keep(client, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
+      void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
+        keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
           lifetimeMs: Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt) }, at: version });
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [client, enabled, request, resource, revision, version, authority, rangeKey]);
+  }, [activeClient, request, resource, revision, version, authority, rangeKey]);
   return { request, resource, base, selection, authority, rangeKey, held };
 }
 
@@ -139,7 +140,8 @@ function usePairHistory(range: ActivityRange, completed: Completed | undefined, 
 function useActivityExport(range: ActivityRange, blocked: boolean) {
   const { request, resource, selection } = range;
   const { client } = request;
-  const latest = useRef({ request, resource, selection, blocked }); latest.current = { request, resource, selection, blocked };
+  const admitted = { request, resource, selection, blocked };
+  const latest = useRef(admitted); latest.current = admitted;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return useCallback(async (signal?: AbortSignal) => {
