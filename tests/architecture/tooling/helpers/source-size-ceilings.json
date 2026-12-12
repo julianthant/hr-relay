@@ -292,7 +292,6 @@
     "tests/backend/runtime/workers/worker-loop.worker-run-loop.integration.test.ts": 703,
     "tests/backend/runtime/workers/worker-pool.test.ts": 522,
     "tests/backend/runtime/writes/write-sequencer.helper-seam.integration.test.ts": 625,
-    "tests/backend/runtime/writes/write-sequencer.pause-stop-fence.integration.test.ts": 661,
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725,
     "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,
