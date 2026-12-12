@@ -36,11 +36,12 @@ async function applyPinnedSsoAction(user: SVGElement | HTMLElement, input: FormA
       return target?.origin === "https://a5.ucsd.edu" && !target.username && !target.password && target.pathname === input.path;
     },
     destination() { return button.hasAttribute("formaction") ? button.formAction : form.action; },
+    baseTarget() { return form.target !== "" || ["", "_self"].includes(document.querySelector("base[target]")?.getAttribute("target") ?? ""); },
     controls() {
-      return user.form === form && password.form === form && button.form === form && ["text", "email"].includes(user.type)
+      return [user, password, button].every(control => control.form === form) && ["text", "email"].includes(user.type)
         && !user.readOnly && !password.readOnly && password.type === "password" && button.type === "submit"
         && form.method === "post" && ["", "post"].includes(button.formMethod) && ["", "_self"].includes(form.target)
-        && ["", "_self"].includes(button.formTarget) && (form.target !== "" || ["", "_self"].includes(document.querySelector("base[target]")?.getAttribute("target") ?? ""));
+        && ["", "_self"].includes(button.formTarget) && this.baseTarget();
     },
     valid() {
       return (input.pinnedDestination === undefined || this.destination() === input.pinnedDestination) && location.href === input.url
@@ -120,6 +121,12 @@ async function submitCredentials(args: Submission, check: () => void,
   onAction?.("clicked", "ucsd.sso.submit");
 }
 
+function requireUniqueControls(users: number, passwords: number, buttons: number) {
+  if (users === 0) throw new Error("UCSD_SSO_USERNAME_MISSING");
+  if (passwords === 0) throw new Error("UCSD_SSO_PASSWORD_MISSING");
+  if (users !== 1 || passwords !== 1 || buttons !== 1) throw new Error("UCSD_SSO_FIELDS");
+}
+
 export async function submitPinnedUcsdSsoCredentials(...args: Submission): Promise<void> {
   const [page, , assertCurrent, timeout, path] = args;
   const { url, check } = formScope(page, path, assertCurrent);
@@ -127,9 +134,7 @@ export async function submitPinnedUcsdSsoCredentials(...args: Submission): Promi
   const users = await username.count(); check();
   const passwords = await password.count(); check();
   const buttons = await submit.count(); check();
-  if (users === 0) throw new Error("UCSD_SSO_USERNAME_MISSING");
-  if (passwords === 0) throw new Error("UCSD_SSO_PASSWORD_MISSING");
-  if (users !== 1 || passwords !== 1 || buttons !== 1) throw new Error("UCSD_SSO_FIELDS");
+  requireUniqueControls(users, passwords, buttons);
   let user: Awaited<ReturnType<typeof username.elementHandle>> | null = null;
   let secret: Awaited<ReturnType<typeof password.elementHandle>> | null = null;
   let button: Awaited<ReturnType<typeof submit.elementHandle>> | null = null;

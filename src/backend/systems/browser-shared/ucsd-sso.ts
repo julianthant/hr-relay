@@ -209,36 +209,6 @@ async function observeTrainingReminder(
   return await new Promise<"TRAINING_REMINDER_REPEATED">(() => undefined);
 }
 
-async function diagnoseLanding(system: BrowserSystemId, context: SystemLoginContext, error: unknown): Promise<never> {
-  if (error instanceof BrowserLoginError) throw error;
-  context.assertCurrent();
-  const observed = URL.parse(context.page.url());
-  let title = "";
-  let screen: Awaited<ReturnType<typeof readDuoScreen>> | undefined;
-  let diagnosis: BrowserLandingStallCode | DuoRefusal = "LANDING_PROBE_UNAVAILABLE";
-  const budget = Math.max(1, Math.min(900, (context.acquisitionRemainingMs?.() ?? 1_000) - 100));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    context.assertCurrent();
-    const result = await raceCancellation(() => Promise.race([
-      Promise.all([describeStalledLanding(context), context.page.title(), readDuoScreen(context.page)]),
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("landing diagnosis deadline")), budget); }),
-    ]), system, "duo-clearance", context);
-    context.assertCurrent();
-    [diagnosis, title, screen] = result;
-  } catch (probeError) {
-    context.assertCurrent();
-    if (context.signal.aborted) throw probeError;
-  } finally {
-    clearTimeout(timer);
-  }
-  if (typeof diagnosis === "object") {
-    throw duoTerminalRefusal(system, context, diagnosis.duoUrl, { options: { cause: error }, title });
-  }
-  throw new BrowserLandingStallError(system, diagnosis, { host: observed?.hostname ?? "", path: observed?.pathname ?? "", title },
-    { cause: withDuoScreen(screen, error) });
-}
-
 function requireLanding(system: BrowserSystemId, context: SystemLoginContext,
   outcome: "landed" | DuoRefusal | "stale-request" | "TRAINING_REMINDER_REPEATED") {
   if (outcome === "TRAINING_REMINDER_REPEATED") {
@@ -265,6 +235,39 @@ function failLandingClick(system: BrowserSystemId, context: SystemLoginContext,
   throw clickError;
 }
 
+async function observeLanding(system: BrowserSystemId, context: SystemLoginContext,
+  landed: (url: string) => boolean, { deadline, landingMs }: { deadline: number; landingMs: number }) {
+  let waiting = true;
+  let activeClick: Promise<void> | undefined;
+  const isWaiting = (): boolean => waiting && !context.signal.aborted
+    && systemClock.monotonicMs() < deadline && !landed(context.page.url());
+  const timing = { deadline, isWaiting, ownClick: (operation: Promise<void>) => { activeClick = operation; } };
+  context.assertCurrent();
+  const result = await raceCancellation(
+    () => Promise.race<"landed" | DuoRefusal | "stale-request" | "TRAINING_REMINDER_REPEATED">([
+      context.page.waitForURL((url) => landed(url.href), { timeout: landingMs })
+        .then(() => "landed"),
+      observeDuoTerminalRefusal(context.page, isWaiting, context.assertCurrent),
+      observeStaleRequest(context.page, landingMs, context.assertCurrent),
+      observeTrainingReminder(system, context, timing),
+      observeDuoScreens(system, context, timing),
+    ]),
+    system,
+    "duo-clearance",
+    context,
+  ).finally(() => { waiting = false; }).then(
+    outcome => ({ outcome }), (error: unknown) => ({ error }),
+  );
+  try {
+    await activeClick;
+  } catch (clickError) {
+    failLandingClick(system, context, result, clickError);
+  }
+  if ("error" in result) throw result.error;
+  abortIfCancelled(system, "duo-clearance", context);
+  requireLanding(system, context, result.outcome);
+}
+
 export async function waitForAuthenticatedLanding(
   system: BrowserSystemId,
   context: SystemLoginContext,
@@ -276,38 +279,36 @@ export async function waitForAuthenticatedLanding(
   const remaining = context.acquisitionRemainingMs?.() ?? timeoutMs + 1_000;
   const landingMs = Math.max(1, Math.min(timeoutMs, remaining - Math.min(1_000, remaining / 2)));
   const deadline = systemClock.monotonicMs() + landingMs;
-  let waiting = true;
-  let activeClick: Promise<void> | undefined;
-  const isWaiting = (): boolean => waiting && !context.signal.aborted
-    && systemClock.monotonicMs() < deadline && !landed(context.page.url());
-  const timing = { deadline, isWaiting, ownClick: (operation: Promise<void>) => { activeClick = operation; } };
   try {
-    context.assertCurrent();
-    const result = await raceCancellation(
-      () => Promise.race<"landed" | DuoRefusal | "stale-request" | "TRAINING_REMINDER_REPEATED">([
-        context.page.waitForURL((url) => landed(url.href), { timeout: landingMs })
-          .then(() => "landed"),
-        observeDuoTerminalRefusal(context.page, isWaiting, context.assertCurrent),
-        observeStaleRequest(context.page, landingMs, context.assertCurrent),
-        observeTrainingReminder(system, context, timing),
-        observeDuoScreens(system, context, timing),
-      ]),
-      system,
-      "duo-clearance",
-      context,
-    ).finally(() => { waiting = false; }).then(
-      outcome => ({ outcome }), (error: unknown) => ({ error }),
-    );
-    try {
-      await activeClick;
-    } catch (clickError) {
-      failLandingClick(system, context, result, clickError);
-    }
-    if ("error" in result) throw result.error;
-    abortIfCancelled(system, "duo-clearance", context);
-    requireLanding(system, context, result.outcome);
+    await observeLanding(system, context, landed, { deadline, landingMs });
   } catch (error) {
-    return diagnoseLanding(system, context, error);
+    if (error instanceof BrowserLoginError) throw error;
+    context.assertCurrent();
+    const observed = URL.parse(context.page.url());
+    let title = "";
+    let screen: Awaited<ReturnType<typeof readDuoScreen>> | undefined;
+    let diagnosis: BrowserLandingStallCode | DuoRefusal = "LANDING_PROBE_UNAVAILABLE";
+    const budget = Math.max(1, Math.min(900, (context.acquisitionRemainingMs?.() ?? 1_000) - 100));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      context.assertCurrent();
+      const result = await raceCancellation(() => Promise.race([
+        Promise.all([describeStalledLanding(context), context.page.title(), readDuoScreen(context.page)]),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("landing diagnosis deadline")), budget); }),
+      ]), system, "duo-clearance", context);
+      context.assertCurrent();
+      [diagnosis, title, screen] = result;
+    } catch (probeError) {
+      context.assertCurrent();
+      if (context.signal.aborted) throw probeError;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (typeof diagnosis === "object") {
+      throw duoTerminalRefusal(system, context, diagnosis.duoUrl, { options: { cause: error }, title });
+    }
+    throw new BrowserLandingStallError(system, diagnosis, { host: observed?.hostname ?? "", path: observed?.pathname ?? "", title },
+      { cause: withDuoScreen(screen, error) });
   }
 }
 
