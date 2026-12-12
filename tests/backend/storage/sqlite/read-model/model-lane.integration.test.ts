@@ -508,7 +508,7 @@ it("refuses a Queue pin beyond the remaining bytes without dropping the active r
   settle();
 });
 
-it("renders only the affected Queue days at a peer heartbeat and updates full month counts on insertion", async () => {
+it("read recorder migration #2835 — renders only the affected Queue days at a peer heartbeat and updates full month counts on insertion", async () => {
   const f = await fixture("read-model-queue-dependencies");
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "queue-dependency-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());

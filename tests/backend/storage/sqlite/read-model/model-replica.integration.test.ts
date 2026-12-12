@@ -130,7 +130,7 @@ it.each([10, 266, 522])("recovers the replica on archived read I/O failure %i", 
   expect(host.readModel.body("lifecycle")).toBeUndefined();
 });
 
-it("limits a peer journal rename to its day but refreshes every day for a shared admission hold", async () => {
+it("read recorder migration #2835 — limits a peer journal rename to its day but refreshes every day for a shared admission hold", async () => {
   const world = createCommandKernelTestWorld();
   const writer = await world.createHarness();
   cleanups.push(async () => {
