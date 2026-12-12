@@ -276,19 +276,19 @@ describe("red-on-base workflow proof", () => {
   });
   function checkHook(phase: string, ran = phase !== "beforeEach", throws = true) {
     const option = ["retry", "repeats"].includes(phase);
-    const repo = workflowFixture(option ? 1 : 0);
+    const repo = workflowFixture(Number(option));
     const marker = join(repo.root, ".ran");
     const hook = ["beforeEach", "afterAll"].includes(phase) ? phase + "(fail)" : phase;
-    const fixture = phase === "fixture";
+    const [args, value] = phase === "fixture" ? ["{ item }", "item"] : ["", '"ran"'];
     const accepted = option || (ran && ["callback", "fixture"].includes(phase));
     const result = proveFile(`import { describe, test as base, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
       import { appendFileSync } from "node:fs";
       describe("nested", () => {
         const fail = () => { throw new Error("broken hook"); };
-        const it = ${fixture ? `base.extend({ item: async ({}, use) => { if (!${ran}) fail(); await use("ran"); } })` : "base"};
+        const it = ${args ? `base.extend({ item: async ({}, use) => { if (!${ran}) fail(); await use("ran"); } })` : "base"};
         ${hook.includes("(") ? hook : ""};
-        it("proof", ${option ? `{ ${phase}: 1 },` : ""} (${fixture ? "{ item }" : ""}) => {
-          appendFileSync(${JSON.stringify(marker)}, ${fixture ? "item" : '"ran"'}); if (${throws}) throw new Error("callback red");
+        it("proof", ${option ? `{ ${phase}: 1 },` : ""} (${args}) => {
+          appendFileSync(${JSON.stringify(marker)}, ${value}); if (${throws}) throw new Error("callback red");
         });
       });`, newFile, repo);
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe(ran ? "ran" : "");
