@@ -183,12 +183,6 @@ function rowResult(ports: AssistantTypedProposalPorts, proposalId: string, rowId
   return ports.store.read(proposalId)?.rows.find(entry => entry.rowId === rowId)?.result;
 }
 
-function chainFailure(result: ReturnType<typeof rowResult>, runIds: string[], duplicateParts: AssistantReplyPart[]) {
-  if (result?.state !== "refused") return { unknown: true as const, runIds };
-  const failure = { code: result.code, text: ERROR_CATALOG[result.code].text };
-  return duplicateParts.length === 0 ? { failure, runIds } : { failure, runIds, duplicateParts };
-}
-
 function answeredStep(ports: AssistantTypedProposalPorts, proposalId: string, stepId: string) {
   const record = ports.store.read(proposalId), turn = currentChainAnswer(ports, proposalId, stepId);
   if (record === undefined || turn === undefined || record.lifecycle.state !== "answered") refuse();
@@ -219,7 +213,12 @@ async function runChainStep(custody: Custody, proposalId: string, stepId: string
       if (duplicate !== undefined) duplicateParts.push({ kind: "text", runs: skippedRuns(row, duplicate.match) });
     }
     const result = rowResult(ports, proposalId, row.id);
-    if (result?.state !== "applied") return chainFailure(result, runIds, duplicateParts);
+    if (result?.state === "refused") {
+      const failure = { code: result.code, text: ERROR_CATALOG[result.code].text };
+      if (duplicateParts.length === 0) return { failure, runIds };
+      return { failure, runIds, duplicateParts };
+    }
+    if (result?.state !== "applied") return { unknown: true as const, runIds };
     runIds.push(...result.runIds);
     if (row.operation.kind !== "run-action") for (const runId of result.runIds) await waitForRun(runId);
   }
@@ -315,9 +314,9 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {
       return answerChain(ports, attempt, { signal, check }, approveStep);
     },
-    runChainStep(proposalId: string, stepId: string, signal: AbortSignal, assertCurrent: () => void,
-      waitForRun: (runId: string) => Promise<void>) {
-      return runChainStep(custody, proposalId, stepId, { signal, check: assertCurrent, waitForRun });
+    runChainStep(proposalId: string, stepId: string, signal: AbortSignal,
+      ...[check, waitForRun]: [assertCurrent: () => void, waitForRun: (runId: string) => Promise<void>]) {
+      return runChainStep(custody, proposalId, stepId, { signal, check, waitForRun });
     },
     answer(attempt: AssistantM1Attempt, signal: AbortSignal, assertCurrent: () => void) {
       return answer(custody, attempt, signal, assertCurrent);
