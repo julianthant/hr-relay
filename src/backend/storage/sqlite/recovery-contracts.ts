@@ -55,7 +55,6 @@ export const AuthorityCopyInspectionSchema = z.strictObject({
   counts: AuthorityPendingCountsSchema,
 });
 
-/** The inspection as plain data, for a reader that receives it across a thread boundary. */
 export const BackupCopyInspectionSchema = AuthorityCopyInspectionSchema.extend({
   schemaVersion: z.union([z.literal(SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS), z.literal(CURRENT_AUTHORITY_SCHEMA_VERSION)]),
   installationId: z.uuid().optional(),
@@ -118,7 +117,6 @@ function requireObservedBackupIdentity(
   }
 }
 
-/** DB-only current writer shape. Credentials have no backup representation. */
 const BackupLogFileSchema = z.strictObject({ byteSize: PositiveIntSchema, sha256: FingerprintSchema });
 export const AuthorityBackupManifestV4Schema = AuthorityBackupManifestBaseSchema.extend({
   manifestVersion: z.literal(4),
@@ -154,7 +152,6 @@ export const AuthorityBackupRunReportSchema = z.strictObject({
   manifests: z.array(StoppedAuthorityBackupManifestSchema).min(1).max(2),
 });
 
-/** One run.queued occurrence plus the attempt reached by its ordered stream. */
 export const SpanAuthorityRunRootSchema = z.strictObject({
   possibleExternalWrite: z.literal(true).optional(),
   runId: RunIdSchema,
@@ -245,7 +242,7 @@ export const OfflineRestoreReportSchema = z.strictObject({
   restoredAt: IsoInstantSchema,
   manifestFileName: SafeFileNameSchema,
   backupFileName: SafeFileNameSchema,
-  suspectFileName: SafeFileNameSchema,
+  suspectFileName: SafeFileNameSchema.nullable(),
   sourceDatabaseIdentity: FingerprintSchema,
   schemaVersion: BackupSchemaVersionSchema,
   authorityGeneration: NonNegativeIntSchema,
