@@ -110,22 +110,32 @@ Auxiliary data:
     });
   });
 
+  const checkpoints = ["idle after ready", "after dashboard reads", "five minutes after reads"] as const;
   const browserTrial = (readyMs: number, rssBytes: number, rendererBytes: number, totalBytes = 200) => ({
     readyMs,
-    samples: [{
-      checkpoint: "idle after ready" as const,
+    samples: checkpoints.map(checkpoint => ({
+      checkpoint,
       load: [0, 0, 0],
       processes: [
         { pid: 10, browserPid: 10, role: "dashboard Chromium (browser)", rssBytes, privateBytes: totalBytes - rendererBytes },
         { pid: 11, browserPid: 10, role: "dashboard Chromium (renderer)", rssBytes, privateBytes: rendererBytes },
       ],
-    }],
+    })),
   });
 
   it("rejects incomplete trials before calculating spread", () => {
     const trial = browserTrial(0, 0, 0, 0);
     expect(footprintRepeatability([trial, trial, trial]).passed).toBe(true);
     expect(() => footprintRepeatability([trial, trial, { ...trial, samples: [] }])).toThrow("footprint-sample-missing");
+    const incomplete = { ...trial, samples: trial.samples.slice(1) };
+    expect(() => footprintRepeatability([incomplete, incomplete, incomplete])).toThrow("footprint-sample-missing");
+    const duplicate = { ...trial, samples: [...trial.samples, trial.samples[0]] };
+    expect(() => footprintRepeatability([trial, duplicate, trial])).toThrow("footprint-sample-missing");
+    const absent = browserTrial(0, 0, 0, 0);
+    absent.samples[0].processes.pop();
+    expect(footprintRepeatability([trial, absent, trial]).measures).toContainEqual(expect.objectContaining({
+      key: "idle after ready / dashboard Chromium (renderer) / privateBytes", ordered: [0, 0, 0],
+    }));
     expect(() => footprintRepeatability([])).toThrow("footprint-sample-missing");
   });
 

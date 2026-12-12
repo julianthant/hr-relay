@@ -163,8 +163,11 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
   expect(result.failures).toEqual([slow, also]);
 });
 
+const startupReads = (shape: "A" | "B") => Object.fromEntries(
+  (shape === "A" ? loaderIds().slice(0, 7) : loaderIds().slice(7)).map(id => [id, 1_000]),
+);
 const startupRun = {
-  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: { "./queue.js": 1_000 },
+  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
   rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
 };
 
@@ -175,6 +178,15 @@ it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and
   expect(() => summarizeShape("A", [run])).toThrow(field);
 });
 
+it.each(["A", "B"] as const)("rejects a missing lane in one of two shape %s runs", shape => {
+  const complete = { ...startupRun, shape, firstReads: startupReads(shape) };
+  const missing = shape === "A" ? "./queue.js" : "./shell.js";
+  const partial = { ...complete, firstReads: { ...complete.firstReads } };
+  Reflect.deleteProperty(partial.firstReads, missing);
+  expect(summarizeShape(shape, [complete, complete]).verdict).toBe("pass");
+  expect(() => summarizeShape(shape, [complete, partial])).toThrow(`read-lanes-first-read-missing: ${missing}`);
+});
+
 it("rejects exhausted G2 sampling", () => {
   expect(() => summarizeShape("A", [])).toThrow("read-lanes-startup-samples-missing");
 });
@@ -182,7 +194,7 @@ it("rejects exhausted G2 sampling", () => {
 it.each([
   { name: "at every limit", over: {}, limiters: [] },
   { name: "over ready time and added RSS", over: { readyMs: 5_001, addedRssBytes: 350 * 1024 * 1024 + 1 }, limiters: ["ready-time", "added-rss"] },
-  { name: "over the first-read limit", over: { firstReads: { "./queue.js": 1_001 } }, limiters: ["first-read"] },
+  { name: "over the first-read limit", over: { firstReads: { ...startupRun.firstReads, "./queue.js": 1_001 } }, limiters: ["first-read"] },
 ])("gates a shape and its G4 eligibility $name", ({ over, limiters }) => {
   const shape = summarizeShape("A", [{ ...startupRun, ...over }]);
   const passes = limiters.length === 0;

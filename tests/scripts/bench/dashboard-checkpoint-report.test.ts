@@ -42,6 +42,21 @@ it("refuses a missing CPU time delta while retaining a measured zero", () => {
   expect(topInclusive(parseCpuProfile({ ...cpuProfile, samples: [2], timeDeltas: [0] }), { checkout })[0]?.ms).toBe(0);
 });
 
+it("refuses an empty backend CPU capture", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [], timeDeltas: [] })).toThrow("checkpoint-profile-samples-missing");
+});
+
+it("refuses backend CPU samples without a matching node", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [99], timeDeltas: [1] })).toThrow("checkpoint-profile-node-missing");
+});
+
+it("resolves trace samples across chunks before ranking threads", () => {
+  const sample = { name: "ProfileChunk", id: 1, args: { data: { cpuProfile: { samples: [2] }, timeDeltas: [1000] } } };
+  const nodes = { name: "ProfileChunk", id: 1, args: { data: { cpuProfile: { nodes: [{ id: 2, callFrame: frame("render") }] } } } };
+  expect(topInclusive(parseTraceProfile([sample, nodes]), { checkout })).toEqual([{ name: "render", ms: 1 }]);
+  expect(() => parseTraceProfile([sample, nodes, { ...sample, id: 2 }])).toThrow("checkpoint-profile-node-missing");
+});
+
 it("refuses a trace that exhausted its chunks without samples", () => {
   expect(() => parseTraceProfile([{ name: "Profile", args: { data: { startTime: 1 } } }])).toThrow("checkpoint-trace-profile-missing");
 });
