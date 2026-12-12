@@ -169,11 +169,12 @@ async function notificationStatus(base: string, day: string): Promise<string> {
 it("retains invalid readiness and the child exit status after IPC shutdown", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
   try {
-    const entry = 'process.once("disconnect", () => process.exit(17)); process.send({ type: "invalid" });';
+    const entry = 'process.once("message", message => process.exit(message === "stop" ? 17 : 18)); process.send({ type: "invalid" });';
     await assert.rejects(startPreview(directory, entry), (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.equal(error.errors.length, 2);
       assert.ok(error.errors[0] instanceof z.ZodError);
+      assert.equal(error.cause, error.errors[1]);
       assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
       return true;
     });
