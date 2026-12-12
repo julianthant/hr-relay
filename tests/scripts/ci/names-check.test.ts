@@ -285,7 +285,7 @@ describe("pre-review draft boundaries", () => {
       expect(result.stderr).toContain(`missing ${path}`);
       expect(draftResult(root, "Closes #2706\n- `" + path + "`", [path]).status).toBe(1);
       for (const closing of ["# Closes #2706", "Closes #27`x`06", "Closes #2706`x`", "- Closes #2706"]) {
-        expect(draftResult(root, closing + "\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+        expect(draftResult(root, closing + "\n\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
       }
       expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(1);
       expect(draftResult(root, "Closes #2706\n# " + path, [path]).status).toBe(1);
