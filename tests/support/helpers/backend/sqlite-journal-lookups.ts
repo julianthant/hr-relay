@@ -1,3 +1,4 @@
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import assert from "node:assert/strict";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import type { observeHydration } from "./sqlite-read-audit.js";
@@ -40,4 +41,23 @@ export function recordCandidates({ rows, sql, key }: Candidates, { candidates, p
       hydration.auditIds.add(pause);
     }
   }
+}
+
+type LookupRun = Readonly<{ envelope: { runId: string }; version: number; claimGeneration: number }>;
+
+export function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"], runs: readonly LookupRun[], manifests: readonly { manifestId: string }[], retryIds: readonly string[]) {
+  return {
+    runs: runs.map(run => {
+      const id = run.envelope.runId;
+      return {
+        resume: journal.findRunResume(id, run.version), continuation: journal.findContinuationIssue(id),
+        origin: journal.findRunOrigin(id), gate: journal.findGatePark(id, "unmatched-gate", run.version),
+        cancellation: journal.findCancellation(id), refreshes: journal.listDelegationRefreshes(id),
+        invocations: journal.listDelegationInvocations(id), admissions: journal.listDelegationAdmissions(id, run.claimGeneration),
+        owner: journal.findDelegationOwner(id, run.claimGeneration, run.version),
+        parentHolds: retryIds.map(commandId => journal.findDelegationParentHold(id, commandId, run.version)),
+      };
+    }),
+    invocations: manifests.map(manifest => journal.findDelegationInvocation(manifest.manifestId)),
+  };
 }

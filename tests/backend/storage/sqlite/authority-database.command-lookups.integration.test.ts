@@ -2,7 +2,7 @@ import { recordHistoricalRecover } from "../../../support/helpers/backend/record
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { measureJournal, referenceLookups } from "../../../support/helpers/backend/sqlite-column-decodes.js";
-import { recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
+import { lookupRead, recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
 import { observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -18,7 +18,7 @@ import { ConfigSnapshotIdSchema, RunIdSchema } from "../../../../src/rules/ident
 import { join } from "node:path";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
-import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { cleanReceiptOf, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -107,25 +107,6 @@ async function settledRetriedDelegation() {
   assert.ok(manifests.length > 0);
   assert.ok(f.database.authority.lifecycleJournal.listDelegationRefreshes(parent.envelope.runId).length >= 3);
   return { f, runs, manifests, retryIds };
-}
-
-type LookupRun = Readonly<{ envelope: { runId: string }; version: number; claimGeneration: number }>;
-
-function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"], runs: readonly LookupRun[], manifests: readonly { manifestId: string }[], retryIds: readonly string[]) {
-  return {
-    runs: runs.map(run => {
-      const id = run.envelope.runId;
-      return {
-        resume: journal.findRunResume(id, run.version), continuation: journal.findContinuationIssue(id),
-        origin: journal.findRunOrigin(id), gate: journal.findGatePark(id, "unmatched-gate", run.version),
-        cancellation: journal.findCancellation(id), refreshes: journal.listDelegationRefreshes(id),
-        invocations: journal.listDelegationInvocations(id), admissions: journal.listDelegationAdmissions(id, run.claimGeneration),
-        owner: journal.findDelegationOwner(id, run.claimGeneration, run.version),
-        parentHolds: retryIds.map(commandId => journal.findDelegationParentHold(id, commandId, run.version)),
-      };
-    }),
-    invocations: manifests.map(manifest => journal.findDelegationInvocation(manifest.manifestId)),
-  };
 }
 
 function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
@@ -294,6 +275,25 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
     assert.deepEqual(observed.scans, []);
   } finally { observed.restore(); }
   checkRefreshedReceipt(f);
+  using raw = new DatabaseSync(f.path, { readOnly: true });
+  const invocation = expected.invocations[0];
+  assert.ok(invocation);
+  const row = raw.prepare("SELECT * FROM commands WHERE id=?").get(invocation.commandId);
+  assert.ok(row);
+  const repeated = () => {
+    const result = lookupRead(journal, runs, manifests, retryIds);
+    assert.deepEqual(commandFromRow(row), invocation);
+    return result;
+  };
+  const duplicate = referenceLookups(repeated);
+  assert.deepEqual(duplicate.expected, expected);
+  const control = observeLookups();
+  try {
+    f.database.withAuthorityReadSnapshot(() => {
+      f.database.dashboard.summaryWorkflows();
+      assert.throws(() => control.read(repeated, duplicate.first), /selected command decoders/u);
+    });
+  } finally { control.restore(); }
 });
 
 it("reads archived and current lifecycle commands through the attached history in archive-then-native order", async () => {
