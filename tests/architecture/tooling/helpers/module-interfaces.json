@@ -631,11 +631,74 @@
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
         "src/backend/runs/lifecycle/queued-cancellation.ts",
-        "src/backend/runs/lifecycle/run-recovery.ts",
-        "src/backend/runs/lifecycle/run-terminalization.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts",
+        "src/backend/runs/lifecycle/run-transition-policy.ts",
         "src/backend/runs/lifecycle/system-paused-runs.ts"
       ],
       "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-admission.ts"],
+      "privateImporters": ["src/backend/runs/lifecycle/run-delegation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-recovery.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-admission.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-terminalization.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-delegation.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-interrupts.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-admission.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-history.ts"],
+      "privateImporters": ["src/backend/runs/lifecycle/run-interrupts.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-journal.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-history.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/task-provenance.ts"],
+      "private": ["src/backend/runs/provenance/task-upstream.ts"],
+      "privateImporters": ["src/backend/runs/provenance/task-provenance.ts"],
       "frozenImports": []
     },
     {
@@ -1307,7 +1370,7 @@
       "privateImporters": [
         "src/backend/runs/commands/run-lifecycle-commands.ts",
         "src/backend/runs/lifecycle/delegation-admission.ts",
-        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/queries/run-retry.ts",
         "src/backend/runs/start/recovery-plan.ts",
@@ -1327,7 +1390,7 @@
         "src/backend/runs/commands/run-lifecycle-commands.ts",
         "src/backend/runs/lifecycle/delegation-admission.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
-        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
         "src/backend/runs/lifecycle/system-paused-runs.ts",
         "src/backend/runs/queries/emergency-contact-filing-presentation.ts",
         "src/backend/runs/queries/ocr-record-members.ts",

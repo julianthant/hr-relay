@@ -25,9 +25,7 @@ type TerminalizationPort = Pick<RunRecordOperationPort, "ownerLostRefusal" | "re
 export function terminalize(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
-  input: unknown,
-  descriptor: AnyWorkflowDescriptor,
-  factoryAuthorization?: object,
+  { input, descriptor, factoryAuthorization }: { input: unknown; descriptor: AnyWorkflowDescriptor; factoryAuthorization?: object },
 ): RunMutationOutcome {
   const request = CanonicalTerminalizeRequestSchema.parse(input);
   if (request.kind === "cancelled") return terminalizeCancellation(dependencies, port, request);
@@ -173,6 +171,7 @@ function replayTerminalization(
   const { run } = existence;
   const settlement = repositories.runResults.getSettlement(journal.result.runId,journal.result.appliedVersion);
   const authorization = settlement?.run.completion;
+  const missingFailure = () => expectedKind === "failed" && (authorization?.kind !== "failed" || repositories.failures.get(authorization.failureId) === undefined);
   if (journal.result.appliedVersion !== journal.command.fence.expectedVersion + 1
     || run.version < journal.result.appliedVersion || settlement === undefined
     || settlement.run.lifecycle.state !== "terminal" || authorization === undefined
@@ -180,7 +179,7 @@ function replayTerminalization(
     || authorization.expectedVersion !== journal.command.fence.expectedVersion
     || authorization.claim.workerId !== journal.command.fence.workerId
     || authorization.claim.claimGeneration !== journal.command.fence.claimGeneration
-    || expectedKind === "failed" && (authorization.kind !== "failed" || repositories.failures.get(authorization.failureId) === undefined)) {
+    || missingFailure()) {
     throw new Error(`terminalize replay for ${journal.result.runId} does not match its composite authority`);
   }
   return { state: "applied-already", run };

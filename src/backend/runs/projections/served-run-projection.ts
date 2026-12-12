@@ -51,94 +51,104 @@ function canaryPolicy(inputs: ReturnType<typeof canaryInputs>) {
   return { protect, privateValue };
 }
 
-/** Check a bound data value before a producer formats it into display text. */
 export function runCanaryValueTest(run: RunRecord, getRun?: (id: string) => RunRecord | undefined) {
   const inputs = canaryInputs(run, getRun);
   return inputs.length === 0 ? () => false : canaryPolicy(inputs).privateValue;
 }
 
-/** Apply the retained run's canary policy at the operator wire boundary. */
+type Policy = ReturnType<typeof canaryPolicy>;
+
+function projectDisplay(input: Record<string, unknown>, declared: z.ZodType | undefined, arm: z.ZodType | undefined, policy: Policy) {
+  const { protect, privateValue } = policy;
+  const withhold = (text: string) => privateValue(text) ? WITHHELD : text;
+  if (Object.is(arm, RunDetailWireSchema.shape.header)) {
+    const header = RunDetailWireSchema.shape.header.parse(input);
+    return { ...header, title: withhold(header.title) };
+  }
+  if (Object.is(declared, NotificationDisplayContextSchema)) {
+    const display = NotificationDisplayContextSchema.parse(input);
+    return display.state === "available" ? { ...display, subject: withhold(display.subject) } : display;
+  }
+  if (Object.is(declared, CrossDateSearchResultSchema)) {
+    const result = CrossDateSearchResultSchema.parse(input);
+    const { subject } = result.metadata;
+    return { ...result, ...(result.displayTitle === undefined ? {} : { displayTitle: withhold(result.displayTitle) }),
+      metadata: subject.state === "available" && privateValue(subject.value)
+        ? { ...result.metadata, subject: { state: "unavailable", reason: "withheld" } } : result.metadata };
+  }
+  if (Object.is(declared, NoteFieldWireSchema)) {
+    const field = NoteFieldWireSchema.parse(input);
+    return field.kind === "text" || field.kind === "basename" ? { ...field, value: withhold(field.value) } : field;
+  }
+  if (Object.is(arm, ObservedLogRowWireSchema)) {
+    const row = ObservedLogRowWireSchema.parse(input);
+    const points = row.points.map(point => ({ ...point, values: point.values.map(protect) }));
+    return { ...row, points, ...(row.displayFields === undefined ? {} : {
+      displayFields: row.displayFields.map((field, index) => "value" in field
+        && points[index]?.values.some((value, fieldIndex) => value !== row.points[index]?.values[fieldIndex])
+        ? { ...field, value: "Redacted" } : field),
+    }) };
+  }
+}
+
+function projectFields(input: Record<string, unknown>, declared: z.ZodType | undefined, arm: z.ZodType | undefined, { privateValue }: Policy) {
+  let record = input;
+  if (Object.is(declared, QueueSurfaceWireSchema)) {
+    const row = QueueSurfaceWireSchema.parse(record);
+    if (row.displayName.state === "present") {
+      record = { ...row, displayName: { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON } };
+    }
+  }
+  if (Object.is(arm, ContextDataSectionSchema.shape.entries.element)) {
+    const entry = ContextDataSectionSchema.shape.entries.element.parse(record);
+    if (entry.valueState === "present" && privateValue(entry.valueRedacted)) {
+      record = { ...entry, valueState: "redacted", valueRedacted: WITHHELD };
+    }
+  }
+  if (Object.is(arm, RunWorkbookWritesWireSchema)) {
+    const workbook = RunWorkbookWritesWireSchema.parse(record);
+    record = {
+      ...workbook,
+      referenceChoices: workbook.referenceChoices?.filter(choice => !privateValue({
+        libraryId: choice.libraryId, referenceDigest: choice.referenceDigest, key: choice.key,
+      }, true)),
+      operations: workbook.operations.filter(operation => !privateValue(operation.receipt)),
+    };
+  }
+  return record;
+}
+
+function project(input: unknown, declared: z.ZodType | undefined, policy: Policy): unknown {
+  const { protect, privateValue } = policy;
+  const withhold = (text: string) => privateValue(text) ? WITHHELD : text;
+  if (Object.is(declared, RunSubjectTitleSchema)) return withhold(RunSubjectTitleSchema.parse(input));
+  const arm = wireArm(declared, input);
+  if (Array.isArray(input)) {
+    const element: unknown = arm instanceof z.ZodArray ? arm.element : undefined;
+    return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined, policy));
+  }
+  if (!isRecord(input)) return input;
+  const display = projectDisplay(input, declared, arm, policy);
+  if (display !== undefined) return display;
+  if ("transform" in input && "classification" in input) {
+    const evidence = RedactedFieldSchema.safeParse(input);
+    if (evidence.success) return protect(evidence.data);
+  }
+  const record = projectFields(input, declared, arm, policy);
+  return Object.fromEntries(Object.entries(record).map(([key, entry]) => {
+    const child: unknown = arm instanceof z.ZodObject ? arm.shape[key] : undefined;
+    return [key, project(entry, child instanceof z.ZodType ? child : undefined, policy)];
+  }));
+}
+
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): ServedRunProjection<z.output<S>>;
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): z.output<S> {
   const inputs = run === undefined ? [] : canaryInputs(run, getRun);
   if (inputs.length === 0) return schema.parse(value);
-  const { protect, privateValue } = canaryPolicy(inputs);
-  const withhold = (text: string) => privateValue(text) ? WITHHELD : text;
-
-  // Only declared data slots carry canary values. Display copy and wire vocabulary pass through as authored.
-  const project = (input: unknown, declared?: z.ZodType): unknown => {
-    if (Object.is(declared, RunSubjectTitleSchema)) return withhold(RunSubjectTitleSchema.parse(input));
-    const arm = wireArm(declared, input);
-    if (Array.isArray(input)) {
-      const element: unknown = arm instanceof z.ZodArray ? arm.element : undefined;
-      return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined));
-    }
-    if (!isRecord(input)) return input;
-    if (Object.is(arm, RunDetailWireSchema.shape.header)) {
-      const header = RunDetailWireSchema.shape.header.parse(input);
-      return { ...header, title: withhold(header.title) };
-    }
-    if (Object.is(declared, NotificationDisplayContextSchema)) {
-      const display = NotificationDisplayContextSchema.parse(input);
-      return display.state === "available" ? { ...display, subject: withhold(display.subject) } : display;
-    }
-    if (Object.is(declared, CrossDateSearchResultSchema)) {
-      const result = CrossDateSearchResultSchema.parse(input);
-      const { subject } = result.metadata;
-      return { ...result, ...(result.displayTitle === undefined ? {} : { displayTitle: withhold(result.displayTitle) }),
-        metadata: subject.state === "available" && privateValue(subject.value)
-          ? { ...result.metadata, subject: { state: "unavailable", reason: "withheld" } } : result.metadata };
-    }
-    if (Object.is(declared, NoteFieldWireSchema)) {
-      const field = NoteFieldWireSchema.parse(input);
-      return field.kind === "text" || field.kind === "basename" ? { ...field, value: withhold(field.value) } : field;
-    }
-    if (Object.is(arm, ObservedLogRowWireSchema)) {
-      const row = ObservedLogRowWireSchema.parse(input);
-      const points = row.points.map(point => ({ ...point, values: point.values.map(protect) }));
-      // The log producer emits one projected point per displayed value, followed by unread labels.
-      return { ...row, points, ...(row.displayFields === undefined ? {} : {
-        displayFields: row.displayFields.map((field, index) => "value" in field
-          && points[index]?.values.some((value, fieldIndex) => value !== row.points[index]?.values[fieldIndex])
-          ? { ...field, value: "Redacted" } : field),
-      }) };
-    }
-    if ("transform" in input && "classification" in input) {
-      const evidence = RedactedFieldSchema.safeParse(input);
-      if (evidence.success) return protect(evidence.data);
-    }
-    let record = input;
-    if (Object.is(declared, QueueSurfaceWireSchema)) {
-      const row = QueueSurfaceWireSchema.parse(record);
-      if (row.displayName.state === "present") {
-        record = { ...row, displayName: { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON } };
-      }
-    }
-    if (Object.is(arm, ContextDataSectionSchema.shape.entries.element)) {
-      const entry = ContextDataSectionSchema.shape.entries.element.parse(record);
-      if (entry.valueState === "present" && privateValue(entry.valueRedacted)) {
-        record = { ...entry, valueState: "redacted", valueRedacted: WITHHELD };
-      }
-    }
-    if (Object.is(arm, RunWorkbookWritesWireSchema)) {
-      const workbook = RunWorkbookWritesWireSchema.parse(record);
-      record = {
-        ...workbook,
-        referenceChoices: workbook.referenceChoices?.filter(choice => !privateValue({
-          libraryId: choice.libraryId, referenceDigest: choice.referenceDigest, key: choice.key,
-        }, true)),
-        operations: workbook.operations.filter(operation => !privateValue(operation.receipt)),
-      };
-    }
-    return Object.fromEntries(Object.entries(record).map(([key, entry]) => {
-      const child: unknown = arm instanceof z.ZodObject ? arm.shape[key] : undefined;
-      return [key, project(entry, child instanceof z.ZodType ? child : undefined)];
-    }));
-  };
-
-  // A redacted value cannot be copied into a new run or used as a workbook address.
+  const policy = canaryPolicy(inputs);
+  const { privateValue } = policy;
   if (Object.is(schema, RerunValuesSnapshotSchema)) {
     const { sourceInput, values, typed, spreadsheets, ...snapshot } = RerunValuesSnapshotSchema.parse(value);
     value = { ...snapshot,
@@ -152,5 +162,5 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
       ...(spreadsheets === undefined || inputs.some(input => hasProtectedWorkbookReference(input.parsed.protectedBindings)) ? {} : { spreadsheets }),
     };
   }
-  return schema.parse(project(value, schema));
+  return schema.parse(project(value, schema, policy));
 }

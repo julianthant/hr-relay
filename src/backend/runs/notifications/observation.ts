@@ -7,129 +7,139 @@ export type NotificationObservation = Readonly<{ event: NotificationTriggerEvent
 export type NotificationSourceRead = Readonly<{ observations: readonly NotificationObservation[]; diagnostics: readonly "NOTIFICATION_RECEIPT_MISSING"[] }>;
 export type NotificationObservationStatus = Readonly<{ state: "ready" | "failed" | "stopped"; code?: "NOTIFICATION_OBSERVATION_FAILED" | "NOTIFICATION_RECEIPT_MISSING"; pending: number }>;
 
-/** Publications and health inspections each have a single owner; slow health reads do not delay new occurrences. */
-export function createNotificationObserver(deps: {
+type ObserverDependencies = {
   inbox: Pick<NotificationInbox, "publish">;
   read(): NotificationSourceRead | Promise<NotificationSourceRead>;
   health(): Promise<void>;
-}) {
-  let stopped = false, drained = false;
-  let healthFailure: NotificationObservationStatus["code"];
-  let running: Promise<void> | undefined;
-  let sourceScan: Promise<void> | undefined;
-  let rerunSources = false;
-  let retrySources = false;
-  let diagnostics: readonly NonNullable<NotificationObservationStatus["code"]>[] = [];
-  const pendingBySource = new Map<string, NotificationObservation>();
-  const queues = new Map<string, Set<NotificationObservation>>();
-  const active = new Map<string, Promise<void>>();
-  // A nonempty queue without a publisher is waiting to retry its first occurrence.
-  const needsRetry = () => queues.size > active.size;
-  const statusListeners = new Set<() => void>();
-  let reported = canonicalJsonStringify({ state: "ready", pending: 0 });
-  const statusMoved = (): void => {
-    const next = canonicalJsonStringify(status());
-    if (next === reported) return;
-    reported = next;
-    for (const listener of [...statusListeners]) listener();
+};
+
+class NotificationObserver {
+  constructor(private readonly deps: ObserverDependencies) {}
+
+  private stopped = false;
+  private drained = false;
+  private healthFailure: NotificationObservationStatus["code"];
+  private running: Promise<void> | undefined;
+  private sourceScan: Promise<void> | undefined;
+  private rerunSources = false;
+  private retrySources = false;
+  private diagnostics: readonly NonNullable<NotificationObservationStatus["code"]>[] = [];
+  private readonly pendingBySource = new Map<string, NotificationObservation>();
+  private readonly queues = new Map<string, Set<NotificationObservation>>();
+  private readonly active = new Map<string, Promise<void>>();
+  private readonly needsRetry = () => this.queues.size > this.active.size;
+  private readonly statusListeners = new Set<() => void>();
+  private reported = canonicalJsonStringify({ state: "ready", pending: 0 });
+  readonly statusMoved = (): void => {
+    const next = canonicalJsonStringify(this.status());
+    if (next === this.reported) return;
+    this.reported = next;
+    for (const listener of [...this.statusListeners]) listener();
   };
 
-  const acceptSources = (read: NotificationSourceRead | undefined): Promise<void> | undefined => {
-    diagnostics = read === undefined ? ["NOTIFICATION_OBSERVATION_FAILED"] : read.diagnostics;
-    try {
-      for (const item of read?.observations ?? []) {
-        const id = item.source.identity;
-        const prior = pendingBySource.get(id);
-        if (prior !== undefined) {
-          if (canonicalJsonStringify(prior.event) !== canonicalJsonStringify(item.event)) throw new Error("NOTIFICATION_PENDING_SOURCE_CONFLICT");
-          continue;
-        }
-        const key = deriveNotificationDedupeFingerprint(item.event);
-        let queue = queues.get(key);
-        if (queue === undefined) {
-          queue = new Set();
-          queues.set(key, queue);
-        }
-        queue.add(item);
-        pendingBySource.set(id, item);
-      }
-    } catch { diagnostics = ["NOTIFICATION_OBSERVATION_FAILED"]; }
-    for (const [key, queue] of queues) {
-      if (active.has(key)) continue;
-      active.set(key, Promise.resolve().then(async () => {
-        for (const item of queue) {
-          try { await deps.inbox.publish(item.event, item.source); }
-          catch { break; }
-          queue.delete(item);
-          pendingBySource.delete(item.source.identity);
-        }
-        active.delete(key);
-        if (queue.size === 0) queues.delete(key);
-        statusMoved();
-      }));
-    }
-    statusMoved();
-    if (active.size > 0) return Promise.all(active.values()).then(() => {});
-  };
-  const sourceFailure = (error: unknown): Promise<void> | undefined => {
-    if (error instanceof AuthoritySnapshotChangedError) {
-      retrySources = true;
+  readonly enqueue = (item: NotificationObservation) => {
+    const id = item.source.identity;
+    const prior = this.pendingBySource.get(id);
+    if (prior !== undefined) {
+      if (canonicalJsonStringify(prior.event) !== canonicalJsonStringify(item.event)) throw new Error("NOTIFICATION_PENDING_SOURCE_CONFLICT");
       return;
     }
-    return acceptSources(undefined);
+    const key = deriveNotificationDedupeFingerprint(item.event);
+    let queue = this.queues.get(key);
+    if (queue === undefined) {
+      queue = new Set();
+      this.queues.set(key, queue);
+    }
+    queue.add(item);
+    this.pendingBySource.set(id, item);
   };
-  const observeSources = (changed?: () => boolean): Promise<void> | undefined => {
-    if (stopped) return;
-    let read: ReturnType<typeof deps.read>;
-    try {
-      if (changed !== undefined && !changed() && !retrySources && !needsRetry() && diagnostics.length === 0) return;
-      if (sourceScan !== undefined) {
-        rerunSources = true;
-        return sourceScan;
-      }
-      read = deps.read();
-    } catch (error) { return sourceFailure(error); }
-    retrySources = false;
-    if (!(read instanceof Promise)) return acceptSources(read);
 
-    sourceScan = read.then(
-      result => ({ publications: acceptSources(result) }),
-      (error: unknown) => ({ publications: sourceFailure(error) }),
+  readonly acceptSources = (read: NotificationSourceRead | undefined): Promise<void> | undefined => {
+    this.diagnostics = read === undefined ? ["NOTIFICATION_OBSERVATION_FAILED"] : read.diagnostics;
+    try {
+      for (const item of read?.observations ?? []) this.enqueue(item);
+    } catch { this.diagnostics = ["NOTIFICATION_OBSERVATION_FAILED"]; }
+    for (const [key, queue] of this.queues) {
+      if (this.active.has(key)) continue;
+      this.active.set(key, Promise.resolve().then(async () => {
+        for (const item of queue) {
+          try { await this.deps.inbox.publish(item.event, item.source); }
+          catch { break; }
+          queue.delete(item);
+          this.pendingBySource.delete(item.source.identity);
+        }
+        this.active.delete(key);
+        if (queue.size === 0) this.queues.delete(key);
+        this.statusMoved();
+      }));
+    }
+    this.statusMoved();
+    if (this.active.size > 0) return Promise.all(this.active.values()).then(() => {});
+  };
+  readonly sourceFailure = (error: unknown): Promise<void> | undefined => {
+    if (error instanceof AuthoritySnapshotChangedError) {
+      this.retrySources = true;
+      return;
+    }
+    return this.acceptSources(undefined);
+  };
+  readonly observeSources = (changed?: () => boolean): Promise<void> | undefined => {
+    if (this.stopped) return;
+    let read: ReturnType<typeof this.deps.read>;
+    try {
+      if (changed !== undefined && !changed() && !this.retrySources && !this.needsRetry() && this.diagnostics.length === 0) return;
+      if (this.sourceScan !== undefined) {
+        this.rerunSources = true;
+        return this.sourceScan;
+      }
+      read = this.deps.read();
+    } catch (error) { return this.sourceFailure(error); }
+    this.retrySources = false;
+    if (!(read instanceof Promise)) return this.acceptSources(read);
+
+    this.sourceScan = read.then(
+      result => ({ publications: this.acceptSources(result) }),
+      (error: unknown) => ({ publications: this.sourceFailure(error) }),
     ).finally(() => {
-      sourceScan = undefined;
-      if (rerunSources) {
-        rerunSources = false;
-        void observeSources();
+      this.sourceScan = undefined;
+      if (this.rerunSources) {
+        this.rerunSources = false;
+        void this.observeSources();
       }
     }).then(({ publications }) => publications);
-    return sourceScan;
+    return this.sourceScan;
   };
-  const observe = (): Promise<void> => {
-    if (stopped) return Promise.resolve();
-    if (running !== undefined) return running;
-    running = (async () => {
-      const publications = observeSources();
+  readonly observe = (): Promise<void> => {
+    if (this.stopped) return Promise.resolve();
+    if (this.running !== undefined) return this.running;
+    this.running = (async () => {
+      const publications = this.observeSources();
       if (publications !== undefined) await publications;
-      try { await deps.health(); healthFailure = undefined; } catch { healthFailure = "NOTIFICATION_OBSERVATION_FAILED"; }
-      statusMoved();
-    })().finally(() => { running = undefined; });
-    return running;
+      try { await this.deps.health(); this.healthFailure = undefined; } catch { this.healthFailure = "NOTIFICATION_OBSERVATION_FAILED"; }
+      this.statusMoved();
+    })().finally(() => { this.running = undefined; });
+    return this.running;
   };
-  const status = (): NotificationObservationStatus => {
-    const pending = pendingBySource.size + diagnostics.length + Number(healthFailure !== undefined);
-    const code = healthFailure ?? (needsRetry() ? "NOTIFICATION_OBSERVATION_FAILED" : diagnostics[0]);
+  readonly status = (): NotificationObservationStatus => {
+    const pending = this.pendingBySource.size + this.diagnostics.length + Number(this.healthFailure !== undefined);
+    const code = this.healthFailure ?? (this.needsRetry() ? "NOTIFICATION_OBSERVATION_FAILED" : this.diagnostics[0]);
     if (code !== undefined) return { state: "failed", code, pending };
-    return { state: drained ? "stopped" : "ready", pending };
+    return { state: this.drained ? "stopped" : "ready", pending };
   };
-  const onStatusChange = (listener: () => void): (() => void) => {
-    statusListeners.add(listener);
-    return () => { statusListeners.delete(listener); };
+  readonly onStatusChange = (listener: () => void): (() => void) => {
+    this.statusListeners.add(listener);
+    return () => { this.statusListeners.delete(listener); };
   };
-  return Object.freeze({ observe, observeSources, status, onStatusChange, async stop() {
-    stopped = true;
-    await sourceScan;
-    await Promise.all([running, ...active.values()]);
-    drained = true;
-    statusMoved();
-  } });
+  readonly stop = async () => {
+    this.stopped = true;
+    await this.sourceScan;
+    await Promise.all([this.running, ...this.active.values()]);
+    this.drained = true;
+    this.statusMoved();
+  };
+}
+
+export function createNotificationObserver(deps: ObserverDependencies) {
+  const { observe, observeSources, status, onStatusChange, stop } = new NotificationObserver(deps);
+  return Object.freeze({ observe, observeSources, status, onStatusChange, stop });
 }

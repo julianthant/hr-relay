@@ -8,7 +8,6 @@ import {
 
 const TaskSpanFoldSchema = z.strictObject({
   nativeEventId: z.uuid().optional(),
-  // Include the attempt in span identity; retries share node IDs but not executions.
   attempt: z.number().int().positive(),
   spanPath: z.string().min(1),
   name: z.string().min(1),
@@ -48,7 +47,6 @@ type ProjectedRunLogEvent = Extract<SpanEventWire, { t: "data.observed" | "trans
 export interface ProjectedRunLogEntry {
   readonly line: TimelineLine;
   readonly event: ProjectedRunLogEvent;
-  /** Append-fold revision within this projection generation. */
   readonly revision: number;
 }
 
@@ -66,7 +64,6 @@ export class RunTimelineFold {
     return this.#rows.get(runId);
   }
 
-  // Index logs by durable ingestion order, never by run-instant file partitions.
   logSnapshot(runId: string, projectionGeneration: number): ProjectedRunLogSnapshot {
     const entries = this.#runLogs.get(runId) ?? [];
     return Object.freeze({
@@ -94,28 +91,7 @@ export class RunTimelineFold {
   }
 
   #fold(event: SpanEventWire, line: TimelineLine | undefined): void {
-    if (event.t === "run.queued") {
-      if (this.#rows.has(event.runId)) {
-        throw new Error(`run.queued replayed for ${event.runId}; identity attributes are write-once`);
-      }
-      this.#rows.set(event.runId, RunFoldRecordSchema.parse({
-        queued: event,
-        attempt: event.attempt,
-        requeues: 0,
-        taskSpans: [],
-        openGates: [],
-        resolvedGates: [],
-        memberRunIds: [],
-        lastEventAt: event.ts,
-        eventCount: 1,
-      }));
-      if (event.parentRunId !== undefined) {
-        const parent = this.#rows.get(event.parentRunId);
-        if (parent !== undefined && !parent.memberRunIds.includes(event.runId)) parent.memberRunIds.push(event.runId);
-      }
-      return;
-    }
-
+    if (event.t === "run.queued") return this.#queued(event);
     if (event.t === "run.claimed") {
       const row = this.#row(event.runId, event.t);
       row.claimedBy = event.workerId;
@@ -135,6 +111,48 @@ export class RunTimelineFold {
       return;
     }
 
+    if (event.t === "gate.opened" || event.t === "gate.resolved") return this.#gate(event);
+    if (event.t === "span.started") {
+      if (event.kind === "task") {
+        const row = this.#row(event.runId, event.t);
+        row.taskSpans.push({
+          ...(line === undefined ? {} : { nativeEventId: line.file.path.replace(/^timeline:/u, "") }),
+          attempt: event.attempt,
+          spanPath: event.spanPath,
+          name: event.name,
+          startedAt: event.ts,
+        });
+        row.lastEventAt = event.ts;
+        row.eventCount += 1;
+        return;
+      }
+      return;
+    }
+    if (event.t === "span.ended") this.#ended(event, line);
+  }
+
+  #queued(event: Extract<SpanEventWire, { t: "run.queued" }>) {
+    if (this.#rows.has(event.runId)) {
+      throw new Error(`run.queued replayed for ${event.runId}; identity attributes are write-once`);
+    }
+    this.#rows.set(event.runId, RunFoldRecordSchema.parse({
+      queued: event,
+      attempt: event.attempt,
+      requeues: 0,
+      taskSpans: [],
+      openGates: [],
+      resolvedGates: [],
+      memberRunIds: [],
+      lastEventAt: event.ts,
+      eventCount: 1,
+    }));
+    if (event.parentRunId !== undefined) {
+      const parent = this.#rows.get(event.parentRunId);
+      if (parent !== undefined && !parent.memberRunIds.includes(event.runId)) parent.memberRunIds.push(event.runId);
+    }
+  }
+
+  #gate(event: Extract<SpanEventWire, { t: "gate.opened" | "gate.resolved" }>) {
     if (event.t === "gate.opened") {
       const row = this.#row(event.runId, event.t);
       row.openGates.push({ gate: event.gate, openedAt: event.ts });
@@ -156,37 +174,11 @@ export class RunTimelineFold {
       row.eventCount += 1;
       return;
     }
+  }
 
-    if (event.t === "span.started") {
-      if (event.kind === "task") {
-        const row = this.#row(event.runId, event.t);
-        row.taskSpans.push({
-          ...(line === undefined ? {} : { nativeEventId: line.file.path.replace(/^timeline:/u, "") }),
-          attempt: event.attempt,
-          spanPath: event.spanPath,
-          name: event.name,
-          startedAt: event.ts,
-        });
-        row.lastEventAt = event.ts;
-        row.eventCount += 1;
-        return;
-      }
-      return;
-    }
-
-    // A preview event is transaction detail, not a task settlement.
-    if (event.t === "transaction.previewed") return;
-
-
-    if (event.t === "transaction.fenced") return;
-
-
-    if (event.t === "data.observed") return;
-
-    // span.ended
+  #ended(event: Extract<SpanEventWire, { t: "span.ended" }>, line?: TimelineLine) {
     if (event.kind === "task") {
       const row = this.#row(event.runId, event.t);
-      // A close binds to the last still-open occurrence at its identity.
       let span: z.infer<typeof TaskSpanFoldSchema> | undefined;
       for (let index = row.taskSpans.length - 1; index >= 0; index -= 1) {
         const candidate = row.taskSpans[index];
@@ -213,6 +205,10 @@ export class RunTimelineFold {
       row.eventCount += 1;
       return;
     }
+    if (event.kind === "run") this.#endRun(event);
+  }
+
+  #endRun(event: Extract<SpanEventWire, { t: "span.ended" }>) {
     if (event.kind === "run") {
       const row = this.#row(event.runId, event.t);
       if (event.outcome === "skipped") {

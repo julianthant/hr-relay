@@ -1,0 +1,109 @@
+import type { z } from "zod";
+import { RunRecordSchema } from "../../../models/run/record.js";
+import type { DelegationPlan } from "../../../models/workflow/delegation.js";
+import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
+import { deriveItemId, deriveTraceId } from "../../../rules/identity/identifiers.js";
+import { RunIdSchema } from "../../../rules/identity/ids.js";
+import type { ChildRunBatchContext } from "../../runtime/execution/run-execution-contract.js";
+import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { CanonicalCreateRunRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
+import { admitDelegation } from "./delegation-admission.js";
+import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
+import { approvalBuildId, recordAdmission } from "./run-recovery.js";
+import { RunInterrupts } from "./run-interrupts.js";
+import type { CreateRunRequest, RunMutationOutcome, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+
+export abstract class RunAdmission extends RunInterrupts {
+  abstract requeue(input: unknown): RunRecoveryOutcome;
+
+  create(input: CreateRunRequest, publication?: RunQueuedPublication): RunMutationOutcome {
+    const request = CanonicalCreateRunRequestSchema.parse(input);
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
+      const journal = this.inspectJournal(repositories, "create", request, { kind: "none" });
+      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
+      if (journal.state === "replay") return this.replayRun(journal.result);
+      if (request.parent !== undefined) {
+        const parent = this.read(request.parent.runId);
+        if (parent.state !== "present" || parent.run.envelope.workflow !== request.workflow) return refused({ reason: "parent-missing" });
+      }
+      return this.createCanonical(request, publication);
+    });
+  }
+
+  admitDelegation(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]) {
+    return this.dependencies.database.withAuthorityTransaction(() => {
+      this.assertCurrentExecution({ runId: context.run.envelope.runId, claim: context.claim });
+      return admitDelegation(this.dependencies, context, plans, {
+        create: (request, publication) => requireLifecycleApplied(this.createCanonical(request, publication, "retained")),
+        inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
+        recordJournal: (repositories, command, result) => this.recordJournal(repositories, command, result),
+        release: request => this.requeue(request),
+      });
+    });
+  }
+
+  private createCanonical(input: CreateRunRequest, publication?: RunQueuedPublication, configSelection: "active" | "retained" = "active"): RunMutationOutcome {
+    const request = CanonicalCreateRunRequestSchema.parse(input);
+    const outcome = this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
+      const journal = this.inspectJournal(repositories, "create", request, { kind: "none" });
+      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
+      if (journal.state === "replay") return this.replayRun(journal.result);
+      if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
+      if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
+      if (!runSettingsAvailable(repositories, request)) return refused({ reason: "runtime-stale" });
+      const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
+      if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
+      if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
+      const identity = this.creationIdentity(repositories, request);
+      if ("state" in identity) return identity;
+      const { itemId, buildId } = identity;
+      const now = this.dependencies.clock.now().toISOString();
+      const { commandId, code, matchKey, runtimeConfig, input: storedInput, sessionId, appVersion, ...envelope } = request;
+      void commandId; void matchKey; void runtimeConfig;
+      const run = RunRecordSchema.parse({
+        envelope: {
+          ...(configSelection === "retained" ? envelope : selectNewRunIdentity(repositories, envelope)),
+          runId, itemId, traceId: deriveTraceId(code, runId, this.dependencies.clock),
+          buildId,
+          attempt: repositories.runs.nextItemAttempt({ workflow: request.workflow, itemId }),
+          enqueuedAt: now,
+        },
+        input: storedInput, lifecycle: { state: "queued" }, claimGeneration: 0,
+        runNumber: repositories.runs.nextWorkflowRunNumber(request.workflow),
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(appVersion === undefined ? {} : { appVersion }),
+        version: 1, createdAt: now, updatedAt: now,
+      });
+      this.hooks?.afterCreateReservation?.();
+      this.dependencies.admitQueuedRun?.(run);
+      this.operationPort.enqueue(repositories, run);
+      recordAdmission(repositories, run, publication);
+      this.recordJournal(repositories, journal.command, journalRun(run));
+      this.dependencies.publishQueued(run, publication);
+      return { state: "applied", run };
+    });
+    return outcome;
+  }
+
+  private creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
+    const itemId = deriveItemId(request.workflow, request.matchKey);
+    let buildId = approvalBuildId(repositories, request.parent);
+    if (request.retryOf !== undefined) {
+      const source = this.read(request.retryOf);
+      if (source.state !== "present" || source.run.envelope.workflow !== request.workflow
+        || source.run.envelope.itemId !== itemId) return refused({ reason: "retry-of-missing" });
+      if (request.continuation !== undefined && request.sourceBound?.source.runId === request.retryOf) {
+        if (source.disposition !== "live" || source.run.version !== request.sourceBound.source.expectedVersion) return refused({ reason: "invalid-state" });
+        buildId = source.run.envelope.buildId;
+      }
+    }
+    if (request.sessionId !== undefined) {
+      const session = repositories.runSessions.get(request.sessionId);
+      if (session === undefined || session.workflow !== request.workflow) {
+        return refused({ reason: "identity-conflict", field: "sessionId" });
+      }
+    }
+    return { itemId, buildId };
+  }
+}

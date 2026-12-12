@@ -13,7 +13,6 @@ import { directIdentifierDisplay } from "../../../rules/redaction/redaction.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 
-/** The narrow authority read this needs — ref workflow-model's "latest compatible attempt wins". */
 export interface SubjectCheckpointSource {
   latestCheckpoint(
     workflowId: string,
@@ -22,7 +21,6 @@ export interface SubjectCheckpointSource {
   ): RunCheckpointRecord | undefined;
 }
 
-/** The declared address, as the broad descriptor view carries it. */
 export interface SubjectProjectionAddress {
   readonly nodeId: string;
   readonly fieldPath: string;
@@ -86,11 +84,15 @@ export function allowsSubjectIdentity(run: RunRecord, descriptor: AnyWorkflowDes
     || descriptor.titleProjection?.protectedInput === "eid" && binding.inputPath === "emplId");
 }
 
-export function verifiedResultDisplayValue(run: RunRecord, receipt: RunEvidenceReceipt, fieldPath: string, display: "title" | "subtitle"): unknown {
+function assertReceiptIdentity(run: RunRecord, receipt: RunEvidenceReceipt, display: "title" | "subtitle") {
   const envelope = run.envelope;
   if (receipt.runId !== envelope.runId || receipt.traceId !== envelope.traceId || receipt.attempt !== envelope.attempt
     || receipt.workflowId !== envelope.workflow || receipt.descriptorFingerprint !== envelope.contractFingerprint
     || receipt.configFingerprint !== envelope.configFingerprint) throw new ProjectionDegradedError(`result-${display}-receipt-identity-mismatch`);
+}
+
+export function verifiedResultDisplayValue(run: RunRecord, receipt: RunEvidenceReceipt, fieldPath: string, display: "title" | "subtitle"): unknown {
+  assertReceiptIdentity(run, receipt, display);
   const verification = receipt.verification.find(entry => entry.id === deriveEvidenceEntryId(receipt.receiptId, "verification", "completion.terminal-result"));
   const factId = deriveEvidenceEntryId(receipt.receiptId, "output", fieldPath);
   const fact = receipt.output.find(entry => entry.id === factId);
