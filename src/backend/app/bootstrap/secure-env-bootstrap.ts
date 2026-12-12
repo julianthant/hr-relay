@@ -256,7 +256,7 @@ async function runAdmittedEnvironmentBootstrap(
     let retainCustody = false;
     try {
       const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
-      const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, workspace, admission);
+      const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission });
       process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
       if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
     } catch (error) {

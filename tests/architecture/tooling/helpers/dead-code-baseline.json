@@ -472,7 +472,6 @@
     "src/backend/storage/sqlite/recovery-contracts.ts": 2,
     "src/backend/storage/sqlite/run-store-contracts.ts": 6,
     "src/backend/storage/sqlite/write-commit-contracts.ts": 6,
-    "src/backend/transports/http/http-server.ts": 2,
     "src/backend/transports/http/routes/queue-types.ts": 1,
     "src/backend/transports/http/routes/verified-byte-response.ts": 1,
     "src/backend/transports/http/static-bundle.ts": 1,

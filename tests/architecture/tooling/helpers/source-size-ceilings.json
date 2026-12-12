@@ -105,10 +105,6 @@
     "src/backend/systems/ucpath/driver/transaction-findings-operation.ts": 635,
     "src/backend/systems/ucpath/driver/ui-registry.ts": 515,
     "src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts": 480,
-    "src/backend/transports/cli/storage-command.ts": 340,
-    "src/backend/transports/http/http-server.ts": 316,
-    "src/backend/transports/http/subscriptions/dashboard-stream.ts": 320,
-    "src/backend/transports/http/subscriptions/stream-outbox.ts": 367,
     "src/backend/workbooks/master-changes.ts": 428,
     "src/backend/workbooks/workbook-library-service.ts": 444,
     "src/dashboard/app/commands/command-dispatch.ts": 466,
@@ -397,7 +393,6 @@
     "src/backend/systems/ucpath/driver/contact-page.ts#createUcpathContactOperations": 224,
     "src/backend/systems/ucpath/driver/hire-operation.ts#createUcpathHireOperations": 207,
     "src/backend/systems/ucpath/driver/paypath-operation.ts#createUcpathPayPathOperations": 246,
-    "src/backend/transports/http/http-server.ts#startDashboardHttpServer": 252,
     "src/dashboard/app/commands/command-dispatch.ts#verifyShellCommandEffect": 207,
     "src/dashboard/app/loaded-app.tsx#LoadedApp": 947,
     "src/dashboard/client/index.ts#createDashboardClient": 358,
@@ -428,7 +423,6 @@
     "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 36,
     "src/backend/runtime/workers/worker-sessions.ts#WorkerSessionManager": 33,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
-    "src/backend/transports/http/subscriptions/stream-outbox.ts#StreamOutbox": 17,
     "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24
   }
 }

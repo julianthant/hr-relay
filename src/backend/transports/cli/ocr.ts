@@ -1,4 +1,3 @@
-
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { admitOcrExtraction } from "../../../models/ocr/extraction.js";
@@ -21,14 +20,12 @@ const USAGE = [
 
 export interface OcrCommandOutcome {
   readonly output: string;
-  /** Non-zero when the gate refused, so a caller need not parse the text. */
   readonly exitCode: number;
 }
 
 export interface OcrComposeInput {
   readonly args: readonly string[];
   readonly cwd?: string;
-  /** Injected so the command is testable without touching the filesystem. */
   readonly readFile?: (path: string) => string;
 }
 
@@ -71,55 +68,9 @@ export function composeOcrCommand(input: OcrComposeInput): OcrCommandOutcome {
     if (path === undefined) throw new Error(USAGE);
     const formType = parseFormType(rest[1]);
     const absolute = resolve(input.cwd ?? process.cwd(), path);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(read(absolute));
-    } catch (error) {
-      throw new Error(
-        `${absolute} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    const stack = ClassifiedStackSchema.parse(parsed);
-    if (rest.includes("--json")) {
-      return { output: JSON.stringify(groupStack(stack, formType), null, 2), exitCode: 0 };
-    }
-    const report = reportStack(stack, formType);
-    const grouping = groupStack(stack, formType);
-    const lines = [
-      `${String(report.pagesClassified)} pages classified for a ${formType} run`
-        + ` (${String(report.pagesAccounted)} accounted for)`,
-      "",
-    ];
-    for (const kind of report.byKind) {
-      lines.push(`  ${kind.pageKind.padEnd(20)} ${String(kind.pages).padStart(3)}`
-        + (kind.belongsToThisRun ? "" : "   ← NOT THIS WORKFLOW"));
-    }
-    lines.push(
-      "",
-      `  ${String(report.subjects.complete)} subject(s) ready`
-        + (report.subjects.duplicate > 0 ? `, ${String(report.subjects.duplicate)} duplicated` : "")
-        + (report.subjects.incomplete > 0 ? `, ${String(report.subjects.incomplete)} incomplete` : ""),
-    );
-    for (const subject of grouping.subjects) {
-      if (subject.completeness === "duplicate") {
-        lines.push(`    DUPLICATE ${subject.displayName} — pages `
-          + subject.pages.map((page) => String(page.sourcePage)).join(", "));
-      } else if (subject.completeness === "incomplete") {
-
-        lines.push(`    INCOMPLETE ${subject.displayName} — has `
-          + subject.pages.map((page) => `${page.pageKind} page ${String(page.sourcePage)}`).join(", ")
-          + `; missing ${subject.missingKinds.join(", ")}`);
-      }
-    }
-    if (report.unidentifiedPages.length > 0) {
-      lines.push(
-        "",
-        `  ${String(report.unidentifiedPages.length)} page(s) name nobody readable: `
-          + report.unidentifiedPages.join(", "),
-      );
-    }
-    return { output: lines.join("\n"), exitCode: 0 };
+    const stack = ClassifiedStackSchema.parse(readJson(absolute, read));
+    if (rest.includes("--json")) return { output: JSON.stringify(groupStack(stack, formType), null, 2), exitCode: 0 };
+    return formatStack(stack, formType);
   }
 
   if (subject === "admit") {
@@ -128,68 +79,108 @@ export function composeOcrCommand(input: OcrComposeInput): OcrCommandOutcome {
     const asJson = rest.includes("--json");
     const absolute = resolve(input.cwd ?? process.cwd(), path);
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(read(absolute));
-    } catch (error) {
-
-      throw new Error(
-        `${absolute} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-
-    const admission = admitOcrExtraction(parsed);
-    if (asJson) {
-      return { output: JSON.stringify(admission, null, 2), exitCode: admission.admitted ? 0 : 1 };
-    }
-    if (!admission.admitted) {
-      return {
-        output: [
-          `REFUSED — ${String(admission.problems.length)} problem(s). Nothing was recorded.`,
-          ...admission.problems.map((problem) => `  - ${problem}`),
-        ].join("\n"),
-        exitCode: 1,
-      };
-    }
-    const { extraction } = admission;
-    if (!ocrForm(extraction.formType).pageKinds.includes(extraction.pageKind)) {
-      // A correct answer, not a failure: a scanned stack is mixed.
-      return {
-        output: `ADMITTED — page ${String(extraction.sourcePage)} is a ${extraction.pageKind} page, `
-          + `not ${extraction.formType}. No records; nothing was skipped.`,
-        exitCode: 0,
-      };
-    }
-    const record = extraction.record;
-    if (record === null) throw new Error("an admitted page of this form must carry its record");
-    // A sectioned form's page names its section, so the operator knows which
-    // half of the person this record is.
-    const pageLabel = extraction.pageKind === extraction.formType
-      ? extraction.formType
-      : `${extraction.formType} (${extraction.pageKind})`;
-    const lines = [
-      `ADMITTED — ${pageLabel} page ${String(extraction.sourcePage)}`,
-      `  source: ${extraction.source.kind}`,
-      `  page fingerprint: ${extraction.pageFingerprint}`,
-      "",
-    ];
-    for (const answer of record.answers) {
-      lines.push(answer.state === "read"
-        ? `  ${answer.path} = ${JSON.stringify(answer.value)}`
-        : answer.state === "absent"
-          ? `  ${answer.path} — absent (${answer.reason})`
-          : `  ${answer.path} — UNREADABLE ${JSON.stringify(answer.raw)}: ${answer.reason}`);
-    }
-    if (record.blockingPaths.length > 0) {
-      lines.push(
-        "",
-        `  ${String(record.blockingPaths.length)} mandatory field(s) need a human before this record can be used:`,
-        ...record.blockingPaths.map((path) => `    - ${path}`),
-      );
-    }
-    return { output: lines.join("\n"), exitCode: 0 };
+    return admissionResult(readJson(absolute, read), asJson);
   }
 
   throw new Error(`unknown ocr subcommand ${JSON.stringify(subject)}\n${USAGE}`);
+}
+
+function readJson(absolute: string, read: (path: string) => string): unknown {
+  try {
+    return JSON.parse(read(absolute));
+  } catch (error) {
+    throw new Error(
+      `${absolute} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+function formatStack(stack: ReturnType<typeof ClassifiedStackSchema.parse>, formType: OcrFormType): OcrCommandOutcome {
+  const report = reportStack(stack, formType);
+  const grouping = groupStack(stack, formType);
+  const lines = [
+    `${String(report.pagesClassified)} pages classified for a ${formType} run`
+      + ` (${String(report.pagesAccounted)} accounted for)`,
+    "",
+  ];
+  for (const kind of report.byKind) {
+    lines.push(`  ${kind.pageKind.padEnd(20)} ${String(kind.pages).padStart(3)}`
+      + (kind.belongsToThisRun ? "" : "   ← NOT THIS WORKFLOW"));
+  }
+  lines.push(
+    "",
+    `  ${String(report.subjects.complete)} subject(s) ready`
+      + (report.subjects.duplicate > 0 ? `, ${String(report.subjects.duplicate)} duplicated` : "")
+      + (report.subjects.incomplete > 0 ? `, ${String(report.subjects.incomplete)} incomplete` : ""),
+  );
+  for (const subject of grouping.subjects) {
+    if (subject.completeness === "duplicate") {
+      lines.push(`    DUPLICATE ${subject.displayName} — pages `
+        + subject.pages.map((page) => String(page.sourcePage)).join(", "));
+    } else if (subject.completeness === "incomplete") {
+
+      lines.push(`    INCOMPLETE ${subject.displayName} — has `
+        + subject.pages.map((page) => `${page.pageKind} page ${String(page.sourcePage)}`).join(", ")
+        + `; missing ${subject.missingKinds.join(", ")}`);
+    }
+  }
+  if (report.unidentifiedPages.length > 0) {
+    lines.push(
+      "",
+      `  ${String(report.unidentifiedPages.length)} page(s) name nobody readable: `
+        + report.unidentifiedPages.join(", "),
+    );
+  }
+  return { output: lines.join("\n"), exitCode: 0 };
+}
+
+function admissionResult(parsed: unknown, asJson: boolean): OcrCommandOutcome {
+  const admission = admitOcrExtraction(parsed);
+  if (asJson) {
+    return { output: JSON.stringify(admission, null, 2), exitCode: admission.admitted ? 0 : 1 };
+  }
+  if (!admission.admitted) {
+    return {
+      output: [
+        `REFUSED — ${String(admission.problems.length)} problem(s). Nothing was recorded.`,
+        ...admission.problems.map((problem) => `  - ${problem}`),
+      ].join("\n"),
+      exitCode: 1,
+    };
+  }
+  const { extraction } = admission;
+  if (!ocrForm(extraction.formType).pageKinds.includes(extraction.pageKind)) {
+    return {
+      output: `ADMITTED — page ${String(extraction.sourcePage)} is a ${extraction.pageKind} page, `
+        + `not ${extraction.formType}. No records; nothing was skipped.`,
+      exitCode: 0,
+    };
+  }
+  const record = extraction.record;
+  if (record === null) throw new Error("an admitted page of this form must carry its record");
+  const pageLabel = extraction.pageKind === extraction.formType
+    ? extraction.formType
+    : `${extraction.formType} (${extraction.pageKind})`;
+  const lines = [
+    `ADMITTED — ${pageLabel} page ${String(extraction.sourcePage)}`,
+    `  source: ${extraction.source.kind}`,
+    `  page fingerprint: ${extraction.pageFingerprint}`,
+    "",
+  ];
+  for (const answer of record.answers) {
+    lines.push(answer.state === "read"
+      ? `  ${answer.path} = ${JSON.stringify(answer.value)}`
+      : answer.state === "absent"
+        ? `  ${answer.path} — absent (${answer.reason})`
+        : `  ${answer.path} — UNREADABLE ${JSON.stringify(answer.raw)}: ${answer.reason}`);
+  }
+  if (record.blockingPaths.length > 0) {
+    lines.push(
+      "",
+      `  ${String(record.blockingPaths.length)} mandatory field(s) need a human before this record can be used:`,
+      ...record.blockingPaths.map((path) => `    - ${path}`),
+    );
+  }
+  return { output: lines.join("\n"), exitCode: 0 };
 }
