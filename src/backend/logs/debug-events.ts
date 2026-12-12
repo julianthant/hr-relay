@@ -81,7 +81,7 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
 }
 
 export function emitFaultWithCauses(debugEvents: Readonly<{ emit(input: unknown, scope?: TimelineAppend["scope"]): unknown }>, faultSink: ((line: string) => void) | undefined, error: unknown,
-  ...[fault, scope]: [fault: Readonly<{ category: "worker" | "http"; area: string; code: string; reason: string; message?: string }>, scope?: TimelineAppend["scope"]]): void {
+  { scope, ...fault }: Readonly<{ category: "worker" | "http"; area: string; code: string; reason: string; message?: string; scope?: TimelineAppend["scope"] }>): void {
   const correlationId = randomUUID(), causes = serializeErrorCauses(error);
   const event = { ...fault, phase: "failed", correlationId };
   debugEvents.emit(event, scope);

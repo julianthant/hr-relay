@@ -63,7 +63,7 @@ export function currentWorkbookAtRevision(repository: WorkbookLibraryRepository,
 
 export function verifyCurrentWorkbookReference(repository: WorkbookLibraryRepository,
   reference: RunWorkbookReference, mode: "current" | "retained" = "current",
-  ...[normalizeKey = (key: string) => key, lookupKeyField]: [normalizeKey?: (key: string) => string, lookupKeyField?: string]) {
+  { normalizeKey = (key: string) => key, lookupKeyField }: Readonly<{ normalizeKey?: (key: string) => string; lookupKeyField?: string | undefined }> = {}) {
   const { request, snapshot } = reference;
   if ("mode" in request || !("sheetId" in request) || snapshot.type.keyFieldId === null)
     throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
@@ -72,8 +72,8 @@ export function verifyCurrentWorkbookReference(repository: WorkbookLibraryReposi
 }
 
 export function writeRecordedRunWorkbook(repository: WorkbookLibraryRepository, clock: Clock,
-  source: Extract<WorkbookOperation['source'], { kind: 'run' | 'run-reference' }>,
-  ...[libraryId, operationId, value]: [libraryId: string, operationId: string, value: unknown]) {
+  { source, libraryId, operationId }: Readonly<{ source: Extract<WorkbookOperation['source'], { kind: 'run' | 'run-reference' }>;
+    libraryId: string; operationId: string }>, value: unknown) {
   const change = input(WorkbookOperatorOperationRequestSchema, value);
   if (change.kind !== 'patch' && (source.kind === 'run-reference' || change.kind !== 'add')) throw new WorkbookLibraryError('WORKBOOK_INVALID');
   repository.drain(libraryId);

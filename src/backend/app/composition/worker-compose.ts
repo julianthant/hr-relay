@@ -575,7 +575,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     }
     if (channelFailure !== undefined) throw channelFailure instanceof Error ? channelFailure : new Error("worker-ipc-channel-failed", { cause: channelFailure });
     if (report.closure === "unproved") emitFaultWithCauses(debugEvents, undefined, closureFailure, { category: "worker",
-      area: "browser-session", code: "WORKER_SESSION_CLOSURE_UNPROVED", reason: "browser-closure-unproved" }, { kind: "worker", workerId });
+      area: "browser-session", code: "WORKER_SESSION_CLOSURE_UNPROVED", reason: "browser-closure-unproved", scope: { kind: "worker", workerId } });
   } catch (error) {
     const refusal = bootRefusal !== undefined && error === bootRefusal ? workerPreflightRefusal(error) : undefined;
     const refusedBeforeEffects = refusal !== undefined;
@@ -589,7 +589,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
       else if (setupRefusal !== undefined) void debugEvents.emit({ category: "worker", phase: "failed", correlationId: ids.uuid(), area: "worker-runtime",
         code: setupRefusal.code, message: setupRefusal.message, reason: "setup-refused" }, { kind: "worker", workerId });
       else emitFaultWithCauses(debugEvents, undefined, error, { category: "worker", area: "worker-runtime", code: "WORKER_RUNTIME_FAILED",
-        reason: hasUncertainBrowserLaunch(error) ? "browser-closure-unproved" : "worker-failed" }, { kind: "worker", workerId });
+        reason: hasUncertainBrowserLaunch(error) ? "browser-closure-unproved" : "worker-failed", scope: { kind: "worker", workerId } });
     } catch (loggingError) { cleanupErrors.push(loggingError); }
   } finally {
     try { await resources?.stop(); } catch (error) { cleanupErrors.push(error); }
@@ -599,7 +599,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   }
   if (cleanupErrors.length > 0) {
     try { emitFaultWithCauses(debugEvents, undefined, new AggregateError(cleanupErrors, "worker cleanup failed"), { category: "worker", area: "worker-cleanup",
-      code: "WORKER_CLEANUP_FAILED", reason: "resource-closure-unproved" }, { kind: "worker", workerId }); }
+      code: "WORKER_CLEANUP_FAILED", reason: "resource-closure-unproved", scope: { kind: "worker", workerId } }); }
     catch (loggingError) { cleanupErrors.push(loggingError); }
   }
   if (announcedWorkerReady && !receivedProcessSignal) {
