@@ -9,7 +9,7 @@ import { WorkflowCountWireSchema } from "../../../../../src/models/dashboard/pro
 import type { LogTimelineStage, LogTimelineState } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 
 import type { StatusBucket, StatusCountWire, WorkflowCountWire } from "../../../../../src/dashboard/surfaces/shell/shell-model.js";
-import type { QueueSortKey } from "../../../../../src/dashboard/surfaces/queue/queue-model.js";
+import type { QueueSortKey } from "../../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
 import { reviewCanApprove, reviewName, reviewRecords, reviewValue, seedReviewRecords, mockInputRecord, type ReviewRecord } from "./workflow-review-model.js";
 import { mockDetailEntries } from "./workflow-result-model.js";
 import { mockOperationEntries, mockOperationSubsteps, mockOperationDuration, mockOperationValue } from "./workflow-operation-model.js";
@@ -24,7 +24,6 @@ export type MockDraft = Readonly<{
   effectiveDate: string; startDate: string; endDate: string;
   dryRun: boolean; priority: "interactive" | "background"; browser: "headed" | "headless";
   selectedSteps: readonly string[];
-  /** Scenario fixtures: a host whose OCR page read failed, or whose first approved person failed. */
   fault?: "page" | "member"; ocrMode?: "extract" | "manual"; manualSteps?: readonly string[]; manualValues?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }>;
 export type MockRun = Readonly<{
@@ -46,7 +45,6 @@ export function initialMockDraft(id: string): MockDraft {
   return { method: flow.methods[0], text: "", files: [], lookupMode: "search", crmCheck: true,
     hireType: "new-hire", uploadMode: "full", formType: id === "i9-check-start" ? "i9" : id === "onbase" ? "onbase-emergency-contact" : id === "emergency-contact" ? "emergency-contact" : "oath",
     documentType: "Emergency Contact", effectiveDate: "2026-08-03", startDate: "2017-01-01", endDate: "2026-01-31",
-    // Dry run is an explicit operator choice; every launch starts with it off.
     dryRun: false, priority: "interactive", browser: "headed",
     ocrMode: "extract", manualSteps: [], manualValues: {}, selectedSteps: flow.steps.map(step => step.key) };
 }
@@ -127,7 +125,6 @@ export function mockPipeline(id: string, draft: MockDraft): readonly MockStep[] 
   const steps = flow.steps.filter(step => !(id === "oath-upload" && (step.key === "wait-approval" || draft.uploadMode === "upload-only" && step.key === "wait-signatures")));
   return [...mockOcrReadSteps(id, draft), ...steps];
 }
-/** The run whose records the operator reviews in `run`'s Logs: a host's hidden OCR child, else the run itself. */
 export function mockReviewRun(run: MockRun, runs: readonly MockRun[]): MockRun {
   return run.ocrRunId === undefined ? run : runs.find(item => item.id === run.ocrRunId) ?? run;
 }
@@ -147,7 +144,6 @@ export function mockRunStatus(run: MockRun): string {
   if (mockWaitsForOcr(run)) return "Waiting for OCR";
   return run.draft.dryRun && mockWorkflow(run.workflowId).dryRun ? "Dry run complete" : "Completed";
 }
-/** The step a scenario fixture fails: the host's OCR page read, or a person run's last step. */
 export function mockFailedStepKey(run: MockRun): string | undefined {
   if (run.discarded || run.draft.fault === undefined) return undefined;
   if (run.draft.fault === "page") return run.ocrRunId !== undefined && run.role !== "person" ? "prep:ocr" : undefined;
@@ -201,7 +197,6 @@ function delegateMockOcr(run: MockRun): readonly MockRun[] {
     records: seedReviewRecords({ workflowId: "ocr", draft: run.draft }), approved: false, seeded: run.seeded };
   return [{ ...run, role: "preparation", ocrRunId: id }, ocr];
 }
-/** Clears a scenario fault, as the operator's Retry does. */
 export function retryMockFault(runs: readonly MockRun[], ids: readonly string[]): readonly MockRun[] {
   return runs.map(run => ids.includes(run.id) ? { ...run, draft: { ...run.draft, fault: undefined } } : run);
 }

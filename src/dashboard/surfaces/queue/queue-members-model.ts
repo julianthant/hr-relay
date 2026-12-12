@@ -1,0 +1,120 @@
+import { Pause } from "lucide-react";
+import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
+import { cn } from "../../lib/utils.js";
+import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
+import { MEMBER_WELL_LINES } from "./layout-metrics.js";
+import type { QueueBatch } from "./queue-batches-model.js";
+import { groupQueueAttempts } from "./queue-items-model.js";
+import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+
+export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
+
+export const NO_ACTIONS: QueueActionsOf = () => [];
+export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];
+
+export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
+  | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
+
+type MemberOwner = OperationSurfaceWire | QueueBatch;
+type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
+
+const MEMBER_TIER: Record<ProposedStatus, number> = {
+  failed: 0,
+  interrupted: 0,
+  waiting: 1,
+  doneWarnings: 2,
+  parked: 2,
+  running: 3,
+  cancelling: 3,
+  queued: 4,
+  cancelled: 5,
+  verifiedDone: 6,
+};
+
+export function canViewAllMembers(memberCount: number): boolean {
+  return memberCount > MEMBER_WELL_LINES;
+}
+
+export function orderMembers(members: readonly QueueSurfaceWire[]): QueueSurfaceWire[] {
+  return [...members]
+    .map((surface, index) => ({ surface, index }))
+    .sort((a, b) => {
+      const tier = MEMBER_TIER[dsStatusOf(a.surface.status)] - MEMBER_TIER[dsStatusOf(b.surface.status)];
+      return tier !== 0 ? tier : a.index - b.index;
+    })
+    .map(({ surface }) => surface);
+}
+
+export function queueMemberSelection(member: QueueRecordMember): QueueMemberSelection {
+  if (member.kind === "record") return { kind: member.kind, record: member.record };
+  if (member.kind === "reading") return { kind: member.kind, ownerRunId: member.ownerRunId };
+  return { kind: member.kind, ownerRunId: member.ownerRunId, sourcePage: member.sourcePage };
+}
+
+export function queueMemberKey(selection: QueueMemberSelection): string {
+  if (selection.kind === "record") return JSON.stringify([selection.kind, selection.record.runId, selection.record.recordId]);
+  if (selection.kind === "reading") return JSON.stringify([selection.kind, selection.ownerRunId]);
+  return JSON.stringify([selection.kind, selection.ownerRunId, selection.sourcePage]);
+}
+
+function lineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
+  return line.kind === "run" ? line.item.representative.status : line.member.status;
+}
+
+function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
+  return MEMBER_TIER[dsStatusOf(lineStatus(a))] - MEMBER_TIER[dsStatusOf(lineStatus(b))];
+}
+
+export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
+  if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item })).sort(byTier);
+  const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
+  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
+  const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
+  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
+}
+
+function accessibleName(name: string, workflow: string, status: string): string {
+  return `${name}, ${workflow}, ${status.toLowerCase()}`;
+}
+
+function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
+  const spec = PROPOSED_STATUS[paused ? "queued" : status];
+  return {
+    icon: paused ? Pause : spec.icon,
+    iconClass: cn(dsIcon.sm, "shrink-0", spec.iconClass, status === "running" && !paused && "animate-spin motion-reduce:animate-none"),
+    tone: paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone,
+  };
+}
+
+function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string) {
+  return { key: line.key, title: line.member.title, status: line.member.status,
+    ...memberStatusPresentation(dsStatusOf(line.member.status), false),
+    statusLabel: line.member.statusLabel, statusAccessibleLabel: line.member.statusLabel, paused: false, buttonTitle: line.member.title,
+    accessibleName: accessibleName(line.member.title, workflowLabel, line.member.statusLabel), native: undefined };
+}
+
+function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
+  const item = line.item;
+  const surface = item.attempts.find(attempt => attempt.runId === selectedRunId) ?? item.representative;
+  const pause = queuePauseLabel(surface), status = dsStatusOf(surface.status), title = queueRowTitle(surface);
+  return { key: String(surface.runId), title, status: surface.status, paused: pause === "Paused",
+    ...memberStatusPresentation(status, pause === "Paused"),
+    statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status), buttonTitle: surface.subtitle.state === "present" ? surface.subtitle.value : surface.subtitle.reason,
+    accessibleName: accessibleName(title, workflowLabel, pause ?? surface.outcome?.label ?? statusAccessibleName(status)),
+    native: { surface, item } };
+}
+
+export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "") {
+  return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
+}
+
+export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number } {
+  if (!("kind" in surface) && surface.recordMembers === undefined) return surface.memberRollup;
+  const statuses = queueMemberLines(surface, members, membersOf).map(lineStatus);
+  return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,
+    failed: statuses.filter(status => status === "failed").length,
+    cancelled: statuses.filter(status => status === "cancelled").length };
+}

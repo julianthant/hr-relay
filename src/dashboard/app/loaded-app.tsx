@@ -60,14 +60,13 @@ import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../sur
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
 import { formatTime } from "../lib/date-format.js";
 import { LogSample } from "../surfaces/run-detail/logs/log-sample.js";
-import { queueScopeWorkflow, queueKeyboardEntries, queueMemberKey, queueMemberSelection, queueRenameDraft } from "../surfaces/queue/queue-model.js";
-import type { QueueBatch, QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
-import {
-  attentionQueueKeys,
-visibleQueueKeys,
-type QueueOrder,
-type QueueSortKey,
-} from "../surfaces/queue/queue-model.js";
+import { queueScopeWorkflow } from "../surfaces/queue/queue-items-model.js";
+import { queueKeyboardEntries, attentionQueueKeys, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
+import { queueMemberKey, queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
+import { queueRenameDraft } from "../surfaces/queue/queue-model.js";
+import type { QueueBatch } from "../surfaces/queue/queue-batches-model.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import type { QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
 import {
 BulkCommandFeedback,
 QuitDialog,

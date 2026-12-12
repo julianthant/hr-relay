@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
-import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
+import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';

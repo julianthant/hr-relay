@@ -5,16 +5,10 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe,it,vi } from "vitest";
 import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-summaries.js";
-import {
-groupQueueAttempts,
-partition,
-queueMemberLines,
-queueRowAccessibleName,
-queueRowTitle,
-rowInfoFacts,
-visibleQueueKeys,
-queueScopeWorkflow
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { groupQueueAttempts, partition, queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueMemberLines, queueMemberKey, queueMemberSelection } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import { queueRowAccessibleName, queueRowTitle, rowInfoFacts } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { visibleQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueRow } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -34,7 +28,6 @@ import { summaryFixture } from "../../../support/helpers/backend/served-database
 import { id } from "../../../support/helpers/database-foundation/fixtures.js";
 
 import { queueParentFixture } from "../../../support/helpers/dashboard/queue-parent-fixture.js";
-import { queueKeyboardEntries, queueMemberKey, queueMemberSelection } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import type { QueueRecordMember } from "../../../../src/models/dashboard/projection.js";
 
 const rows = FIXTURE_DAY_WIRE.queueSurfaces;

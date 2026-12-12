@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it } from "vitest";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
-import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { mockQueueSurface } from "../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
 import { initialMockDraft } from "../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";

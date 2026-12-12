@@ -7,10 +7,9 @@ import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
-import {
-  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
-  queueRowTitle, type OperationSurfaceWire, type QueueBatch, type QueueMemberLine, type QueueSurfaceWire,
-} from "./queue-model.js";
+import { canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine } from "./queue-members-model.js";
+import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
+import type { QueueBatch } from "./queue-batches-model.js";
 import { linkedRunPresentation } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 

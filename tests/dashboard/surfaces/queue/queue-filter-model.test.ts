@@ -3,7 +3,7 @@ import { describe,it } from 'vitest';
 import {
   QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter,
 } from '../../../../src/dashboard/surfaces/queue/queue-filter-model.js';
-import { BAND_LABEL } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
+import { BAND_LABEL } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
 import { statusPillOrder } from '../../../../src/dashboard/surfaces/shell/shell-model.js';
 
 describe('Relay presentation models', () => {

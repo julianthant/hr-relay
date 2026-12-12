@@ -34,7 +34,7 @@ import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/ident
 import { createNotificationTargetQuery } from "../../../../src/backend/runs/queries/notifications.js";
 import { notificationRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
-import { queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { buildOcr } from "../../../../src/workflows/ocr/steps/source-pages/step.js";
@@ -222,7 +222,6 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   const generation = database.getMeta().authorityGeneration;
   projection.onChange(change => database.withAuthorityTransaction(() => { publications.push(change.kind); }));
   projection.ingestFromTimeline();
-  // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
   assert.deepEqual(publications, ["runs"]);
   assert.equal(database.getMeta().authorityGeneration, generation);
   const wire = projection.buildDashboardDayWire(clock.todayLocal());
@@ -240,7 +239,6 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   assert.equal(isQueueTopLevel(childRow), false);
   assert.deepEqual(parentRow.linkedRuns, []);
   assert.equal(parentRow.panelKind, "review");
-  // The waiting OCR child's records open its review from the host row.
   assert.ok(parentRow.recordMembers?.members.every(member => member.kind === "record" && member.record.runId === childRow.runId
     && member.target.runId === childRow.runId && member.target.section === "review"));
   const hostRecords = parentRow.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind);

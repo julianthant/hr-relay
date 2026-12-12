@@ -3,52 +3,32 @@ import { isQueueMember, isQueueTopLevel } from "../../../../src/models/dashboard
 import { createAwaitingQueueFixtures } from "../../../support/helpers/dashboard/awaiting-queue-fixtures.js";
 import assert_m0 from 'node:assert/strict';
 import { describe as describe_m0,it as it_m0 } from 'vitest';
-import { queueDisplayGroups as queueDisplayGroups_m0,visibleQueueKeys as visibleQueueKeys_m0 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueDisplayGroups as queueDisplayGroups_m0, bandOf as bandOf_m4, sortQueueBand as sortQueueBand_m4 } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { visibleQueueKeys as visibleQueueKeys_m0, attentionQueueKeys as attentionQueueKeys_m2, attentionQueueKeys as attentionQueueKeys_m4, visibleQueueKeys as visibleQueueKeys_m4 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0 } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 
 import assert_m1 from "node:assert/strict";
 import { describe as describe_m1,it as it_m1 } from "vitest";
-import {
-queueGateAge as queueGateAge_m1,
-queueRowAccessibleName as queueRowAccessibleName_m1
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueGateAge as queueGateAge_m1, queueRowAccessibleName as queueRowAccessibleName_m1, queueRenameDraft as queueRenameDraft_m2, rowInfoFacts as rowInfoFacts_m5, type OperationSurfaceWire as OperationSurfaceWire_m5, type QueueSurfaceWire as QueueSurfaceWire_m5 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 
 
 import assert_m2 from "node:assert/strict";
 import { describe as describe_m2,it as it_m2 } from "vitest";
-import { attentionQueueKeys as attentionQueueKeys_m2, queueRenameDraft as queueRenameDraft_m2 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m2 } from "../../../../src/models/dashboard/projection.js";
 
 import assert_m3 from "node:assert/strict";
 import { describe as describe_m3,it as it_m3 } from "vitest";
-import {
-checkedByYouCount as checkedByYouCount_m3,
-toggleCheckedByYou as toggleCheckedByYou_m3,
-type QueueSurfaceWire as MemberSurfaceWire_m3
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { checkedByYouCount as checkedByYouCount_m3, toggleCheckedByYou as toggleCheckedByYou_m3, filterQueueSurfaces as filterQueueSurfaces_m4, groupQueueAttempts as groupQueueAttempts_m4, lookupBatchId as lookupBatchId_m4 } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import type { QueueSurfaceWire as MemberSurfaceWire_m3 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m3 } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 
 import assert_m4 from "node:assert/strict";
 import { describe as describe_m4,it as it_m4 } from "vitest";
-import {
-attentionQueueKeys as attentionQueueKeys_m4,
-bandOf as bandOf_m4,
-filterQueueSurfaces as filterQueueSurfaces_m4,
-groupQueueAttempts as groupQueueAttempts_m4,
-lookupBatchId as lookupBatchId_m4,
-queueMemberPresentation as queueMemberPresentation_m4,
-sortQueueBand as sortQueueBand_m4,
-visibleQueueKeys as visibleQueueKeys_m4
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueMemberPresentation as queueMemberPresentation_m4 } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m4 } from "../../../../src/models/dashboard/projection.js";
 
 import assert_m5 from "node:assert/strict";
 import { describe as describe_m5,it as it_m5 } from "vitest";
-import {
-rowInfoFacts as rowInfoFacts_m5,
-type OperationSurfaceWire as OperationSurfaceWire_m5,
-type QueueSurfaceWire as QueueSurfaceWire_m5
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m5 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m5 } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 
@@ -100,14 +80,11 @@ describe_m1("queueGateAge", () => {
   });
 
   it_m1("answers nothing for a row the server dated no gate on", () => {
-    // The negative arm is the load-bearing one: an absent gate must speak no
-    // age at all, never a `0s` nobody measured.
     assert_m1.equal(queueGateAge_m1(surface({ status: "running" }), NOW), undefined);
   });
 });
 
 describe_m1("the row's accessible name carries the age", () => {
-  // Check the age suffix independently of the status wording.
   it_m1("reads `{title} — {status} · {age}` (DemoQueue.tsx:818)", () => {
     const row = surface({
       gateOpenedAt: { state: "present", value: "2026-08-14T16:42:00.000Z" },
@@ -190,7 +167,6 @@ describe_m2("attentionQueueKeys — the band and the key cannot disagree", () =>
       surface({ runId: runId(4), status: "blocked" }),
       surface({ runId: runId(5), status: "failed", endedAt: { state: "present", value: NOW } }),
     ];
-    // Failed sits in Needs you with waiting and parked; equal start times keep the served order.
     assert_m2.deepEqual(attentionQueueKeys_m2(rows, "attention", NOW), [runId(2), runId(4), runId(5)]);
   });
 
@@ -282,7 +258,6 @@ function surface(input: Record<string, unknown>) {
   });
 }
 
-/** a settled row needs its terminal instant, and the schema enforces that */
 function settled(input: Record<string, unknown>) {
   return surface({ endedAt: { state: "present", value: NOW }, ...input });
 }
@@ -322,7 +297,6 @@ describe_m4("member ordering", () => {
     );
   });
 
-  // Equal-status members retain served order; fixture ids are not a real ordering key.
   it_m4("keeps the projection's own order inside one rank", () => {
     const members = [3, 4, 5].map((n) =>
       surface({
@@ -479,7 +453,6 @@ const REASONS = {
   memberPreview: "this group has fanned out to no members yet",
 } as const;
 
-/** Every field the fold reads, PRESENT — so a single absent arm is the only thing that can fire. */
 const PRESENT_FIELDS = {
   subtitle: { state: "present", value: "person lookup" },
   liveMessage: { state: "present", value: "Cross-verifying against CRM" },
@@ -508,7 +481,6 @@ const OPERATION_PRESENT = {
 const singleSurface = surfaceOf(SINGLE_PRESENT);
 const operationSurface = surfaceOf(OPERATION_PRESENT);
 
-/** The present subtitle's entry, which LEADS every list the fold returns. */
 const SUBTITLE_ENTRY = { label: "Subtitle", state: "present", text: "person lookup" } as const;
 
 
@@ -561,7 +533,6 @@ describe_m5("the ⓘ excludes the run's extracted values", () => {
   });
 
   it_m5("does not explain an outcome's ABSENCE either", () => {
-    // Served absence reasons explain missing frozen data; composition metadata stays out of queue facts.
     const entries = rowInfoFacts_m5(surfaceOf({ ...SINGLE_PRESENT, facts: ABSENT_FIELDS.facts }));
     assert_m5.deepEqual(
       entries,

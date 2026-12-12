@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { seedPersonLookupPresentation } from "../../../support/fixtures/person-lookup-presentation.js";
-import { groupQueueAttempts } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { groupQueueAttempts } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const { world, cleanup } = createRunQueueProjectionTestWorld();
@@ -58,7 +58,6 @@ it("acquires scoped selected-day metadata through the production batch summary p
     const day = f.projection.buildDashboardDayWire("2026-08-03");
     assert.deepEqual(day.queueSurfaces.map(row => row.runId), [uuidOf(5512)]);
     assert.deepEqual(day.attemptHistory?.map(entry => [entry.runId, entry.startedAt, entry.endedAt.state]), [[uuidOf(5512), "2026-08-03T17:00:00.000Z", "absent"]]);
-    // The summary fixture registers no workflow, so its runs count under the neutral ID.
     assert.equal(day.workflowCounts.find(count => count.workflowId === "unavailable-workflow")?.count, 1);
     assert.equal(f.projection.buildDashboardDayWire("2026-07-31").attemptHistory?.length, 4);
     assert.equal(f.db.authority.runs.updatePresentation({ runId: uuidOf(5512), expectedVersion: day.queueSurfaces[0].rowRevision,

@@ -12,7 +12,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { useQueueWiring } from "../../../src/dashboard/state/queue-wiring-adapter.js";
-import { groupQueueAttempts } from "../../../src/dashboard/surfaces/queue/queue-model.js";
+import { groupQueueAttempts } from "../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { createRunQueueProjectionTestWorld } from "../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 import { seedPersonLookupPresentation } from "../../support/fixtures/person-lookup-presentation.js";

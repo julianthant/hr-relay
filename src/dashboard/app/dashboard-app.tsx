@@ -30,10 +30,7 @@ import { useBootstrap } from "../state/use-bootstrap.js";
 
 
 
-import {
-type QueueOrder,
-type QueueSortKey,
-} from "../surfaces/queue/queue-model.js";
+import type { QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
 
 
 

@@ -8,9 +8,8 @@ import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../
 import { DryRunMark } from "../run-detail/run-state-chips.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import {
-  groupQueueAttempts, queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire,
-} from "./queue-model.js";
+import { groupQueueAttempts } from "./queue-items-model.js";
+import { queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import type { linkedRunPresentation, RowView } from "./queue-row-model.js";
 
 export function HeaderChips({

@@ -2,7 +2,9 @@ import { useCallback, useMemo } from "react";
 import type { DashboardDayWire, QueueBusinessOutcome, QueueMemberSelection } from "../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
-import { filterQueueSurfaces, lookupBatchId, queueItemKey, type QueueSortKey, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import { filterQueueSurfaces, lookupBatchId, queueItemKey } from "../surfaces/queue/queue-items-model.js";
+import type { QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { QueueHandlers, QueueViewState } from "../surfaces/queue/queue.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 
@@ -11,14 +13,12 @@ export function useQueueWiring(input: Readonly<{
   attemptHistory?: DashboardDayWire["attemptHistory"];
   rows: readonly QueueSurfaceWire[];
   activeWorkflowId: string;
-  /** The rows are a kept copy of an earlier frame: they show, but no control on them acts until the fresh day lands. */
   kept?: boolean;
   filter: readonly StatusBucket[];
   selectedRunId: string | undefined;
   selectedMember?: QueueMemberSelection;
   openMember?: QueueHandlers["onOpenMember"];
   openWells: ReadonlySet<string>;
-  /** Read when the view recomputes; ticking ages read the clock inside the row's leaves. */
   now: () => string;
   sort?: QueueSortKey;
   selectRun: (runId: string, partitionDay?: string) => void;
@@ -76,10 +76,8 @@ export function useQueueWiring(input: Readonly<{
     surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[surface.runId, surface.outcome] as const]),
   ), [surfaces]);
 
-  // Rows measure against the instant they arrived; their elapsed texts and names tick from the clock.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- surfaces only decides when to re-read the instant
   const nowIso = useMemo(() => now(), [surfaces, now]);
-  // The order re-reads the instant whenever the rows, the order or the selection change, never on a tick.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- these inputs only decide when to re-read the instant
   const sortNowIso = useMemo(() => now(), [surfaces, sort, selectedRunId, selectedMember, openWells, activeWorkflowId, now]);
 

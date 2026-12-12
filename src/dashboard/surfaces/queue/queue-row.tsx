@@ -1,126 +1,19 @@
-import type { ComponentPropsWithoutRef } from "react";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "../../lib/utils.js";
-import { formatTime } from "../../lib/date-format.js";
-import { useServedView } from "../../state/served-clock.js";
-import { BareButton, dsBorder, dsFocus, dsIcon, dsMotion, dsRadius, dsSurface, dsText } from "../../ds/ui.js";
-import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
-import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
-import { FooterActions, OutcomeActionButton, type DashboardActionHandler } from "../shared/actions/actions.js";
-import { IconActionButton } from "../shared/actions/icon-action-button.js";
-import { RenameableTitle } from "../shared/rename/renameable-title.js";
-import { runTiming } from "../shared/status/format.js";
-import { runDisplayId } from "../shared/status/run-display-model.js";
-import { StatusBadge } from "../shared/status/status.js";
+import { BareButton, dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/ui.js";
+import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import { DryRunMark, StartedByLine } from "../run-detail/run-state-chips.js";
-import { FactChip, HeaderChips, LinkedRunChip, ParentBackChip, QueueAttemptSelector } from "./queue-chips.js";
-import { GroupMemberList } from "./queue-members.js";
-import {
-  NO_ACTIONS, NO_MEMBERS, queueMemberLines, queueMemberRollup, queueRowTitle, queueRowTitleTooltip,
-  useAttentionAnnounce, useQueueRowName, type QueueActionsOf, type QueueBatch, type QueueItemGroup, type QueueSurfaceWire,
-} from "./queue-model.js";
-import { rowPresentation, splitRowTitle, type RowView } from "./queue-row-model.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import type { QueueBatch } from "./queue-batches-model.js";
+import { NO_ACTIONS, NO_MEMBERS, queueMemberLines, type QueueActionsOf } from "./queue-members-model.js";
+import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { RowMemberList, RowMemberPreview, RowProgress, RowRedirects } from "./queue-row-details.js";
+import { QueueRowFooter } from "./queue-row-footer.js";
+import { RowHeading } from "./queue-row-header.js";
+import { rowPresentation, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-
-function QueueProgress({ steps }: { steps: RowView["steps"] }) {
-  return (
-    <div
-      data-queue-progress
-      className="flex min-w-0 items-center gap-[var(--ds-space-tight)]"
-      aria-label={`Steps: ${steps.map(step => step.title).join(", ")}`}
-    >
-      {steps.map((step) => (
-        <span key={step.id} title={step.title} className={cn("h-1.5 min-w-0 flex-1 rounded-full", step.tone,
-          step.moving && "relative overflow-hidden bg-ui-info/25")}>
-          {step.moving && <span aria-hidden data-queue-step-running
-            className="absolute inset-y-0 left-0 w-1/2 animate-pulse bg-ui-info motion-reduce:animate-none" />}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function RowFooterLine({
-  surface,
-  actions,
-  onAction,
-  nowIso,
-  itemGroup,
-  onSelect,
-  onPreviewAction,
-  retryFailed = [],
-}: {
-  surface: QueueSurfaceWire;
-  itemGroup?: QueueItemGroup;
-  onSelect: (runId: string) => void;
-  actions: readonly ActionDescriptorWire[];
-  onAction?: DashboardActionHandler;
-  nowIso: string;
-  onPreviewAction?: (action: 'retry' | 'delete') => void;
-  retryFailed?: readonly (() => void)[];
-}) {
-  const timed = !(isTerminalQueueStatus(surface.status) && surface.endedAt.state === "absent")
-    && runTiming(surface, nowIso, isTerminalQueueStatus) !== undefined;
-  return (
-    <div
-      data-queue-row-footer
-      className={cn(
-        "flex items-center gap-[var(--ds-space-base)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-tight)]",
-        dsBorder.subtle,
-        "bg-[var(--ds-recess-bg)]",
-      )}
-    >
-      <div
-        className={cn(
-          dsText.meta,
-          "tabular-nums",
-          "flex min-h-[var(--ds-h-sm)] min-w-0 flex-1 flex-nowrap items-center",
-          "gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]",
-        )}
-      >
-        <span className="shrink-0 whitespace-nowrap">{formatTime(surface.startedAt)}</span>
-        <QueueAttemptSelector
-          title={queueRowTitle(surface)}
-          surface={surface}
-          item={itemGroup}
-          selectedRunId={String(surface.runId)}
-          onSelect={onSelect}
-        />
-        <span className="min-w-0 truncate text-[color:var(--ds-fg-secondary)] max-[1099px]:hidden" title={surface.traceId}>
-          {runDisplayId(surface.runId, surface.traceId)}
-        </span>
-        {timed && <RunTimingText surface={surface} nowIso={nowIso} />}
-      </div>
-      <div className="flex shrink-0 items-center gap-[var(--ds-space-hair)]">
-        {retryFailed.length > 0 && <IconActionButton tone="primary" icon={<RotateCcw aria-hidden className={dsIcon.md} />}
-          label={`Retry ${retryFailed.length} failed`} title={`Retry the ${retryFailed.length} failed ${retryFailed.length === 1 ? "person" : "people"} only`}
-          onClick={event => { event.stopPropagation(); retryFailed.forEach(run => run()); }} />}
-        <FooterActions
-          actions={actions}
-          target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
-          onPreviewAction={onPreviewAction}
-          {...(onAction === undefined ? {} : { onAction })}
-        />
-      </div>
-    </div>
-  );
-}
-
-
-export function QueueRow({
-  outcome,
-  surface,
-  batch,
-  itemGroup,
-  members = NO_MEMBERS,
-  membersOf,
-  state,
-  handlers,
-  actionsOf = NO_ACTIONS,
-  workflowLabelOf,
-}: {
+export interface QueueRowProps {
   outcome?: QueueBusinessOutcome;
   surface: QueueSurfaceWire;
   batch?: QueueBatch;
@@ -131,217 +24,37 @@ export function QueueRow({
   handlers: QueueHandlers;
   actionsOf?: QueueActionsOf;
   workflowLabelOf: (workflowId: string) => string;
-}) {
-  const selected = batch !== undefined ? [...batch.members, ...batch.history].some(row => row.runId === state.selectedRunId) : itemGroup?.attempts.some((attempt) => String(attempt.runId) === state.selectedRunId)
-    ?? state.selectedRunId === surface.runId;
+}
+
+export interface RowDerived {
+  readonly members: readonly QueueSurfaceWire[];
+  readonly actionsOf: QueueActionsOf;
+  readonly actions: readonly ActionDescriptorWire[];
+  readonly workflowLabel: string;
+  readonly membersVisible: boolean;
+  readonly title: string;
+  readonly view: RowView;
+}
+
+function rowMembersVisible(surface: QueueSurfaceWire, batch: QueueBatch | undefined, members: readonly QueueSurfaceWire[], membersOf: QueueRowProps["membersOf"]): boolean {
+  return batch !== undefined || (surface.surfaceKind === "operation" && queueMemberLines(surface, members, membersOf).length > 0);
+}
+
+function deriveRow(row: QueueRowProps): RowDerived {
+  const { surface, batch, itemGroup } = row;
+  const members = row.members ?? NO_MEMBERS;
+  const actionsOf = row.actionsOf ?? NO_ACTIONS;
   const actions = batch === undefined ? actionsOf(surface) : [];
-  const target = { runId: surface.runId, expectedVersion: surface.rowRevision };
-  const workflowLabel = workflowLabelOf(surface.workflowId);
-  const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
-  const isOperation = memberSurface !== undefined;
-  const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members, membersOf) : [];
-  const membersVisible = batch !== undefined || memberLines.length > 0;
+  const workflowLabel = row.workflowLabelOf(surface.workflowId);
+  const membersVisible = rowMembersVisible(surface, batch, members, row.membersOf);
   const view = rowPresentation(surface, { actions, batch, membersVisible, ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }) });
-  const { badge: { status }, chips, steps, subline } = view;
-  const announcing = useAttentionAnnounce(status);
-  const parent = batch === undefined ? surface.parent ?? undefined : undefined;
-  const hasRedirect = parent !== undefined || view.linkedRuns.length > 0;
-  const { onAction } = handlers;
-  const titleTooltip = batch === undefined ? queueRowTitleTooltip(surface) : undefined;
-  const title = batch === undefined ? queueRowTitle(surface) : workflowLabel;
-  const titleParts = splitRowTitle(title);
-  const { onRenameTitle } = handlers;
-  const renameTitle = batch === undefined && onRenameTitle !== undefined
-    && surface.actions.some((action) => action.kind === "command" && action.command === "rename")
-    ? onRenameTitle : undefined;
-  const selectedBatchMember = batch === undefined ? undefined
-    : batch.items.flatMap(item => item.attempts).find(attempt => attempt.runId === state.selectedRunId);
-  const retryFailed = surface.surfaceKind === "operation" ? members.flatMap(member => actionsOf(member)
-    .filter(action => action.kind === "command" && action.key === "retry-member")
-    .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision }))) : [];
+  return { members, actionsOf, actions, workflowLabel, membersVisible, view, title: batch === undefined ? queueRowTitle(surface) : workflowLabel };
+}
 
-  return (
-    <div className="flex items-start gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-snug)] first:pt-[var(--ds-space-cozy)] [[data-index='0']>&]:pt-[var(--ds-space-cozy)]">
-        <QueueRowGroup
-          onClick={event => {
-            if (event.detail > 1) return;
-            if (batch === undefined) handlers.onSelect(surface.runId);
-          }}
-          role="group"
-          surface={surface} nowIso={state.nowIso}
-          {...(batch === undefined ? {} : { "aria-label": `${title} batch — ${statusText(status).toLowerCase()}` })}
-          data-demo-row-id={batch === undefined ? surface.runId : undefined}
-          data-queue-batch-id={batch?.id}
-          className={cn(
-            "group relative flex min-w-0 flex-1 cursor-pointer flex-col overflow-hidden border has-[[data-queue-open]:focus-visible]:outline has-[[data-queue-open]:focus-visible]:outline-2",
-            dsRadius.lg,
-            dsMotion.base,
-            dsFocus,
-            dsSurface.card,
-            selected ? dsBorder.loud : dsBorder.base,
-            announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
-          )}
-        >
-          {batch === undefined && <QueueRowOpen type="button" data-queue-open
-            surface={surface} nowIso={state.nowIso}
-            aria-pressed={selected}
-            onClick={event => {
-              event.stopPropagation();
-              handlers.onSelect(surface.runId);
-            }}
-            className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none" />}
-          <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pb-[var(--ds-space-cozy)] pt-[var(--ds-space-queue-top)]">
-            <div className="flex min-w-0 items-center gap-x-[var(--ds-space-base)]">
-              <div className="flex min-w-0 flex-1 items-center gap-[var(--ds-space-snug)]">
-                <RenameableTitle
-                  data-demo-row-title
-                  name={title}
-                  {...(renameTitle === undefined ? {} : { onRename: (name: string) => renameTitle(surface.runId, name) })}
-                  inputClassName={dsText.title}
-                  className={cn(
-                    dsText.title,
-                    "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
-                  )}
-                  title={titleTooltip ?? title}
-                >
-                  <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
-                  {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
-                </RenameableTitle>
-                {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
-                  <span className={chips.workflow}>
-                    {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
-                  </span>
-                )}
-              </div>
-              <div data-queue-labels className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-[var(--ds-space-snug)]">
-                {view.batchCount !== undefined ? <>
-                  {chips.test !== undefined && <span title={chips.test.title} className={chips.test.className}>test</span>}
-                  {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
-                  {chips.warning !== undefined && <span className={chips.warning.className} title={chips.warning.title}>
-                    <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
-                  </span>}
-                  <StatusBadge status={status} presentation="queue" />
-                  <span data-queue-member-count className={view.batchCount.className} title="People who completed on this day">
-                    {view.batchCount.text}
-                  </span>
-                </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}
-                  rollup={surface.surfaceKind === "operation" ? queueMemberRollup(surface, members, membersOf) : undefined} />}
-              </div>
-            </div>
-
-            {isOperation
-              && surface.surfaceKind === "operation"
-              && !membersVisible
-              && surface.recordMembers === undefined
-              && surface.memberPreview.state === "present" && (
-              <div
-                className={cn(dsText.meta, "truncate text-[color:var(--ds-fg-muted)]")}
-                title={surface.memberPreview.value}
-              >
-                {surface.memberPreview.value}
-              </div>
-            )}
-
-            {steps.length > 0 && <QueueProgress steps={steps} />}
-            {(subline.text !== undefined || steps.length > 0) && (
-              <div
-                className={cn(
-                  dsText.meta,
-                  "flex min-w-0 flex-wrap items-center gap-x-[var(--ds-space-base)] gap-y-[var(--ds-space-tight)]",
-                  subline.tone,
-                )}
-              >
-                <span className="line-clamp-2 min-w-0 flex-1 break-words" title={subline.text}>{subline.text}</span>
-                {steps.length > 0 && <span className="shrink-0 text-[color:var(--ds-fg-muted)]">
-                  {view.stepsDone} / {steps.length} steps
-                </span>}
-                <OutcomeActionButton
-                  actions={actions}
-                  target={target}
-                  {...(onAction === undefined ? {} : { onAction })}
-                  className="ml-auto shrink-0"
-                  {...(status === "failed"
-                    ? { omitKeys: ["open-failure", "reupload"] }
-                    : status === "parked"
-                      ? { omitKeys: ["open-park"] }
-                      : status === "waiting"
-                        ? { omitKeys: ["open-gate"] }
-                        : {})}
-                />
-              </div>
-            )}
-
-            {view.parkedNote !== undefined && (
-              <div data-queue-parked-note className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{view.parkedNote}</div>
-            )}
-
-            {memberSurface !== undefined && (
-              <div className="flex flex-col gap-[var(--ds-space-base)]">
-                <GroupMemberList
-                  surface={memberSurface}
-                  itemKey={batch?.key ?? itemGroup?.key ?? String(surface.runId)}
-                  members={members}
-                  membersOf={membersOf}
-                  state={state}
-                  handlers={handlers}
-                  workflowLabelOf={workflowLabelOf}
-                />
-              </div>
-            )}
-
-            {batch === undefined && <StartedByLine surface={surface} />}
-
-            {batch === undefined && (parent !== undefined || view.linkedRuns.length > 0 || surface.facts.state === "present") && (
-              <div
-                className={cn(
-                  "flex w-full min-w-0 flex-wrap items-center",
-                  "gap-x-[var(--ds-space-snug)] gap-y-[var(--ds-space-tight)]",
-                )}
-              >
-                {view.linkedRuns.map((redirect) => (
-                  <LinkedRunChip key={redirect.link.runId} view={redirect} onOpen={() => handlers.onOpenLinked?.(redirect.link)} />
-                ))}
-                {parent !== undefined && (
-                  <ParentBackChip parent={parent} onOpen={() => handlers.onOpenParent?.(parent)} />
-                )}
-                {surface.facts.state === "present"
-                  && surface.facts.value.map((fact) => (
-                    <FactChip key={fact.label} fact={fact} grow={!hasRedirect} />
-                  ))}
-              </div>
-            )}
-          </div>
-
-          {batch !== undefined ? <div data-queue-row-footer className={cn(dsText.meta, "tabular-nums", dsBorder.subtle,
-            "flex items-center gap-[var(--ds-space-base)] border-t bg-[var(--ds-recess-bg)] px-[var(--ds-space-cozy)] py-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)]")}>
-            <div className="flex min-h-[var(--ds-h-sm)] min-w-0 flex-1 items-center gap-[var(--ds-space-base)]">
-              <span className="shrink-0 whitespace-nowrap">{formatTime(batch.startedAt)}</span>
-              <span className="min-w-0 truncate" title={`Batch ${batch.id}`}>Batch {batch.id.slice(0, 8)}</span>
-              <RunTimingText surface={batch} nowIso={state.nowIso} />
-            </div>
-            <div data-queue-member-actions role="group"
-              aria-label={selectedBatchMember === undefined ? "Person actions — no person selected" : `Actions for ${queueRowTitle(selectedBatchMember)}, attempt ${selectedBatchMember.attempt}`}
-              title={selectedBatchMember === undefined ? "Select a person for run actions"
-                : `${queueRowTitle(selectedBatchMember)} · attempt ${selectedBatchMember.attempt} · run ${selectedBatchMember.runId} · revision ${selectedBatchMember.rowRevision}`}
-              className="flex shrink-0 items-center gap-[var(--ds-space-tight)]">
-              <span className="sr-only">{selectedBatchMember === undefined ? "Select a person for run actions" : `Selected person: ${queueRowTitle(selectedBatchMember)}, attempt ${selectedBatchMember.attempt}`}</span>
-              {selectedBatchMember !== undefined && <FooterActions actions={actionsOf(selectedBatchMember)}
-                target={{ runId: selectedBatchMember.runId, expectedVersion: selectedBatchMember.rowRevision }}
-                {...(onAction === undefined ? {} : { onAction })} />}
-            </div>
-          </div> : <RowFooterLine
-            surface={surface}
-            actions={actions}
-            {...(handlers.onPreviewAction === undefined ? {} : { onPreviewAction: (action: 'retry' | 'delete') => handlers.onPreviewAction?.(action, [surface.runId]) })}
-            {...(onAction === undefined ? {} : { onAction })}
-            nowIso={state.nowIso}
-            itemGroup={itemGroup}
-            onSelect={handlers.onSelect}
-            retryFailed={retryFailed}
-          />}
-        </QueueRowGroup>
-    </div>
-  );
+function isRowSelected({ surface, batch, itemGroup, state }: QueueRowProps): boolean {
+  if (batch !== undefined) return [...batch.members, ...batch.history].some(row => row.runId === state.selectedRunId);
+  return itemGroup?.attempts.some((attempt) => String(attempt.runId) === state.selectedRunId)
+    ?? state.selectedRunId === surface.runId;
 }
 
 function QueueRowGroup({ surface, nowIso, ...props }: ComponentPropsWithoutRef<"div"> & { surface: QueueSurfaceWire; nowIso: string }) {
@@ -353,7 +66,65 @@ function QueueRowOpen({ surface, nowIso, ...props }: ComponentPropsWithoutRef<ty
   return <BareButton {...props} aria-label={useQueueRowName(surface, nowIso)} />;
 }
 
-function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTiming>[0]; nowIso: string }) {
-  const text = useServedView(nowIso, now => runTiming(surface, now, isTerminalQueueStatus)?.text);
-  return <span className="shrink-0 whitespace-nowrap" title={runTiming(surface, nowIso, isTerminalQueueStatus)?.title}>{text}</span>;
+function RowFrame({ row, derived, announcing, children }: { row: QueueRowProps; derived: RowDerived; announcing: boolean; children: ReactNode }) {
+  const { surface, batch, state, handlers } = row;
+  const selected = isRowSelected(row);
+  return (
+    <QueueRowGroup
+      onClick={event => {
+        if (event.detail > 1) return;
+        if (batch === undefined) handlers.onSelect(surface.runId);
+      }}
+      role="group"
+      surface={surface} nowIso={state.nowIso}
+      {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
+      data-demo-row-id={batch === undefined ? surface.runId : undefined}
+      data-queue-batch-id={batch?.id}
+      className={cn(
+        "group relative flex min-w-0 flex-1 cursor-pointer flex-col overflow-hidden border has-[[data-queue-open]:focus-visible]:outline has-[[data-queue-open]:focus-visible]:outline-2",
+        dsRadius.lg,
+        dsMotion.base,
+        dsFocus,
+        dsSurface.card,
+        selected ? dsBorder.loud : dsBorder.base,
+        announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
+      )}
+    >
+      {batch === undefined && <QueueRowOpen type="button" data-queue-open
+        surface={surface} nowIso={state.nowIso}
+        aria-pressed={selected}
+        onClick={event => {
+          event.stopPropagation();
+          handlers.onSelect(surface.runId);
+        }}
+        className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none" />}
+      {children}
+    </QueueRowGroup>
+  );
+}
+
+function RowBody({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  return (
+    <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pb-[var(--ds-space-cozy)] pt-[var(--ds-space-queue-top)]">
+      <RowHeading row={row} derived={derived} />
+      <RowMemberPreview surface={row.surface} membersVisible={derived.membersVisible} />
+      <RowProgress row={row} derived={derived} />
+      <RowMemberList row={row} derived={derived} />
+      {row.batch === undefined && <StartedByLine surface={row.surface} />}
+      <RowRedirects row={row} derived={derived} />
+    </div>
+  );
+}
+
+export function QueueRow(row: QueueRowProps) {
+  const derived = deriveRow(row);
+  const announcing = useAttentionAnnounce(derived.view.badge.status);
+  return (
+    <div className="flex items-start gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-snug)] first:pt-[var(--ds-space-cozy)] [[data-index='0']>&]:pt-[var(--ds-space-cozy)]">
+      <RowFrame row={row} derived={derived} announcing={announcing}>
+        <RowBody row={row} derived={derived} />
+        <QueueRowFooter row={row} derived={derived} />
+      </RowFrame>
+    </div>
+  );
 }

@@ -24,7 +24,7 @@ import { renameDraftProblem } from "../../surfaces/run-detail/identity/rename-dr
 import { readbackClient } from "./command-readback.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { workbookReferenceMatchesReplay } from "../../surfaces/run-detail/logs/workbook-write-model.js";
-import { lookupBatchId } from "../../surfaces/queue/queue-model.js";
+import { lookupBatchId } from "../../surfaces/queue/queue-items-model.js";
 
 export type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
 

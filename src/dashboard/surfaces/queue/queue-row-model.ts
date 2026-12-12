@@ -1,13 +1,12 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
-import { formatDuration } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
 import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
-import {
-  isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queueMemberRollup, STARTING_LABEL,
-  type LinkedRunWire, type QueueBatch, type QueueSurfaceWire,
-} from "./queue-model.js";
+import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
+import { queueMemberRollup } from "./queue-members-model.js";
+import type { QueueBatch } from "./queue-batches-model.js";
+import { stepsPresentation } from "./queue-row-steps.js";
 
 const TITLE_TAIL_LENGTH = 16;
 
@@ -16,26 +15,7 @@ export function splitRowTitle(title: string): { head: string; tail: string } {
   return { head: title.slice(0, -TITLE_TAIL_LENGTH), tail: title.slice(-TITLE_TAIL_LENGTH) };
 }
 
-type PipelineStep = QueueSurfaceWire["pipeline"][number];
-
-const STEP_TONE: Record<PipelineStep["state"], string> = {
-  done: "bg-ui-info",
-  active: "bg-ui-info ring-1 ring-ui-info ring-offset-1 ring-offset-[var(--ds-surface-1)]",
-  pending: "bg-[var(--ds-border)]",
-  failed: "bg-[var(--ds-danger)]",
-  blocked: "bg-[var(--ds-status-waiting-mark)]",
-  skipped: "bg-[var(--ds-border-subtle)]",
-  cancelled: "bg-[var(--ds-status-cancelled-mark)]",
-};
-
-function stepTitle(step: PipelineStep): string {
-  const duration = step.durationSec === undefined ? "" : ` ${formatDuration(step.durationSec)}`;
-  const executions = step.executions === undefined ? "" : ` ×${String(step.executions)}`;
-  return `${step.label}${duration}${executions} (${step.state})`;
-}
-
 type RowChipTone = "neutral" | "info" | "warning";
-
 const ROW_CHIP_TONE: Record<RowChipTone, string> = {
   neutral: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg-quiet)]",
   info: "border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]",
@@ -76,7 +56,6 @@ const SUBLINE_TONE: Record<ProposedStatus, string> = {
 
 const PARKED_WITHHELD: ReadonlySet<string> = new Set(["rerun", "delete", "cancel", "cancel-tree"]);
 const PARKED_NOTE = "Open the run to check the write.";
-
 function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
   if (surface.warnings.state !== "present") return undefined;
   return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
@@ -91,35 +70,44 @@ export function linkedRunPresentation(link: LinkedRunWire) {
 }
 
 const WORKFLOW_CHIP = rowChip("neutral", cn(dsText.caps, "tracking-[var(--ds-tracking-caps)]"));
-const CAPPED_CHIP = cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]");
-const TEST_CHIP = rowChip("info", CAPPED_CHIP);
+const TEST_CHIP = rowChip("info", cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]"));
 const BATCH_TEST_CHIP = rowChip("info");
 const WARNING_CHIP = rowChip("warning");
 const BATCH_COUNT_CHIP = rowChip("neutral");
 
-function headerChips(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
+function warningChip(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
+  if (batch === undefined) {
+    if (surface.warnings.state !== "present" && status !== "doneWarnings") return undefined;
+    return { className: WARNING_CHIP, title: queueWarningTitle(surface) ?? "Finished with warnings",
+      count: surface.warnings.state === "present" ? surface.warnings.count : 1 };
+  }
+  const batchWarnings = batch.members.flatMap(member => member.warnings.state === "present" ? [member.warnings] : []);
+  if (batchWarnings.length === 0) return undefined;
+  return { className: WARNING_CHIP, title: batchWarnings.map(value => value.first).join("; "),
+    count: batchWarnings.reduce((total, value) => total + value.count, 0) };
+}
+
+function testChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
   const testSystems = batch === undefined ? testInstanceSystems(surface.resolvedInstances)
     : [...new Set(batch.members.flatMap(member => testInstanceSystems(member.resolvedInstances)))];
-  const batchWarnings = batch?.members.flatMap(member => member.warnings.state === "present" ? [member.warnings] : []) ?? [];
-  const warning = batch === undefined
-    ? surface.warnings.state === "present" || status === "doneWarnings"
-      ? { className: WARNING_CHIP, title: queueWarningTitle(surface) ?? "Finished with warnings",
-        count: surface.warnings.state === "present" ? surface.warnings.count : 1 }
-      : undefined
-    : batchWarnings.length === 0 ? undefined
-      : { className: WARNING_CHIP, title: batchWarnings.map(value => value.first).join("; "),
-        count: batchWarnings.reduce((total, value) => total + value.count, 0) };
+  if (testSystems.length === 0) return undefined;
+  return { className: batch === undefined ? TEST_CHIP : BATCH_TEST_CHIP, title: testInstanceHazardTitle(testSystems) };
+}
+
+function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
+  if (batch === undefined) {
+    return surface.dryRun ? { title: "Dry run — this rehearsal reads the systems and writes nothing." } : undefined;
+  }
+  return batch.members.some(member => member.dryRun)
+    ? { title: "Includes dry-run people — rehearsals read the systems and write nothing." } : undefined;
+}
+
+function headerChips(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
   return {
     workflow: WORKFLOW_CHIP,
-    test: testSystems.length === 0 ? undefined : {
-      className: batch === undefined ? TEST_CHIP : BATCH_TEST_CHIP,
-      title: testInstanceHazardTitle(testSystems),
-    },
-    rehearsal: (batch === undefined ? surface.dryRun : batch.members.some(member => member.dryRun)) ? {
-      title: batch === undefined ? "Dry run — this rehearsal reads the systems and writes nothing."
-        : "Includes dry-run people — rehearsals read the systems and write nothing.",
-    } : undefined,
-    warning,
+    test: testChip(surface, batch),
+    rehearsal: rehearsalChip(surface, batch),
+    warning: warningChip(surface, status, batch),
   };
 }
 
@@ -135,6 +123,28 @@ function batchCountPresentation(batch: QueueBatch) {
   return { className: BATCH_COUNT_CHIP, text: cancelled > 0 ? `${done} of ${total} done` : `${done}/${total}` };
 }
 
+function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean) {
+  const needsDuo = isNeedsDuo(surface);
+  return {
+    status,
+    pauseControl: surface.pauseControl,
+    interrupt: surface.interrupt,
+    cancelledBy: surface.cancelledBy,
+    hideIcon: status !== "running" && status !== "waiting" && status !== "failed" && status !== "interrupted",
+    label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
+    meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
+  };
+}
+
+function parkedNoteOf(status: ProposedStatus, batch: QueueBatch | undefined, actions: readonly Pick<ActionDescriptorWire, "key">[]): string | undefined {
+  return status === "parked" && batch === undefined && !actions.some(action => PARKED_WITHHELD.has(action.key)) ? PARKED_NOTE : undefined;
+}
+
+function sublineText(surface: QueueSurfaceWire, batch: QueueBatch | undefined, membersVisible: boolean): string | undefined {
+  if (batch !== undefined || membersVisible && !resumeWithheld(surface)) return undefined;
+  return surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
+}
+
 export function rowPresentation(surface: QueueSurfaceWire, {
   actions = surface.actions,
   batch,
@@ -148,34 +158,16 @@ export function rowPresentation(surface: QueueSurfaceWire, {
 } = {}) {
   const status = dsStatusOf(batch?.status ?? bandStatus ?? surface.status);
   const starting = batch === undefined && isStarting(surface);
-  const needsDuo = isNeedsDuo(surface);
-  const progress = status === "running" && batch === undefined && surface.surfaceKind !== "operation";
-  const moving = surface.pauseControl?.state !== "paused" && !needsDuo;
   return {
-    badge: {
-      status,
-      pauseControl: surface.pauseControl,
-      interrupt: surface.interrupt,
-      cancelledBy: surface.cancelledBy,
-      hideIcon: status !== "running" && status !== "waiting" && status !== "failed" && status !== "interrupted",
-      label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
-      meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
-    },
+    badge: badgePresentation(surface, status, starting),
     chips: headerChips(surface, status, batch),
     batchCount: batch === undefined ? undefined : batchCountPresentation(batch),
-    steps: progress ? surface.pipeline.map(step => ({
-      id: step.id,
-      title: stepTitle(step),
-      tone: STEP_TONE[step.state],
-      moving: moving && step.state === "active",
-    })) : [],
-    stepsDone: progress ? surface.pipeline.filter(step => step.state === "done").length : 0,
+    ...stepsPresentation(surface, status, batch),
     subline: {
-      text: batch !== undefined || membersVisible && !resumeWithheld(surface) || surface.liveMessage.state !== "present" ? undefined : surface.liveMessage.value,
+      text: sublineText(surface, batch, membersVisible),
       tone: SUBLINE_TONE[starting ? "running" : status],
     },
-    parkedNote: status === "parked" && batch === undefined && !actions.some(action => PARKED_WITHHELD.has(action.key))
-      ? PARKED_NOTE : undefined,
+    parkedNote: parkedNoteOf(status, batch, actions),
     linkedRuns: batch === undefined ? surface.linkedRuns.map(linkedRunPresentation) : [],
   };
 }

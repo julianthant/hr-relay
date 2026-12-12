@@ -8,7 +8,7 @@ import { FICTIONAL_PERSON, seedPersonLookupPresentation } from "../../../support
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
 import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
-import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -89,7 +89,6 @@ it("serves every retired workflow under one neutral ID while rows and gates stay
   const current = seedPersonLookupPresentation(w).run;
   const firstRetired = runRecordOf({ seed: 81, workflow: "retired-workflow", displayName: "First retained" });
   const secondRetired = runRecordOf({ seed: 82, workflow: "other-retired-workflow", displayName: "Second retained" });
-  // Both retired runs are attempt 1 of the same item ID, so only run identity keeps them apart.
   const retired = [firstRetired, { ...secondRetired, envelope: { ...secondRetired.envelope, itemId: firstRetired.envelope.itemId } }];
   for (const run of retired) w.authority.put(run);
   const day = w.projection.buildDashboardDayWire(DAY);
