@@ -57,7 +57,7 @@ describe("served Logs wiring", () => {
       } }) }) });
     const root = await mount(render());
     const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry child"]'); assert.ok(retry);
-    assert.equal(retry.closest("header"), null);
+    assert.ok(retry.closest("header") === null);
     assert.equal(retry.disabled, false);
     await act(async () => retry.click());
     assert.equal(sent.length, 1);
@@ -66,7 +66,7 @@ describe("served Logs wiring", () => {
     assert.match(document.querySelector('[aria-label="Run actions"]')?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
     const replay = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Run actions"] button')].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
-    assert.equal(replay.closest("header"), null);
+    assert.ok(replay.closest("header") === null);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);

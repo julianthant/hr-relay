@@ -160,7 +160,7 @@ describe('compact run headers', () => {
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
       const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
-      assert.equal(buttons[0].closest('header'), null);
+      assert.ok(buttons[0].closest('header') === null);
       assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
       assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }
