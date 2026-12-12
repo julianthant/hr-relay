@@ -1,11 +1,54 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 it.each(["0", "201"])("rejects %s editor samples before opening a profile copy", async runs => {
   const entry = new URL("../../../scripts/bench/settings-editor.ts", import.meta.url);
   await expect(promisify(execFile)(process.execPath, [
     "--import", "tsx", fileURLToPath(entry), "development", "--runs", runs,
   ])).rejects.toHaveProperty("stderr", expect.stringContaining("ZodError"));
+});
+
+it("reports only measured editor reads and closes the copy in ownership order", async () => {
+  const events: string[] = [];
+  const close = (name: string) => () => { events.push(name); };
+  vi.doMock("../../../scripts/bench/profile-clone.js", () => ({
+    runReadBenchOnClone: (_profile: string, _entry: string, run: (path: string) => Promise<void>) => run("copy"),
+  }));
+  vi.doMock("../../../src/backend/app/host/primary-display.js", () => ({ probePrimaryDisplay: vi.fn() }));
+  vi.doMock("../../../src/models/config/secrets.js", () => ({ RUNTIME_PROFILE_ENV: "RELAY_RUNTIME_PROFILE", hostAwareResolutionEnvironment: () => ({}) }));
+  vi.doMock("../../../src/models/config/host-display.js", () => ({ hostConfigFacts: () => ({}) }));
+  vi.doMock("../../../src/backend/storage/admission/lifetime-lock.js", () => ({ acquireRuntimeLifetimeLock: () => ({ close: close("lock") }) }));
+  vi.doMock("../../../src/backend/storage/admission/bootstrap-admission.js", () => ({
+    acquireEntrypointAdmission: () => ({ stateRoot: "copy", readProfileRegistry: () => ({ activeProfileId: "fixture" }), release: close("admission") }),
+  }));
+  vi.doMock("../../../src/backend/app/composition/profile-runtime.js", () => ({ composeProfileRuntime: () => ({
+    storage: { session: { resumeSignedInProfile: () => ({ state: "active" }) }, selectedContext: () => ({ credentials: { read: close("read") } }) },
+    logout: { close: close("logout") },
+  }) }));
+  vi.doMock("../../../src/backend/app/composition/dashboard/runtime-resources.js", () => ({ createComposedDashboardReadHost: () => ({ close: close("lanes") }) }));
+  vi.doMock("../../../src/backend/runtime/settings/settings-runtime.js", () => ({ activeSettingsRuntimeIdentity: vi.fn() }));
+  vi.doMock("../../../src/backend/runs/queries/settings-editor.js", () => ({ buildSettingsEditor: close("build") }));
+  vi.doMock("../../../src/backend/app/composition/dashboard/settings.js", () => ({
+    composeSettings: ({ credentials, buildEditor }: { credentials: { read(): void }; buildEditor(): void }) => ({
+      editable: () => { credentials.read(); buildEditor(); },
+    }),
+  }));
+  const argv = process.argv;
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+  vi.spyOn(process, "threadCpuUsage").mockReturnValue({ user: 2000, system: 0 });
+  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    process.argv = [process.execPath, fileURLToPath(new URL("../../../scripts/bench/settings-editor.ts", import.meta.url)), "development", "--runs", "2"];
+    await import("../../../scripts/bench/settings-editor.js");
+    const report: unknown = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+    expect(report).toMatchObject({ profile: "development", gate: { measure: "buildCpuMs", limitMs: 5, everySampleBuilt: true, pass: true },
+      buildCpuMs: { p50: 2, p95: 2, max: 2 }, samples: [{ protectedReadCpuMs: 2 }, { protectedReadCpuMs: 2 }] });
+    expect(events).toEqual(["read", "build", "read", "build", "read", "build", "lanes", "logout", "admission", "lock"]);
+  } finally {
+    process.argv = argv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
 });

@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { expect, it, vi } from "vitest";
 import { summarize } from "../../../scripts/bench/queue-day.js";
 
 const run = { day: "2026-08-03", dayRuns: 40, timelineHighWater: 9000, laneReadyMs: 900, coldFoldMs: 700, foldBeforeReady: true, laneDayBuilt: true, failedResponses: 0,
@@ -28,4 +29,66 @@ it("fails a run with a refused response, and counts only the responses that succ
 
 it("fails a run whose navigation lane was not ready within the design's 5 s", () => {
   expect(summarize([{ ...run, laneReadyMs: 5001 }])).toMatchObject({ verdict: "fail", limiters: ["lane-ready"] });
+});
+
+it("validates five refused GETs before closing the hub, server and lane", async () => {
+  const events: string[] = [];
+  const close = (name: string) => () => { events.push(name); };
+  const day = run.day;
+  const today = Object.defineProperty({}, "queueSurfaces", { get() { events.push("validate"); return []; } });
+  const history = { authority: { timelineEvents: { highWaterMark: () => 0 } }, withAuthorityReadSnapshot: (read: () => unknown) => read() };
+  const profile = { stateRoot: "copy", release: close("profile") };
+  vi.doMock("../../../scripts/bench/profile-clone.js", () => ({
+    runReadBenchOnClone: (_profile: string, _entry: string, read: (workspace: string) => Promise<void>) => read("copy"),
+  }));
+  vi.doMock("../../../src/backend/storage/admission/lifetime-lock.js", () => ({ acquireRuntimeLifetimeLock: () => ({ close: close("lock") }) }));
+  vi.doMock("../../../src/backend/storage/admission/bootstrap-admission.js", () => ({ acquireEntrypointAdmission: () => ({
+    readProfileRegistry: () => ({ activeProfileId: "fixture" }), profiles: { admitProfile: () => profile }, release: close("machine"),
+  }) }));
+  vi.doMock("../../../src/backend/storage/configuration/credential-store.js", () => ({ createCredentialStore: vi.fn() }));
+  vi.doMock("../../../src/backend/storage/sqlite/authority-database.js", () => ({
+    AuthorityDatabase: { open: () => ({ history: { dashboardHistory: () => history }, close: close("database") }) },
+  }));
+  vi.doMock("../../../src/backend/storage/sqlite/dashboard-read-host.js", () => ({ createDashboardReadHost: () => ({ close: close("lane") }) }));
+  vi.doMock("../../../src/backend/app/composition/dashboard/queue.js", () => ({
+    createOperatorProjection: () => ({ ingestAuthority: vi.fn(), ingestFromTimeline: vi.fn(), buildDashboardDayWire: () => today,
+      requestDashboardDay: () => ({ facts: { position: 1, built: true } }), position: () => 1, stampDay: vi.fn() }),
+    queueDayRead: { args: { parse: vi.fn() }, run: () => ({}) },
+  }));
+  vi.doMock("../../../src/backend/storage/sqlite/read-lane-admission.js", () => ({
+    admitReadLane: () => ({ admission: { release: vi.fn() }, withProvedSource: (read: () => unknown) => read() }),
+    prepareReadLaneStart: vi.fn(), readLaneLogSources: vi.fn(), openReadLane: () => ({ history, native: { close: vi.fn() } }),
+  }));
+  vi.doMock("../../../src/backend/app/composition/dashboard/queue-summaries.js", () => ({ composeQueueSummaries: () => ({}) }));
+  vi.doMock("../../../src/backend/app/composition/dashboard/notification-wiring.js", () => ({ composeNotificationReads: () => ({}) }));
+  vi.doMock("../../../src/backend/runs/lifecycle/run-record-service.js", () => ({ RunRecordService: class {
+    read = vi.fn(); list = vi.fn(); withRunTreeSnapshot = vi.fn();
+  } }));
+  vi.doMock("../../../src/backend/storage/sqlite/transaction-history.js", () => ({ createTransactionHistory: vi.fn() }));
+  vi.doMock("../../../src/backend/app/registries/workflow-registry.js", () => ({ READABLE_WORKFLOW_MODULES: [], DESCRIPTORS: [], descriptorSetHash: vi.fn() }));
+  vi.doMock("../../../src/backend/transports/http/subscriptions/dashboard-stream.js", () => ({ createDashboardStreamHub: () => ({ close: close("hub") }) }));
+  vi.doMock("../../../src/backend/transports/http/routes/queue.js", () => ({ registerQueueRoutes: vi.fn() }));
+  vi.doMock("../../../src/backend/transports/http/routes/shell.js", () => ({ registerShellRoutes: vi.fn() }));
+  vi.doMock("node:http", () => ({ createServer: () => ({
+    once: vi.fn(), listen: (_port: number, _host: string, ready: () => void) => ready(), address: () => ({ port: 1234 }),
+    close: (done: () => void) => { events.push("server"); done(); },
+  }) }));
+  vi.doMock("@hono/node-server", () => ({ getRequestListener: vi.fn() }));
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.includes("/events/")) return new Response(`data: {"type":"snapshot","payload":{"day":"${day}"}}\n\n`);
+    events.push("refused");
+    return new Response("", { status: 403 });
+  });
+  const argv = process.argv;
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+  try {
+    vi.resetModules();
+    process.argv = [process.execPath, fileURLToPath(new URL("../../../scripts/bench/queue-day.ts", import.meta.url)), "development", "--runs", "1", "--day", day];
+    await expect(import("../../../scripts/bench/queue-day.js")).rejects.toThrow(/bodyBytes/u);
+    expect(events).toEqual([...Array<string>(5).fill("refused"), "validate", "hub", "server", "lane", "database", "profile", "machine", "lock"]);
+  } finally {
+    process.argv = argv;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
