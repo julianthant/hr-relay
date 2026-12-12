@@ -115,10 +115,10 @@ it("refuses an unavailable archived detail while serving the independent lifecyc
   settle();
 });
 
-it.each([10, 266])("recovers the replica on archived read I/O failure %i", async errcode => {
+it.each([10, 266, 522])("recovers the replica on archived read I/O failure %i", async errcode => {
   const database = await databaseFor("model-archive-io");
   const run = runRecordOf({ seed: 78 });
-  const error = Object.assign(new Error("read failed"), { code: "ERR_SQLITE_ERROR", errcode });
+  const error = Object.assign(new Error("read failed"), errcode === 522 ? { errcode } : { code: "ERR_SQLITE_ERROR", errcode });
   const get = () => { throw errcode === 10 ? error : new Error("archive lookup failed", { cause: error }); };
   const history = databaseOf(database, { authority: { runs: { listPage: () => [run], get } } });
   const { frames, host, settle } = lane(database, { history });
