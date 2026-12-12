@@ -1,4 +1,5 @@
-import { afterAll, expect, it } from "vitest";
+import { StatementSync } from "node:sqlite";
+import { afterAll, expect, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -34,8 +35,12 @@ it("observes prepared and memoized reads per render and closes observation on fa
     const tables = new Set<string>();
     const read = () => database.changes.observeReads(table => tables.add(table), () => {
       expect(runs.get(id)).toBeUndefined();
-      expect(runs.admission()).toEqual({ state: "open" });
-      expect(runs.admission()).toEqual({ state: "open" });
+      const queries = vi.spyOn(StatementSync.prototype, "get");
+      try {
+        expect(runs.admission()).toEqual({ state: "open" });
+        expect(runs.admission()).toEqual({ state: "open" });
+        expect(queries.mock.contexts.filter(statement => statement instanceof StatementSync && statement.sourceSQL.includes("FROM commands held"))).toHaveLength(1);
+      } finally { queries.mockRestore(); }
     });
     expect(read).toThrow("authority-observation-snapshot-required");
     database.withAuthorityReadSnapshot(() => {

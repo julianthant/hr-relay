@@ -1,4 +1,9 @@
 import { expect, it } from "vitest";
+import { separationsIdentityCheckModule } from "../../../../support/helpers/registered-workflows.js";
+import { IdentityApprovalResultSchema } from "../../../../../src/rules/separations/index.js";
+import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { buildRunSection } from "../../../../../src/backend/runs/queries/run-sections.js";
+import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
@@ -111,4 +116,46 @@ it("loads history on first open, reuses it warm and refreshes its item and child
   f.commit("runs", [`run:${child.envelope.runId}`]);
   expect(f.model.body(key)?.seq).toBe(2);
   expect(JSON.parse(f.model.body(key)?.body ?? "null")).toMatchObject({ versions: [null, 3, 1] });
+});
+
+it("observes identity-gate checkpoint reads and replaces both sessions' dependencies on each render", async () => {
+  const { descriptor } = separationsIdentityCheckModule;
+  const run = runRecordOf({ seed: 55, workflow: descriptor.id, descriptor, claimGeneration: 1,
+    lifecycle: { state: "parked-gate", gateId: "identity-approval", parkedAt: "2026-12-07T10:13:37.000Z", resumeAt: "approval" } });
+  const native = runViewSource([run]), history = runViewSource([run]);
+  const { runId } = run.envelope;
+  let renders = 0, checkpoints = 0;
+  function lookup() {
+    history.readTable("run_checkpoints");
+    checkpoints++;
+    return undefined;
+  }
+  const deps = {
+    runReader: { read: () => { native.readTable("runs"); return { state: "present", run }; } },
+    descriptors: { resolve: () => ({ gateNodes: [{ nodeId: "identity-approval", dependsOn: ["comparison"],
+      resultSchemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output") }] }) },
+    canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
+      runCheckpoints: { latest: lookup, listByAttempt: () => { lookup(); return []; } },
+    } } },
+  } as unknown as RunDetailQueryDeps;
+  const host = createReadModel(request => replica.request(request));
+  const replica = createModelReplica({ database: native.database, history: history.database, emit: host.publish,
+    runView: { highWaterMark: () => 7, render() {
+      renders++;
+      if (renders === 1) native.readTable("commands");
+      return buildRunSection(deps, runId, "identity-gate");
+    } } });
+  const key = `run-panel:${runId}` as const;
+  const pending = host.readModel.open(key, new AbortController().signal);
+  replica.step();
+  replica.step();
+  expect(JSON.parse(await pending)).toMatchObject({ section: "identity-gate", payload: { state: "missing" } });
+  expect(checkpoints).toBeGreaterThan(0);
+  for (const [index, table] of (["commands", "commands", "run_checkpoints"] as const).entries()) {
+    native.entries.push({ table, seq: index + 1, keys: [], op: "update", rowKey: ["fixture"] });
+    replica.step();
+    expect(renders).toBe(index === 2 ? 3 : 2);
+  }
+  expect(host.readModel.body(key)?.seq).toBe(3);
+  expect(lookup).toThrow("fixture-authority-read-outside-render");
 });

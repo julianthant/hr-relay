@@ -43,7 +43,13 @@ function detailDeps(database: AuthorityDatabase, stateRoot: string, clock: Clock
 
 async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
   let only: ChangeEntry["table"] | undefined;
-  const changes = { ...database.changes, readChangePage(since: number) {
+  let observing = false;
+  const changes = { ...database.changes, observeReads<T>(record: (table: string) => void, read: () => T) {
+    return database.changes.observeReads(record, () => {
+      observing = true;
+      try { return read(); } finally { observing = false; }
+    });
+  }, readChangePage(since: number) {
     const page = database.changes.readChangePage(since);
     return page.map(entry => only === undefined || entry.table === only ? entry : { ...entry, table: "run_requests" as const, keys: [] });
   } };
@@ -55,7 +61,13 @@ async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
   } });
   const host = createReadModel(request => replica.request(request));
   const through = runView.highWaterMark();
-  const replica = createModelReplica({ database: source, history: source, runView: { ...runView, highWaterMark: () => through }, emit: host.publish });
+  const replica = createModelReplica({ database: source, history: source, emit: host.publish, runView: {
+    ...runView, highWaterMark: () => through,
+    render(input) {
+      assert.ok(observing, "panel renderer outside authority observation");
+      return runView.render(input);
+    },
+  } });
   const key = `run-panel:${id}` as const;
   function current(table?: ChangeEntry["table"]): unknown {
     only = table;
