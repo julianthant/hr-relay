@@ -109,7 +109,7 @@ async function render(rows: readonly QueueSurfaceWire_m1[], handlers: QueueHandl
   await act_m1(async () => root?.render(createElement_m1(QueuePanel_m1, { surfaces: rows, handlers,
     state: { nowIso: FIXTURE_NOW_m1, openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }), ...view },
     actionsOf: surface => surface.actions,
-    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations", day: FIXTURE_DAY_m1,
+    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panel: { panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations", day: FIXTURE_DAY_m1 },
   })));
 }
 
