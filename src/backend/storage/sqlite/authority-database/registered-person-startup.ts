@@ -225,6 +225,15 @@ function acceptedStartupReceipt(receipt: ReturnType<typeof startupReceiptDecisio
   return receipt?.inspection === undefined ? undefined : { digest, claim: receipt.evidencePlan, accepted: true as const };
 }
 
+function inspectStartupSnapshot(database: DatabaseSync, version: number, { owner, image, prior }: {
+  owner?: Parameters<typeof readStartupReceipt>[0]; image?: ReturnType<typeof observeStartupImage>; prior?: StartupInspectionCheckpoint;
+}) {
+  const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
+  const receipt = startupReceiptDecision(database, { owner, image, cached });
+  const proved = receipt?.inspection === undefined ? cached : { ...receipt.image, inspection: receipt.inspection };
+  return { receipt, ...inspectStartupEvidence(database, version, image?.digest, proved) };
+}
+
 export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, profileId: string, loadCheckpoints: () => StartupCheckpoints,
   startupBuild?: string) {
   const id = z.uuid().parse(profileId);
@@ -239,10 +248,7 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
   let accepted: ReturnType<typeof acceptedStartupReceipt>;
   const result = withRegisteredPersonSnapshot(machine, path, (database, version) => {
     const image = observeStartupImage(database, version, path);
-    const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
-    const receipt = startupReceiptDecision(database, { owner, image, cached });
-    const proved = receipt?.inspection === undefined ? cached : { ...receipt.image, inspection: receipt.inspection };
-    const { result: inspection, rows, confined } = inspectStartupEvidence(database, version, image?.digest, proved);
+    const { receipt, result: inspection, rows, confined } = inspectStartupSnapshot(database, version, { owner, image, prior });
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = receipt?.requiresContinuation ?? stoppedStartupNeedsContinuation(database, machine, id);

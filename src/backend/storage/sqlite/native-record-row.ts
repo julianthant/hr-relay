@@ -257,7 +257,7 @@ export function inspectOrdinaryRow(database: object, table: NativeOrdinaryTable,
     const damage = proving.get(database);
     if (table !== "run_checkpoints" || !(error instanceof CheckpointDigestMismatch) || !damage || !matchesOwner(damage, error.owner)) throw error;
     damage.rows.set(canonicalJsonStringify(error.owner), error.owner);
-    return undefined;
+    return { kind: "unreadable-checkpoint", owner: error.owner };
   }
 }
 

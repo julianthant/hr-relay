@@ -28,16 +28,13 @@ function independentRun(row: Row, owner: Owner) {
   return true;
 }
 
-function retainedEvidence(table: string, row: Row, value: string, runId: string) {
-  const parsed: unknown = JSON.parse(value);
-  if (table === "run_checkpoints" && row.run_id === runId && parsed && typeof parsed === "object") return Object.values(parsed);
-  return parsed;
-}
-
-function dependsOnCheckpoint(table: string, evidence: unknown, owners: readonly Owner[], node: unknown) {
+function dependsOnCheckpoint(table: string, row: Row, value: string, owners: readonly Owner[]) {
   const { runId } = owners[0];
+  const evidence: unknown = JSON.parse(value);
   if (table === "run_delegations" || table === "delegation_dependencies") return JSON.stringify(evidence).includes(runId);
-  return containsReference(evidence, owners, runId, node);
+  if (table === "run_checkpoints" && row.run_id === runId && evidence && typeof evidence === "object")
+    return Object.values(evidence).some((item: unknown) => containsReference(item, owners, runId, row.node_id));
+  return containsReference(evidence, owners, runId, row.node_id);
 }
 
 function sharesWriteItem(row: Row, owner: Owner) {
@@ -60,8 +57,7 @@ function assertNoCheckpointReferences(table: string, row: Row, owners: readonly 
   for (const [column, value] of Object.entries(row)) {
     if (typeof value !== "string" || !column.endsWith("_json")) continue;
     if (!value.includes(runId) && !value.includes("\\u")) continue;
-    const evidence = retainedEvidence(table, row, value, runId);
-    if (dependsOnCheckpoint(table, evidence, owners, row.node_id))
+    if (dependsOnCheckpoint(table, row, value, owners))
       throw new Error("checkpoint-damage-dependent-evidence");
   }
 }

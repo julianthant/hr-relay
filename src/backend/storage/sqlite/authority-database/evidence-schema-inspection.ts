@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { RunResultRecordSchema } from "../../../../models/run/result.js";
 import type { EvidenceSchemaConversion } from "../../../../models/storage/evidence-schema-admission.js";
-import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
+import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../../models/workflow/gates.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -48,13 +48,14 @@ export function evidencePlanInputs(database: ReadDatabase): string {
 
 function planCheckpoints(database: ReadDatabase) {
   const damage = admittedDamage(database);
-  return database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all().flatMap(row => {
-    try { return [RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))]; }
+  const checkpoints: RunCheckpointRecord[] = [];
+  for (const row of database.prepare("SELECT * FROM run_checkpoints ORDER BY run_id,node_id").all()) {
+    try { checkpoints.push(RunCheckpointRecordSchema.parse(nativeOrdinaryRecordFromRow("run_checkpoints", row))); }
     catch (error) {
-      if (error instanceof CheckpointDigestMismatch && damage?.rows.has(canonicalJsonStringify(error.owner))) return [];
-      throw error;
+      if (!(error instanceof CheckpointDigestMismatch) || !damage?.rows.has(canonicalJsonStringify(error.owner))) throw error;
     }
-  });
+  }
+  return checkpoints;
 }
 
 export function inspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], plans?: ProvedPlans) {
