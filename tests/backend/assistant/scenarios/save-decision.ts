@@ -141,13 +141,19 @@ function prepareDecision(account: Account, storage: Storage, scenario: Scenario,
 
 type Decision = ReturnType<typeof prepareDecision>;
 
-async function assertAnswer(decision: Decision) {
-  const { scenario, request, send, changeBinding, script, fixture, candidate, checked, chains, conversationId } = decision;
+function prepareAnswer(decision: Decision) {
+  const { scenario, request, script } = decision;
   const approve = scenario === "approve";
   const answerRequest = request(approve ? "approve" : "yes");
-  if (scenario === "changed") changeBinding();
+  if (scenario === "changed") decision.changeBinding();
   if (approve) script.push({ type: "message", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: "This requires a typed yes." }] });
+  return { answerRequest, approve };
+}
+
+async function assertAnswer(decision: Decision) {
+  const { scenario, send, fixture, candidate, checked, chains, conversationId } = decision;
+  const { answerRequest, approve } = prepareAnswer(decision);
   const answer = await send(answerRequest);
   assert.ok(answer.kind === "result" && answer.result.state === "answered", JSON.stringify(answer));
   assert.equal(answer.result.reply.usage.callCount, approve ? 1 : 0);

@@ -37,7 +37,7 @@ function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
     const step = script.shift(); if (step === undefined) throw new Error("unscripted response");
     return new Response(typeof step === "string" ? step : step(body), { headers: { "content-type": "text/event-stream" } });
   });
-  return { script, bodies, catalogs: () => catalogs, onPost(hook: () => void) { onPost = hook; } };
+  return { script, bodies, catalogs: () => catalogs, onPost: (hook: () => void) => { onPost = hook; } };
 }
 
 function debugUsage(account: Awaited<ReturnType<typeof chatGptFixture>>) {
@@ -54,7 +54,7 @@ function debugUsage(account: Awaited<ReturnType<typeof chatGptFixture>>) {
     },
   };
   const usageEvents = () => timeline.records.flatMap(record => record.payload.kind === "debug" && record.payload.event.assistantUsage !== undefined ? [record.payload.event] : []);
-  return { debugEvents, usageEvents, attempts: () => usageAttempts, logFailure(fail: NonNullable<typeof failLog>) { failLog = fail; } };
+  return { debugEvents, usageEvents, attempts: () => usageAttempts, logFailure: (fail: NonNullable<typeof failLog>) => { failLog = fail; } };
 }
 
 function faultableHistory(storage: ReturnType<typeof assistantM1HistoryFixture>) {
@@ -62,7 +62,7 @@ function faultableHistory(storage: ReturnType<typeof assistantM1HistoryFixture>)
   const history = { ...storage.history,
     repeat(...args: Parameters<typeof storage.history.repeat>) { if (historyFault === "read") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.repeat(...args); },
     settle(...args: Parameters<typeof storage.history.settle>) { if (historyFault === "write") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.settle(...args); } };
-  return { history, failHistory(operation: "read" | "write") { historyFault = operation; } };
+  return { history, failHistory: (operation: "read" | "write") => { historyFault = operation; } };
 }
 
 export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {

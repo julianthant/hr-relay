@@ -335,7 +335,7 @@ it.each([
     w.logFailure(() => {
       if (mode === "synchronous") throw error;
       const commit = Promise.reject(error);
-      void commit.catch(() => {}); // The queued writer returns a handled promise.
+      void commit.catch(() => {});
       return commit;
     });
     w.script.push(message("Answer"));
