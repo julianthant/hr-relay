@@ -130,6 +130,9 @@ The checkpoint records each requested heap reading, allocation profile, CPU prof
 Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
 Comparison runs use the same check across both checkouts, including their first launches.
+Attribution reads only files measured in the current run. Profiles left in the output directory by an earlier
+run do not contribute. If a browser trace fails to finish within 60 seconds of the end request or the session
+is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 measure has no sample.

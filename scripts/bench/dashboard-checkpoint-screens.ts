@@ -69,7 +69,28 @@ export function saveCheckpointTrace(path: string, events: readonly unknown[], co
   writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
 }
 
-async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, captures: Capture[]): Promise<void> {
+async function endTrace(cdp: CDPSession, signal: AbortSignal, name: string) {
+  const complete = Promise.withResolvers<{ dataLossOccurred: boolean }>();
+  const interrupted = Promise.withResolvers<never>();
+  const stop = () => { interrupted.reject(new Error(`checkpoint-trace-incomplete: ${name}`)); };
+  const timer = setTimeout(stop, readyTimeoutMs);
+  signal.addEventListener("abort", stop, { once: true });
+  cdp.once("Tracing.tracingComplete", complete.resolve);
+  try {
+    if (signal.aborted) stop();
+    const [, completion] = await Promise.race([
+      Promise.all([cdp.send("Tracing.end"), complete.promise]), interrupted.promise,
+    ]);
+    return completion;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    cdp.off("Tracing.tracingComplete", complete.resolve);
+  }
+}
+
+async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, options: { captures: Capture[]; signal: AbortSignal }): Promise<void> {
+  const { captures, signal } = options;
   const entry = requestCapture(captures, basename(path));
   const chunks: Capture[] = [];
   const events: unknown[] = [];
@@ -78,15 +99,15 @@ async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, c
     events.push(...chunk.value);
   };
   cdp.on("Tracing.dataCollected", collect);
-  await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } });
-  try { return await run(); } finally {
-    const complete = new Promise<{ dataLossOccurred: boolean }>(resolve => { cdp.once("Tracing.tracingComplete", resolve); });
-    await cdp.send("Tracing.end");
-    const completion = await complete;
-    cdp.off("Tracing.dataCollected", collect);
+  try {
+    await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } }, { timeout: readyTimeoutMs, signal });
+    let completion;
+    try { await run(); } finally { completion = await endTrace(cdp, signal, entry.name); }
     saveCheckpointTrace(path, events, completion);
     for (const chunk of chunks) chunk.state = "measured";
     entry.state = "measured";
+  } finally {
+    cdp.off("Tracing.dataCollected", collect);
   }
 }
 
@@ -157,7 +178,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
       reads.push({ screen, read, ms, startEpochMs, endEpochMs });
     };
     if (cdp !== undefined && options.traceDirectory !== undefined && read === "first") {
-      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure, options.captures);
+      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure, { captures: options.captures, signal: session.signal });
     } else await measure();
   };
   const steps = checkpointSteps(targets);
