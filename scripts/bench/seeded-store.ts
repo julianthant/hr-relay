@@ -146,8 +146,8 @@ export function seedLogTarget(directory: string): void {
   const statePath = nativeStatePath(directory), now = systemClock.now();
   const { runs } = seededRunRows(SeededStoreSizeSchema.parse({ runs: 1, pausedRuns: 0, timelineEntries: 2 }),
     { now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-      profileId: basename(join(statePath, "..")), buildId: COPY_HISTORY_SEED_BUILD }, "succeeded");
-  const row = runs.find(candidate => candidate.run.envelope.dryRun);
+      profileId: basename(join(statePath, "..")), buildId: COPY_HISTORY_SEED_BUILD }, "needs-review");
+  const row = runs.find(({ run }) => run.envelope.dryRun && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted");
   if (row === undefined) throw new Error("speed-profile-log-template-missing");
   insertRows(statePath, [row], now, "log");
 }
