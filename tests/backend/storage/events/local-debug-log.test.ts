@@ -146,3 +146,22 @@ it("reopens the active spool when its already opened append target is retired", 
     assert.deepEqual(records.map(record => record.payload.kind === "debug" && record.payload.event.area), ["original", "concurrent"]);
   } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });
+
+it.skipIf(process.platform === "win32").each([
+  ["logs", "capture"], ["logs/boot.jsonl", "capture"], ["logs", "cleanup"], ["logs/boot.jsonl", "cleanup"],
+] as const)("refuses a group-writable %s during boot log %s", async (member, phase) => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-custody-"));
+  try {
+    appendLocalDebug({ stateRoot: root, build: "test", now: AT, event: { category: "boot", phase: "failed", pinned: false } });
+    const path = join(root, "logs/boot.jsonl"), before = fs.readFileSync(path);
+    const loosen = () => fs.chmodSync(join(root, member), member === "logs" ? 0o770 : 0o660);
+    if (phase === "capture") loosen();
+    const { records, append } = fixture();
+    await assert.rejects(importLocalDebugLogViaWriter(root, record => {
+      if (phase === "cleanup") loosen();
+      return append(record);
+    }), /boot-log-path-unsafe/u);
+    assert.equal(records.length, phase === "capture" ? 0 : 1);
+    assert.deepEqual(fs.readFileSync(path), before);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
