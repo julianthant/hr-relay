@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { nativeTemplates, seededHistory } from "../../../scripts/bench/seeded-store.js";
+import { nativeStatePath, nativeTemplates, seededHistory, seedLogTarget, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
+import { inspectNativeAuthority } from "../../../src/backend/storage/sqlite/authority-inspection.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const run = promisify(execFile);
@@ -71,6 +72,18 @@ it("adds one finished OCR review and its page only to the checkpoint's native st
     }
     expect(count(findFile(directory, "imported-history.sqlite"), "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 180_000);
+
+it("keeps the native store valid for startup after adding the log probe dry run", async () => {
+  await withSeededStore(SIZE, async directory => {
+    seedLogTarget(directory);
+    const database = new DatabaseSync(nativeStatePath(directory), { readOnly: true });
+    try {
+      expect(inspectNativeAuthority(database).profileId).toBeTruthy();
+      const targets = database.prepare("SELECT outcome FROM runs WHERE state='terminal' AND dry_run=1").all();
+      expect(targets).toEqual([{ outcome: "interrupted" }]);
+    } finally { database.close(); }
+  }, { signin: true });
 }, 180_000);
 
 it("sizes 20x archive and native pools with 25 paused runs", () => {
