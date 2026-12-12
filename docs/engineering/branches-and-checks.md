@@ -32,6 +32,13 @@ merge delta (`affected-tests.ts HEAD^1 HEAD --merge-delta`, with the merged tree
 exclusions). A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects
 through the same jobs.
 
+As the operator, I can temporarily skip task CI by setting the repository variable
+`SKIP_TASK_CI` to exactly `true`. On `task/**` pushes, the required `development` job then
+passes with a warning and skips the fast plan, docs and macOS package checks. A green gate
+during this period gives no evidence that those checks passed. Other branches are unaffected.
+I restore checks for subsequent pushes with `gh variable set SKIP_TASK_CI --body false`.
+Checks run by default when the variable is unset or has any other value.
+
 A red past-cap run reports its run ID, commit SHA, and each failed file with its shard job link. It
 comments on the lowest-numbered open `ci / past-cap-red-files` Bug or creates one when no match is
 open. The orchestrator adds the Bug to the Roadmap and closes duplicates if two runs file at once.

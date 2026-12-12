@@ -16,15 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  task-switch:
+    if: startsWith(github.ref_name, 'task/') && vars.SKIP_TASK_CI == 'true'
+    runs-on: ubuntu-slim
+    outputs:
+      skip: ${{ steps.select.outputs.skip }}
+    steps:
+      - id: select
+        env:
+          SKIP_TASK_CI: ${{ vars.SKIP_TASK_CI }}
+        run: if [ "$SKIP_TASK_CI" = true ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
   checks:
-    if: github.ref_name != 'development'
+    needs: task-switch
+    if: ${{ !cancelled() && github.ref_name != 'development' && needs.task-switch.outputs.skip != 'true' }}
     uses: ./.github/workflows/checks.yml
     with:
       kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
 
   docs:
     name: docs
-    if: startsWith(github.ref_name, 'task/')
+    needs: task-switch
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') && needs.task-switch.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,7 +53,8 @@ jobs:
         run: npm run docs:check
 
   package-paths:
-    if: startsWith(github.ref_name, 'task/')
+    needs: task-switch
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') && needs.task-switch.outputs.skip != 'true' }}
     runs-on: ubuntu-slim
     outputs:
       changed: ${{ steps.filter.outputs.packaging }}
@@ -48,7 +62,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 20
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
           base: development
@@ -131,23 +145,31 @@ jobs:
 
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
-    needs: [checks, docs, package-paths, mac-package, mac-update-pair]
+    needs: [task-switch, checks, docs, package-paths, mac-package, mac-update-pair]
     if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
+      - name: Warn about skipped task checks
+        if: needs.task-switch.outputs.skip == 'true'
+        run: echo "::warning::SKIP_TASK_CI=true skipped all task checks"
       - name: Require the docs check
+        if: needs.task-switch.outputs.skip != 'true'
         env:
           DOCS_RESULT: ${{ needs.docs.result }}
         run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
+        if: needs.task-switch.outputs.skip != 'true'
         with:
           sparse-checkout: scripts/test
       - uses: actions/setup-node@v7
+        if: needs.task-switch.outputs.skip != 'true'
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+        if: needs.task-switch.outputs.skip != 'true'
       - name: Require every fast proof
+        if: needs.task-switch.outputs.skip != 'true'
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           PLAN: ${{ needs.checks.outputs.plan }}
