@@ -55,14 +55,14 @@ function speedUnit(metric: Metric) {
   return metric === "idle-cpu" ? "%" : "ms";
 }
 
-export function speedRow(metric: Metric, values: readonly number[], screen?: string) {
+export function speedRow(metric: Metric, values: readonly number[], screen?: string, noPendingUpgrade = false) {
   const { source, limit, statistic, strict } = speedTargets[metric];
   const unit = speedUnit(metric);
   const { p50, p95, range } = percentiles(values);
   const observed = statistic === "p95" ? p95 : statistic === "max" ? range[1] : values.reduce((sum, value) => sum + value, 0) / values.length;
   const valid = values.every(value => Number.isFinite(value) && value >= 0 && (metric !== "settings-build" || value > 0));
   const pass = valid && observed !== undefined && (strict ? observed < limit : observed <= limit);
-  const unavailable = metric === "upgrade-admission" && values.length === 0;
+  const unavailable = metric === "upgrade-admission" && noPendingUpgrade && values.length === 0;
   return { metric, screen, source, target: `${statistic} ${strict ? "<" : "≤"} ${String(limit)} ${unit}`, p50, p95, observed,
     samples: values.length, verdict: unavailable ? "unmeasured (no pending upgrade)" : pass ? "PASS" : "FAIL" };
 }

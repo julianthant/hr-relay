@@ -7,7 +7,7 @@ export function verifySpeedCustody(platform = process.platform): void {
   if (platform !== "darwin") throw new Error(refusal);
   let receipt: string;
   try {
-    receipt = execFileSync("fleet", ["custody", "started", resource], {
+    receipt = execFileSync("fleet", ["custody", "started", resource, "--operator"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000,
     });
   } catch { throw new Error(refusal); }

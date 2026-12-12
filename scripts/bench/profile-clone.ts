@@ -131,6 +131,14 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
 }
 
 export async function withBenchProfileClone<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
+  return withBenchRun(async (workspace, retainClone) => {
+    await copyBenchProfile(profile, workspace);
+    await refuseBenchKeychainWrites();
+    return await run(workspace, retainClone);
+  });
+}
+
+export async function withBenchRun<T>(run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
   const workspace = makeBenchCopy(RunCopyPrefix);
   let retain = false;
   const retainClone = () => {
@@ -139,8 +147,6 @@ export async function withBenchProfileClone<T>(profile: BenchSource, run: (works
     renameSync(ownerPath(workspace), retainedOwnerPath(workspace));
   };
   try {
-    await copyBenchProfile(profile, workspace);
-    await refuseBenchKeychainWrites();
     return await run(workspace, retainClone);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) retainClone();
@@ -219,7 +225,9 @@ export async function refuseBenchKeychainWrites(): Promise<void> {
   Entry.prototype.deletePassword = refuse;
 }
 
-export async function prepareBenchProfile(workspace: string, upgraded?: () => void) {
+export type UpgradeObserver = (workspace: string, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) => Promise<() => void>;
+
+export async function prepareBenchProfile(workspace: string, observe?: UpgradeObserver) {
   const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
     { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }] = await Promise.all([
     import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
@@ -229,6 +237,7 @@ export async function prepareBenchProfile(workspace: string, upgraded?: () => vo
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    const upgraded = await observe?.(workspace, lock);
     await upgradeRegisteredPersonStores(workspace, lock, host);
     upgraded?.();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);

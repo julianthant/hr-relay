@@ -62,7 +62,7 @@ async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>,
   const serve = await checkpointServe(options.shape, mode.kind === "copy" ? mode.profile : "private");
   const stopLoad = trackLoad();
   try {
-    const launches = await withCheckpointStore(mode, async store => launchAll({ serve, ...store, warmReads: options.warmReads, output: options.output,
+    const launches = await withCheckpointStore(mode, async store => launchAll({ serve, ...store, targets: await store.targets(), warmReads: options.warmReads, output: options.output,
       signal: options.signal, lockPort: await freeLockPort() }, options.runs));
     const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS, measureOptions(mode, options.shape)).map(summarizeMeasure);
     const [firstUse, relaunch, profiled] = (["first-use", "relaunch", "profiled"] as const).map(kind => launches.find(launch => launch.kind === kind));

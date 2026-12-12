@@ -5,7 +5,7 @@ import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoin
 import { speedPatch } from "./speed-profile-probes.js";
 import { speedRow, type Metric, type SpeedOptions } from "./speed-profile-report.js";
 import { SpeedSession, type Samples } from "./speed-profile-session.js";
-import { logTarget, observeUpgrade, settingsSamples, type Stage } from "./speed-profile-store.js";
+import { logTarget, observeUpgrade, settingsSamples, withLogCopy, type Stage } from "./speed-profile-store.js";
 
 const checkpointNames = {
   "backend-ready": "Launch to backend ready", "backend-stall": "Longest backend stall, ready to quit",
@@ -13,7 +13,7 @@ const checkpointNames = {
   "rss-added": "Backend RSS added, ready to quit (peak)", quit: "Quit time",
 } as const;
 
-function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Samples) {
+function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Samples, noPendingUpgrade: boolean) {
   const measures = new Map(checkpointMeasures(launches, CHECKPOINT_SCREENS).map(row => [row.name, row.samples]));
   const values = (name: string) => {
     const result = measures.get(name);
@@ -26,7 +26,7 @@ function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Sa
   return metrics.flatMap(metric => {
     if (metric === "first-read" || metric === "warm-read") return CHECKPOINT_SCREENS.map(screen =>
       speedRow(metric, values(`${screen} ${metric.replace("-", " ")}`), screen));
-    return [speedRow(metric, samples[metric] ?? [])];
+    return [speedRow(metric, samples[metric] ?? [], undefined, noPendingUpgrade)];
   });
 }
 
@@ -62,28 +62,48 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, 
   }
   const launches: CheckpointLaunch[] = [];
   for (let index = 0; index < runs; index++) {
-    const speed = new SpeedSession(samples, { idle: false, day: wants("day-snapshot"), entry: wants("entry-evaluation"), run });
+    const speed = new SpeedSession(samples, { idle: false, day: wants("day-snapshot"), entry: wants("entry-evaluation") });
     const next = await launch({ ...base, kind: "timed", speed });
     (samples.restart ??= []).push(next.probe.readyEpochMs - previous.probe.quitEpochMs);
     launches.push(next);
     previous = next;
+  }
+  if (run !== undefined) {
+    for (let index = 0; index < runs; index++) {
+      signal.throwIfAborted();
+      await withLogCopy(store.workspace, async (workspace, retain) => {
+        const log: Samples = {};
+        const speed = new SpeedSession(log, { idle: false, day: false, entry: false, run });
+        await launch({ ...base, workspace, output: workspace, kind: "timed", speed, retainClone() { retain(); store.retainClone(); } });
+        for (const key of ["log-delivery", "log-publication"] as const) {
+          const value = log[key]?.[0];
+          if (value === undefined) throw new Error("speed-profile-log-receipt-missing");
+          (samples[key] ??= []).push(value);
+        }
+      });
+    }
   }
   return launches;
 }
 
 export async function measureSpeed(options: SpeedOptions, signal: AbortSignal, runs = 5) {
   const samples: Samples = {}, stages: Stage[] = [];
+  let noPendingUpgrade = options.mode.kind === "seeded";
+  const observe = options.metrics.includes("upgrade-admission") ? observeUpgrade((measured, pending) => {
+    stages.push(...measured);
+    noPendingUpgrade = !pending;
+  }) : undefined;
   const stop = trackLoad();
   try {
     const launches = await withCheckpointStore(options.mode, async store => {
       signal.throwIfAborted();
       const needsDashboard = options.metrics.some(key => key !== "upgrade-admission" && key !== "settings-build");
-      const measured = needsDashboard ? await launchesFor(store, { options, runs, signal, samples }) : [];
+      const measured = needsDashboard ? await launchesFor({ ...store, targets: await store.targets() }, { options, runs, signal, samples }) : [];
       signal.throwIfAborted();
       if (options.metrics.includes("settings-build")) samples["settings-build"] = settingsSamples(store);
       return measured;
-    }, workspace => observeUpgrade(workspace, stages), needsLogPush(options));
+    }, observe, needsLogPush(options));
     samples["upgrade-admission"] = stages.filter(stage => stage.name === "admission").map(stage => stage.ms);
-    return { rows: reportRows(options.metrics, launches, samples), stages, load: stop() };
+    return { rows: reportRows(options.metrics, launches, samples, noPendingUpgrade), stages, load: stop() };
   } catch (error) { stop(); throw error; }
 }

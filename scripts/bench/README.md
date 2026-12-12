@@ -71,12 +71,14 @@ Only the operator runs this command. Tickets pin work with tests in task CI. The
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
 On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
-`fleet custody started timing-window-mac2` before the build and again before measuring.
-Fleet verifies the current dispatch and terminal against the held window and records the start once. Missing
+`fleet custody started timing-window-mac2 --operator` before the build and again before measuring.
+Fleet verifies the operator session against the held window and records the start once. Missing
 or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
-The operator manages take and release separately. A standalone shell without Fleet session
-credentials cannot measure. For real data use the stopped, signed-in Development copy or the
-private snapshot described above. The command builds the dashboard itself.
+The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
+and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
+afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
+or issue. For real data use the stopped, signed-in Development copy or the private snapshot
+described above. The command builds the dashboard itself.
 
 ```sh
 npm run speed:profile
@@ -88,13 +90,16 @@ The default uses the backend bundle with Chromium. `--packaged` builds the nativ
 this architecture and instruments a private copy of its Electron shell and Node sidecar. It disables
 updates, refuses workflow starts and measures in the app window. Both modes use private stores.
 `--seeded` accepts the checkpoint size options. Repeat `--only` to select rows. Startup, screen
-and shutdown probes share the checkpoint walk. The idle window and log push run only when selected.
+and shutdown probes share the checkpoint walk. Settings and upgrade admission alone require
+no screen history. The idle window and log push run only when selected.
 
 The command prints the head SHA, host load at start and peak, and one table. A private
 `report.json` contains the data mode, sources, observations, percentiles, counts, verdicts and
 upgrade stages. The command prints its path. A missed target or missing required sample fails
-the run. A current store reports upgrade admission as **unmeasured (no pending upgrade)**.
-Five timed launches follow first use. Each timed launch opens each screen and makes three
+the run. Startup inspection identifies pending migrations before collecting stage timings. A current store,
+including one finishing logout, reports upgrade admission as **unmeasured (no pending upgrade)**.
+Missing stage evidence for a pending migration stops the run.
+For dashboard metrics, five timed launches follow first use. Each timed launch opens each screen and makes three
 warm passes. The limits come from `speed-profile-report.ts`.
 
 | Metric | Measurement | Target |
@@ -123,6 +128,8 @@ warm passes. The limits come from `speed-profile-report.ts`.
 | `quit` | SIGTERM to backend exit | p95 ≤ 10,000 ms |
 
 The log probe looks up a terminal native dry run read-only and refuses a missing target.
+Each of five G4 batches gets its own launch on a fresh disposable copy after the restart series. The backend commits
+notes on that copy only, so later samples start with the same run history.
 When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
 the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
 first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.
