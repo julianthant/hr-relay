@@ -165,13 +165,15 @@ async function loadBaseVitest(baseRoot: string) {
   }
 }
 
-async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome): Promise<string[]> {
+async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome): Promise<void> {
   const { createVitest } = await loadBaseVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: [], update: false });
   try {
     const projectOf = (file: string) => runner.projects.find(project => project.matchesTestGlob(join(baseRoot, file)));
-    const uncollected = plan.changed.filter(file => !projectOf(file));
+    for (const file of plan.changed) {
+      if (!projectOf(file)) proof.uncollected.push(file);
+    }
     const files = new Map<string, ProofFile>();
     const planned: TestSpecification[] = [];
     for (const file of plan.run) {
@@ -180,7 +182,7 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
       files.set(join(baseRoot, file.file), file);
       planned.push(project.createSpecification(join(baseRoot, file.file)));
     }
-    if (planned.length === 0) return uncollected;
+    if (planned.length === 0) return;
     const collected = await runner.collectTests(planned);
     const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
     requireNoUnhandledErrors(collected);
@@ -191,7 +193,6 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
       for (const test of file.cases) proof.results.set(test, [...(proof.results.get(test) ?? []), outcome]);
     }
     if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), byId, proof);
-    return uncollected;
   } finally {
     await runner.close();
   }
@@ -232,7 +233,6 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
   for (const file of uncollected) {
     failures++;
     lines.push(`${JSON.stringify(file)}: ${uncollectedReason}`);
-    annotations.push(annotation(file, "cannot grade", uncollectedReason));
     process.stderr.write(`Red-on-base cannot grade ${JSON.stringify(file)}: ${uncollectedReason}.\n`);
   }
   for (const { file, reason: exclusion } of plan.excluded) lines.push(`${JSON.stringify(file)}: excluded (${exclusion})`);
@@ -240,7 +240,7 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
   return { annotations, summary: lines.join("\n"), exitCode: failures > 0 ? 1 : 0 };
 }
 
-async function runOnBase(plan: ProofPlan, proof: ProofOutcome): Promise<string[]> {
+async function runOnBase(plan: ProofPlan, proof: ProofOutcome): Promise<void> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "red-on-base-")));
   const baseRoot = join(directory, "tree");
   let added = false;
@@ -249,7 +249,7 @@ async function runOnBase(plan: ProofPlan, proof: ProofOutcome): Promise<string[]
     added = true;
     prepareBase(plan, baseRoot);
     process.chdir(baseRoot);
-    return await runCases(baseRoot, plan, proof);
+    await runCases(baseRoot, plan, proof);
   } finally {
     process.chdir(plan.root);
     if (added) plan.git("worktree", "remove", "--force", baseRoot);
@@ -264,10 +264,13 @@ export async function proveRedOnBase(plan: ProofPlan): Promise<number> {
   let exitCode: number;
   try {
     exceptions = readExceptions(plan);
-    if (plan.changed.length > 0) outcome.uncollected = await runOnBase(plan, outcome);
+    if (plan.changed.length > 0) await runOnBase(plan, outcome);
     completed = true;
   } finally {
-    const result = report(plan, exceptions, outcome);
+    const result = report(plan, exceptions, completed ? outcome : { ...outcome, uncollected: [] });
+    for (const file of outcome.uncollected) {
+      result.annotations.push(annotation(file, "cannot grade", uncollectedReason));
+    }
     exitCode = result.exitCode;
     if (!completed || exitCode !== 0) process.stdout.write(result.annotations.join(""));
     appendFileSync(plan.summaryPath, result.summary);
