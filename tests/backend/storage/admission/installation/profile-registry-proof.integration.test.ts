@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { revalidateOperationProof, withOperationProof } from "../../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
@@ -84,4 +86,22 @@ it("serves no dashboard read from a kept dashboard proof once a profile publicat
     await assert.rejects(f.machine.machine.withDashboardRegistryProof(() => { ran = true; return check(); }));
     assert.equal(ran, true);
   } finally { fs.rmSync(publication, { force: true }); await f.close(); }
+});
+
+it("keeps a registry proof during stopped-store staging and rejects unrelated machine entries", async () => {
+  const f = await createBoundProfileFixture();
+  const stage = join(f.machine.stateRoot, "machine", `.stopped-store.${randomUUID()}.tmp`);
+  try {
+    withOperationProof(() => {
+      f.machine.readProfileRegistry();
+      fs.writeFileSync(stage, "", { mode: 0o600, flag: "wx" });
+      revalidateOperationProof();
+      fs.renameSync(stage, stage + ".unexpected");
+      assert.throws(() => revalidateOperationProof(), /profile-registry-observation-changed/u);
+    });
+  } finally {
+    fs.rmSync(stage, { force: true });
+    fs.rmSync(stage + ".unexpected", { force: true });
+    await f.close();
+  }
 });

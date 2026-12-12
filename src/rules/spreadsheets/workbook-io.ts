@@ -1,16 +1,74 @@
-import { readXlsx, writeXlsx, Workbook } from '@shbernal/ts-xlsx';
+import { readXlsx, writeXlsx, Workbook, type Cell } from '@shbernal/ts-xlsx';
 import { parse } from 'csv-parse/browser/esm/sync';
 import type { EditableWorkbook as LibraryWorkbook } from '../../models/dashboard/workbooks.js';
 import { assertSpreadsheetWithinInflateLimit, SpreadsheetInflateLimitError } from './spreadsheet-inflate-limit.js';
 import { cellText } from './cell-text.js';
 export { cellText };
-import { defaultCellFont, fillBackground, fromLibraryFill, hasUnsupportedMetadata, spreadsheetValueInput, toLibraryFill } from './workbook-color.js';
+import { defaultCellFont, fillBackground, fromLibraryFill, toLibraryFill } from './workbook-color.js';
 import { MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue, workbookSizeIssue } from './workbook-size.js';
+import { hasUnsupportedMetadata } from './workbook-metadata.js';
+import { spreadsheetValueInput } from './workbook-input.js';
 export { spreadsheetColor } from './workbook-color.js';
 export type SheetCell = Readonly<{ value: string | number | boolean | Date | null; fill?: LibraryWorkbook['sheets'][number]['rows'][number]['cells'][number]['fill']; background?: string; numFmt?: string; richText?: LibraryWorkbook['sheets'][number]['rows'][number]['cells'][number]['richText']; hyperlink?: string; tooltip?: string }>;
 export type SheetRow = Readonly<{ id: string; sourceRow?: number; cells: readonly SheetCell[] }>;
 export type EditableSheet = Readonly<{ id: string; name: string; rows: readonly SheetRow[]; width: number; hidden: readonly number[]; headerRow?: number; sourceHeaderRow?: number; columnBindings?: ReadonlyArray<NonNullable<LibraryWorkbook['sheets'][number]['columnBindings']>[number]> }>;
 export type EditableWorkbook = Readonly<{ name: string; libraryId?: string; sheets: readonly EditableSheet[]; themes: LibraryWorkbook['themes']; hasFormulas: boolean; unsupportedMetadata?: boolean }>;
+
+function unsupportedStyle(cell: Cell) {
+  return !defaultCellFont(cell.style.font) || (cell.style.border && Object.keys(cell.style.border).length > 0)
+        || (cell.style.alignment && Object.keys(cell.style.alignment).length > 0)
+        || (cell.style.protection && Object.keys(cell.style.protection).length > 0)
+        || (cell.fill?.type === 'gradient' && cell.fill.gradient === 'path' && (cell.fill.right !== undefined || cell.fill.bottom !== undefined));
+}
+
+type ImportFlags = { hasFormulas: boolean; unsupportedCellMetadata: boolean };
+
+function displayedValue(value: Cell['value'], flags: ImportFlags) {
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+    if ('formula' in value || 'sharedFormula' in value || 'shareType' in value) { flags.hasFormulas = true; value = value.result ?? null; }
+  }
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+    if ('richText' in value) value = value.richText.map(part => part.text).join('');
+    else if ('error' in value) { flags.unsupportedCellMetadata = true; value = value.error; }
+  }
+  return value;
+}
+
+function readCell(sheet: Workbook['worksheets'][number], cell: Cell, themes: EditableWorkbook['themes'], flags: ImportFlags): SheetCell {
+  if (unsupportedStyle(cell)) flags.unsupportedCellMetadata = true;
+  const value = cell.value;
+  const richText = value && typeof value === 'object' && 'richText' in value ? value.richText.map(part => structuredClone(part)) : undefined;
+  const link = sheet.hyperlinkAt(cell.address);
+  const displayed = displayedValue(value, flags);
+  const fill = fromLibraryFill(cell.fill);
+  return { value: displayed, fill, background: fillBackground(fill, themes), numFmt: cell.numFmt, ...(richText === undefined ? {} : { richText }), ...(link === undefined ? {} : { hyperlink: link.target, ...(link.tooltip === undefined ? {} : { tooltip: link.tooltip }) }) };
+}
+
+function sheetSizes(workbook: Workbook, input: Awaited<ReturnType<typeof spreadsheetValueInput>>) {
+  let populatedCells = 0;
+  const extents = workbook.worksheets.map(sheet => {
+    const dimension = input.dimensions.get(sheet.name);
+    let width = Math.max(1, dimension?.width ?? 0), valueWidth = 1, valueHeight = 1;
+    const height = Math.max(1, sheet.rowCount, dimension?.height ?? 0);
+    for (const row of sheet.rows()) for (const cell of row.cells) {
+      width = Math.max(width, cell.col);
+      const value = cell.value;
+      const populated = value !== null && typeof value === 'object' && 'richText' in value
+        ? value.richText.some(run => run.text !== '') : populatedSpreadsheetValue(value);
+      if (!populated) continue;
+      populatedCells++;
+      valueWidth = Math.max(valueWidth, cell.col);
+      valueHeight = Math.max(valueHeight, cell.row);
+    }
+    return { width, height, valueWidth, valueHeight };
+  });
+  const trimPadding = extents.reduce((count, size) => count + size.width * size.height, 0) > MAX_WORKBOOK_GRID_CELLS;
+  const sizes = extents.map(size => trimPadding ? { width: size.valueWidth, height: size.valueHeight } : size);
+  const issue = workbookSizeIssue(populatedCells, sizes.reduce((count, size) => count + size.width * size.height, 0));
+  if (issue) throw new Error(`SPREADSHEET_SIZE_UNSUPPORTED: ${issue}`);
+  return { sizes, extents };
+}
+
 export async function importWorkbook(name: string, data: ArrayBuffer): Promise<EditableWorkbook> {
   if (data.byteLength > 20 * 1024 * 1024) throw new Error('SPREADSHEET_TOO_LARGE: maximum file size is 20 MB.');
   if (/\.csv$/i.test(name)) {
@@ -35,53 +93,18 @@ export async function importWorkbook(name: string, data: ArrayBuffer): Promise<E
     if (part.path.endsWith('.xml') && part.path.includes('/theme/')) parts[part.path.split('/').at(-1)!.replace('.xml', '')] = new TextDecoder().decode(part.bytes);
     return parts;
   }, {}) ?? {};
-  let populatedCells = 0;
-  const extents = workbook.worksheets.map(sheet => {
-    const dimension = input.dimensions.get(sheet.name);
-    let width = Math.max(1, dimension?.width ?? 0), valueWidth = 1, valueHeight = 1;
-    const height = Math.max(1, sheet.rowCount, dimension?.height ?? 0);
-    for (const row of sheet.rows()) for (const cell of row.cells) {
-      width = Math.max(width, cell.col);
-      const value = cell.value;
-      const populated = value !== null && typeof value === 'object' && 'richText' in value
-        ? value.richText.some(run => run.text !== '') : populatedSpreadsheetValue(value);
-      if (!populated) continue;
-      populatedCells++;
-      valueWidth = Math.max(valueWidth, cell.col);
-      valueHeight = Math.max(valueHeight, cell.row);
-    }
-    return { width, height, valueWidth, valueHeight };
-  });
-  const trimPadding = extents.reduce((count, size) => count + size.width * size.height, 0) > MAX_WORKBOOK_GRID_CELLS;
-  const sizes = extents.map(size => trimPadding ? { width: size.valueWidth, height: size.valueHeight } : size);
-  const issue = workbookSizeIssue(populatedCells, sizes.reduce((count, size) => count + size.width * size.height, 0));
-  if (issue) throw new Error(`SPREADSHEET_SIZE_UNSUPPORTED: ${issue}`);
-  let hasFormulas = false, unsupportedCellMetadata = sizes.some((size, index) => size.width !== extents[index].width || size.height !== extents[index].height || workbook.worksheets[index].columnCount > size.width);
+  const { sizes, extents } = sheetSizes(workbook, input);
+  const flags = { hasFormulas: false, unsupportedCellMetadata: sizes.some((size, index) => size.width !== extents[index].width || size.height !== extents[index].height || workbook.worksheets[index].columnCount > size.width) };
   const sheets = workbook.worksheets.map((sheet, index) => {
     const { width, height } = sizes[index];
-    const rows = Array.from({ length: height }, (_, rowIndex) => ({ id: `${sheet.id}-${rowIndex}`, sourceRow: rowIndex + 1, cells: Array.from({ length: width }, (_, columnIndex): SheetCell => {
-      const cell = sheet.getRow(rowIndex + 1).getCell(columnIndex + 1);
-      if (!defaultCellFont(cell.style.font) || (cell.style.border && Object.keys(cell.style.border).length > 0)
-        || (cell.style.alignment && Object.keys(cell.style.alignment).length > 0)
-        || (cell.style.protection && Object.keys(cell.style.protection).length > 0)
-        || (cell.fill?.type === 'gradient' && cell.fill.gradient === 'path' && (cell.fill.right !== undefined || cell.fill.bottom !== undefined))) unsupportedCellMetadata = true;
-      let value = cell.value;
-      const richText = value && typeof value === 'object' && 'richText' in value ? value.richText.map(part => structuredClone(part)) : undefined;
-      const link = sheet.hyperlinkAt(cell.address);
-      if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
-        if ('formula' in value || 'sharedFormula' in value || 'shareType' in value) { hasFormulas = true; value = value.result ?? null; }
-      }
-      if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
-        if ('richText' in value) value = value.richText.map(part => part.text).join('');
-        else if ('error' in value) { unsupportedCellMetadata = true; value = value.error; }
-      }
-      const fill = fromLibraryFill(cell.fill);
-      return { value: value, fill, background: fillBackground(fill, themes), numFmt: cell.numFmt, ...(richText === undefined ? {} : { richText }), ...(link === undefined ? {} : { hyperlink: link.target, ...(link.tooltip === undefined ? {} : { tooltip: link.tooltip }) }) };
-    }) }));
+    const rows = Array.from({ length: height }, (_, rowIndex) => ({
+      id: `${sheet.id}-${rowIndex}`, sourceRow: rowIndex + 1,
+      cells: Array.from({ length: width }, (_, columnIndex) => readCell(sheet, sheet.getRow(rowIndex + 1).getCell(columnIndex + 1), themes, flags)),
+    }));
     return { id: String(sheet.id), name: sheet.name, rows, width, hidden: Array.from({ length: width }, (_, column) => column).filter(column => sheet.getColumn(column + 1).hidden) };
   });
   if (!sheets.length) throw new Error('SPREADSHEET_HAS_NO_SHEETS');
-  return { name, sheets, themes, hasFormulas, ...(unsupportedCellMetadata || await hasUnsupportedMetadata(data) ? { unsupportedMetadata: true } : {}) };
+  return { name, sheets, themes, hasFormulas: flags.hasFormulas, ...(flags.unsupportedCellMetadata || await hasUnsupportedMetadata(data) ? { unsupportedMetadata: true } : {}) };
 }
 export function writeWorkbookCsv(sheet: EditableSheet): string {
   return sheet.rows.map(row => row.cells.filter((_, index) => !sheet.hidden.includes(index)).map(cell => {
@@ -119,7 +142,6 @@ export async function writeWorkbookXlsx(document: EditableWorkbook, options: Rea
     const end = workbook.worksheets[index].getRow(Math.max(1, sheet.rows.length)).getCell(Math.max(1, width)).address;
     const xml = await entry.async('string');
     if (!/<dimension ref="[^"]*"\/>/u.test(xml)) throw new Error('SPREADSHEET_DIMENSIONS_INVALID');
-    // Blank trailing rows and columns are part of the operator's selected grid.
     archive.file(path, xml.replace(/<dimension ref="[^"]*"\/>/u, `<dimension ref="A1:${end}"/>`));
   }
   if (themeXml) archive.file('xl/theme/theme1.xml', themeXml);
