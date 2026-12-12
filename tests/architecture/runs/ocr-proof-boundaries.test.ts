@@ -34,6 +34,10 @@ function ocrJournalIssues(kernelText: string, lifecycleText: string): string[] {
   const guards = nodes(branch).filter(ts.isIfStatement).map(node => compact(node.expression));
   if (!guards.includes('request.requestedBy!=="local-operator"||request.source!=="dashboard"')
     || !guards.includes("current.revision.revision!==request.target.expectedRevision")) issues.push("actor and revision CAS");
+  return lifecycleIssues(lifecycle, issues);
+}
+
+function lifecycleIssues(lifecycle: ts.SourceFile, issues: string[]): string[] {
   const revisions = nodes(lifecycle).filter(ts.isIfStatement).filter(node => compact(node.expression) === '"ocrReviewRevision"inrequest');
   if (revisions.length !== 1) return [...issues, "OCR lifecycle owner"];
   const body = revisions[0].thenStatement;
@@ -82,6 +86,10 @@ function usesSessionOcrPorts(owner: ts.SourceFile): boolean {
   if (installed.length !== 1 || handle === undefined || compact(handle) !== "session().database"
     || port === undefined || !ts.isObjectLiteralExpression(port)
     || row === undefined || !ts.isObjectLiteralExpression(row)) return false;
+  return hasSessionBindings(owner, port, row);
+}
+
+function hasSessionBindings(owner: ts.SourceFile, port: ts.ObjectLiteralExpression, row: ts.ObjectLiteralExpression): boolean {
   const reads = port.properties.map(compact);
   const writes = row.properties.map(compact);
   return reads.includes("...session().rowAccess")
@@ -99,6 +107,39 @@ function usesBoundOcrPorts(binding: ts.SourceFile, native: ts.SourceFile): boole
     && exactVariable(native, "{database,withReadSnapshot:read,authorityWrite,readRecord,state,changeKey,cursorOffset}=connection");
 }
 
+function withinTransaction(node: ts.Node): boolean {
+  for (let parent: ts.Node | undefined = node.parent; parent !== undefined; parent = parent.parent) {
+    if (ts.isArrowFunction(parent) && ts.isCallExpression(parent.parent)
+      && ["ports.read", "ports.mutate"].includes(compact(parent.parent.expression))
+      && parent.parent.arguments.includes(parent)) return true;
+  }
+  return false;
+}
+
+function inside(node: ts.Node, owner: ts.Node): boolean {
+  for (let parent: ts.Node | undefined = node; parent !== undefined; parent = parent.parent) if (parent === owner) return true;
+  return false;
+}
+
+function checkDatabaseUse(node: ts.Identifier, capture: ts.VariableDeclaration, latest: ts.VariableDeclaration, issues: string[]): void {
+  if (ts.isPropertySignature(node.parent) && node.parent.name === node) return;
+  if (inside(node, capture.name)) return;
+  if (!ts.isPropertyAccessExpression(node.parent) || node.parent.expression !== node || node.parent.name.text !== "prepare"
+    || !ts.isCallExpression(node.parent.parent) || node.parent.parent.expression !== node.parent) { issues.push("handle alias or escape"); return; }
+  if (!withinTransaction(node) && (latest.initializer === undefined || !inside(node, latest.initializer))) issues.push("SQL outside authority transaction");
+}
+
+function checkHandleUses(all: readonly ts.Node[], capture: ts.VariableDeclaration, latest: ts.VariableDeclaration, issues: string[]): void {
+  for (const node of all) {
+    if (!ts.isIdentifier(node)) continue;
+    if (node.text === "DatabaseSync" && !ts.isImportSpecifier(node.parent) && !ts.isTypeReferenceNode(node.parent)) issues.push("runtime SQLite handle");
+    if (node.text === "database") checkDatabaseUse(node, capture, latest, issues);
+    if (node.text === "latest" && node !== latest.name
+      && !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)
+      && !(ts.isCallExpression(node.parent) && node.parent.expression === node && withinTransaction(node))) issues.push("latest escapes transaction");
+  }
+}
+
 function ocrSqliteIssues(repositoryText: string, owners: OcrOwners): string[] {
   const issues: string[] = [], repository = parse(repositoryText);
   const all = nodes(repository);
@@ -108,32 +149,7 @@ function ocrSqliteIssues(repositoryText: string, owners: OcrOwners): string[] {
   const capture = all.filter(ts.isVariableDeclaration).find(node => compact(node.name) === "{database}" && node.initializer?.getText() === "ports");
   const latest = all.filter(ts.isVariableDeclaration).find(node => node.name.getText() === "latest" && node.initializer !== undefined && ts.isArrowFunction(node.initializer));
   if (capture === undefined || latest === undefined) return [...issues, "private handle and latest owner"];
-  function withinTransaction(node: ts.Node): boolean {
-    for (let parent: ts.Node | undefined = node.parent; parent !== undefined; parent = parent.parent) {
-      if (ts.isArrowFunction(parent) && ts.isCallExpression(parent.parent)
-        && ["ports.read", "ports.mutate"].includes(compact(parent.parent.expression))
-        && parent.parent.arguments.includes(parent)) return true;
-    }
-    return false;
-  }
-  function inside(node: ts.Node, owner: ts.Node): boolean {
-    for (let parent: ts.Node | undefined = node; parent !== undefined; parent = parent.parent) if (parent === owner) return true;
-    return false;
-  }
-  for (const node of all) {
-    if (!ts.isIdentifier(node)) continue;
-    if (node.text === "DatabaseSync" && !ts.isImportSpecifier(node.parent) && !ts.isTypeReferenceNode(node.parent)) issues.push("runtime SQLite handle");
-    if (node.text === "database") {
-      if (ts.isPropertySignature(node.parent) && node.parent.name === node) continue;
-      if (inside(node, capture.name)) continue;
-      if (!ts.isPropertyAccessExpression(node.parent) || node.parent.expression !== node || node.parent.name.text !== "prepare"
-        || !ts.isCallExpression(node.parent.parent) || node.parent.parent.expression !== node.parent) { issues.push("handle alias or escape"); continue; }
-      if (!withinTransaction(node) && (latest.initializer === undefined || !inside(node, latest.initializer))) issues.push("SQL outside authority transaction");
-    }
-    if (node.text === "latest" && node !== latest.name
-      && !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)
-      && !(ts.isCallExpression(node.parent) && node.parent.expression === node && withinTransaction(node))) issues.push("latest escapes transaction");
-  }
+  checkHandleUses(all, capture, latest, issues);
   if (!usesAuthorityOcrPorts(owners)) issues.push("AuthorityDatabase transaction owner");
   return issues;
 }
@@ -193,18 +209,33 @@ it("keeps the OCR SQLite type-only adapter inside AuthorityDatabase transactions
   }
 });
 
+function sqliteImports(node: ts.Node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    if (node.moduleSpecifier === undefined || !ts.isStringLiteral(node.moduleSpecifier)) return [];
+    return [staticImport(node, node.moduleSpecifier.text)];
+  }
+  return ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+    && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])
+    ? [{ specifier: node.arguments[0].text, typeOnly: false, names: ["*"] }] : [];
+}
+
+function staticImport(node: ts.ImportDeclaration | ts.ExportDeclaration, specifier: string) {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  const bindings = clause?.namedBindings;
+  return {
+    specifier,
+    typeOnly: clause?.isTypeOnly === true && clause.name === undefined,
+    names: bindings !== undefined && ts.isNamedImports(bindings)
+      ? bindings.elements.map(binding => binding.propertyName?.text ?? binding.name.text).sort() : ["*"],
+  };
+}
+
 it("keeps OCR SQLite imports at their exact transaction and migration owners", () => {
   const target = join(REPO_ROOT, "src/backend/storage/sqlite/ocr-review.ts");
   const importers: { file: string; names: string[] }[] = [];
   for (const file of gitVisibleFiles(["src"]).filter(file => /\.tsx?$/u.test(file))) {
     const source = parse(readFileSync(join(REPO_ROOT, file), "utf8"));
-    const imports = nodes(source).flatMap(node => ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
-      ? node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier) ? [{ specifier: node.moduleSpecifier.text,
-        typeOnly: ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true && node.importClause.name === undefined,
-        names: ts.isImportDeclaration(node) && node.importClause?.namedBindings !== undefined && ts.isNamedImports(node.importClause.namedBindings)
-          ? node.importClause.namedBindings.elements.map(binding => binding.propertyName?.text ?? binding.name.text).sort() : ["*"] }] : []
-      : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-        && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]) ? [{ specifier: node.arguments[0].text, typeOnly: false, names: ["*"] }] : []);
+    const imports = nodes(source).flatMap(sqliteImports);
     for (const imported of imports) {
       if (!imported.specifier.startsWith(".")
         || resolve(dirname(join(REPO_ROOT, file)), imported.specifier.replace(/\.js$/u, ".ts")) !== target) continue;
