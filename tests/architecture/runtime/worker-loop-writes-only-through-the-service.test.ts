@@ -33,6 +33,16 @@ function repositoryMutator(declaration: ts.Declaration | undefined): boolean {
     && ancestor(property, node => ts.isFunctionDeclaration(node) && node.name?.text === "bindRunLifecycle");
 }
 
+function ownsMutation(file: string, node: ts.Node): boolean {
+  if (file === "src/backend/runs/lifecycle/run-record-service.ts" && ts.isClassDeclaration(node)
+    && node.name?.text === "RunRecordService") return true;
+
+  if (file === "src/backend/runtime/writes/write-recovery.ts"
+    && ((ts.isMethodDeclaration(node) && node.name.getText() === "resolveAbsent")
+      || (ts.isIfStatement(node) && node.expression.getText() === 'evaluation.state === "safe-to-retry"'))) return true;
+  return false;
+}
+
 function audit(extraSource?: string): readonly string[] {
   const roots = gitVisibleFiles(["src/backend/runtime", "src/backend/runs"])
     .filter((file) => file.endsWith(".ts") && !["src/backend/runs/commands/command-kernel.ts", "src/backend/runs/lifecycle/run-fan-out.ts"].includes(file));
@@ -50,12 +60,7 @@ function audit(extraSource?: string): readonly string[] {
     const source = program.getSourceFile(resolve(REPO_ROOT, file));
     assert.ok(source, `guard source missing: ${file}`);
     const visit = (node: ts.Node): void => {
-      if (file === "src/backend/runs/lifecycle/run-record-service.ts" && ts.isClassDeclaration(node)
-        && node.name?.text === "RunRecordService") return;
-
-      if (file === "src/backend/runtime/writes/write-recovery.ts"
-        && ((ts.isMethodDeclaration(node) && node.name.getText() === "resolveAbsent")
-          || (ts.isIfStatement(node) && node.expression.getText() === 'evaluation.state === "safe-to-retry"'))) return;
+      if (ownsMutation(file, node)) return;
       if (file === "src/backend/app/composition/dashboard/write-safety.ts") {
         if (!ancestor(node, (parent) => ts.isCallExpression(parent)
           && parent.expression.getText() === "createWriteResolutionExecutor")) {
