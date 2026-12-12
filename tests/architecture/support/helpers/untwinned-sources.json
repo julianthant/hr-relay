@@ -1,9 +1,6 @@
 {
   "src/backend/runs/commands/intake-commands.ts": "Covered through the intake service in tests/backend/runs/commands/intake-service.integration.test.ts.",
   "src/backend/runs/queries/diagnostic-bundle.ts": "Covered by the bundle readback in tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts.",
-  "src/backend/runtime/execution/run-execution-plan.ts": "Covered through the run executor in tests/backend/runtime/execution/run-executor.dry-run-traversal.integration.test.ts.",
-  "src/backend/runtime/execution/run-execution-task.ts": "Covered through the run executor in tests/backend/runtime/execution/run-executor.task-setup-cleanup.integration.test.ts.",
-  "src/backend/runtime/execution/run-execution-walk.ts": "Covered through the run executor in tests/backend/runtime/execution/run-executor.person-lookup-full-walk.integration.test.ts.",
   "src/backend/storage/sqlite/authority-repositories.ts": "Repository contracts covered through the command kernel in tests/backend/runs/commands/command-kernel.single-path.integration.test.ts.",
   "src/backend/storage/sqlite/authority-run-evidence.ts": "Covered through write recovery in tests/backend/runtime/execution/durable-child-executor.write-recovery.integration.test.ts.",
   "src/backend/storage/sqlite/authority-stored-rows.ts": "Covered through the authority database in tests/backend/storage/sqlite/authority-database.baseline-contracts.integration.test.ts.",

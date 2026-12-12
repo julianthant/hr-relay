@@ -418,12 +418,12 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/storage/sqlite/run-continuation.ts",
       "src/backend/runtime/execution/run-executor.ts",
       "src/backend/runtime/execution/run-execution-outcome.ts",
-      "src/backend/runtime/execution/run-execution-plan.ts",
-      "src/backend/runtime/execution/run-execution-task.ts",
-      "src/backend/runtime/execution/run-execution-walk.ts",
+      ...["run-execution-plan", "run-execution-task", "run-execution-walk", "run-claim-control", "run-execution-state", "run-interruption",
+        "run-plan-context", "run-plan-task", "run-walk-child", "run-walk-replay", "run-walk-state", "run-walk-transaction", "task-attempts", "task-evidence",
+      ].map(file => `src/backend/runtime/execution/${file}.ts`),
       "src/backend/runtime/execution/run-execution-write.ts",
       "src/backend/runtime/execution/run-failure.ts",
-      ...["worker-loop", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
+      ...["worker-loop", "worker-turn", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
         .map(file => `src/backend/runtime/workers/${file}.ts`),
       "src/**/*recovery*.ts",
       ...["write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
