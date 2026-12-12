@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
-import { DS_STATUS, StatusPill } from "../../../../src/dashboard/ds/primitives/primitives-status.js";
+import { StatusPill } from "../../../../src/dashboard/ds/primitives/primitives-status.js";
+import { DS_STATUS } from "../../../../src/dashboard/ds/primitives/status-model.js";
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
 

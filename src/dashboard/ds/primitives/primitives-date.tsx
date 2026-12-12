@@ -3,7 +3,7 @@ import { parseDate, type CalendarDate } from "@internationalized/date";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils.js";
 import { Input } from "./primitives-form.js";
-import { Popover, PopoverAnchor, PopoverContent } from "./primitives-overlay.js";
+import { Popover, PopoverAnchor, PopoverContent } from "./primitives-popover.js";
 
 function dateValue(value: string | undefined): CalendarDate | null {
   if (value === undefined || value === "") return null;

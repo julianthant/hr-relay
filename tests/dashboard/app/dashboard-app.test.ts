@@ -4,7 +4,7 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { RUN_START_DOOR_ID } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { TakeoverFrame } from "../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { TakeoverFrame } from "../../../src/dashboard/ds/primitives/primitives-surface.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-preferences.js";

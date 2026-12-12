@@ -6,25 +6,13 @@ import { dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
 type PanelHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-const PANEL_HEADING_TAG: Readonly<Record<PanelHeadingLevel, "h1" | "h2" | "h3" | "h4" | "h5" | "h6">> = {
-  1: "h1",
-  2: "h2",
-  3: "h3",
-  4: "h4",
-  5: "h5",
-  6: "h6",
-};
-
-/** A primary region or a card for an individual item. */
 export function Panel(props:
   | (HTMLAttributes<HTMLElement> & { variant?: "default"; children: ReactNode })
   | (HTMLAttributes<HTMLDivElement> & {
     variant: "card";
     children?: ReactNode;
-    /** hover/press affordance — only when the whole card is clickable */
     interactive?: boolean;
     selected?: boolean;
-    /** `attention` draws the left rail in amber; use it for gated rows only */
     tone?: "default" | "attention" | "danger";
   })
 ) {
@@ -72,7 +60,6 @@ export function PanelHeader(props:
   | {
     variant?: "default";
     title: ReactNode;
-    /** Semantic level for a product panel title; omitted only by non-product specimens. */
     headingLevel?: PanelHeadingLevel;
     subtitle?: ReactNode;
     icon?: ReactNode;
@@ -92,7 +79,7 @@ export function PanelHeader(props:
   }
 
   const { title, headingLevel, subtitle, icon, meta, actions, className } = props;
-  const Title = headingLevel === undefined ? "span" : PANEL_HEADING_TAG[headingLevel];
+  const Title = headingLevel === undefined ? "span" : (`h${headingLevel}` as const);
 
   return (
     <ShadcnCardHeader asChild
@@ -130,14 +117,12 @@ export function PanelHeader(props:
   );
 }
 
-/** A secondary bar under a PanelHeader: filters, search, view switches. */
 export function PanelToolbar({
   label,
   variant = "default",
   className,
   children,
 }: {
-  /** accessible name — a toolbar without one is a mystery to a screen reader */
   label: string;
   variant?: "default" | "body";
   className?: string;
@@ -159,7 +144,6 @@ export function PanelToolbar({
   );
 }
 
-/** The scrolling region for a default Panel or content region for a card. */
 export function PanelBody({ variant, grow, className, children }: {
   className?: string;
   children: ReactNode;
@@ -178,7 +162,6 @@ export function PanelBody({ variant, grow, className, children }: {
   return <ShadcnCardContent className={cn("min-h-0 flex-1 overflow-y-auto", className)}>{children}</ShadcnCardContent>;
 }
 
-/** Pins a trailing control to the bottom of a growing card body. */
 export function PanelBase({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn("mt-auto flex min-w-0 flex-col", className)}>{children}</div>;
 }
@@ -206,73 +189,11 @@ export function PanelFooter({ variant, className, children }: {
     <ShadcnCardFooter asChild
       className={cn(
         "flex shrink-0 items-center gap-[var(--ds-space-base)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]",
-        // The recessed plane, the same solid band the queue row's own footer
-        // draws, read off the shared tokens rather than re-answered here.
         "border-[color:var(--ds-border-subtle)] bg-[var(--ds-recess-bg)]",
         className,
       )}
     >
       <footer>{children}</footer>
     </ShadcnCardFooter>
-  );
-}
-
-/** CompareGrid / CompareCard — cards that are read ACROSS, not down */
-
-/** A row of cards the operator compares STRAIGHT ACROSS, sharing one set of row
- * tracks so the nth line of every card sits on the nth baseline. */
-export function CompareGrid({
-  rows,
-  min = "15rem",
-  className,
-  children,
-}: {
-  /** how many tracks each card spans — the number of aligned lines */
-  rows: number;
-  /** the narrowest a card may be before the row wraps into a second band */
-  min?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className={cn("grid gap-[var(--ds-space-snug)]", className)}
-      style={{
-        gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}), 1fr))`,
-        gridAutoRows: "auto",
-        // The tracks the cards subgrid onto. `auto` everywhere: a track is as
-        // tall as the tallest cell across the band, which is the whole point.
-        gridTemplateRows: `repeat(${rows}, auto)`,
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** One card in a `CompareGrid`. `rows` must match the grid's. */
-export function CompareCard({
-  rows,
-  className,
-  children,
-}: {
-  rows: number;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className={cn(
-        "grid min-w-0 border p-[var(--ds-space-base)]",
-        "gap-y-[var(--ds-space-hair)]",
-        dsRadius.md,
-        "border-[color:var(--ds-border)] bg-[var(--ds-surface-1)]",
-        className,
-      )}
-      // Equal padding preserves alignment across shared row tracks.
-      style={{ gridRow: `span ${rows}`, gridTemplateRows: "subgrid" }}
-    >
-      {children}
-    </div>
   );
 }
