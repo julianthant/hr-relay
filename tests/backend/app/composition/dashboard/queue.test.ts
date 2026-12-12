@@ -11,7 +11,8 @@ it.each([
   { kind: "SQLite I/O", error: Object.assign(new Error("read failed"), { code: "ERR_SQLITE_ERROR", errcode: 10 }), states: ["live", "rebuilding", "live"] },
   { kind: "snapshot movement", error: new AuthoritySnapshotChangedError(), states: ["live", "live"] },
 ])("recovers a composed Queue worker card after $kind without publishing partial data", async ({ error, states }) => {
-  const { database, stateRoot, close } = await openBoundDatabaseFixture("queue-card-source");
+  const fixture = await openBoundDatabaseFixture("queue-card-source");
+  const { database, stateRoot } = fixture;
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const slot = database.withAuthorityTransaction(repos => admitFixtureSlot(repos, "person-lookup", 1, systemClock.now().toISOString()));
@@ -29,5 +30,5 @@ it.each([
     owner.abort();
     settle();
     leases.mockRestore();
-  } finally { await close(); }
+  } finally { await fixture.close(); }
 });
