@@ -65,10 +65,14 @@ function shellEntries(entries: Set<string>, source: string, cwd: string) {
   }
 }
 
+function workingDirectory(settings: z.infer<typeof defaults>) {
+  return settings?.run?.["working-directory"];
+}
+
 function workflowEntries(entries: Set<string>, source: string) {
   const config = workflow.parse(parse(source));
   for (const job of Object.values(config.jobs)) {
-    const base = job.defaults?.run?.["working-directory"] ?? config.defaults?.run?.["working-directory"] ?? ".";
+    const base = workingDirectory(job.defaults) ?? workingDirectory(config.defaults) ?? ".";
     for (const step of job.steps ?? []) {
       if (step.run) shellEntries(entries, step.run, step["working-directory"] ?? base);
       if (step.uses?.startsWith("actions/github-script@") && step.with?.script) scriptImports(entries, step.with.script, ".");
