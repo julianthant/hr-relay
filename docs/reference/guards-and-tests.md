@@ -445,7 +445,8 @@ Supply the ticket number and the path to the main checkout’s draft.
 npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
 ```
 
-Repeat `--owned` for each repository-relative Git pathspec. A directory includes its descendants.
+Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+A directory includes its descendants.
 Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
@@ -461,8 +462,10 @@ includes its file path, so listing the path again is unnecessary.
   lists in TypeScript require the action, inventory name and row key. For example,
   `removed EXTRA_SURFACE_MODULES src/backend/assistant/service.ts` follows the inventory file
   path. A separate disposition for the same module has its own key. These checks also apply
-  to owned files.
-- For other implied paths, list the path and explain the reason on the next line.
+  to owned files. Origin keys include both the surface and leaf path, as in
+  `changed origins wire/assistant-history chats[].title`. Grouped catalogs use
+  `origins.<group>`. Leaf tuples use the inventory name and leaf path.
+- For other implied paths, list the path and explain the reason in plain words on the next line.
 
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks

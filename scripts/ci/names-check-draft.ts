@@ -90,16 +90,27 @@ const inventories = new Map([
   ["tooling/helpers/reviewed-catch-defaults.ts", ["REVIEWED_CATCH_DEFAULTS"]],
 ]);
 
+function literalField(row: ts.ObjectLiteralExpression, key: string): string | undefined {
+  for (const item of row.properties) {
+    if (ts.isPropertyAssignment(item) && rowKey(item.name) === key && ts.isStringLiteralLike(item.initializer)) {
+      return item.initializer.text;
+    }
+  }
+  return undefined;
+}
+
 function rowKey(row: ts.Node): string {
   if (ts.isStringLiteralLike(row)) return row.text;
   if (ts.isPropertyAssignment(row)) return rowKey(row.name);
+  if (ts.isArrayLiteralExpression(row) && row.elements[0] && ts.isStringLiteralLike(row.elements[0])) {
+    return row.elements[0].text;
+  }
   if (ts.isObjectLiteralExpression(row)) {
-    for (const key of ["id", "module", "path"]) {
-      const property = row.properties.find(item => ts.isPropertyAssignment(item) && item.name.getText().replace(/["']/gu, "") === key);
-      if (property && ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.initializer)) {
-        return property.initializer.text;
-      }
-    }
+    const surface = literalField(row, "surface");
+    const path = literalField(row, "path");
+    if (surface && path) return `${surface} ${path}`;
+    const key = literalField(row, "id") ?? literalField(row, "module") ?? path;
+    if (key) return key;
   }
   return row.getText().replace(/\s+/gu, " ");
 }
@@ -119,6 +130,12 @@ function registerList(entries: Entries, name: string, node: ts.Node): void {
   else ts.forEachChild(node, child => registerList(entries, name, child));
 }
 
+function censusRows(node: ts.Node): ts.Expression | undefined {
+  if (ts.isCallExpression(node) && node.expression.getText() === "assert.deepEqual"
+    && node.arguments[0]?.getText() === "census") return node.arguments[1];
+  return undefined;
+}
+
 function guardEntries(path: string, source: string): Entries {
   const entries: Entries = new Map();
   const names = inventories.get(path);
@@ -127,16 +144,16 @@ function guardEntries(path: string, source: string): Entries {
   if (!names && !sealing && !catalog) return entries;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node): void {
-    if (ts.isVariableDeclaration(node) && node.initializer && names?.includes(node.name.getText())) {
-      registerList(entries, node.name.getText(), node.initializer);
-      return;
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const name = node.name.getText();
+      if (names?.includes(name) || (catalog && name.endsWith("_ORIGINS"))) {
+        return registerList(entries, name, node.initializer);
+      }
     }
-    if (sealing && ts.isCallExpression(node) && node.expression.getText() === "assert.deepEqual"
-      && node.arguments[0]?.getText() === "census" && node.arguments[1]) {
-      registerList(entries, "census", node.arguments[1]);
-    }
-    if (catalog && ts.isPropertyAssignment(node) && node.name.getText() === "surfaces") {
-      registerSurfaces(entries, node.initializer);
+    const census = sealing && censusRows(node);
+    if (census) registerList(entries, "census", census);
+    if (catalog && ts.isPropertyAssignment(node) && ["surfaces", "origins"].includes(rowKey(node.name))) {
+      return registerCatalog(entries, rowKey(node.name), node.initializer);
     }
     ts.forEachChild(node, visit);
   }
@@ -144,10 +161,10 @@ function guardEntries(path: string, source: string): Entries {
   return entries;
 }
 
-function registerSurfaces(entries: Entries, node: ts.Expression): void {
-  if (!ts.isObjectLiteralExpression(node)) return registerList(entries, "surfaces", node);
+function registerCatalog(entries: Entries, name: string, node: ts.Expression): void {
+  if (!ts.isObjectLiteralExpression(node)) return registerList(entries, name, node);
   for (const field of node.properties) {
-    if (ts.isPropertyAssignment(field)) registerList(entries, `surfaces.${field.name.getText()}`, field.initializer);
+    if (ts.isPropertyAssignment(field)) registerList(entries, `${name}.${rowKey(field.name)}`, field.initializer);
   }
 }
 
@@ -173,21 +190,22 @@ function changes(path: string, before: Entries, after: Entries): string[] {
   return lines;
 }
 
-function declarations(owned: string[]): string[] {
+function declarations(owned: string[]) {
   const base = git("merge-base", "origin/development", "HEAD").trim();
   const delta = git("diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--").split("\0");
   const exclusions = owned.map(pattern => `:(exclude,glob)${pattern}`);
   const implied = new Set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", ".", ...exclusions).split("\0"));
-  const required: string[] = [];
+  const required = new Set<string>();
   for (let i = 0; i < delta.length - 1; i += 2) {
     const path = delta[i + 1];
     const before = delta[i] === "A" ? new Map<string, string>() : entriesAt(path, base);
     const after = delta[i] === "D" ? new Map<string, string>() : entriesAt(path, "HEAD");
     const lines = changes(path, before, after);
-    if (!lines.length && implied.has(path)) required.push(path);
-    required.push(...lines);
+    if (lines.length) implied.delete(path);
+    else if (implied.has(path)) required.add(path);
+    for (const line of lines) required.add(line);
   }
-  return required;
+  return { required, implied };
 }
 
 function visibleLines(body: string): string[] {
@@ -195,13 +213,14 @@ function visibleLines(body: string): string[] {
   let fence: string | undefined;
   let comment = false;
   for (const line of body.split(/\r?\n/u)) {
+    lines.push("");
     if (fence) {
-      const marker = line.trim();
-      if (marker.startsWith(fence) && [...marker].every(char => char === marker[0])) fence = undefined;
+      const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)?.[1];
+      if (marker?.startsWith(fence)) fence = undefined;
       continue;
     }
     if (!comment) {
-      fence = /^\s*(?:[-*+]\s+)?(`{3,}|~{3,})/u.exec(line)?.[1];
+      fence = /^ {0,3}(?:[-*+]\s+)?(`{3,}|~{3,})/u.exec(line)?.[1];
       if (fence) continue;
     }
     let offset = 0;
@@ -212,9 +231,17 @@ function visibleLines(body: string): string[] {
       comment = !comment;
       offset = index + delimiter.length;
     }
-    if (!comment && offset === 0 && !/^(?: {4}|\t)/u.test(line)) lines.push(line);
+    if (!comment && offset === 0 && !/^(?: {4}|\t)/u.test(line)) lines[lines.length - 1] = line;
   }
   return lines;
+}
+
+function hasReason(lines: string[], path: string, required: Set<string>): boolean {
+  return lines.some((line, index) => {
+    if (line !== path) return false;
+    const reason = lines[index + 1] ?? "";
+    return !required.has(reason) && !/^(?:Closes #|#|Title:)/u.test(reason) && reason.split(/\s+/u).filter(word => /\p{L}/u.test(word)).length >= 2;
+  });
 }
 
 export function draftProblems(options: DraftOptions): string[] {
@@ -224,9 +251,14 @@ export function draftProblems(options: DraftOptions): string[] {
   const closing = body.filter(line => /^Closes #\d+[ \t]*$/u.test(line));
   const expected = `Closes #${options.issue}`;
   const problems = closing.length === 1 && closing[0].trim() === expected ? [] : [`expected only ${expected}`];
-  const lines = new Set(body.map(line => line.trim().replace(/^[-*] +/u, "").replace(/^`(.*)`$/u, "$1")));
-  for (const declaration of declarations(options.owned)) {
-    if (!lines.has(declaration)) problems.push(`missing ${declaration}`);
+  const lines = body.map(line => line.trim().replace(/^[-*] +/u, "").replace(/^`(.*)`$/u, "$1"));
+  const { required, implied } = declarations(options.owned);
+  const present = new Set(lines);
+  for (const declaration of required) {
+    if (!present.has(declaration)) problems.push(`missing ${declaration}`);
+    else if (implied.has(declaration) && !hasReason(lines, declaration, required)) {
+      problems.push(`missing reason for ${declaration}`);
+    }
   }
   return problems;
 }
