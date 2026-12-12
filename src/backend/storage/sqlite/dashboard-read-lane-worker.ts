@@ -6,25 +6,20 @@ import { existingDatabaseLocation } from "./authority-connection.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import { CheckpointRowSchema, definitions, LaneDataSchema, laneGate, laneReadId, readLaneSlices, ReadLaneReadError, RequestSchema,
   type LaneReadContext, type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneWarmContext, type ReadPosition } from "./dashboard-read-protocol.js";
-import { admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
+import { ReadLaneStartSchema, admitReadLane, openReadLane, readLaneLogSources } from "./read-lane-admission.js";
 import { noteLaneActivity, notedLaneLoads, readLaneActivity } from "./dashboard-read-lane-close.js";
 import { prebuildAll, proved, warmModulesFor, warmNext, type LaneWarmer, type LaneWarmModules } from "./dashboard-read-lane-warm.js";
-
-const { GATE_FLAG, GATE_LENGTH, LANE_COUNT, laneIndex, readingAt } = laneGate;
+const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
-
 interface CacheEntry { readonly body: string; position: ReadPosition; beginSeq: number }
-
 interface ReadJob {
   readonly requests: LaneReadMessage[];
   chunks?: { iterator: Generator<void, unknown, void>; position: ReadPosition };
   restarted?: true;
 }
-
 type ServingLane = Pick<LaneReadContext, "start" | "native" | "history" | "logs"> & Readonly<{ lane: ReturnType<typeof admitReadLane>; clock: "system" | "host"; source: string; cache: Map<string, CacheEntry>; resources: Parameters<LaneReadContext["retain"]>[0][] }>;
-
 function serve({ lane, start, native, history, logs, clock, source, cache, resources }: ServingLane, definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) {
   const args = definition.args.parse(message.args);
   const database = definition.source === "native" ? native : history;
@@ -78,7 +73,6 @@ function serve({ lane, start, native, history, logs, clock, source, cache, resou
     return { body, position: completed, cached: false, beginSeq: message.beginSeq };
   }));
 }
-
 function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | undefined, { gate, activity }: { gate: Int32Array; activity: Uint8Array }, id: number): LaneReply {
   const previous = readLaneActivity(activity);
   noteLaneActivity(activity, "checkpoint");
@@ -96,12 +90,11 @@ function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | und
     Atomics.notify(gate, GATE_FLAG);
   }
 }
-
 function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>, warm: LaneWarmModules) {
   const { start: record, gate, activity, clock } = LaneDataSchema.parse(data);
   const lane = admitReadLane(record);
   const { start } = lane;
-  if (gate.length !== GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-gate-invalid");
+  if ((gate.length !== GATE_LENGTH && gate.length !== GATE_LENGTH - 1) || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-gate-invalid");
   const unloaded = notedLaneLoads(activity, readModules, { port, accept: input => { accept(input); } }), warmable = warmModulesFor(start.lane, warm, unloaded);
   const self = laneIndex(start.lane);
   const { native, history } = openReadLane(lane, LANE_BUSY_TIMEOUT_MS);
@@ -157,7 +150,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   const reserveCheckpoint = () => {
     if (waitingForReaders) return false;
     Atomics.store(gate, GATE_FLAG, 1);
-    for (let other = 0; other < LANE_COUNT; other++) {
+    for (let other = 0; other < gate.length - 1; other++) {
       if (other === self) continue;
       const wait = Atomics.waitAsync(gate, readingAt(other), 1);
       if (!wait.async) continue;
@@ -296,5 +289,12 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
 }
 
 export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {}): void {
-  if (!isMainThread && parentPort !== null) runReadLane(parentPort, workerData, readModules, warm);
+  if (isMainThread || parentPort === null) return;
+  const port = parentPort;
+  const data: unknown = workerData;
+  const { start, activity } = LaneDataSchema.parse(data);
+  if (ReadLaneStartSchema.safeParse(start).data?.lane === "model") {
+    noteLaneActivity(activity, "loading model-lane.js");
+    void import("./read-model/model-lane.js").then(({ runModelLane }) => runModelLane(port, data));
+  } else runReadLane(port, data, readModules, warm);
 }
