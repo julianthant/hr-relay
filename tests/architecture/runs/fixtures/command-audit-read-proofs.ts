@@ -70,7 +70,7 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
         'sourceAudit.result.state!=="applied"', 'previous.version!==sourceAudit.request.target.expectedVersion',
         '!sourceAudit.result.affectedTargets.some(target=>target.family==="run"&&target.runId===candidate.envelope.runId)'] },
   ],
-  "src/backend/runs/workbooks.ts": [
+  "src/backend/runs/workbook-audit.ts": [
     { owner: "authenticateBatchReferenceChoice", id: "gate.commandId", guards: [
       "data===undefined||!(\"commandId\"ingate)",
     ], ordered: [
@@ -85,8 +85,7 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
       recorded: "repositories.timelineEvents.get(lifecycleCommandId(\"timeline-gate-resolved\",gate.commandId))",
       event: "recorded?.payload.kind===\"span\"&&recorded.payload.event.t===\"gate.resolved\"?recorded.payload.event:undefined",
     } },
-    { owner: "batchReferenceSelections", id: "event.commandId", guards: [
-    ], ordered: [
+    { owner: "batchReferenceSelections", id: "event.commandId", guards: [], ordered: [
       "record.source.kind!==\"native\"||record.scope.kind!==\"run\"||record.scope.runId!==run.envelope.runId||record.workflow!==run.envelope.workflow||event.runId!==run.envelope.runId||event.workflow!==run.envelope.workflow||event.traceId!==run.envelope.traceId||event.attempt!==data.sourceAttempt||event.gateId!==data.gateId",
       "anchor===undefined||source===undefined||chosenDigest!==event.referenceDigest||event.checkpointDigest!==data.checkpointDigest||record.occurredAt!==event.at||record.recordedAt!==event.at||record.eventId!==deriveStableUuid(\"workbook-reference-row-selected\",event.commandId)",
       "command?.family!==\"run\"||command.type!==\"resolve-workbook-reference-row\"||command.target.runId!==event.runId||command.target.gateId!==event.gateId||command.target.key!==event.key||command.target.referenceDigest!==anchor.digest||command.target.libraryId!==anchor.value.snapshot.libraryId||command.target.typeId!==data.typeId||command.target.workbookVersion!==anchor.value.snapshot.version",

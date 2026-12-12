@@ -30,7 +30,7 @@ function snapshotReceiptRead(node: ts.Node, source: ts.SourceFile): ts.PropertyA
 }
 
 function repositoriesImportPath(path: string): string {
-  if (path === "src/backend/runs/workbooks.ts") return "../storage/sqlite/authority-repositories.js";
+  if (path === "src/backend/runs/workbook-audit.ts") return "../storage/sqlite/authority-repositories.js";
   const runOwners = ["src/backend/runs/lifecycle/delegation-admission.ts", "src/backend/runs/lifecycle/ocr-review-authority.ts",
     "src/backend/runs/commands/ocr-source-service.ts"];
   return runOwners.includes(path) ? "../../storage/sqlite/authority-repositories.js" : "./authority-repositories.js";
@@ -60,6 +60,21 @@ function refusalGuards(owner: ts.Block): Set<string> {
     .map(compactSource));
 }
 
+function orderedWorkbookProof(owner: ts.Block, spec: DelegationAuditRead): boolean {
+  if (spec.ordered === undefined) return true;
+  const batch = spec.owner === "batchReferenceSelections";
+  const names = batch ? ["checkScope", "checkSource", "checkTarget", "checkSelection"] : ["checkGate", "checkCommand", "checkEvent"];
+  const refusal = 'thrownewWorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");';
+  const end = batch
+    ? 'if(audit.result.commandId!==event.commandId)' + refusal + 'selections.set(event.key,{candidate,record});'
+    : 'if(audit.result.commandId!==gate.commandId)' + refusal + 'return{native:referenceNative(run,recorded)};';
+  const expected = spec.ordered.reduceRight((tail, predicate, index) =>
+    `const${names[index]}=()=>{if(${predicate})${refusal}${tail}};${batch ? "" : "return"}${names[index]}();`, end);
+  const loop = owner.statements.find(ts.isForOfStatement);
+  const block = batch ? loop?.statement : owner;
+  return block !== undefined && ts.isBlock(block) && block.statements.slice(-2).map(compactSource).join("") === expected;
+}
+
 function matchesProofs(owner: ts.Block, spec: DelegationAuditRead): boolean {
   const guards = refusalGuards(owner), calls = new Set<string>(), bindings = new Map<string, string>();
   for (const node of sourceNodes(owner)) {
@@ -68,7 +83,7 @@ function matchesProofs(owner: ts.Block, spec: DelegationAuditRead): boolean {
     }
     if (ts.isCallExpression(node)) calls.add(compactSource(node));
   }
-  return spec.guards.every(proof => guards.has(proof)) && (spec.calls?.every(proof => calls.has(proof)) ?? true)
+  return orderedWorkbookProof(owner, spec) && spec.guards.every(proof => guards.has(proof)) && (spec.calls?.every(proof => calls.has(proof)) ?? true)
     && Object.entries(spec.bindings ?? {}).every(([name, value]) => bindings.get(name) === value);
 }
 
