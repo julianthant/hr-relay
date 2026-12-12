@@ -1,3 +1,5 @@
+import { claimRun, databaseOf, lane } from "../../../../support/helpers/backend/model-replica.js";
+import type { QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -5,12 +7,8 @@ import { createQueueView } from "../../../../../src/backend/app/composition/dash
 import { readQueueDay } from "../../../../../src/backend/runs/projections/read-model/queue-view.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import { runClaim } from "../../../../../src/models/run/record.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import type { AuthorityDatabase as Database } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { createModelReplica, type QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
-import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -117,30 +115,6 @@ it("advances the model generation after the authority generation resets", async 
   await vi.waitFor(() => expect(model.position()).toMatchObject({ generation: before.generation + 1, state: "live", seq: before.seq }));
 });
 
-function lane(database: Database, options: { queueView?: QueueView; history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
-  const frames: ModelFrame[] = [];
-  const host = createReadModel(request => { replica.request(request); }, options.limit);
-  const replica = createModelReplica({ database, queueView: options.queueView ?? (() => ({ value: [] })), history: options.history ?? database, limit: options.limit, clock: options.clock,
-    emit: frame => { frames.push(frame); host.publish(frame); } });
-  const settle = () => {
-    for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
-    throw new Error("fixture model did not settle");
-  };
-  return { frames, host, replica, settle };
-}
-
-function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown; authority?: unknown }) {
-  return new Proxy(database, { get(target, property) {
-    const { before } = replace;
-    if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
-    if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
-    if (replace.authority !== undefined && property === "authority") return replace.authority;
-    const value: unknown = Reflect.get(target, property, target);
-    if (typeof value !== "function") return value;
-    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
-  } });
-}
-
 function countingAuthority(authority: Database["authority"], reads: string[]) {
   return new Proxy({}, { get(_, family) {
     const repository: unknown = Reflect.get(authority, family, authority);
@@ -156,18 +130,6 @@ function countingAuthority(authority: Database["authority"], reads: string[]) {
       };
     } });
   } });
-}
-
-function claimRun(database: Database, run: ReturnType<typeof runRecordOf>, now: string) {
-  const claimed = database.withAuthorityTransaction(repositories => {
-    const { workerId } = admitFixtureSlot(repositories, run.envelope.workflow, 1, now);
-    expect(repositories.runs.enqueue(run).state).toBe("inserted");
-    return repositories.runs.claimNext({ workflow: run.envelope.workflow, workerId, now });
-  });
-  if (claimed.state !== "claimed") throw new Error("fixture run was not claimed");
-  const claim = runClaim(claimed.run);
-  if (claim === undefined) throw new Error("fixture run has no claim");
-  return claim;
 }
 
 const nextTurn = () => new Promise<void>(resolve => { setImmediate(resolve); });
@@ -247,9 +209,9 @@ it("keeps a claimed run's body pinned in the lane and on main without an open", 
   expect(host.readModel.body(key)?.body).toBe(held?.body);
 });
 
-it("reports degraded when the rebuild's first publication cannot hold its pinned bodies", async () => {
+it("reports degraded when the host cannot hold the first publication admitted by the replica", async () => {
   const f = await fixture("read-model-first-publication");
-  const { frames, host, replica } = lane(f.database, { limit: 8 });
+  const { frames, host, replica } = lane(f.database, { hostLimit: 8 });
   const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   let steps = 0;
   while (replica.step() && steps < 50) steps += 1;
