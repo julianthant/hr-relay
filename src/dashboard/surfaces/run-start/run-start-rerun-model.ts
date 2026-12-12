@@ -6,35 +6,48 @@ import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values
 import type { RunStartWorkflow } from "./run-start.js";
 import type { RerunSource } from "../../../models/run/rerun.js";
 
-/** Every step starts included on Rerun; the operator switches off what the run should not repeat. */
 export function defaultRerunSteps(snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): string[] {
   if (snapshot.source.workflow !== workflow.workflowId) throw new Error(formatErrorCatalogFailure(
     createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" })).text);
   return workflow.steps.map(step => step.key);
 }
 
-/** A finished run with nothing failed in it, members included, reruns in one click; anything else picks its steps first.
- * Spreadsheets rebind to current content, so the operator confirms them in the dialog. */
 export function rerunsInOneClick(snapshot: RerunValuesSnapshot): boolean {
   return snapshot.source.outcome === "done" && snapshot.failedMembers === undefined && !snapshot.spreadsheets?.length
     && [...snapshot.steps, ...(snapshot.children ?? []).flatMap(child => child.steps)].every(step => step.state !== "failed" && step.nodes.every(node => node.state !== "failed"));
 }
 
-export function partialRerunTypedInput(surface: TypedInputSurface, input: Extract<RerunValuesSnapshot["sourceInput"], { state: "partial" }>) {
-  const mode = surface.submitsMode === false ? surface.modes[0]?.value ?? null
-    : surface.modes.find(mode => input.value[surface.modeField] === mode.value)?.value ?? null;
-  const draft = { ...typedInputDefaults(surface, mode) };
-  if (mode === null) return { draft, text: "", input: JsonValueSchema.parse({}) };
+type PartialSourceInput = Extract<RerunValuesSnapshot["sourceInput"], { state: "partial" }>;
+type TypedDraft = ReturnType<typeof typedInputDefaults>;
+
+function partialRerunMode(surface: TypedInputSurface, input: PartialSourceInput): string | null {
+  if (surface.submitsMode === false) return surface.modes[0]?.value ?? null;
+  return surface.modes.find(mode => input.value[surface.modeField] === mode.value)?.value ?? null;
+}
+
+function copyPartialValues(surface: TypedInputSurface, input: PartialSourceInput, draft: TypedDraft): void {
   for (const control of surface.controls) {
     const value = input.value[control.field];
     const text = "kind" in control && typeof value === "string" ? usDateText(value) : value;
     if (typeof text === typeof draft[control.field] && (typeof text === "boolean" || typeof text === "string")) draft[control.field] = text;
   }
-  for (const control of surface.controls) if (!typedControlAvailable(surface, draft, control.field)) {
+}
+
+function resetUnavailableControls(surface: TypedInputSurface, mode: string, draft: TypedDraft): void {
+  for (const control of surface.controls) {
+    if (typedControlAvailable(surface, draft, control.field)) continue;
     const defaults = typedInputDefaults(surface, mode);
     if (defaults[control.field] === undefined) continue;
     draft[control.field] = !("kind" in control) && control.placement !== "hidden" ? false : defaults[control.field];
   }
+}
+
+export function partialRerunTypedInput(surface: TypedInputSurface, input: PartialSourceInput) {
+  const mode = partialRerunMode(surface, input);
+  const draft = { ...typedInputDefaults(surface, mode) };
+  if (mode === null) return { draft, text: "", input: JsonValueSchema.parse({}) };
+  copyPartialValues(surface, input, draft);
+  resetUnavailableControls(surface, mode, draft);
   const submitted = surface.submitsMode === false ? Object.fromEntries(Object.entries(draft).filter(([field]) => field !== surface.modeField)) : draft;
   const value = JsonValueSchema.parse({ ...input.value, ...submitted });
   return { draft, text: input.identityCopied ? typedInputText(surface, value) : "", input: value };
@@ -85,7 +98,6 @@ export function setRerunField(target: Record<string, JsonValue>, path: string, v
     }
   }
 }
-/** Only fields the operator copied or edited override the new ingress. */
 export function rerunSubmission(snapshot: RerunValuesSnapshot, base: JsonValue,
   drafts: Readonly<Record<number, RerunValueDraft>>): { submission: JsonValue; copiedFrom: NonNullable<RerunSource["copiedFrom"]> } {
   if (base === null || typeof base !== "object" || Array.isArray(base)) throw new Error("RERUN_INPUT_OBJECT_REQUIRED");

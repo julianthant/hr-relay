@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { DashboardClient } from "../../client/index.js";
-import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { DashboardClientError, schemaError } from "../../client/errors.js";
 import { encodeEditableWorkbook, type EditableWorkbookWire } from "../../../models/dashboard/workbooks.js";
 import type { InputRunSurface, TypedInputDraft } from "../../../models/workflow/ingress.js";
@@ -26,23 +26,40 @@ export const WORKBOOK_ROW_UNAVAILABLE_TEXT = {
   "key-blank": "The lookup key is blank.",
 } satisfies Record<Extract<WorkbookRowChoice["key"], { state: "unavailable" }>["reason"], string>;
 
+type SheetWire = EditableWorkbookWire["sheets"][number];
+type RowKey = WorkbookRowChoice["key"];
+
+function rowKey(row: SheetWire["rows"][number], columns: readonly number[]): RowKey {
+  if (columns.length === 0) return { state: "unavailable", reason: "key-binding-missing" };
+  if (columns.length > 1) return { state: "unavailable", reason: "key-binding-ambiguous" };
+  const value = row.cells[columns[0]]?.value;
+  if (value === undefined || value === null) return { state: "unavailable", reason: "key-missing" };
+  if (typeof value !== "string") return { state: "unavailable", reason: "key-not-text" };
+  if (value.trim().length === 0) return { state: "unavailable", reason: "key-blank" };
+  return { state: "available", value };
+}
+
 export function workbookRowChoices(workbook: EditableWorkbookWire, keyFieldId: string, selectedSheetId: string): readonly WorkbookRowChoice[] {
-  const selected = workbook.sheets.find(sheet => sheet.id === selectedSheetId);
-  if (selected === undefined) throw new Error(`RUN_WORKBOOK_SHEET_UNAVAILABLE: ${selectedSheetId}`);
-  return [selected].flatMap(sheet => {
-    const columns = sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === keyFieldId ? [index] : []) ?? [];
-    const headerRows = sheet.headerRow ?? 1;
-    return sheet.rows.slice(headerRows).map((row, index): WorkbookRowChoice => {
-      const coordinate = { sheetId: sheet.id, rowId: row.id, sourceLabel: `${sheet.name} · Row ${row.sourceRow ?? headerRows + index + 1}` };
-      if (columns.length === 0) return { ...coordinate, key: { state: "unavailable", reason: "key-binding-missing" } };
-      if (columns.length > 1) return { ...coordinate, key: { state: "unavailable", reason: "key-binding-ambiguous" } };
-      const value = row.cells[columns[0]]?.value;
-      if (value === undefined || value === null) return { ...coordinate, key: { state: "unavailable", reason: "key-missing" } };
-      if (typeof value !== "string") return { ...coordinate, key: { state: "unavailable", reason: "key-not-text" } };
-      if (value.trim().length === 0) return { ...coordinate, key: { state: "unavailable", reason: "key-blank" } };
-      return { ...coordinate, key: { state: "available", value } };
-    });
-  });
+  const sheet = workbook.sheets.find(entry => entry.id === selectedSheetId);
+  if (sheet === undefined) throw new Error(`RUN_WORKBOOK_SHEET_UNAVAILABLE: ${selectedSheetId}`);
+  const columns = sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === keyFieldId ? [index] : []) ?? [];
+  const headerRows = sheet.headerRow ?? 1;
+  return sheet.rows.slice(headerRows).map((row, index): WorkbookRowChoice => ({
+    sheetId: sheet.id, rowId: row.id, sourceLabel: `${sheet.name} · Row ${row.sourceRow ?? headerRows + index + 1}`, key: rowKey(row, columns),
+  }));
+}
+
+type RowSubmission = RunInputPreview["submissions"][number];
+
+function previewWorkbookRow(surface: InputRunSurface, inputField: string, row: WorkbookRowChoice, draft: TypedInputDraft): string | { submission: RowSubmission } {
+  if (row.key.state === "unavailable") return WORKBOOK_ROW_UNAVAILABLE_TEXT[row.key.reason];
+  const preview = previewRunInput(surface, row.key.value, draft);
+  const submission = preview.submissions[0];
+  if (preview.problem !== null) return preview.problem;
+  if (preview.submissions.length !== 1) return "A selected row must produce exactly one input.";
+  if (submission === null || typeof submission !== "object" || Array.isArray(submission) || Reflect.get(submission, inputField) !== row.key.value)
+    return "Parsed input must preserve the saved row key exactly.";
+  return { submission };
 }
 
 export function previewWorkbookRows(surface: InputRunSurface, rows: readonly WorkbookRowChoice[], draft: TypedInputDraft = {}): RunInputPreview {
@@ -55,26 +72,43 @@ export function previewWorkbookRows(surface: InputRunSurface, rows: readonly Wor
   const submissions: RunInputPreview["submissions"][number][] = [];
   const problems: string[] = [];
   for (const row of rows) {
-    if (row.key.state === "unavailable") {
-      problems.push(`${row.sourceLabel}: ${WORKBOOK_ROW_UNAVAILABLE_TEXT[row.key.reason]}`);
-      continue;
-    }
-    const preview = previewRunInput(surface, row.key.value, draft);
-    const submission = preview.submissions[0];
-    if (preview.problem !== null) problems.push(`${row.sourceLabel}: ${preview.problem}`);
-    else if (preview.submissions.length !== 1) problems.push(`${row.sourceLabel}: A selected row must produce exactly one input.`);
-    else if (submission === null || typeof submission !== "object" || Array.isArray(submission) || Reflect.get(submission, surface.workbookRows.inputField) !== row.key.value)
-      problems.push(`${row.sourceLabel}: Parsed input must preserve the saved row key exactly.`);
-    else submissions.push(submission);
+    const result = previewWorkbookRow(surface, surface.workbookRows.inputField, row, draft);
+    if (typeof result === "string") problems.push(`${row.sourceLabel}: ${result}`);
+    else submissions.push(result.submission);
   }
   return { entries, submissions: problems.length > 0 ? [] : submissions, problem: problems.length > 0 ? problems.join("\n") : null };
 }
 
 
-export function useWorkbookRows(client: Pick<DashboardClient, "workbookOpen">, identity: string, authority: object,
-  enabled: boolean, ready: boolean, libraryId: string, version: number | undefined, keyFieldId: string | undefined, selectedSheetIds: readonly string[] | undefined) {
+type WorkbookRowsRead = Readonly<{
+  client: Pick<DashboardClient, "workbookOpen">;
+  identity: string;
+  authority: object;
+  enabled: boolean;
+  ready: boolean;
+  libraryId: string;
+  version: number | undefined;
+  keyFieldId: string | undefined;
+  selectedSheetIds: readonly string[] | undefined;
+}>;
+type WorkbookRowsLoad = { token: object; state: "loading" | "ready" | "error"; choices: readonly WorkbookRowChoice[]; error: string | null };
+
+function workbookReadFailureCode(error: unknown): ErrorCatalogCode {
+  if (error instanceof DashboardClientError && (error.kind === "schema" || error.kind === "protocol")) return "BOUNDARY_VALIDATION_FAILED";
+  const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError && error.kind === "http" ? error.code : undefined);
+  return code.success ? code.data : "DASHBOARD_READ_FAILED";
+}
+
+function workbookRowsState(enabled: boolean, ready: boolean, loaded: WorkbookRowsLoad | undefined, token: object) {
+  if (!enabled) return "idle";
+  if (!ready) return "stale";
+  return loaded?.token !== token ? "loading" : loaded.state;
+}
+
+export function useWorkbookRows(read: WorkbookRowsRead) {
+  const { client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds } = read;
   const token = useMemo(() => ({ client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds }), [client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
-  const [loaded, setLoaded] = useState<{ token: object; state: "loading" | "ready" | "error"; choices: readonly WorkbookRowChoice[]; error: string | null }>();
+  const [loaded, setLoaded] = useState<WorkbookRowsLoad>();
   useEffect(() => {
     if (!enabled || !ready || version === undefined || keyFieldId === undefined || selectedSheetIds === undefined) return;
     let current = true;
@@ -85,13 +119,11 @@ export function useWorkbookRows(client: Pick<DashboardClient, "workbookOpen">, i
       const workbook = encodeEditableWorkbook(view.workbook);
       setLoaded({ token, state: "ready", choices: selectedSheetIds.flatMap(sheetId => workbookRowChoices(workbook, keyFieldId, sheetId)), error: null });
     }).catch((error: unknown) => {
-      const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError && error.kind === "http" ? error.code : undefined);
-      const publicCode = error instanceof DashboardClientError && (error.kind === "schema" || error.kind === "protocol")
-        ? "BOUNDARY_VALIDATION_FAILED" : code.success ? code.data : "DASHBOARD_READ_FAILED";
-      if (current) setLoaded(previous => ({ token, state: "error", choices: previous?.choices ?? [], error: ERROR_CATALOG[publicCode].text }));
+      const text = ERROR_CATALOG[workbookReadFailureCode(error)].text;
+      if (current) setLoaded(previous => ({ token, state: "error", choices: previous?.choices ?? [], error: text }));
     });
     return () => { current = false; };
   }, [client, token, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
-  const state = !enabled ? "idle" : !ready ? "stale" : loaded?.token !== token ? "loading" : loaded.state;
+  const state = workbookRowsState(enabled, ready, loaded, token);
   return { authority: token, state, choices: loaded?.choices ?? [], error: state === "error" ? loaded?.error ?? null : null };
 }
