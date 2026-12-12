@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import {
@@ -11,7 +10,6 @@ type SlatRenderFact,
 const COMPLETE: SlatRenderFact = Object.freeze({ label: "Name Morrow, Bea ID 10000001", cardRendered: true });
 
 const HOST_ONLY: SlatRenderFact = Object.freeze({ label: "", cardRendered: false });
-/** Stage 3 as observed under throttle: the card is in, its text nodes are not yet interpolated. */
 const CARD_EMPTY: SlatRenderFact = Object.freeze({ label: "", cardRendered: true });
 
 const CARD_RAW_BINDINGS: SlatRenderFact = Object.freeze({
@@ -24,7 +22,6 @@ describe("slatRenderComplete — the four stages, only the last of which is read
     assert.equal(slatRenderComplete(HOST_ONLY), false);
     assert.equal(slatRenderComplete(CARD_EMPTY), false);
     assert.equal(slatRenderComplete(CARD_RAW_BINDINGS), false);
-    // text without the card is not a completed render either — the card is where the identity lives
     assert.equal(slatRenderComplete({ label: "Name Morrow, Bea ID 10000001", cardRendered: false }), false);
   });
 
@@ -59,6 +56,13 @@ describe("judgeSearchRender — the Employee Search render verdict", () => {
 });
 
 describe("parseSlatIdentity — the row's subject, or nothing", () => {
+  it.each([
+    "Name Alpha ID 10000001 Name Beta ID 10000002",
+    "Name Alpha ID 10000001 ID 10000002",
+  ])("refuses a result with multiple employee IDs in %s", label => {
+    assert.equal(parseSlatIdentity(label), null);
+  });
+
   it("reads `Name <name> ID <eid>` off a completed row's label", () => {
     assert.deepEqual(parseSlatIdentity(COMPLETE.label), { displayName: "Morrow, Bea", employeeId: "10000001" });
     assert.deepEqual(parseSlatIdentity("  Name   Morrow,  Bea \n ID  10000001 "), { displayName: "Morrow, Bea", employeeId: "10000001" });
