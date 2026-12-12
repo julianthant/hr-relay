@@ -4,6 +4,7 @@ import fs, { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "n
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
@@ -287,4 +288,39 @@ it.each(["absent", "malformed", "foreign"] as const)("holds writable admission a
     if (kind === "absent") expect(existsSync(marker)).toBe(false);
     else expect(readFileSync(marker, "utf8")).toBe(bytes);
   } finally { await fixture.close(); }
+});
+
+it.each(["missing", "invalid"] as const)("refuses a readable restore before journaling with a %s witness and opens the other person", async kind => {
+  const other = await createBoundProfileFixture(), otherId = other.admission.profileBinding.profileId;
+  try {
+    createProfileRegistry(other.machine).advanceSession(null);
+    other.admission.release();
+    other.machine.release();
+    const { workspace, lifetime } = other;
+    const fixture = await createBoundProfileFixture({ workspace, lifetime, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
+    const { admission, path, stateRoot } = fixture, { profileId } = admission.profileBinding;
+    const control = join(workspace, ".tracker", "control"), machine = join(fixture.machine.stateRoot, "machine");
+    try {
+      const credentials = boundProfileCredentials(admission);
+      {
+        using writer = AuthorityDatabase.open(admission, { ...OPEN, path }, clock, undefined, undefined, undefined, credentials);
+        await backup(fixture, writer);
+        writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      }
+      const service = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path,
+        suspectDirectory: join(stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
+        processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => undefined, clock, undefined, credentials);
+      const witness = join(machine, `stopped-store-${profileId}.json`);
+      if (kind === "missing") rmSync(witness);
+      else writeFileSync(witness, "{}");
+      const originals = [path, join(machine, "profiles.json"), join(control, "profile-registry.json")].map(file => ({ file, bytes: readFileSync(file) }));
+      await expect(service.restoreNewest(admission.machine.acquireOfflineMaintenance())).rejects.toMatchObject({ code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED" });
+      for (const { file, bytes } of originals) expect(readFileSync(file).equals(bytes)).toBe(true);
+      expect(existsSync(join(control, "journal.json"))).toBe(false);
+      expect(existsSync(join(control, `automatic-repair-${profileId}.json`))).toBe(false);
+    } finally { await fixture.closeController(); }
+    expect(await bootAndCountRestores(other)).toBe(0);
+    expect(startupStandingForProfile(lifetime, otherId)?.standing).toBe("open");
+    expect(startupStandingForProfile(lifetime, profileId)?.standing).toBe("held");
+  } finally { await other.close(); }
 });
