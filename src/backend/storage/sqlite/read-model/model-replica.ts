@@ -187,16 +187,21 @@ function coldLoad(replica: Replica): boolean {
   return true;
 }
 
+function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
+  const { notifications, observed, dirty } = replica;
+  if (notifications?.update(model, changed) && observed.has("notifications")) dirty.add("notifications");
+  for (const key of observed) if (invalidated(key, changed, model)) dirty.add(key);
+}
+
 function follow(replica: Replica, model: ModelEntities, after: SourcePosition): boolean {
-  const { database, dirty, observed } = replica;
+  const { database, dirty } = replica;
   const page = database.withAuthorityReadSnapshot(() => {
     const { current, entries } = pageAfter(database, after);
     return { current, entries, changed: entries.length === 0 ? undefined : readModelChanges(database, model, entries) };
   });
   const { current, changed, entries } = page;
   if (changed !== undefined) {
-    if (replica.notifications?.update(model, changed) && observed.has("notifications")) dirty.add("notifications");
-    for (const key of observed) if (invalidated(key, changed, model)) dirty.add(key);
+    invalidateObservedViews(replica, model, changed);
     for (const [id, entity] of changed.changed) {
       if (entity === undefined) {
         model.runs.delete(id);
