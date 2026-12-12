@@ -22,8 +22,14 @@ import { profileSettingsProcess } from "./profile-settings-client.js";
 
 type ProcessLifetime = Pick<RuntimeLifetimeLock, "port" | "share" | "observeOwnedChildClosure" | "assertOwnedChildClosed">;
 const unavailable = () => new Error("profile-settings-worker-unavailable");
-export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission, "profileBinding">, lifetime: ProcessLifetime,
-  profileEpoch: number, ...[hostFacts, assertCurrent]: [hostFacts: HostConfigFacts, assertCurrent: () => void]) {
+export function createProfileSettingsProcesses(options: Readonly<{
+  admission: Pick<RuntimeAdmission, "profileBinding">;
+  lifetime: ProcessLifetime;
+  profileEpoch: number;
+  hostFacts: HostConfigFacts;
+  assertCurrent: () => void;
+}>) {
+  const { admission, lifetime, profileEpoch, hostFacts, assertCurrent } = options;
   const { profileId } = admission.profileBinding;
   const launch = { profileId, lifetime, profileEpoch, entry: import.meta.url };
   const editor = profileSettingsProcess(launch, "editor");
