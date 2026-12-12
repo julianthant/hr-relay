@@ -1,4 +1,3 @@
-
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { redactedEvidenceId } from "../../../rules/redaction/redaction.js";
 import {
@@ -38,7 +37,6 @@ import {
 
 const SOURCE_STATE = "ucpath.ss-smart-hr.transaction-ready";
 
-// Hash both person and effective date; absence for another date cannot settle this key.
 function ucpathTerminationQueryDigest(target: UcpathTerminationTarget): string {
   return FingerprintSchema.parse(sha256Hex(
     ["hrauto:ucpath-termination-query:v1", target.emplId, target.effectiveDate].join("\0"),
@@ -55,7 +53,6 @@ function ucpathPendingSweepQueryDigest(target: UcpathPendingSweepTarget): string
   ));
 }
 
-/** Partition and order one complete rich scan into an exact stable set. */
 export function ucpathPendingTransactionSet(
   scan: Extract<UcpathTransactionScan, { readonly state: "read" }>,
 ): UcpathPendingTransactionSet {
@@ -136,7 +133,16 @@ export function ucpathTerminationVerdict(
       ])}`),
     });
   }
-  const [match] = matches;
+  return singleTerminationVerdict(target, scan, matches[0]);
+}
+
+type ReadScan = Extract<UcpathTransactionScan, { readonly state: "read" }>;
+
+function singleTerminationVerdict(
+  target: UcpathTerminationTarget,
+  scan: ReadScan,
+  match: UcpathTransactionRow | undefined,
+): UcpathTerminationVerdict {
   if (match !== undefined) {
     return UcpathTerminationVerdictSchema.parse({
       state: "present",
@@ -169,7 +175,6 @@ export function ucpathTerminationVerdict(
   });
 }
 
-
 export function ucpathPendingSweepVerdict(
   target: UcpathPendingSweepTarget,
   scan: UcpathTransactionScan,
@@ -191,27 +196,39 @@ export function ucpathPendingSweepVerdict(
       observedAt: scan.observedAt,
     });
   }
+  return compareSweepSet(target, scan, current);
+}
+
+function pendingSweepAbsence(target: UcpathPendingSweepTarget, scan: ReadScan): UcpathPendingSweepVerdict {
+  return UcpathPendingSweepVerdictSchema.parse({
+    state: "absent",
+    evidence: {
+      idempotencyKeyDigest: deriveIdempotencyKeyDigest(
+        "ucpath",
+        ucpathPendingSweepIdempotencyKey(target),
+      ),
+      source: UCPATH_SS_SMART_HR_DISPLAYED_NAME,
+      sourceState: SOURCE_STATE,
+      observedAt: scan.observedAt,
+      queryDigest: ucpathPendingSweepQueryDigest(target),
+      evidenceRef: `observation:${redactedEvidenceId("ucpath-pending-termination-set", [
+        String(target.emplId), ucpathPendingTransactionSetDigest(target.observedSet), scan.observedAt,
+      ])}`,
+    },
+  });
+}
+
+function compareSweepSet(
+  target: UcpathPendingSweepTarget,
+  scan: ReadScan,
+  current: UcpathPendingTransactionSet,
+): UcpathPendingSweepVerdict {
   const protectedAgree = sameRows(current.protected, target.observedSet.protected);
   const eligibleAgree = sameRows(current.eligible, target.observedSet.eligible);
   const selectedAreAbsent = target.observedSet.eligible.length > 0 && current.eligible.length === 0;
   if (protectedAgree && (eligibleAgree || selectedAreAbsent)) {
     if (target.observedSet.eligible.length > 0 && eligibleAgree) {
-      return UcpathPendingSweepVerdictSchema.parse({
-        state: "absent",
-        evidence: {
-          idempotencyKeyDigest: deriveIdempotencyKeyDigest(
-            "ucpath",
-            ucpathPendingSweepIdempotencyKey(target),
-          ),
-          source: UCPATH_SS_SMART_HR_DISPLAYED_NAME,
-          sourceState: SOURCE_STATE,
-          observedAt: scan.observedAt,
-          queryDigest: ucpathPendingSweepQueryDigest(target),
-          evidenceRef: `observation:${redactedEvidenceId("ucpath-pending-termination-set", [
-            String(target.emplId), ucpathPendingTransactionSetDigest(target.observedSet), scan.observedAt,
-          ])}`,
-        },
-      });
+      return pendingSweepAbsence(target, scan);
     }
     return UcpathPendingSweepVerdictSchema.parse({
       state: "present",
@@ -249,7 +266,6 @@ export type UcpathTerminationFilingPresenceVerdict =
     observedAt: UcpathTransactionScan["observedAt"];
   }>;
 
-
 export function ucpathTerminationFilingPresence(
   receipt: TerminationReceipt,
   scan: UcpathTransactionScan,
@@ -277,6 +293,15 @@ export function ucpathTerminationFilingPresence(
   }
   const [row] = matches;
   if (row === undefined) throw new Error("one exact filing match disappeared while it was being verified");
+  return verifyFilingRow(receipt, scan, row, expectedEmplRecord);
+}
+
+function verifyFilingRow(
+  receipt: TerminationReceipt,
+  scan: ReadScan,
+  row: UcpathTransactionRow,
+  expectedEmplRecord?: string,
+): UcpathTerminationFilingPresenceVerdict {
   if (row.emplId !== receipt.emplId
     || row.startDate !== receipt.effectiveDate
     || normalizeName(row.displayedName) !== normalizeName(receipt.displayedName)
@@ -323,7 +348,6 @@ export function firstDisagreeingName(
   return scan.rows.find((row) => normalizeName(row.displayedName) !== expected)?.displayedName;
 }
 
-// UCPath and Kuali order name tokens differently; compare token multisets.
 function normalizeName(name: string): string {
   return name
     .toLowerCase()
