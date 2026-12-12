@@ -1,4 +1,3 @@
-
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act,createElement,type ReactElement } from "react";
@@ -12,7 +11,6 @@ let host: HTMLDivElement | undefined;
 
 afterEach(() => { unmount(); });
 
-/** The one root this file owns: unmounted inside `act` before it is replaced. */
 function mount(element: ReactElement): void {
   unmount();
   host = document.createElement("div");
@@ -29,10 +27,8 @@ function unmount(): void {
   document.body.replaceChildren();
 }
 
-/** The named refusal a bound the component cannot read produces. */
 const BOUND_REFUSAL = /^DS_DATE_BOUND_INVALID: (?:min|max)=".*" is not a calendar date$/u;
 
-/** Mounts an element the component is expected to refuse, and returns the message. */
 function refusalOf(element: ReactElement): string {
   const reported = console.error;
   console.error = () => undefined;
@@ -52,7 +48,6 @@ const WEEKDAY: Readonly<Record<number, string>> = {
   17: "Saturday", 18: "Sunday", 19: "Monday", 20: "Tuesday", 21: "Wednesday", 26: "Monday",
 };
 
-/** The one calendar that is open, so no cell is read out of another calendar. */
 function openCalendar(): HTMLElement {
   const calendars = document.body.querySelectorAll<HTMLElement>('[data-slot="calendar"], [data-slot="range-calendar"]');
   assert.equal(calendars.length, 1, `expected exactly one open calendar, found ${calendars.length}`);
@@ -61,7 +56,6 @@ function openCalendar(): HTMLElement {
   return found;
 }
 
-/** One day cell of that calendar; a range endpoint's label carries the whole range. */
 function cell(day: number): HTMLElement {
   const label = `${WEEKDAY[day]}, October ${day}, 2026`;
   const matches = Array.from(openCalendar().querySelectorAll<HTMLElement>("[aria-label]"))
@@ -77,7 +71,6 @@ function isDisabled(day: number): boolean {
   return cell(day).dataset.disabled === "true";
 }
 
-/** How a bound day is announced: react-aria names the reachable endpoints. */
 function isAnnouncedAsEndpoint(day: number, endpoint: "First" | "Last"): boolean {
   return cell(day).getAttribute("aria-label")?.includes(`${endpoint} available date`) === true;
 }
@@ -88,15 +81,23 @@ function openCalendarTrigger(triggerLabel: string): void {
   act(() => { trigger?.click(); });
 }
 
-/** `DateInput` in one of its two input forms, with a value inside the bounds. */
+function segment(type: "day" | "year"): HTMLElement {
+  const found = document.body.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`);
+  assert.ok(found, `no ${type} segment was drawn`);
+  return found;
+}
+
+function pressArrow(target: HTMLElement, key: "ArrowUp" | "ArrowDown"): void {
+  act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+}
+
 function dateInput(textEntry: boolean, min: string | undefined, max: string | undefined, value?: string) {
   return createElement(DateInput, {
     label: "Effective date",
     value: value ?? (textEntry ? "10/19/2026" : "2026-10-19"),
     onChange: () => undefined,
-    min,
-    max,
-    ...(textEntry ? { textEntry: true } : {}),
+    range: { min, max },
+    ...(textEntry ? { text: { entry: true } } : {}),
   });
 }
 
@@ -105,12 +106,10 @@ function rangeInput(min: string | undefined, max: string | undefined, value?: { 
     label: "Report dates",
     value: value ?? { from: "2026-10-19", to: "2026-10-20" },
     onChange: () => undefined,
-    min,
-    max,
+    range: { min, max },
   });
 }
 
-/** The four choosability answers the readable pair of bounds must produce. */
 function boundedAnswer(): boolean[] {
   return [isDisabled(20), isDisabled(21), isDisabled(18), isDisabled(17)];
 }
@@ -256,7 +255,7 @@ describe("ds date drafts — an unreadable draft stays editable instead of refus
   it("a text-entry draft still publishes what the operator types", () => {
     const published: string[] = [];
     mount(createElement(DateInput, {
-      label: "Effective date", value: "", textEntry: true, onChange: next => published.push(next),
+      label: "Effective date", value: "", text: { entry: true }, onChange: next => published.push(next),
     }));
     const input = document.body.querySelector<HTMLInputElement>("input");
     assert.ok(input, "no text-entry field was drawn");
@@ -298,7 +297,7 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
       label: "Effective date",
       value: "2026-10-19",
       onChange: next => published.push(next),
-      footer: choose => createElement("button", { type: "button", onClick: () => choose("0999-05-06") }, "Pick partial year"),
+      calendar: { footer: choose => createElement("button", { type: "button", onClick: () => choose("0999-05-06") }, "Pick partial year") },
     }));
     openCalendarTrigger("Choose effective date");
     const pick = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button"))
@@ -313,13 +312,26 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
     );
   });
 
+  it("publishes the incomplete year as an unreadable value when the operator leaves the field", () => {
+    const published: string[] = [];
+    mount(createElement(DateInput, {
+      label: "Effective date", value: "1000-05-06", onChange: next => published.push(next),
+    }));
+    const year = segment("year");
+    act(() => { year.focus(); });
+    pressArrow(year, "ArrowDown");
+    assert.deepEqual(published, [], "a year still being entered is not published");
+    act(() => { year.blur(); });
+    assert.deepEqual(published, ["999-05-06"]);
+  });
+
   it("publishes a complete endpoint chosen from the footer", () => {
     const published: string[] = [];
     mount(createElement(DateInput, {
       label: "Effective date",
       value: "2026-10-19",
       onChange: next => published.push(next),
-      footer: choose => createElement("button", { type: "button", onClick: () => choose("2026-10-20") }, "Pick endpoint"),
+      calendar: { footer: choose => createElement("button", { type: "button", onClick: () => choose("2026-10-20") }, "Pick endpoint") },
     }));
     openCalendarTrigger("Choose effective date");
     const pick = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button"))
@@ -327,5 +339,45 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
     assert.ok(pick, "the footer control was not drawn");
     act(() => { pick?.click(); });
     assert.deepEqual(published, ["2026-10-20"]);
+  });
+});
+
+describe("ds date inputs — grouped options reach the drawn control", () => {
+  it("DateInput hides its label and ties the text field to its error message", () => {
+    mount(createElement(DateInput, {
+      label: { text: "Effective date", hidden: true },
+      value: "",
+      onChange: () => undefined,
+      text: { entry: true, errorId: "effective-date-error" },
+    }));
+    const label = document.body.querySelector<HTMLElement>(".ds-date-label");
+    assert.equal(label?.textContent, "Effective date");
+    assert.equal(label.classList.contains("sr-only"), true);
+    const input = document.body.querySelector<HTMLInputElement>('input[type="text"]');
+    assert.equal(input?.getAttribute("aria-label"), "Effective date");
+    assert.equal(input.getAttribute("aria-describedby"), "effective-date-error");
+    assert.equal(input.getAttribute("aria-invalid"), "true");
+  });
+
+  it("DateRangeInput names its group and endpoints and reports an edit it cannot apply", () => {
+    const edits: string[] = [];
+    const published: Array<{ from: string; to: string }> = [];
+    mount(createElement(DateRangeInput, {
+      label: "Report dates",
+      value: { from: "2026-10-20", to: "2026-10-20" },
+      onChange: next => published.push(next),
+      onEdit: () => edits.push("edit"),
+      labels: { from: "First day", to: "Last day", group: "Report period" },
+    }));
+    assert.ok(document.body.querySelector('[role="group"][aria-label="Report period"]'));
+    assert.deepEqual(
+      Array.from(document.body.querySelectorAll(".ds-date-label"), element => element.textContent),
+      ["First day", "Last day"],
+    );
+    const day = segment("day");
+    act(() => { day.focus(); });
+    pressArrow(day, "ArrowUp");
+    assert.deepEqual(edits, ["edit"]);
+    assert.deepEqual(published, []);
   });
 });
