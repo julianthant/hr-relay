@@ -452,36 +452,21 @@ Quote globs so Git receives the same pattern Fleet uses. The command compares
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
 one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
 Leave a blank line before it after a list or quote and before any following horizontal rule.
-Copy each missing declaration on its own line. Character references in filenames and row
-declarations count as their displayed characters.
-Use visible text in a paragraph, heading or list item. The check ignores inline and block
-code, HTML, reference definitions, and the destinations and titles of links and images.
-Each declaration includes its file path, so listing the path again is unnecessary.
+Put each declaration and reason on its own line in a top-level paragraph. Headings, lists,
+quotes and their continuations do not count. The check reads visible text, including decoded
+character references. It ignores code, HTML, reference definitions, link destinations,
+image attributes and titles.
 
-- Baseline rows require the rule, entry and exact counts, such as
-  `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
-  Use `added` for an absent old count and `removed` for an absent new count.
-  For top-level settings, include the JSON Pointer and values, as in
-  `tests/architecture/tooling/helpers/source-size-ceilings.json /roleBudgetVersion 1 -> 2`.
-- JSON inventories require every changed leaf or keyed row, even in owned files.
-  Give the action (`added`, `removed` or `changed`) and JSON Pointer, as in
-  `docs/guard-inventory.json changed /coveragePolicy/minimumFloors/global`.
-  Escape `~` as `~0` and `/` as `~1` within a key. Use array indices for unkeyed rows.
-- For named rows and string lists, follow the array pointer with the unique name or string,
-  as in `docs/guard-inventory.json changed /guards names-check` or
-  `docs/guard-inventory.json added /rebuildRatchetActivation/requiredGuardNames import-cycles`.
-  Quote pointers containing spaces as JSON strings, such as `"/guards first"`. A change
-  from an array to an object or the reverse uses the pointer to the container.
-  Modules use the folder. Frozen imports append `/frozenImports`, importer and target
-  after the folder. For repeated identities, count every occurrence of that identity in file
-  order starting at `[1]`. List each changed position when you reorder those rows.
-  Wire bindings use the binding, selector entries use system and legacy key, and assertion
-  rulings use path, title and assertion line. Kept comments use the source path and exact text.
-  Include the verification source in the surrounding prose.
-- Name every changed file under `tests/architecture/`, including owned helpers and fixtures.
-  A JSON row declaration names its file. For TypeScript, list the filename alone. The reviewer
-  checks the changed rows in the diff.
-- Put `Reason: <explanation>` immediately below each implied filename or one of its row
+- For an existing JSON object in `tests/architecture/` or `docs/guard-inventory.json`,
+  list each added, removed or changed top-level key once, even in owned files.
+  Use `<path>#/<key>`, escaping `~` as `~0` and `/` as `~1` within the key.
+  For example, use `docs/guard-inventory.json#/guards` for a guard change and
+  `tests/architecture/tooling/helpers/source-size-ceilings.json#/files` for a file ceiling
+  reduction. A nested edit or array reorder counts as a change to its top-level key.
+- Give the filename alone for a root array, an added or removed JSON file, or any other
+  changed architecture file, including TypeScript helpers and fixtures. Reviewers check
+  individual rows and counts in the diff.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its key
   declarations. For example, use `Reason: Update the import after moving the module.`
   One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
 

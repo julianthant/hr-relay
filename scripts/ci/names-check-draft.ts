@@ -10,8 +10,6 @@ interface DraftOptions {
   owned: string[];
 }
 
-const baseline = /^tests\/architecture\/tooling\/helpers\/(?:source-size-ceilings|(?:shape|dead-code|duplication)-baseline)\.json$/u;
-
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 }
@@ -20,121 +18,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-const rowKeys = [
-  ["folder"], ["importer", "target"], ["binding"], ["path", "title", "line"],
-  ["path", "text"], ["system", "legacyKey"], ["name"],
-];
-
-function identityFields(row: Record<string, unknown>) {
-  return rowKeys.find(keys => keys.every(key => typeof row[key] === "string"));
-}
-
-function rowIdentity(row: unknown): string | undefined {
-  if (typeof row === "string") return JSON.stringify(["string", row]);
-  if (!isRecord(row)) return undefined;
-  const fields = identityFields(row);
-  return fields && JSON.stringify([fields, ...fields.map(key => row[key])]);
-}
-
-function displayPart(part: string): string {
-  return !part || /[\s"]/u.test(part) ? JSON.stringify(part) : part;
-}
-
-function rowLabel(row: unknown): string {
-  if (typeof row === "string") return displayPart(row);
-  if (!isRecord(row)) throw new Error("Expected a keyed inventory row");
-  const keys = identityFields(row);
-  if (!keys) throw new Error("Missing inventory row identity");
-  return keys.map((key, index) => {
-    const value = row[key];
-    if (typeof value !== "string") throw new Error(`Missing row field ${key}`);
-    return index === keys.length - 1 && index > 0 ? value : displayPart(value);
-  }).join(" ");
-}
-
-interface Change {
-  pointer: string;
-  old: unknown;
-  current: unknown;
-  row?: string;
-}
-
-function compareRow(pointer: string, row: string, old: unknown, current: unknown): Change[] {
-  if (isRecord(old) && isRecord(current) && typeof old.folder === "string") {
-    const { frozenImports: previous, ...left } = old;
-    const { frozenImports: next, ...right } = current;
-    const changes = compare("/frozenImports", previous, next).map(change => ({
-      ...change, pointer, row: [row, change.pointer, change.row].filter(Boolean).join(" "),
-    }));
-    if (!isDeepStrictEqual(left, right)) changes.push({ pointer, row, old, current });
-    return changes;
-  }
-  return [{ pointer, row, old, current }];
-}
-
-function compareRows(pointer: string, before: unknown[], after: unknown[]): Change[] | undefined {
-  const left = Map.groupBy(before, rowIdentity);
-  const right = Map.groupBy(after, rowIdentity);
-  if (left.has(undefined) || right.has(undefined)) return undefined;
-  const changes: Change[] = [];
-  for (const key of new Set([...left.keys(), ...right.keys()])) {
-    const previous = left.get(key) ?? [];
-    const current = right.get(key) ?? [];
-    const count = Math.max(previous.length, current.length);
-    for (let i = 0; i < count; i++) {
-      if (isDeepStrictEqual(previous[i], current[i])) continue;
-      const label = rowLabel(previous[i] ?? current[i]);
-      const row = count > 1 ? `${label} [${i + 1}]` : label;
-      changes.push(...compareRow(pointer, row, previous[i], current[i]));
-    }
-  }
-  return changes;
-}
-
-function compare(pointer: string, old: unknown, current: unknown): Change[] {
-  if (isDeepStrictEqual(old, current)) return [];
-  const replacement = [{ pointer, old, current }];
-  const arrays = Array.isArray(old) || Array.isArray(current);
-  const valid = (value: unknown) => value === undefined || (arrays ? Array.isArray(value) : isRecord(value));
-  if (!valid(old) || !valid(current)) return replacement;
-  const left = old ?? [];
-  const right = current ?? [];
-  if (Array.isArray(left) && Array.isArray(right) && (left.length || right.length)) {
-    const rows = compareRows(pointer, left, right);
-    if (rows) return rows;
-  }
-  const before = new Map<string, unknown>(Object.entries(left));
-  const after = new Map<string, unknown>(Object.entries(right));
-  const keys = new Set([...before.keys(), ...after.keys()]);
-  if (!keys.size) return replacement;
-  return [...keys].flatMap(key => {
-    const segment = key.replaceAll("~", "~0").replaceAll("/", "~1");
-    return compare(`${pointer}/${segment}`, before.get(key), after.get(key));
-  });
-}
-
-function baselineKey(pointer: string): string {
-  const parts = pointer.split("/");
-  if (parts.length !== 3) return displayPart(pointer);
-  return parts.slice(1).map(part => part.replaceAll("~1", "/").replaceAll("~0", "~")).join(" ");
-}
-
 function changes(path: string, base: string, status: string): string[] {
   if (path !== "docs/guard-inventory.json" && !(path.startsWith("tests/architecture/") && path.endsWith(".json"))) {
     return [];
   }
-  const before: unknown = status === "A" ? undefined : JSON.parse(git("show", `${base}:${path}`));
-  const after: unknown = status === "D" ? undefined : JSON.parse(git("show", `HEAD:${path}`));
-  return compare("", before, after).map(({ pointer, old, current, row }) => {
-    if (baseline.test(path)) {
-      const from = old === undefined ? "added" : JSON.stringify(old);
-      const to = current === undefined ? "removed" : JSON.stringify(current);
-      return `${path} ${baselineKey(pointer)} ${from} -> ${to}`;
-    }
-    const action = old === undefined ? "added" : current === undefined ? "removed" : "changed";
-    const label = row && !pointer ? row : [displayPart(pointer), row].filter(Boolean).join(" ");
-    return `${path} ${action} ${label}`;
-  });
+  if (status === "A" || status === "D") return [path];
+  const before: unknown = JSON.parse(git("show", `${base}:${path}`));
+  const after: unknown = JSON.parse(git("show", `HEAD:${path}`));
+  if (!isRecord(before) || !isRecord(after)) return [path];
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys]
+    .filter(key => !isDeepStrictEqual(before[key], after[key]))
+    .map(key => `${path}#/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`);
 }
 
 function declarations(owned: string[]) {
@@ -154,14 +49,14 @@ function declarations(owned: string[]) {
 
 const interruptions = new Set(["codeText", "htmlText", "image", "autolink"]);
 const textTokens = new Set(["data", "characterEscapeValue", "characterReference"]);
-const textBlocks = new Set(["paragraph", "atxHeadingText", "setextHeadingText"]);
 const textContainers = new Set([
   "emphasis", "emphasisText", "strong", "strongText", "link", "label", "labelText", "characterEscape",
 ]);
 
 function visibleContext(ancestors: string[]): boolean {
-  const block = ancestors.findLastIndex(type => textBlocks.has(type));
-  return block >= 0 && ancestors.slice(block + 1).every(type => textContainers.has(type));
+  const block = ancestors.indexOf("paragraph");
+  return block >= 0 && plainParagraph(ancestors.slice(0, block + 1))
+    && ancestors.slice(block + 1).every(type => textContainers.has(type));
 }
 
 function plainParagraph(ancestors: string[]): boolean {
