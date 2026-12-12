@@ -10,17 +10,15 @@ import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.j
 import { explorerMainWorkflowId, explorerPickerEntries } from "./explorer-picker-model.js";
 import { ExplorerPage, ExplorerSpecView } from "./explorer-spec-view.js";
 
-export function WorkflowExplorer({ catalog, client }: { catalog: readonly WorkflowCatalogEntry[]; client?: DashboardClient }) {
-  const [chosen, setWorkflowId] = useViewState("explorerWorkflow", catalog.find(entry => entry.source === "served")?.id ?? "");
+export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalog: readonly WorkflowCatalogEntry[]; client?: DashboardClient; startingWorkflow?: string }) {
+  const [chosen, setWorkflowId] = useViewState("explorerWorkflow", startingWorkflow ?? catalog.find(entry => entry.source === "served")?.id ?? "");
   const [known, setKnown] = useState<readonly ExplorerWorkflowWire[] | undefined>();
   const workflows = useMemo(() => explorerPickerEntries(catalog), [catalog]);
-  // A choice that is not a main workflow (a saved view or link to a sub-workflow) shows the main workflow that starts it.
   const workflowId = explorerMainWorkflowId(chosen, workflows, known);
   const registered = catalog.find(entry => entry.id === workflowId && entry.source === "served");
   const { state, retry, workflows: wire } = useExplorerWiring(client, workflowId, registered?.served?.version);
   if (wire !== undefined && wire !== known) setKnown(wire);
   if (workflowId === undefined) return <EmptyState title="Workflow unavailable" description="No workflow is registered to inspect." />;
-  // One page heading and picker stay mounted around the body. The first read shows nothing below them: run options and steps differ per workflow, so no guessed frame stands in.
   const spec = state.state === "ready" ? state.spec : state.state === "refused" ? state.previous : undefined;
   return <>{state.state === "refused" && spec !== undefined && <Notice tone="warning" title="Workflow definition unavailable" description={formatErrorCatalogFailure(state.failure).text} />}
     <ExplorerPage workflowId={workflowId} workflows={workflows} onWorkflow={setWorkflowId}>

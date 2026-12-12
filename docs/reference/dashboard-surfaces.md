@@ -691,7 +691,7 @@ pending until the download settles and reports refusal without starting another 
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.
 
-Explorer mounts in Settings and reads the current registered definition through the dashboard client. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
+Explorer mounts in Settings and reads the current registered definition through the dashboard client. It opens on the workflow in `explore`; a workflow picked there takes over. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
