@@ -207,8 +207,7 @@ Paths in this table are relative to `src/backend/`.
 | `workbooks/carried-run-references.ts` | Resolves a run's captured workbook reference, current or captured before migration 59 and stored by migration 61, for retained reads, live revalidation and run write sources. `reference-rows.ts` reads a captured reference's rows from one worksheet. |
 | `workbooks/workflow-workbook-service.ts` | Creates a table workbook or patches a captured reference through the admitted library provider, composed in `app/composition/worker/run-resources.ts`. Original records and operation receipts supply replay proof. |
 | `runs/workbooks.ts` | Projects Logs row choices and assembles the workbook service. `workbook-input.ts` binds input, `workbook-reads.ts` reads captured rows, `workbook-writes.ts` applies patches and `workbook-resolution.ts` revalidates row choices. `workbook-operations.ts` checks operations and receipts. |
-| `runs/workbook-references.ts` | Builds batch choices from `workbook-sources.ts`, `workbook-reference-checkpoint.ts` and `workbook-crm-rows.ts`. `workbook-audit.ts` authenticates choices against command audits and `workbook-events.ts` authenticates their native run events. |
-| `runs/workbook-references.ts` | Reads retained reference envelopes and authenticates worksheet evidence for run decisions. |
+| `runs/workbook-references.ts` | Builds batch choices and checks I-9 worksheet evidence. `workbook-sources.ts` reads retained reference envelopes and checks worksheet candidates. `workbook-reference-checkpoint.ts` validates checkpoints and `workbook-crm-rows.ts` builds CRM rows. `workbook-audit.ts` authenticates choices against command audits and `workbook-events.ts` authenticates their native run events. |
 
 ### Dashboard and shared packages
 
