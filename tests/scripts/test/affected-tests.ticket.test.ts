@@ -1,7 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { rmSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
 import { resolveTaskTicket, requiredTests } from "../../../scripts/test/affected-tests-ticket.js";
 import { createCiPlan, verifyProofs } from "../../../scripts/test/ci-plan.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "../../../scripts/test/ci-files.js";
+
+import { createFixture } from "../../support/helpers/scripts/affected-tests.js";
+import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 const branch = "task/ci/test";
 const issue = { number: 12, author_association: "OWNER", body: "Branch: `task/ci/test`\nChecks: tests/a.test.ts" };
@@ -11,6 +20,29 @@ const empty = { core: false, shardCount: 0, shards: [] };
 const planFor = (required: string[]) => createCiPlan({ ...context, affected: { ...empty, ticket: { branch, number: 12, required } } });
 
 describe("task ticket selection", () => {
+  it("rejects the #2832 past-cap omission at 8a092acf8c and schedules the named change-log suite", () => {
+    const file = "tests/backend/storage/sqlite/authority-database.change-log.integration.test.ts";
+    const first = Array.from({ length: 8 }, (_, i) => `tests/a${i}.integration.test.ts`);
+    const { root, write, commit } = createFixture(roots, Object.fromEntries([...first, file].map(path => [path, 300])));
+    write("src/store.ts", "export const value = 1;");
+    write(file, 'import "../../../../src/store.js";');
+    const base = commit();
+    write("src/store.ts", "export const value = 2;");
+    for (const path of first) write(path, "");
+    const head = commit();
+    const ticket = { number: 2832, branch, body: `Checks: ${file}` };
+    const plan = (affected: unknown) => createCiPlan({ workflow: "fast", event: "push", base: "development", head: branch,
+      draft: false, filters: { shared: "false", unit: "false", integration: "true", architecture: "false", smoke: "false" }, affected });
+    const capped = createAffectedTestsPlanner(root)(base, head);
+    expect(capped.pastCap).toEqual([file]);
+    expect(() => plan({ ...capped, ticket: { ...ticket, required: [file] } })).toThrow(`Missing ticket test: ${file}`);
+    const select = createAffectedTestsPlanner(root, undefined, ticket);
+    const corrected = select(base, head);
+    expect(corrected.pastCap).toEqual([]);
+    expect(plan(corrected).ubuntu.include.flatMap(row => row.files)).toEqual([...first, file]);
+    expect(select(head, head).shards).toEqual([[file]]);
+  });
+
   it("matches one trusted open issue by exact branch across pages", async () => {
     const pages = [[{ ...issue, body: "Branch: task/ci/test-more" }, { ...issue, pull_request: {} },
       { ...issue, author_association: "NONE" }], [issue]];

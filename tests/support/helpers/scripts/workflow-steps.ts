@@ -82,7 +82,7 @@ export function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full
   runInNewContext(githubScript("select"), {
     require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
     context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
-    process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
+    process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify({ ...affected, ticket: { branch: head, number: 1, required: [] } }) } : {}) } },
     core: { setOutput: (key: string, value: string) => { outputs[key] = value; } },
   });
   expect(Object.keys(outputs)).toEqual(["plan"]);

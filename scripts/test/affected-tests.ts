@@ -1,9 +1,11 @@
+import { prioritizeTests } from "./affected-tests-priorities.js";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
-import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
+import { requiredTests, resolveTaskTicket, type TaskTicket } from "./affected-tests-ticket.js";
+import { isolatedTests } from "./ci-files.js";
 import { addPathReferences, pathReferenceLiterals } from "./path-references.js";
 import { isDirectExecution } from "./scope-files.js";
 import { treeExclusions } from "./tree-exclusions.js";
@@ -19,68 +21,9 @@ const globalInputs = [
   "tests/support/duo-ceremony-setup.ts",
   "tests/support/private-temp-setup.ts",
 ];
-const workflowExplorerTest = /^tests\/backend\/transports\/http\/routes\/explorer\.[^/]+\.integration\.test\.ts$/u;
-const workflowFacts = "src/backend/assistant/plugins/workflows/facts.json";
-const workflowFactsTest = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
-const schemaSources = new Set([
-  "src/backend/storage/sqlite/authority-inspection.ts",
-  "src/backend/storage/sqlite/migrations.ts",
-  "src/backend/storage/sqlite/run-search-index.ts",
-  "src/backend/storage/sqlite/run-state-facts.ts",
-  "src/models/config/authority-schema-versions.ts",
-]);
-const schemaPredecessorTests = [
-  "tests/backend/runs/lifecycle/run-record-service.authority-journal-and-settlement.integration.test.ts",
-  "tests/backend/runs/queries/search.metadata-index.integration.test.ts",
-  "tests/backend/runtime/writes/write-sequencer.claim-loss.integration.test.ts",
-  "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
-  "tests/backend/storage/maintenance/upgrade.worker-custody-matrix.integration.test.ts",
-  "tests/backend/storage/sqlite/authority-database.check-closure-store.integration.test.ts",
-  "tests/backend/storage/sqlite/migrations.aggregate-refresh.integration.test.ts",
-  "tests/backend/storage/sqlite/migrations.database-table-retirement.integration.test.ts",
-  "tests/backend/storage/sqlite/migrations.ocr-extractions.integration.test.ts",
-  "tests/backend/storage/sqlite/migrations.ocr-search.integration.test.ts",
-  "tests/backend/storage/sqlite/migrations.storage-upgrade.integration.test.ts",
-  "tests/backend/storage/sqlite/offline-restore.integration.test.ts",
-  "tests/backend/storage/sqlite/run-store-contracts.write-sequencer.integration.test.ts",
-  "tests/backend/storage/sqlite/worker-custody-migration.recovered-write.integration.test.ts",
-  "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
-  "tests/models/config/authority.integration.test.ts",
-  "tests/models/events/timeline.integration.test.ts",
-  "tests/rules/write-safety/write-safety.integration.test.ts",
-];
-const defaultExcluded: ReadonlySet<string> = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
 
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
-
-const runStateSources = new Set([
-  "src/backend/runs/projections/run-queue-projection.ts",
-  "src/backend/runs/projections/run-state-presentation.ts",
-  "src/backend/storage/events/timeline-reader.ts",
-  "src/backend/storage/sqlite/run-state-facts.ts",
-  "src/backend/storage/sqlite/run-summaries.ts",
-  "src/backend/storage/sqlite/timeline-repository.ts",
-]);
-const runStateProjectionTests = [
-  "tests/backend/runs/projections/run-queue-projection.incremental-day.integration.test.ts",
-  "tests/backend/runs/projections/run-queue-projection.served-queue-state.integration.test.ts",
-  "tests/backend/runs/projections/run-queue-projection.the-queue-row-s-ordinal-class-links.integration.test.ts",
-  "tests/backend/runs/projections/run-queue-projection.touched-runs.integration.test.ts",
-  "tests/backend/runs/queries/activity-population.integration.test.ts",
-  "tests/backend/runs/queries/ocr-record-members.integration.test.ts",
-  "tests/backend/runs/queries/queue-summaries.integration.test.ts",
-  "tests/backend/runs/queries/run-detail.checkpoint-read-bounds.integration.test.ts",
-  "tests/backend/runs/queries/run-detail.run-queue-projection.integration.test.ts",
-  "tests/backend/transports/http/routes/queue.integration.test.ts",
-  "tests/backend/transports/http/routes/run-detail.integration.test.ts",
-  "tests/backend/transports/http/subscriptions/dashboard-stream.change-envelope.integration.test.ts",
-  "tests/backend/transports/http/subscriptions/dashboard-stream.lane-route.integration.test.ts",
-  "tests/backend/transports/http/subscriptions/dashboard-stream.lane-snapshot.integration.test.ts",
-  "tests/backend/transports/http/subscriptions/dashboard-stream.run-panel.integration.test.ts",
-  "tests/backend/transports/http/subscriptions/dashboard-stream.snapshot-replay-and-backpressure.integration.test.ts",
-  "tests/rules/runs/summary-derivation.activity-report.integration.test.ts",
-];
 
 export type AffectedTestsPlan = {
   core: boolean;
@@ -88,6 +31,7 @@ export type AffectedTestsPlan = {
   shards: string[][];
   pastCap: string[];
   excluded: string[];
+  ticket?: { branch: string; number: number; required: string[] };
 };
 
 function runtimeSpecifiers(path: string, content: string): string[] {
@@ -165,7 +109,7 @@ export function planMergeDelta(root: string, base: string, head: string): string
   return pack(createAffectedTestsPlanner(root, treeExclusions(root, head))(base, head, 0).pastCap, readDurations(root));
 }
 
-export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
+export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = isolatedTests, ticket?: TaskTicket): (base: string, head: string, limit?: number) => AffectedTestsPlan {
   const durations = readDurations(root);
   const parsedBlobs = new Map<string, readonly string[]>();
   const parsedReferences = new Map<string, readonly string[]>();
@@ -245,7 +189,6 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
     const after = commit(head);
     const changed = git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", before, after, "--"])
       .toString().split("\0").filter(Boolean);
-    if (changed.length === 0) return { core: false, shardCount: 0, shards: [], pastCap: [], excluded: [] };
 
     const files = tree(after);
     const distances = distancesFrom(changed, reverseImports(after, files));
@@ -255,19 +198,7 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
         if (distance < (distances.get(file) ?? Infinity)) distances.set(file, distance);
       }
     }
-    if (changed.some(file => runStateSources.has(file))) {
-      for (const file of runStateProjectionTests) if (files.has(file)) distances.set(file, 0);
-    }
-    if (changed.includes("src/backend/storage/sqlite/emergency-contact-filing-retry.ts")) {
-      distances.set("tests/workflows/emergency-contact/workflow.stop-during-filing.integration.test.ts", 0);
-    }
-    if (changed.some(file => file.startsWith("src/workflows/"))) {
-      for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
-    }
-    if (changed.includes(workflowFacts) && files.has(workflowFactsTest)) distances.set(workflowFactsTest, 0);
-    if (changed.some(file => schemaSources.has(file))) {
-      for (const file of schemaPredecessorTests) if (files.has(file)) distances.set(file, 0);
-    }
+    prioritizeTests(changed, files, distances);
     const global = changed.some(file => /^(?:package(?:-lock)?\.json|(?:vitest\.config|tsconfig)(?:\.[\w-]+)*\.[\w]+)$/u.test(file))
       || globalInputs.some(file => distances.has(file));
     const ordered = [...files.keys()].filter(file =>
@@ -275,12 +206,17 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
     const shards = pack(ordered.filter(file => !excludedTests.has(file)), durations);
+    const selected = shards.slice(0, limit);
+    const scheduled = new Set(selected.flat());
+    const required = ticket ? requiredTests(ticket.body, [...files.keys()]) : [];
+    const extra = required.filter(file => file.endsWith(".integration.test.ts") && !excludedTests.has(file) && !scheduled.has(file));
+    const pastCap = shards.slice(limit).map(shard => shard.filter(file => !extra.includes(file))).filter(shard => shard.length);
+    selected.push(...pack(extra, durations));
     return {
-      core: global || shards.length > limit,
-      shardCount: shards.length,
-      shards: shards.slice(0, limit),
-      pastCap: shards.slice(limit).flat(),
-      excluded: ordered.filter(file => excludedTests.has(file)),
+      core: global || selected.length + pastCap.length > limit,
+      shardCount: selected.length + pastCap.length, shards: selected, pastCap: pastCap.flat(),
+      excluded: ordered.filter(file => excludedTests.has(file) && !required.includes(file)),
+      ...(ticket && { ticket: { branch: ticket.branch, number: ticket.number, required } }),
     };
   };
 }
@@ -291,6 +227,8 @@ if (isDirectExecution(import.meta.url)) {
   if (!base || !head || extra.length > 0 || (flag !== undefined && !mergeDelta)) {
     throw new Error("Usage: affected-tests <base-ref> <head-ref> [--merge-delta]");
   }
-  const output = mergeDelta ? planMergeDelta(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd())(base, head);
+  const ticket = !mergeDelta && process.env.GITHUB_EVENT_NAME === "push"
+    ? await resolveTaskTicket(z.string().startsWith("task/").parse(process.env.GITHUB_REF_NAME)) : undefined;
+  const output = mergeDelta ? planMergeDelta(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd(), isolatedTests, ticket)(base, head);
   process.stdout.write(JSON.stringify(output) + "\n");
 }

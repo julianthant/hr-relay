@@ -114,6 +114,8 @@ export const LINUX_NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/maintenance/fixed-layout.test.ts",
 ];
 
+export const isolatedTests: ReadonlySet<string> = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
+
 const ciProjectSchema = z.enum(["unit", "integration", "architecture"]);
 const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage"]);
 export type CiProject = z.infer<typeof ciProjectSchema>;

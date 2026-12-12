@@ -1,3 +1,4 @@
+import { isolatedTests } from "./ci-files.js";
 import { z } from "zod";
 import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports } from "./past-cap-bug.js";
 import { isDirectExecution } from "./scope-files.js";
@@ -8,6 +9,8 @@ const contextSchema = z.object({
   workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
   affected: z.object({ core: z.boolean(), shardCount: z.number().int().nonnegative(),
+    ticket: z.object({ branch: z.string(), number: z.number().int().positive(),
+      required: z.array(z.string().regex(/^tests\/(?!perf\/).+\.test\.ts$/u)) }).optional(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
 });
 const matrixSchema = z.object({ include: z.array(z.object({
@@ -24,6 +27,31 @@ export const ciPlanSchema = z.object({
 }).refine(plan => plan.testJobs === plan.ubuntu.include.length + plan.macos.include.length,
   "CI matrix count is inconsistent.");
 export type CiPlan = z.infer<typeof ciPlanSchema>;
+
+function checkUbuntu(files: Set<string>): void {
+  for (const file of files) {
+    if (isolatedTests.has(file) || !file.endsWith(".integration.test.ts")) throw new Error(`Ineligible Ubuntu shard: ${file}`);
+  }
+}
+
+function taskSelection(context: z.infer<typeof contextSchema>) {
+  const affected = context.affected;
+  if (!affected || context.event !== "push") return { native: false, unit: false, architecture: false, integration: false };
+  const ticket = affected.ticket;
+  if (!ticket || ticket.branch !== context.head || context.draft) throw new Error(`Missing or mismatched task ticket for ${context.head}`);
+  const ubuntu = new Set(affected.shards.flat());
+  checkUbuntu(ubuntu);
+  const selected = { native: false, unit: false, architecture: false, integration: false };
+  for (const file of ticket.required) {
+    const isolated = isolatedTests.has(file);
+    if (isolated) selected.native = true;
+    if (file.startsWith("tests/architecture/")) selected.architecture = true;
+    else if (!file.endsWith(".integration.test.ts")) selected.unit = true;
+    else if (isolated) selected.integration = true;
+    else if (!ubuntu.has(file)) throw new Error(`Missing ticket test: ${file}`);
+  }
+  return selected;
+}
 
 export function createCiPlan(input: unknown): CiPlan {
   const context = contextSchema.parse(input);
@@ -66,11 +94,12 @@ export function createCiPlan(input: unknown): CiPlan {
     throw new Error("Path-filter outputs are incomplete or invalid.");
   }
   const fullRelease = full || (context.workflow === "release" && (manual || context.head.startsWith("hotfix/")));
+  const required = taskSelection(context);
   const enabled = (suite: typeof suiteNames[number]) =>
-    manual || full || context.filters.shared === "true" || context.filters[suite] === "true";
+    required[suite] || manual || full || context.filters.shared === "true" || context.filters[suite] === "true";
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
   const affected = context.draft ? [] : context.affected?.shards ?? [];
-  if (fast) selected.integration = affected.length > 0;
+  if (fast) selected.integration = required.integration || affected.length > 0;
   if (!manual && context.draft) {
     selected.integration = false;
     selected.architecture = false;
@@ -82,7 +111,7 @@ export function createCiPlan(input: unknown): CiPlan {
       : selected.integration ? jobs("integration", 30) : []),
   ];
   const nativeShards = selected.integration ? 5 : selected.unit ? 1 : 0;
-  const macos = fullRelease ? jobs("native", nativeShards) : [];
+  const macos = fullRelease || required.native ? jobs("native", nativeShards) : [];
   return ciPlanSchema.parse({ ...selected, workflow: context.workflow, fullRelease,
     lint: !fast || !context.draft,
     perf: !fast && (full || !manual) && !context.draft,
@@ -117,9 +146,10 @@ export function verifyProofs(input: unknown, outcomes: unknown): void {
   requireResult(results, "lint", plan.lint ? "success" : "skipped");
   for (const job of ["integration", "architecture"]) requireResult(results, job, plan.workflow === "fast" ? "skipped" : "success");
   if (plan.workflow === "fast") {
-    for (const job of ["macos", "unit-proofs", "unit"]) requireResult(results, job, "skipped");
+    requireResult(results, "macos", plan.macos.include.length ? "success" : "skipped");
+    for (const job of ["unit-proofs", "unit"]) requireResult(results, job, "skipped");
   }
-  requireResult(results, "ubuntu", plan.unit || plan.integration || plan.architecture ? "success" : "skipped");
+  requireResult(results, "ubuntu", plan.unit || plan.architecture || plan.ubuntu.include.length || (plan.integration && !plan.macos.include.length) ? "success" : "skipped");
   if (plan.workflow === "release" || plan.workflow === "full") {
     requireResult(results, "unit-proofs", "success");
     requireResult(results, "macos", plan.fullRelease && (plan.unit || plan.integration) ? "success" : "skipped");

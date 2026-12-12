@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { createCiPlan, hasTimingArtifact, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
 const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
-const none = { core: false, shardCount: 0, shards: [] };
+const ticket = { branch: "task/ci/push", number: 1, required: [] };
+const none = { ticket, core: false, shardCount: 0, shards: [] };
 const context = (workflow = "portable", extra: Record<string, unknown> = {}) => ({ workflow, event: "pull_request",
   base: workflow === "portable" ? "staging" : "main", head: workflow === "portable" ? "development" : "hotfix/x",
   draft: false, filters, ...extra });
@@ -46,7 +47,9 @@ describe("flat CI plan", () => {
 
   it("runs the selector's integration shards with their files on ready fast runs only", () => {
     const shards = [["tests/a.integration.test.ts", "tests/b.integration.test.ts"], ["tests/c.integration.test.ts"]];
-    const affected = { core: false, shardCount: 2, shards };
+    const affected = { ticket, core: false, shardCount: 2, shards };
+    expect(() => createCiPlan(context("fast", { base: "development", event: "push", head: ticket.branch,
+      affected: { ...affected, ticket: { ...ticket, required: ["tests/missing.integration.test.ts"] } } }))).toThrow("Missing ticket test");
     const fast = context("fast", { base: "development", head: "task/ci/push", event: "push",
       filters: { ...filters, shared: "false" }, affected });
     const plan = createCiPlan(fast);
