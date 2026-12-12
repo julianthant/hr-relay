@@ -94,7 +94,7 @@ type TypedValueFacts = Readonly<{
   workflow: RunStartWorkflow | undefined;
   stepsChosen: boolean;
   customizedStepKeys: readonly string[];
-  interruptedRerun: boolean;
+  interruptedRerun: LaunchDraft["interruptedRerun"];
 }>;
 
 function typedValuesOf({ typedDeclaration, typedDraft, workflow, stepsChosen, customizedStepKeys, interruptedRerun }: TypedValueFacts): TypedInputDraft {

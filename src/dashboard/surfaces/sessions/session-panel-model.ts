@@ -2,7 +2,20 @@ import { elapsedSecondsBetween } from "../shared/status/format.js";
 import { stepInterruptLabel } from "../shared/status/status-model.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
 import { buildSessionPoolGroups, type SessionPoolGroup } from "./session-pool-model.js";
-import type { WorkerCardWire, WorkerPoolWire } from "./worker-wire.js";
+import type { WorkerCardWire, WorkerPoolWire, WorkerState } from "./worker-wire.js";
+
+export const WORKER_TONE: Record<WorkerState, { dot: string; label: string; text: string }> = {
+  running: { dot: "bg-[var(--ds-success-fg)]", label: "Running", text: "text-[color:var(--ds-success-fg)]" },
+  starting: {
+    dot: "bg-[var(--ds-status-waiting-fg)] animate-pulse motion-reduce:animate-none",
+    label: "Starting",
+    text: "text-[color:var(--ds-status-waiting-fg)]",
+  },
+  paused: { dot: "bg-[var(--ds-fg-faint)]", label: "Paused", text: "text-[color:var(--ds-fg-muted)]" },
+  idle: { dot: "bg-[var(--ds-fg-faint)]", label: "Idle", text: "text-[color:var(--ds-fg-muted)]" },
+  waiting: { dot: "bg-[var(--ds-status-waiting-fg)]", label: "Waiting", text: "text-[color:var(--ds-status-waiting-fg)]" },
+  failed: { dot: "bg-[var(--ds-danger)]", label: "Failed", text: "text-[color:var(--ds-danger)]" },
+};
 
 export type WorkerSessionMembership =
   | Readonly<{ state: "unassigned"; reason: string }>

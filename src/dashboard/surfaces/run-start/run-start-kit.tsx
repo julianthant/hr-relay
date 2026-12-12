@@ -1,8 +1,8 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunSection } from "../../ds/primitives/run-list.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES } from "../../../rules/spreadsheets/workbook-size.js";
-import { newestWorksheet } from "./run-start-spreadsheets-model.js";
+import { useNewestWorksheetPick } from "./run-start-spreadsheets-model.js";
 import { SpreadsheetPicker, SpreadsheetRow, SpreadsheetSection, type PickerOption, type SheetWorksheet } from "./run-spreadsheet-picker.js";
 
 export { StepOmissionFactsForm } from "./run-start-omission-facts.js";
@@ -10,7 +10,7 @@ function ReferenceFailure({ locked, onRefresh }: { locked: boolean; onRefresh: (
   return <FailureNotice sentence="Couldn't load spreadsheets." {...(locked ? {} : { action: { label: "Retry", onClick: onRefresh } })} />;
 }
 
-export interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly worksheets: readonly string[] }
+interface ReferenceSheet { readonly libraryId: string; readonly name: string; readonly pinned?: boolean; readonly worksheets: readonly string[] }
 export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
   readonly version: number;
@@ -41,16 +41,6 @@ function worksheetNote(worksheetsState: RunReferenceSheet["worksheetsState"], mi
   if (worksheetsState === "loading") return "Loading worksheets…";
   if (worksheetsState !== "ready" || !missingSheet) return undefined;
   return inspectWorksheets ? "A saved worksheet is unavailable." : "Previous worksheet unavailable; choose again";
-}
-
-function useNewestWorksheetPick(reference: RunReferenceSheet | undefined, worksheets: readonly ReferenceWorksheet[]) {
-  const onWorksheets = reference?.onWorksheets;
-  const unpicked = (reference?.chosenSheetIds ?? []).length === 0;
-  const worksheetsState = reference?.worksheetsState ?? "ready";
-  useEffect(() => {
-    const newest = newestWorksheet(worksheets);
-    if (onWorksheets !== undefined && unpicked && worksheetsState === "ready" && newest !== undefined) onWorksheets([newest.sheetId]);
-  }, [unpicked, worksheetsState, worksheets, onWorksheets]);
 }
 
 function ReferencePicker({ reference, check, chosen, busy }: {

@@ -19,7 +19,7 @@ export function rerunsInOneClick(snapshot: RerunValuesSnapshot): boolean {
 }
 
 type PartialSourceInput = Extract<RerunValuesSnapshot["sourceInput"], { state: "partial" }>;
-type TypedDraft = ReturnType<typeof typedInputDefaults>;
+type TypedDraft = Record<string, string | boolean>;
 
 function partialRerunMode(surface: TypedInputSurface, input: PartialSourceInput): string | null {
   if (surface.submitsMode === false) return surface.modes[0]?.value ?? null;
@@ -45,7 +45,7 @@ function resetUnavailableControls(surface: TypedInputSurface, mode: string, draf
 
 export function partialRerunTypedInput(surface: TypedInputSurface, input: PartialSourceInput) {
   const mode = partialRerunMode(surface, input);
-  const draft = { ...typedInputDefaults(surface, mode) };
+  const draft: TypedDraft = { ...typedInputDefaults(surface, mode) };
   if (mode === null) return { draft, text: "", input: JsonValueSchema.parse({}) };
   copyPartialValues(surface, input, draft);
   resetUnavailableControls(surface, mode, draft);

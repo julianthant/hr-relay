@@ -2,12 +2,12 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { WorkbookActiveSelectionSchema, type WorkbookLibraryEntry } from "../../../models/dashboard/workbook-library.js";
 
 export const MISSING_REFERENCE_REASON = "Add a reference spreadsheet first.";
-export const MISSING_REFERENCE_TEXT = ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text;
+const MISSING_REFERENCE_TEXT = ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text;
 
 type ReferenceSource = Readonly<{ libraryId: string; version: number; sheetId: string }>;
 type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[] }>;
 
-export interface WorkbookReferenceOptions {
+interface WorkbookReferenceOptions {
   readonly requiredTypes: readonly string[];
   readonly catalog: readonly WorkbookLibraryEntry[];
   readonly selections: Readonly<Record<string, ReferenceSelection>>;

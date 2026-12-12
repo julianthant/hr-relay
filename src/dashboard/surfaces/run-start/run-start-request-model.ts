@@ -68,7 +68,7 @@ type InputPreviewInputs = Readonly<{
 const NO_PREVIEW: RunInputPreview = Object.freeze({ entries: [], submissions: [], problem: null });
 
 type PreviewFacts = Readonly<{
-  interruptedRerun: boolean;
+  interruptedRerun: launchDraft.LaunchDraft["interruptedRerun"];
   sourceInputUnchanged: boolean;
   text: string;
   rowCapability: SavedRows["rowCapability"];

@@ -3,7 +3,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../m
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 
-export type NameTupleParser = Extract<TypedInputSurface["modes"][number]["parser"], { kind: "name-tuple" }>;
+type NameTupleParser = Extract<TypedInputSurface["modes"][number]["parser"], { kind: "name-tuple" }>;
 type NameTupleIdentifier = NameTupleParser["identifiers"][number];
 
 function missingIdentifiersText(parser: NameTupleParser): string {

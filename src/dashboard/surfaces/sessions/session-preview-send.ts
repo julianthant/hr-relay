@@ -1,7 +1,7 @@
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { attemptResult, attemptValid, executionOptions, refusedResult, requireBinding, uncertainResult, type NativeAttempt, type PortContext } from "./session-preview-attempt.js";
-import type { AddRequest, type ControlRequest, type RefreshRequest, type SessionCommandBinding, type SessionPreviewRequest, type SessionPreviewResult } from "./session-preview-contract.js";
+import type { AddRequest, ControlRequest, RefreshRequest, SessionCommandBinding, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";
 import { sessionWorkerAuthorityKey } from "./sessions-view-model.js";
 
 type PresentAuthority = Extract<DashboardDayWire["workerAuthority"], { state: "present" }>;

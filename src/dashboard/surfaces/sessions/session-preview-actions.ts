@@ -4,7 +4,7 @@ import { sessionWorkerAuthorityKey, type SessionControl, type SessionsViewState 
 
 type Perform = (request: SessionPreviewRequest) => Promise<void>;
 
-export type AddContext = Readonly<{
+type AddContext = Readonly<{
   data: SessionsViewState;
   catalog: readonly WorkflowCatalogEntry[];
   operations: Readonly<{ current: Readonly<Record<string, SessionPreviewOperation>> }>;

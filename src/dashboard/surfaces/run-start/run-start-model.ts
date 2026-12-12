@@ -6,20 +6,9 @@ import type { StepOmissionDraft } from "./run-start-omission-model.js";
 export const START_DOOR_ABSENCE = Object.freeze({
   "no-typed-input": "This dialog can't start the workflow from typed values.",
 });
-export type StartDoorAbsenceCode = keyof typeof START_DOOR_ABSENCE;
 
 export type StartPriority = "interactive" | "bulk";
 export type BrowserMode = "headless" | "headed";
-
-export type StartMethod = "typed" | "spreadsheet";
-
-export const START_METHOD_LABEL: Readonly<Record<StartMethod, string>> = Object.freeze({
-  typed: "Type values",
-  spreadsheet: "Import a spreadsheet",
-});
-
-export const SPREADSHEET_METHOD_ABSENCE =
-  "This workflow can't start from a spreadsheet.";
 
 export interface StartRequestShape {
   workflowId: string;
@@ -48,9 +37,9 @@ export function startRequestFingerprint(request: StartRequestShape): string {
   ]);
 }
 
-export type RunControlGroupKey = "queue" | "safety";
+type RunControlGroupKey = "queue" | "safety";
 
-export interface RunControlGroupSpec {
+interface RunControlGroupSpec {
   key: RunControlGroupKey;
   step: string;
   title: string;

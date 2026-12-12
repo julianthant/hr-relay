@@ -7,7 +7,7 @@ import {
 } from "../../../models/workflow/step-omission.js";
 import type { StepOmissionDraft, StepOmissionFactDraft } from "./run-start-omission-model.js";
 
-export type StepOmissionFieldRead =
+type StepOmissionFieldRead =
   | Readonly<{ state: "value"; value: StepOmissionFactValue }>
   | Readonly<{ state: "unreadable"; message: string }>;
 
@@ -55,7 +55,7 @@ function readText(field: StepOmissionField, draft: string): StepOmissionFieldRea
   }
 }
 
-export function readStepOmissionField(
+function readStepOmissionField(
   field: StepOmissionField,
   draft: StepOmissionFactDraft | undefined,
 ): StepOmissionFieldRead {

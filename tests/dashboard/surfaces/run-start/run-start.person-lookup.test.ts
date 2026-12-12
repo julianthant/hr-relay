@@ -48,7 +48,7 @@ describe("served Person Lookup Run and Rerun", () => {
     assert.deepEqual(StartPlanRequestSchema.parse(request).submissions, [{ mode: "search", emplId: "10000001", crmCheck: false, keepNonHdh: true, includeCrmDates: false }]);
   });
   it("keeps the Run component and model independent of workflow-specific models", () => {
-    for (const filename of ["run-start.tsx", "run-start-model.ts", "run-start-typed-draft.ts", "run-start-input-preview.ts", "run-start-name-tuple.ts", "run-start-omission-model.ts", "run-start-omission-fold.ts", "run-start-references.ts"]) {
+    for (const filename of ["run-start.tsx", "run-start-dialog-model.ts", "run-start-model.ts", "run-start-typed-draft.ts", "run-start-input-preview.ts", "run-start-name-tuple.ts", "run-start-omission-model.ts", "run-start-omission-fold.ts", "run-start-references.ts"]) {
       const source = readFileSync(resolve(`src/dashboard/surfaces/run-start/${filename}`), "utf8");
       assert.doesNotMatch(source, /from ["'][^"']*models\/workflows\//u);
       assert.doesNotMatch(source, /person-lookup|PersonLookup|crmCheck|keepNonHdh|includeCrmDates/u);

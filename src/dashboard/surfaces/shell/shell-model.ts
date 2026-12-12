@@ -162,9 +162,8 @@ export function statusPillOrder(counts: readonly StatusCountWire[], active: Stat
 export function needsYouCount(counts: readonly StatusCountWire[]): number {
   return NEEDS_YOU_STATUSES.reduce((total, status) => total + statusCount(counts, status), 0);
 }
-export { buildSessionPanelView,canStopWorker,sessionMembershipForWorker,workerBrowserView,workerDirectiveNote,workerElapsedSeconds } from "../sessions/session-panel-model.js";
+export { buildSessionPanelView,canStopWorker,sessionMembershipForWorker,WORKER_TONE,workerBrowserView,workerDirectiveNote,workerElapsedSeconds } from "../sessions/session-panel-model.js";
 export { buildSessionPoolGroups,planPoolIntent,poolFactsForWorkflow,poolIndexOfWorkerId,poolMemberWorkerId,poolSlotIsUnmet,sessionPoolGroupFor } from "../sessions/session-pool-model.js";
-export { ALWAYS_TALLIED,capacityChip,connectionTone,WORKER_STATE_ORDER,WORKER_TONE } from "../sessions/session-worker-tone.js";
 export type { WorkerBrowserSlot,WorkerSessionMembership } from "../sessions/session-panel-model.js";
 export type { PoolPlanIntent,SessionPoolGroup,SessionPoolMemberSlot,WorkerPoolFacts } from "../sessions/session-pool-model.js";
 export type { WorkerCardWire,WorkerPoolWire,WorkerState } from "../sessions/worker-wire.js";

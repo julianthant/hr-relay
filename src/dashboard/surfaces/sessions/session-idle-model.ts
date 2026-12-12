@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { systemClock, type Clock } from '../../../rules/time/clock.js';
 import { sessionWorkerAuthorityKey, sessionWorkerLifetimeKey, type SessionsViewState } from './sessions-view-model.js';
-import type { SessionPreviewOperation, SessionPreviewRequest } from "./session-preview-contract.js";
+import type { RefreshRequest, SessionPreviewOperation, SessionPreviewRequest } from "./session-preview-contract.js";
 
 export const IDLE_REFRESH_MS = 5 * 60_000;
 type Deadline = { browserIds: readonly string[]; authorityKey?: string; lifetimeKey?: string; dueAt: number; attempted: boolean; requestId?: string; nativeCommandIds?: readonly string[] };
@@ -41,12 +41,12 @@ function syncPlan(prior: Deadline | undefined, next: Omit<Deadline, 'dueAt' | 'a
   return !sameIds(prior?.browserIds, next.browserIds) || prior?.authorityKey !== next.authorityKey ? 'schedule' : 'keep';
 }
 
-function confirmedWorkerStale(worker: SessionWorker, request: SessionPreviewRequest, deadline: Deadline): boolean {
+function confirmedWorkerStale(worker: SessionWorker, request: RefreshRequest, deadline: Deadline): boolean {
   if (worker.state !== "idle" || !sameIds(workerBrowserIds(worker), request.browserIds) || !browsersReady(worker)) return true;
   return worker.authority !== undefined && sessionWorkerLifetimeKey(worker.authority) !== deadline.lifetimeKey;
 }
 
-function attemptedRequest(deadline: Deadline, request: SessionPreviewRequest): boolean {
+function attemptedRequest(deadline: Deadline, request: RefreshRequest): boolean {
   return deadline.attempted && deadline.requestId === request.id && deadline.authorityKey === request.authorityKey && sameIds(deadline.browserIds, request.browserIds);
 }
 

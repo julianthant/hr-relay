@@ -1,16 +1,26 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { useSpreadsheetWiringAdapter } from "../../state/spreadsheet-wiring-adapter.js";
 import * as launchDraft from "./run-launch-draft-model.js";
-import type { CheckSheet } from "./run-start-kit.js";
+import type { CheckSheet, ReferenceWorksheet, RunReferenceSheet } from "./run-start-kit.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { useWorkbookRows } from "./run-workbook-rows-model.js";
 
 export function newestWorksheet<T>(worksheets: readonly T[]): T | undefined {
   return worksheets.at(-1);
+}
+
+export function useNewestWorksheetPick(reference: RunReferenceSheet | undefined, worksheets: readonly ReferenceWorksheet[]) {
+  const onWorksheets = reference?.onWorksheets;
+  const unpicked = (reference?.chosenSheetIds ?? []).length === 0;
+  const worksheetsState = reference?.worksheetsState ?? "ready";
+  useEffect(() => {
+    const newest = newestWorksheet(worksheets);
+    if (onWorksheets !== undefined && unpicked && worksheetsState === "ready" && newest !== undefined) onWorksheets([newest.sheetId]);
+  }, [unpicked, worksheetsState, worksheets, onWorksheets]);
 }
 
 type SpreadsheetLibrary = ReturnType<typeof useSpreadsheetWiringAdapter>;

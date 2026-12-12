@@ -38,16 +38,6 @@ function restoreAddFocus(origin: Element | null, trigger: HTMLButtonElement | nu
   return true;
 }
 
-function useAddFocusReturn(addOpen: boolean, addLocked: boolean, dataState: SessionsViewState["state"], validWorkflow: boolean) {
-  const addTriggerRef = useRef<HTMLButtonElement>(null);
-  const addFocusOrigin = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    if (addOpen) return;
-    if (restoreAddFocus(addFocusOrigin.current, addTriggerRef.current)) addFocusOrigin.current = null;
-  }, [addOpen, addLocked, dataState, validWorkflow]);
-  return { addTriggerRef, addFocusOrigin };
-}
-
 function AddTrigger({ addOff, addLocked, triggerRef }: { addOff: string | undefined; addLocked: boolean; triggerRef: RefObject<HTMLButtonElement | null> }) {
   const icon = <UserPlus aria-hidden className="size-4" />;
   if (addOff === undefined) {
@@ -78,7 +68,12 @@ export function AddWorkers({ data, workflows, operations = {}, onAdd, onAdded }:
   const selectedWorkflow = workflows.find(item => item.id === workflow) ?? workflows[0];
   const selectedWorkflowId = selectedWorkflow?.id ?? "";
   const validWorkflow = selectedWorkflow !== undefined;
-  const { addTriggerRef, addFocusOrigin } = useAddFocusReturn(addOpen, addLocked, data.state, validWorkflow);
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const addFocusOrigin = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (addOpen) return;
+    if (restoreAddFocus(addFocusOrigin.current, addTriggerRef.current)) addFocusOrigin.current = null;
+  }, [addOpen, addLocked, data.state, validWorkflow]);
   const add = (event: MouseEvent<HTMLButtonElement>) => {
     addFocusOrigin.current = event.currentTarget.closest('[role="dialog"]');
     onAdd(selectedWorkflowId, Number(count));
