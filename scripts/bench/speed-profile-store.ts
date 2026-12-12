@@ -1,16 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { constants, copyFileSync, cpSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { readLocalDebugLog } from "../../src/backend/storage/events/local-debug-log.js";
-import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { benchServeEnvironment } from "./clone-browser.js";
-import type { CheckpointStore } from "./dashboard-checkpoint-store.js";
-import { prepareBenchProfile, refuseBenchKeychainWrites, withBenchRun, type UpgradeObserver } from "./profile-clone.js";
-import { isSeededStoreWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
+import type { UpgradeObserver } from "./profile-clone.js";
+import type { SpeedOptions } from "./speed-profile-report.js";
+import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
 import { G4LogRunSchema } from "./read-lanes-log-push.js";
 
 export type Stage = { name: string; ms: number };
@@ -70,41 +67,8 @@ export function observeUpgrade(record: (stages: Stage[], pending: boolean) => vo
   };
 }
 
-export async function withLogCopy(source: string, run: (workspace: string, retain: () => void) => Promise<void>) {
-  const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
-  const prepareAndRun = async (workspace: string, retain: () => void) => {
-    rebindControlWorkspace(workspace, workspace);
-    await prepareBenchProfile(workspace);
-    await run(workspace, retain);
-  };
-  if (!isSeededStoreWorkspace(source)) {
-    return withBenchRun(async (workspace, retain) => {
-      copyDisposableProfile(source, workspace, "tracker");
-      await prepareAndRun(workspace, retain);
-    });
-  }
-  const { PREVIEW_FOLDER_MARKERS } = await import("../../src/backend/app/config/launch-workspace.js");
-  const workspace = mkdtempSync(join(realpathSync(tmpdir()), SEEDED_STORE_PREFIX));
-  let retained = false;
-  try {
-    const marker = PREVIEW_FOLDER_MARKERS.store;
-    copyFileSync(join(source, marker), join(workspace, marker));
-    cpSync(join(source, ".tracker"), join(workspace, ".tracker"), {
-      recursive: true, mode: constants.COPYFILE_FICLONE,
-      filter(path) {
-        if (lstatSync(path).isSymbolicLink()) throw new Error("speed-profile-log-copy-symlink");
-        return true;
-      },
-    });
-    await refuseBenchKeychainWrites();
-    await prepareAndRun(workspace, () => { retained = true; });
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) retained = true;
-    throw error;
-  } finally {
-    if (retained) process.stderr.write(`Speed log copy retained for closure verification at ${workspace}\n`);
-    else rmSync(workspace, { recursive: true, force: true });
-  }
+export function withLogStore(mode: SpeedOptions["mode"], run: (store: CheckpointStore) => Promise<void>) {
+  return withCheckpointStore(mode, async store => run({ ...store, targets: await store.targets() }), undefined, true);
 }
 
 export async function logTarget(store: CheckpointStore) {

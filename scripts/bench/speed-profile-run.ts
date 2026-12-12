@@ -5,7 +5,7 @@ import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoin
 import { speedPatch } from "./speed-profile-probes.js";
 import { speedRow, type Metric, type SpeedOptions } from "./speed-profile-report.js";
 import { SpeedSession, type Samples } from "./speed-profile-session.js";
-import { logTarget, observeUpgrade, settingsSamples, withLogCopy, type Stage } from "./speed-profile-store.js";
+import { logTarget, observeUpgrade, settingsSamples, withLogStore, type Stage } from "./speed-profile-store.js";
 
 const checkpointNames = {
   "backend-ready": "Launch to backend ready", "backend-stall": "Longest backend stall, ready to quit",
@@ -38,16 +38,15 @@ function needsLogPush(options: SpeedOptions) {
 
 async function launchesFor(store: CheckpointStore, plan: Plan) {
   const { options } = plan;
-  const run = needsLogPush(options) ? await logTarget(store) : undefined;
   if (options.packaged) {
     const { withSpeedPackage } = await import("./speed-profile-package.js");
     return withSpeedPackage((entry, retain) => runSeries({ ...store, retainClone() { retain(); store.retainClone(); } },
-      plan, { entry, execArgv: [], packaged: true }, run));
+      plan, { entry, execArgv: [], packaged: true }));
   }
-  return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch), run);
+  return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch));
 }
 
-async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, run?: Awaited<ReturnType<typeof logTarget>>) {
+async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) {
   const { options, runs, signal, samples } = plan;
   const wants = (key: Metric) => options.metrics.includes(key);
   const base = { ...store, serve, signal, lockPort: await freeLockPort(), warmReads: 3, output: store.workspace };
@@ -68,13 +67,16 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, 
     launches.push(next);
     previous = next;
   }
-  if (run !== undefined) {
+  if (needsLogPush(options)) {
     for (let index = 0; index < runs; index++) {
       signal.throwIfAborted();
-      await withLogCopy(store.workspace, async (workspace, retain) => {
+      await withLogStore(options.mode, async isolated => {
+        signal.throwIfAborted();
+        const run = await logTarget(isolated);
         const log: Samples = {};
         const speed = new SpeedSession(log, { idle: false, day: false, entry: false, run });
-        await launch({ ...base, workspace, output: workspace, kind: "timed", speed, retainClone() { retain(); store.retainClone(); } });
+        await launch({ ...base, ...isolated, output: isolated.workspace, kind: "timed", speed,
+          retainClone() { isolated.retainClone(); store.retainClone(); } });
         for (const key of ["log-delivery", "log-publication"] as const) {
           const value = log[key]?.[0];
           if (value === undefined) throw new Error("speed-profile-log-receipt-missing");

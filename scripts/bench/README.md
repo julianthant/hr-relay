@@ -128,8 +128,9 @@ warm passes. The limits come from `speed-profile-report.ts`.
 | `quit` | SIGTERM to backend exit | p95 ≤ 10,000 ms |
 
 The log probe looks up a terminal native dry run read-only and refuses a missing target.
-Each of five G4 batches gets its own launch on a fresh disposable copy after the restart series. The backend commits
-notes on that copy only, so later samples start with the same run history.
+After the restart series, each of five G4 batches launches on a newly built seeded store or a fresh Development
+clone. Each launch uses that store’s sign-in and run targets. The backend commits notes only there, so no batch
+inherits notes from an earlier sample.
 When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
 the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
 first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.

@@ -131,14 +131,6 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
 }
 
 export async function withBenchProfileClone<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
-  return withBenchRun(async (workspace, retainClone) => {
-    await copyBenchProfile(profile, workspace);
-    await refuseBenchKeychainWrites();
-    return await run(workspace, retainClone);
-  });
-}
-
-export async function withBenchRun<T>(run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
   const workspace = makeBenchCopy(RunCopyPrefix);
   let retain = false;
   const retainClone = () => {
@@ -147,6 +139,8 @@ export async function withBenchRun<T>(run: (workspace: string, retainClone: () =
     renameSync(ownerPath(workspace), retainedOwnerPath(workspace));
   };
   try {
+    await copyBenchProfile(profile, workspace);
+    await refuseBenchKeychainWrites();
     return await run(workspace, retainClone);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) retainClone();
