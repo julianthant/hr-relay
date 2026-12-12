@@ -618,7 +618,6 @@
     "tests/support/helpers/ucpath-findings-page.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 1,
     "tests/support/processes/credential-source-retention-worker.ts": 1,
-    "tests/support/processes/startup-upgrade-retention-cases.ts": 1,
     "tests/workflows/i9-check-start/workflow.integration.test.ts": 2,
     "tests/workflows/separations/workflow.name-search-safety.test.ts": 1
   },
@@ -888,11 +887,7 @@
     "tests/support/helpers/integration/storage-recovery-fixture.ts": 1,
     "tests/support/helpers/timeline-write-fixture.ts": 6,
     "tests/support/private-temp.integration.test.ts": 3,
-    "tests/support/processes/browser-root-retention.ts": 3,
-    "tests/support/processes/duo-credential-worker.ts": 1,
-    "tests/support/processes/ec-member-retry-controller.ts": 6,
-    "tests/support/processes/owner-image-close-retention.ts": 1,
-    "tests/support/processes/owner-image-heartbeat-peer.ts": 1
+    "tests/support/processes/browser-root-retention.ts": 3
   },
   "eslint/max-lines-per-function": {
     "electron/main.ts": 1,
@@ -1467,8 +1462,7 @@
     "tests/support/helpers/workflow/flow-task-fixtures.ts": 1,
     "tests/support/helpers/workflow/omission-definition-fixtures.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 2,
-    "tests/support/processes/credential-source-retention-worker.ts": 2,
-    "tests/support/processes/startup-upgrade-retention-cases.ts": 2
+    "tests/support/processes/credential-source-retention-worker.ts": 2
   },
   "eslint/max-nested-callbacks": {
     "scripts/bench/read-lanes.ts": 6,
