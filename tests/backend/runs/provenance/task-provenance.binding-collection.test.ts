@@ -4,7 +4,7 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import type { RecordedDataBatch } from "../../../../src/backend/runs/provenance/task-provenance.js";
 import { createTaskProvenanceCollector } from "../../../../src/backend/runs/provenance/task-provenance.js";
-import { SearchPersonOrg, UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
+import { SearchPersonOrg, SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { ContractFieldPathSchema } from "../../../../src/models/task/task-contract.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
@@ -47,6 +47,11 @@ function execution(nodeId: string, taskId: string) {
     taskId,
   };
 }
+
+const person = SearchPersonOrgOutputSchema.parse({
+  results: [candidate],
+  selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] },
+});
 
 const IDENTITY_PACKET = buildIdentityEvidencePacket({
   documentNumber: "4510",
