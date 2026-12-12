@@ -670,9 +670,11 @@ A workflow declares `plannedOutputs(input, references)` to project output facts 
 `src/models/failures/error-origins.ts` owns the closed cause vocabulary. Each trusted error class binds
 its exact constructor to one row of static name, catalog or transport code and reason; runtime
 `name`, `code` or message text never selects a row, and subclasses are not inherited. Unbound errors
-keep their constructor name and a well-formed own `code` (else `INTERNAL_FAILURE`) with reason
-`cause-unavailable`, non-errors become `UnknownCause`, chains stop at 16 rows with a fixed truncation row,
-and frames keep only build-relative `src/`, `scripts/`, `node_modules/` or `assets/` positions.
+keep their constructor name and a well-formed own `code` (else `INTERNAL_FAILURE`). An own safe integer
+`errcode` gives the reason `sqlite-errcode-<number>`. Other unbound errors use `cause-unavailable`.
+Non-errors become `UnknownCause`. The serializer visits distinct causes breadth-first, including aggregate
+members, and reserves the sixteenth row for truncation. Startup token lookup stops at a repeated error.
+Frames keep only build-relative `src/`, `scripts/`, `node_modules/` or `assets/` positions.
 Unexpected inner API failures emit one event per cause row with one correlation id for that failure,
 after the request's outcome event. Each `request-cause` row's `code` names its cause: the error's own code,
 else its closed reason, else its constructor name; message text never reaches it.
