@@ -24,7 +24,7 @@ import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 
 function thrown(value: unknown): Error {
-  return value instanceof Error ? value : new Error("preview did not become ready", { cause: value });
+  return value instanceof Error ? value : new Error("seeded did not become ready", { cause: value });
 }
 
 function storeFiles(root: string): Record<string, string> {
@@ -34,7 +34,7 @@ function storeFiles(root: string): Record<string, string> {
   }));
 }
 
-async function previewPorts() {
+async function seededPorts() {
   const locks: RuntimeLifetimeLock[] = [];
   try {
     for (let index = 0; index < 3; index += 1) locks.push(await RuntimeLifetimeLock.acquire(0));
@@ -49,14 +49,14 @@ function seedStore(scenario: string, directory: string, seedScript = "scripts/se
     const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", seedScript, scenario, directory], {
       env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, stdio: ["ignore", "inherit", "inherit"] });
     child.once("error", reject);
-    child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`preview seed ${scenario} exited ${String(code)}`)); });
+    child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`seeded seed ${scenario} exited ${String(code)}`)); });
   });
 }
 
-async function startPreview(directory: string) {
+async function startSeeded(directory: string) {
   const signals = new EventEmitter();
-  const ports = await previewPorts();
-  const stopped = runDevDashboard({ preview: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
+  const ports = await seededPorts();
+  const stopped = runDevDashboard({ seeded: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
   const stop = () => { signals.emit("SIGTERM"); return stopped; };
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
   const read = async (path: string) => {
@@ -101,7 +101,7 @@ async function assertRerunWithUnknownBrowserMode(read: (path: string) => Promise
     assert.equal(response.snapshot.source.browserMode, undefined);
     return;
   }
-  throw new Error("preview did not serve the historical cancelled Person Lookup run");
+  throw new Error("seeded did not serve the historical cancelled Person Lookup run");
 }
 
 async function notificationStatus(base: string, day: string): Promise<string> {
@@ -119,22 +119,22 @@ async function notificationStatus(base: string, day: string): Promise<string> {
 }
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-reads-")));
   let stop: (() => Promise<number>) | undefined;
   try {
     await seedStore("everyday", directory);
-    const preview = await startPreview(directory);
+    const seeded = await startSeeded(directory);
     const before = storeFiles(directory);
-    stop = preview.stop;
-    const { base, read } = preview;
-    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "preview", scenario: "everyday" });
+    stop = seeded.stop;
+    const { base, read } = seeded;
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "installed", profile: "development", scenario: "everyday" });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
     assert.equal(lifecycle.state, "ready");
     const reported = await fetch(`${base}/api/v1/debug/errors`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ reportId: "00000000-0000-4000-8000-000000000001", clientId: "preview", release: "preview",
-        route: "/settings", surface: "settings", code: DASHBOARD_UNHANDLED_ERROR, message: "preview" }) });
+      body: JSON.stringify({ reportId: "00000000-0000-4000-8000-000000000001", clientId: "seeded", release: "seeded",
+        route: "/settings", surface: "settings", code: DASHBOARD_UNHANDLED_ERROR, message: "seeded" }) });
     assert.equal(reported.status, 202);
-    assert.deepEqual(await reported.json(), { state: "not-recorded", reason: "preview" });
+    assert.deepEqual(await reported.json(), { state: "not-recorded", reason: "seeded" });
     const settings = EditableSettingsWireSchema.parse(await read("/api/v1/settings/editable"));
     assert.equal(settings.protectedSettings.state, "available");
     if (settings.protectedSettings.state === "available") {
@@ -177,7 +177,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const day = searchPartitionDay(new Date());
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
     const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
-    assert.ok(source, "everyday preview must have a completed standalone Person Lookup run");
+    assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");
     if (rerun.state === "available") {
@@ -199,13 +199,13 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
 }, 120_000);
 
 it("serves unknown browser mode for a historical run without recorded mode", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-rerun-")));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-rerun-")));
   let stop: (() => Promise<number>) | undefined;
   try {
     await seedStore("everyday", directory, previewRerunSeedPath);
-    const preview = await startPreview(directory);
-    stop = preview.stop;
-    await assertRerunWithUnknownBrowserMode(preview.read);
+    const seeded = await startSeeded(directory);
+    stop = seeded.stop;
+    await assertRerunWithUnknownBrowserMode(seeded.read);
     assert.equal(await stop(), 0);
     stop = undefined;
   } finally {
@@ -215,7 +215,7 @@ it("serves unknown browser mode for a historical run without recorded mode", asy
 }, 120_000);
 
 it("holds the Duo account read when a migration stage is pending and preserves the seed", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-duo-")));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-duo-")));
   let stop: (() => Promise<number>) | undefined;
   try {
     await seedStore("everyday", directory);
@@ -225,11 +225,11 @@ it("holds the Duo account read when a migration stage is pending and preserves t
     const stage = join(keys, `.${head.slice(0, -5)}.00000000-0000-4000-8000-0000000000d0.reenrol-head.canonical.tmp`);
     const pending = readFileSync(join(keys, head));
     writeFileSync(stage, pending, { mode: 0o600 });
-    const preview = await startPreview(directory);
-    stop = preview.stop;
+    const seeded = await startSeeded(directory);
+    stop = seeded.stop;
     assert.deepEqual(readFileSync(stage), pending);
     const before = storeFiles(directory);
-    const response = await fetch(`${preview.base}/api/v1/profile/account/duo-keys`);
+    const response = await fetch(`${seeded.base}/api/v1/profile/account/duo-keys`);
     assert.equal(response.status, 409);
     assert.equal(await refusalCode(response), "CREDENTIAL_OPERATION_PENDING");
     assert.deepEqual(storeFiles(directory), before);
@@ -242,17 +242,17 @@ it("holds the Duo account read when a migration stage is pending and preserves t
   }
 }, 120_000);
 
-it("accepts the signed-out preview scenario without signing up a person", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-signed-out-")));
+it("accepts the signed-out seeded scenario without signing up a person", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-signed-out-")));
   let stop: (() => Promise<number>) | undefined;
   try {
     await seedStore("signed-out", directory);
     const before = storeFiles(directory);
-    const preview = await startPreview(directory);
-    stop = preview.stop;
-    const profile = PublicProfileStateSchema.parse(await preview.read("/api/v1/profile/state"));
+    const seeded = await startSeeded(directory);
+    stop = seeded.stop;
+    const profile = PublicProfileStateSchema.parse(await seeded.read("/api/v1/profile/state"));
     assert.deepEqual(profile, { state: "signed-out", signUpRequired: true });
-    assert.deepEqual(DashboardEnvironmentSchema.parse(await preview.read("/api/v1/environment")), { kind: "preview", scenario: "signed-out" });
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await seeded.read("/api/v1/environment")), { kind: "installed", profile: "development", scenario: "signed-out" });
     assert.deepEqual(storeFiles(directory), before);
     assert.equal(await stop(), 0);
     stop = undefined;

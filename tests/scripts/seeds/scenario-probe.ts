@@ -6,7 +6,7 @@ import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
+import { SEEDED_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -77,7 +77,7 @@ if (isDirectExecution(import.meta.url)) {
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
-  const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
+  const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
   const { rows, workbooks, messages, notices, environment, search, referenceGate } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),

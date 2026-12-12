@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,14 +11,14 @@ import { searchPartitionDay } from "../../../src/models/dashboard/search-calenda
 import { systemClock } from "../../../src/rules/time/clock.js";
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
-const entry = join(repository, "scripts/dev/preview.ts");
+const entry = join(repository, "scripts/dev/dashboard.ts");
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
 
-function preview(cwd: string, temporary: string, ...args: string[]) {
-  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry, ...args], {
+function seeded(cwd: string, temporary: string, ...args: string[]) {
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry, "--seeded", ...args], {
     cwd, env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -57,49 +57,54 @@ async function expectBuiltDashboard(url: string): Promise<void> {
 function makeScenarioBranch(holding: string): string {
   const source = join(holding, "source");
   git(holding, "clone", "--shared", "--quiet", repository, source);
-  git(source, "switch", "-c", "preview-scenario-branch");
+  git(source, "switch", "-c", "seeded-scenario-branch");
   const scenarios = join(source, "scripts/seeds/scenarios.ts");
   const contents = readFileSync(scenarios, "utf8");
   assert.ok(contents.includes("  empty: seedScenario"));
   writeFileSync(scenarios, contents.replace("  empty: seedScenario", '  "branch-only": seedScenario'));
   git(source, "add", "scripts/seeds/scenarios.ts");
-  git(source, "-c", "user.name=Preview", "-c", "user.email=preview@example.test", "commit", "-qm", "Name a scenario for this branch");
-  git(source, "switch", "--detach", "HEAD^");
+  git(source, "-c", "user.name=Seeded", "-c", "user.email=seeded@example.test", "commit", "-qm", "Name a scenario for this branch");
+  git(source, "switch", "-c", "staging", "HEAD^");
+  symlinkSync(join(repository, "node_modules"), join(source, "node_modules"), "junction");
   return source;
 }
 
-function previewPaths(temporary: string): string[] {
-  return readdirSync(temporary).filter(path => path.startsWith("relay-preview-"));
+function seededPaths(temporary: string): string[] {
+  return readdirSync(temporary).filter(path => path.startsWith("relay-seeded-"));
 }
 
 it("lists available values for an unknown ref or scenario and removes temporary data", async () => {
-  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-refusal-"));
+  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-refusal-"));
   try {
-    const unknownRef = await preview(repository, temporary, "--ref", "absent-preview-ref").closed;
+    const source = makeScenarioBranch(temporary);
+    const unknownRef = await seeded(source, temporary, "--ref", "absent-seeded-ref").closed;
     expect(unknownRef.code).toBe(1);
-    expect(unknownRef.stderr).toMatch(/PreviewRefNotFoundError.*absent-preview-ref.*HEAD/su);
-    const unknownScenario = await preview(repository, temporary, "--scenario", "absent-scenario").closed;
+    expect(unknownRef.stderr).toMatch(/SeededRefNotFoundError.*absent-seeded-ref.*HEAD/su);
+    const unknownScenario = await seeded(source, temporary, "--scenario", "absent-scenario").closed;
     expect(unknownScenario.code).toBe(1);
-    expect(unknownScenario.stderr).toMatch(/preview-seed-arguments.*empty, everyday, needs-you, signed-out/u);
-    expect(previewPaths(temporary)).toEqual([]);
+    expect(unknownScenario.stderr).toMatch(/seed-arguments.*absent-scenario.*empty, everyday, needs-you, signed-out/u);
+    expect(seededPaths(temporary)).toEqual([]);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 30_000);
 
 it("serves the checkout and a ref side by side and removes both launches on Ctrl-C", async () => {
-  const holding = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-command-proof-"));
-  const running: ReturnType<typeof preview>[] = [];
+  const holding = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-command-proof-"));
+  const running: ReturnType<typeof seeded>[] = [];
   try {
     const source = makeScenarioBranch(holding);
     const temporary = join(holding, "launches");
     mkdirSync(temporary);
     const worktrees = git(source, "worktree", "list", "--porcelain");
-    const current = preview(repository, temporary);
-    const branch = preview(source, temporary, "--ref", "preview-scenario-branch", "--scenario", "branch-only");
+    const current = seeded(source, temporary);
+    const branch = seeded(source, temporary, "--ref", "seeded-scenario-branch", "--scenario", "branch-only");
     running.push(current, branch);
     const [currentUrl, branchUrl] = await Promise.all([current.ready(), branch.ready()]);
     expect(currentUrl).not.toBe(branchUrl);
-    expect(previewPaths(temporary).filter(path => existsSync(join(temporary, path, "store", ".relay-preview-store")))).toHaveLength(2);
+    expect(seededPaths(temporary).filter(path => existsSync(join(temporary, path, "store", ".relay-seeded-store")))).toHaveLength(2);
     await Promise.all([expectBuiltDashboard(currentUrl), expectBuiltDashboard(branchUrl)]);
+    expect(await createDashboardClient({ baseUrl: currentUrl }).environment()).toEqual({
+      kind: "installed", profile: "staging", scenario: "everyday",
+    });
     const today = searchPartitionDay(systemClock.now());
     const currentDay = await createDashboardClient({ baseUrl: currentUrl }).dashboardDay(today);
     const branchDay = await createDashboardClient({ baseUrl: branchUrl }).dashboardDay(today);
@@ -110,7 +115,7 @@ it("serves the checkout and a ref side by side and removes both launches on Ctrl
     expect(git(source, "worktree", "list", "--porcelain")).toBe(worktrees);
     await expectBuiltDashboard(currentUrl);
     expect((await current.stop()).code).toBe(0);
-    expect(previewPaths(temporary)).toEqual([]);
+    expect(seededPaths(temporary)).toEqual([]);
   } finally {
     await Promise.all(running.map(launch => launch.stop()));
     rmSync(holding, { recursive: true, force: true });

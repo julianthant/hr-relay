@@ -4,7 +4,7 @@ import ts from "typescript";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { calledName, MEMBER, moduleScope } from "./preview-startup-scope.js";
 
-export const PREVIEW_ROOT = "src/backend/app/bootstrap/preview-dashboard.ts";
+export const SEEDED_ROOT = "src/backend/app/bootstrap/seeded-dashboard.ts";
 export const NODE_WORKER = "node:worker_threads Worker";
 const CONSTRUCTORS = new Set([
   "createCredentialStore", "createCanonicalCredentials", "createChatGptCredentialRepository", "createDuoCredentialStore",
@@ -138,7 +138,7 @@ function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFac
 }
 
 function ownerFor(path: string, node: ts.Node, enclosing: string, properties: ModuleFacts["properties"]): string {
-  if (path === PREVIEW_ROOT) return AT_LOAD;
+  if (path === SEEDED_ROOT) return AT_LOAD;
   const name = functionName(node);
   const property = propertyName(node);
   if (property === undefined) return name ?? enclosing;
@@ -222,13 +222,13 @@ function active(walk: Walk, path: string, facts: ModuleFacts, owner: string): bo
   return true;
 }
 
-export function previewStartupViolations(read: ReadSource): string[] {
+export function seededStartupViolations(read: ReadSource): string[] {
   const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), members: new Set(), violations: new Set() };
   const load = (path: string): void => {
     if (walk.modules.has(path)) return;
     walk.modules.set(path, moduleFacts(path, read(path))); walk.reached.add(`${path}#${AT_LOAD}`);
   };
-  load(PREVIEW_ROOT);
+  load(SEEDED_ROOT);
   let previousCount = 0;
   const progress = (): number => walk.modules.size + walk.reached.size + walk.globals.size + walk.members.size;
   while (previousCount !== progress()) {

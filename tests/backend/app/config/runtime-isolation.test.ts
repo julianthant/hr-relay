@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { describe,it,vi } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders, validatePreviewRuntime } from "../../../../src/backend/app/config/launch-workspace.js";
+import { SEEDED_FOLDER_MARKERS, seededViteCacheDirectory, reserveSeededFolders, validateSeededLaunch } from "../../../../src/backend/app/config/launch-workspace.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
 import { runtimeProfiles } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
@@ -44,62 +44,62 @@ describe("fixed application data", () => {
 });
 
 it.each(Object.values(runtimeProfiles).map(({ namespace }) => namespace))(
-  "refuses the %s installed workspace and its children for a preview",
+  "refuses the %s installed workspace and its children for a seeded launch",
   namespace => {
     const workspace = join(applicationDataWorkspace(undefined, "production"), "..", namespace);
     const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
-    for (const storeDirectory of [workspace, join(workspace, "preview")]) {
-      assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory }), {
-        name: "PreviewRuntimeRefusedError", field: "storeDirectory",
+    for (const storeDirectory of [workspace, join(workspace, "seeded")]) {
+      assert.throws(() => validateSeededLaunch({ ...launch, storeDirectory }), {
+        name: "SeededLaunchRefusedError", field: "storeDirectory",
       });
     }
   },
 );
 
-it.skipIf(process.platform === "win32")("refuses a preview store that overlaps an installed workspace under the temporary directory", () => {
-  const homeDirectory = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-home-"));
+it.skipIf(process.platform === "win32")("refuses a seeded store that overlaps an installed workspace under the temporary directory", () => {
+  const homeDirectory = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-seeded-home-"));
   try {
     const host = { platform: "linux", homeDirectory } as const;
-    const inside = join(applicationDataWorkspace(host, "staging"), "preview"), beside = join(homeDirectory, "preview");
+    const inside = join(applicationDataWorkspace(host, "staging"), "seeded"), beside = join(homeDirectory, "seeded");
     mkdirSync(inside, { recursive: true });
     mkdirSync(beside);
     const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
-    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: inside }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
-    assert.throws(() => validatePreviewRuntime({ ...launch, storeDirectory: homeDirectory }, host), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
-    assert.equal(validatePreviewRuntime({ ...launch, storeDirectory: beside }, host).storeDirectory, beside);
+    assert.throws(() => validateSeededLaunch({ ...launch, storeDirectory: inside }, host), { name: "SeededLaunchRefusedError", field: "storeDirectory" });
+    assert.throws(() => validateSeededLaunch({ ...launch, storeDirectory: homeDirectory }, host), { name: "SeededLaunchRefusedError", field: "storeDirectory" });
+    assert.equal(validateSeededLaunch({ ...launch, storeDirectory: beside }, host).storeDirectory, beside);
   } finally {
     rmSync(homeDirectory, { recursive: true, force: true });
   }
 });
 
-const previewLaunch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
+const seededLaunch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102 };
 
-function refusesPreviewStore(storeDirectory: string, reason: string): void {
-  assert.throws(() => validatePreviewRuntime({ ...previewLaunch, storeDirectory }), (error: unknown) =>
-    error instanceof Error && error.name === "PreviewRuntimeRefusedError" && error.cause instanceof Error && error.cause.message === reason);
+function refusesSeededStore(storeDirectory: string, reason: string): void {
+  assert.throws(() => validateSeededLaunch({ ...seededLaunch, storeDirectory }), (error: unknown) =>
+    error instanceof Error && error.name === "SeededLaunchRefusedError" && error.cause instanceof Error && error.cause.message === reason);
 }
 
 it.each([
-  { kind: "preview store", marker: PREVIEW_FOLDER_MARKERS.store, selfAdmitted: true },
-  { kind: "preview Vite cache", marker: PREVIEW_FOLDER_MARKERS.cache, selfAdmitted: false },
-  { kind: "preview reservation", marker: PREVIEW_FOLDER_MARKERS.reservation, selfAdmitted: false },
+  { kind: "seeded store", marker: SEEDED_FOLDER_MARKERS.store, selfAdmitted: true },
+  { kind: "seeded Vite cache", marker: SEEDED_FOLDER_MARKERS.cache, selfAdmitted: false },
+  { kind: "seeded reservation", marker: SEEDED_FOLDER_MARKERS.reservation, selfAdmitted: false },
   { kind: "disposable profile workspace", marker: DISPOSABLE_PROFILE_CLONE_MARKER, selfAdmitted: false },
-])("admits a preview store by the $kind marker on itself and on every ancestor, under any temporary root", ({ marker, selfAdmitted }) => {
+])("admits a seeded store by the $kind marker on itself and on every ancestor, under any temporary root", ({ marker, selfAdmitted }) => {
   const temporary = realpathSync(os.tmpdir());
-  const owned = mkdtempSync(join(temporary, "relay-preview-owned-")), nestedRoot = join(owned, "deps"), inside = join(nestedRoot, "preview");
-  const sibling = mkdtempSync(join(temporary, "relay-preview-sibling-")), ordinary = join(sibling, "preview");
+  const owned = mkdtempSync(join(temporary, "relay-seeded-owned-")), nestedRoot = join(owned, "deps"), inside = join(nestedRoot, "seeded");
+  const sibling = mkdtempSync(join(temporary, "relay-seeded-sibling-")), ordinary = join(sibling, "seeded");
   try {
     mkdirSync(inside, { recursive: true });
     mkdirSync(ordinary);
     writeFileSync(join(owned, marker), "", { mode: 0o600 });
-    refusesPreviewStore(inside, "preview-store-inside-an-owned-folder");
-    if (selfAdmitted) assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: owned }).storeDirectory, owned);
-    else refusesPreviewStore(owned, "preview-store-is-another-owned-folder");
-    assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
+    refusesSeededStore(inside, "seeded-store-inside-an-owned-folder");
+    if (selfAdmitted) assert.equal(validateSeededLaunch({ ...seededLaunch, storeDirectory: owned }).storeDirectory, owned);
+    else refusesSeededStore(owned, "seeded-store-is-another-owned-folder");
+    assert.equal(validateSeededLaunch({ ...seededLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, nestedRoot);
-    refusesPreviewStore(inside, "preview-store-inside-an-owned-folder");
+    refusesSeededStore(inside, "seeded-store-inside-an-owned-folder");
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, sibling);
-    assert.equal(validatePreviewRuntime({ ...previewLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
+    assert.equal(validateSeededLaunch({ ...seededLaunch, storeDirectory: ordinary }).storeDirectory, ordinary);
   } finally {
     vi.unstubAllEnvs();
     rmSync(owned, { recursive: true, force: true });
@@ -107,45 +107,45 @@ it.each([
   }
 });
 
-it("refuses unmarked content in a preview store, keeps owned folders outside it and removes only folders its launch still marks", () => {
-  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-")), reservation = `${store}.preview-running`;
-  const preview = { ...previewLaunch, storeDirectory: store }, nonce = `launch-${process.pid}`, cache = previewViteCacheDirectory(nonce);
+it("refuses unmarked content in a seeded store, keeps owned folders outside it and removes only folders its launch still marks", () => {
+  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-seeded-")), reservation = `${store}.seeded-running`;
+  const seeded = { ...seededLaunch, storeDirectory: store }, nonce = `launch-${process.pid}`, cache = seededViteCacheDirectory(nonce);
   try {
     writeFileSync(join(store, "notes.txt"), "");
-    refusesPreviewStore(store, "preview-store-holds-unmarked-content");
+    refusesSeededStore(store, "seeded-store-holds-unmarked-content");
     rmSync(join(store, "notes.txt"));
 
-    const release = reservePreviewFolders(validatePreviewRuntime(preview), nonce);
-    assert.deepEqual(readdirSync(store), [PREVIEW_FOLDER_MARKERS.store]);
-    assert.deepEqual([readdirSync(reservation), readdirSync(cache)], [[PREVIEW_FOLDER_MARKERS.reservation], [PREVIEW_FOLDER_MARKERS.cache]]);
-    assert.throws(() => reservePreviewFolders(preview, "another-launch"), { name: "PreviewRuntimeRefusedError", field: "storeDirectory" });
-    refusesPreviewStore(reservation, "preview-store-is-another-owned-folder");
-    refusesPreviewStore(cache, "preview-store-is-another-owned-folder");
+    const release = reserveSeededFolders(validateSeededLaunch(seeded), nonce);
+    assert.deepEqual(readdirSync(store), [SEEDED_FOLDER_MARKERS.store]);
+    assert.deepEqual([readdirSync(reservation), readdirSync(cache)], [[SEEDED_FOLDER_MARKERS.reservation], [SEEDED_FOLDER_MARKERS.cache]]);
+    assert.throws(() => reserveSeededFolders(seeded, "another-launch"), { name: "SeededLaunchRefusedError", field: "storeDirectory" });
+    refusesSeededStore(reservation, "seeded-store-is-another-owned-folder");
+    refusesSeededStore(cache, "seeded-store-is-another-owned-folder");
 
-    writeFileSync(join(reservation, PREVIEW_FOLDER_MARKERS.reservation), "another-launch");
+    writeFileSync(join(reservation, SEEDED_FOLDER_MARKERS.reservation), "another-launch");
     release();
     assert.deepEqual([existsSync(cache), existsSync(reservation)], [false, true]);
     rmSync(reservation, { recursive: true });
     writeFileSync(join(store, "kept.txt"), "");
-    reservePreviewFolders(validatePreviewRuntime(preview), nonce)();
-    assert.deepEqual([existsSync(cache), existsSync(reservation), readdirSync(store).sort()], [false, false, [PREVIEW_FOLDER_MARKERS.store, "kept.txt"]]);
+    reserveSeededFolders(validateSeededLaunch(seeded), nonce)();
+    assert.deepEqual([existsSync(cache), existsSync(reservation), readdirSync(store).sort()], [false, false, [SEEDED_FOLDER_MARKERS.store, "kept.txt"]]);
   } finally {
     for (const path of [store, reservation, cache]) rmSync(path, { recursive: true, force: true });
   }
 });
 
 it.each([false, true])("preserves the supplied store when cache creation fails (marked: %s)", marked => {
-  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-preview-"));
-  const preview = { ...previewLaunch, storeDirectory: store };
-  const nonce = store, cache = previewViteCacheDirectory(nonce);
-  const reservation = `${store}.preview-running`, marker = join(store, PREVIEW_FOLDER_MARKERS.store);
+  const store = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-seeded-"));
+  const seeded = { ...seededLaunch, storeDirectory: store };
+  const nonce = store, cache = seededViteCacheDirectory(nonce);
+  const reservation = `${store}.seeded-running`, marker = join(store, SEEDED_FOLDER_MARKERS.store);
   try {
     if (marked) writeFileSync(marker, "original marker");
     mkdirSync(cache);
-    assert.throws(() => reservePreviewFolders(validatePreviewRuntime(preview), nonce), {
-      name: "PreviewRuntimeRefusedError", field: "launch",
+    assert.throws(() => reserveSeededFolders(validateSeededLaunch(seeded), nonce), {
+      name: "SeededLaunchRefusedError", field: "launch",
     });
-    assert.deepEqual(readdirSync(store), marked ? [PREVIEW_FOLDER_MARKERS.store] : []);
+    assert.deepEqual(readdirSync(store), marked ? [SEEDED_FOLDER_MARKERS.store] : []);
     if (marked) assert.equal(readFileSync(marker, "utf8"), "original marker");
     assert.deepEqual(readdirSync(cache), []);
     assert.equal(existsSync(reservation), false);

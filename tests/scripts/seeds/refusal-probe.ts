@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { everydayHistory } from "../../../scripts/seeds/everyday.js";
 import { signUpSeedProfile } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
-import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
+import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, SEEDED_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { useCopySigninFixtureWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -18,9 +18,9 @@ const REFUSAL_CASES = ["unmarked", "symlinked-marker", "installed-workspace", "m
 type RefusalCase = (typeof REFUSAL_CASES)[number];
 /** The refusal each destination must raise, by message fragment. */
 export const REFUSALS: Readonly<Record<RefusalCase, string>> = {
-  unmarked: "preview-store-holds-unmarked-content",
+  unmarked: "seeded-store-holds-unmarked-content",
   "symlinked-marker": "preview-seed-destination-refused",
-  "installed-workspace": "preview-store-must-be-a-canonical-temporary-directory",
+  "installed-workspace": "seeded-store-must-be-a-canonical-temporary-directory",
   "mismatched-workspace": "preview-seed-destination-refused",
   "shared-admission": "runtime-admission: exclusive offline admission required",
 };
@@ -29,7 +29,7 @@ const now = new Date("2026-11-24T20:00:00.000Z");
 const temporaryDirectory = () => realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "relay-refusal-")));
 
 function prepare(refusal: RefusalCase) {
-  const directory = temporaryDirectory(), marker = join(directory, PREVIEW_FOLDER_MARKERS.store);
+  const directory = temporaryDirectory(), marker = join(directory, SEEDED_FOLDER_MARKERS.store);
   if (refusal === "symlinked-marker") {
     writeFileSync(join(directory, "target"), "");
     symlinkSync(join(directory, "target"), marker);
@@ -37,7 +37,7 @@ function prepare(refusal: RefusalCase) {
   if (refusal === "installed-workspace") return { directory, workspace: installedApplicationDataWorkspace(currentApplicationDataHostFacts(), "production") };
   if (refusal !== "mismatched-workspace") return { directory, workspace: directory };
   const other = temporaryDirectory();
-  writeFileSync(join(other, PREVIEW_FOLDER_MARKERS.store), "", { mode: 0o600 });
+  writeFileSync(join(other, SEEDED_FOLDER_MARKERS.store), "", { mode: 0o600 });
   return { directory, workspace: other, other };
 }
 

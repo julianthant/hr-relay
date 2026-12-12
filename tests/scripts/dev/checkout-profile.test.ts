@@ -59,3 +59,14 @@ it.each(["main", "task/example/branch"])("refuses the copy launcher on %s", bran
   const path = checkout(branch);
   assertProfileRefusal(path, "CheckoutProfileMissingError", `${branch} in checkout ${path} has no profile`);
 });
+
+it.each(["staging", "development", "task/example/branch"])("seeds %s without opening a copy", branch => {
+  expect(launchOptionsFromArguments(["--seeded"], checkout(branch))).toEqual({
+    branch, scenario: "everyday", profile: branch === "staging" ? "staging" : "development",
+  });
+});
+
+it("refuses a seeded production checkout before building", () => {
+  const path = checkout("main");
+  assert.throws(() => launchOptionsFromArguments(["--seeded"], path), { name: "SeededLaunchRefusedError" });
+});

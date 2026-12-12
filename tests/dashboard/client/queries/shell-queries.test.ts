@@ -23,7 +23,7 @@ it("resumes search with an opaque cursor and accepts the lane's JSON response", 
 
 it.each([
   [{ kind: "installed", profile: "staging" }],
-  [{ kind: "preview", scenario: "needs-you" }],
+  [{ kind: "installed", profile: "development", scenario: "needs-you" }],
 ])("reads the served environment %j", async environment => {
   const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async input => {
     assert.equal(new URL(String(input)).pathname, "/api/v1/environment");
@@ -34,7 +34,7 @@ it.each([
 
 it.each([
   [{ kind: "installed" }],
-  [{ kind: "preview", scenario: "" }],
+  [{ kind: "installed", profile: "development", scenario: "" }],
   [{ kind: "installed", profile: "production", scenario: "everyday" }],
 ])("refuses an environment the backend did not fully serve %j", async environment => {
   const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async () => Response.json(environment) });

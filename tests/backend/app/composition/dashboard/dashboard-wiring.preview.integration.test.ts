@@ -87,7 +87,7 @@ vi.mock("node:child_process", async importOriginal => {
   const url = `data:text/javascript,${encodeURIComponent(probe)}`;
   return { ...child, spawn(command: string, args: readonly string[], options?: SpawnOptions) {
     const entry = args.at(-1);
-    const launch = inspectSeed.enabled && entry?.endsWith("preview-dashboard.ts") === true
+    const launch = inspectSeed.enabled && entry?.endsWith("seeded-dashboard.ts") === true
       ? [...args.slice(0, -1), "--import", url, entry] : args;
     return options === undefined ? child.spawn(command, launch) : child.spawn(command, launch, options);
   } };
@@ -167,7 +167,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const nativeNote = "Preview fixture retained note";
     seedTimelineNote(fixture, run.envelope, nativeNote);
     const { profileId } = fixture.admission.profileBinding;
-    writeFileSync(join(fixture.workspace, ".relay-preview-store"), "everyday", { mode: 0o600 });
+    writeFileSync(join(fixture.workspace, ".relay-seeded-store"), "everyday", { mode: 0o600 });
     const earlier = new Date(now.getTime() - 86_400_000);
     const scenario = everydayHistory(earlier, profileId);
     const archiveNoticeId = NotificationIdSchema.parse(uuidOf(4281));
@@ -187,7 +187,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const ports = await previewPorts();
     inspectSeed.enabled = true;
     try {
-      stopped = runDevDashboard({ preview: { storeDirectory: fixture.workspace, ...ports }, signals,
+      stopped = runDevDashboard({ seeded: { storeDirectory: fixture.workspace, ...ports }, signals,
         webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
     } finally { inspectSeed.enabled = false; }
     const base = `http://127.0.0.1:${ports.backendPort}/api/v1`;
@@ -201,7 +201,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.equal(profile.profileId, profileId);
     assert.ok(profile.account);
     assert.equal(profile.account.name, "Fixture Example");
-    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/environment")), { kind: "preview", scenario: "everyday" });
+    assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/environment")), { kind: "installed", profile: "development", scenario: "everyday" });
     const bootstrap = FrontendBootstrapWireSchema.parse(await read("/bootstrap"));
     assert.equal(bootstrap.actor.label, "Fixture Example");
     const queue = DashboardDayWireSchema.parse(await read(`/dashboard?day=${searchPartitionDay(now)}`));
