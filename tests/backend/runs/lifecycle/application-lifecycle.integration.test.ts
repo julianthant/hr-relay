@@ -1,5 +1,6 @@
 import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture as parkedFixture, positive } from "./run-record-service.parked-write-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { createReadModel } from "../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, it, vi } from "vitest";
@@ -228,6 +229,43 @@ async function pendingQuitWorld(queueError?: Error) {
   return { f, lifecycle, failures, runtime, stuck, waiting, acknowledgeStuck, usedHistory, quits: () => quits,
     replayQuit: () => commands.submit(request), reported };
 }
+
+it("observes an accepted quit through a rebuild deadline without another command", async () => {
+  const f = await settingsFixture(); cleanups.push(f.close);
+  const { runtime, kernel } = applicationKernel(f);
+  const host = createReadModel(() => {});
+  const requestQuit = vi.fn(), onFailure = vi.fn();
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: host.readModel, requestQuit, onFailure });
+  const commands = createDashboardCommandService({ kernel, quitAccepted: lifecycle.quitAccepted,
+    projection: { ingestAuthority() { assert.fail("unexpected ingest"); }, refreshRun() { assert.fail("unexpected run"); } } });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  cleanups.push(() => { vi.useRealTimers(); }, lifecycle.dispose);
+  const commandId = randomUUID();
+  const result = await commands.submit({ commandId, family: "application", type: "pause-all-and-quit",
+    requestedBy: "local-operator", source: "dashboard", requestedAt: f.clock.now().toISOString(),
+    target: { runtimeGeneration: runtime.generation }, payload: { confirmed: true, targets: [] } });
+  assert.equal(result.state, "applied");
+  assert.equal(f.database.authority.runs.quitAdmission(), commandId);
+  const seq = f.database.changes.capturedChangeKey().changeLogSeq;
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  cleanups.push(() => { timeout.mockRestore(); });
+  await vi.advanceTimersByTimeAsync(0);
+  assert.equal(host.readModel.position().state, "rebuilding");
+  assert.equal(timeout.mock.calls[0]?.[0], 10_000);
+  deadline.abort(new DOMException("Read deadline expired", "TimeoutError"));
+  await vi.advanceTimersByTimeAsync(100);
+  assert.equal(requestQuit.mock.calls.length, 0);
+  assert.equal(onFailure.mock.calls.length, 1);
+  const source = lifecycleModel(f.database);
+  await source.whenAt(seq, AbortSignal.timeout(5_000));
+  const body = source.body("lifecycle");
+  assert.ok(body);
+  host.publish({ state: "live", seq, acknowledged: 0, removed: [], views: [{ key: "lifecycle", pinned: false, body: body.body }] });
+  await vi.advanceTimersByTimeAsync(200);
+  assert.equal(requestQuit.mock.calls.length, 1);
+  assert.equal(f.database.changes.capturedChangeKey().changeLogSeq, seq);
+});
 
 it("refuses to quit when a claimed run has a terminal scalar state", async () => {
   const { f, stuck, quits, failures } = await pendingQuitWorld();
