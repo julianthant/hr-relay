@@ -10,37 +10,41 @@ import type { DashboardDayLane, createRunQueueProjection } from "../run-queue-pr
 type Projection = Parameters<typeof createRunQueueProjection>[0];
 type Options = Parameters<DashboardDayLane["read"]>[1];
 
-async function openQueueBody(model: ReadModel, key: `queue-day:${string}`, signal: AbortSignal,
-  { minimum, queue }: { minimum: number; queue: QueueInput }) {
+function unexpired(validUntil: number | undefined): boolean {
+  return validUntil === undefined || validUntil > systemClock.nowMs();
+}
+
+async function openQueueBody(model: ReadModel, key: `queue-day:${string}`, options: Options, queue: QueueInput) {
+  const owner = new AbortController();
+  const signal = options.signal === undefined ? owner.signal : AbortSignal.any([owner.signal, options.signal]);
+  const deadline = setTimeout(() => owner.abort(), 10_000);
+  const minimum = options.minimumSeq ?? 0;
   const openDay = model.open.bind(model);
-  for (;;) {
-    if (model.position().seq < minimum) await model.whenAt(minimum, signal);
-    await openDay(key, signal, queue);
-    const ready = model.body(key);
-    if (ready !== undefined && ready.seq >= minimum) return ready;
+  try {
+    for (;;) {
+      if (model.position().seq < minimum) await model.whenAt(minimum, signal);
+      await openDay(key, signal, queue);
+      const ready = model.body(key);
+      if (ready !== undefined && ready.seq >= minimum && unexpired(ready.validUntil)) return ready;
+    }
+  } finally {
+    clearTimeout(deadline);
+    owner.abort();
   }
 }
 
 export async function readQueueDay(model: ReadModel, day: string, options: Options, input: { revision: number; facts: unknown }) {
   const key = `queue-day:${LocalDateSchema.parse(day)}${options.omitMonthCounts === true ? ":rows" : ""}` as const;
-  const owner = new AbortController();
-  const signals = [owner.signal, AbortSignal.timeout(10_000)];
-  if (options.signal !== undefined) signals.push(options.signal);
-  const signal = AbortSignal.any(signals);
-  try {
-    const minimum = options.minimumSeq ?? 0;
-    let ready = model.body(key);
-    if (signal.aborted || ready === undefined || ready.processRevision !== input.revision
-      || ready.seq < minimum || (ready.validUntil !== undefined && ready.validUntil <= systemClock.nowMs())) {
-      const queue = { revision: input.revision, facts: JSON.stringify(input.facts) };
-      ready = await openQueueBody(model, key, signal, { minimum, queue });
-    }
-    const { body, generation, processRevision, validUntil } = ready;
-    return { body, processRevision: processRevision ?? null, current: () => {
-      const position = model.position();
-      return position.state === "live" && position.generation === generation && (validUntil === undefined || validUntil > systemClock.nowMs());
-    } };
-  } finally { owner.abort(); }
+  let ready = model.body(key);
+  if (options.signal?.aborted === true || ready === undefined || ready.processRevision !== input.revision
+    || ready.seq < (options.minimumSeq ?? 0) || !unexpired(ready.validUntil)) {
+    ready = await openQueueBody(model, key, options, { revision: input.revision, facts: JSON.stringify(input.facts) });
+  }
+  const { body, generation, processRevision, validUntil } = ready;
+  return { body, processRevision: processRevision ?? null, current: () => {
+    const position = model.position();
+    return position.state === "live" && position.generation === generation && unexpired(validUntil);
+  } };
 }
 
 const days = new WeakMap<object, string>();

@@ -22,8 +22,12 @@ export interface ReadModel {
 }
 
 const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
-function unavailable(cause?: unknown): Error {
-  return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
+export class DashboardReadModelError extends Error {
+  readonly code = failureCode;
+  constructor(cause?: unknown) {
+    super(ERROR_CATALOG[failureCode].text, { cause });
+    this.name = "DashboardReadModelError";
+  }
 }
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey; readonly queue?: QueueInput };
@@ -33,7 +37,7 @@ interface Host {
   issued: number;
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
-  readonly pending: Set<() => void>;
+  readonly pending: Set<(failed?: readonly ViewKey[]) => void>;
   readonly opens: Map<ViewKey, number>;
   readonly send: (request: ModelRequest) => void;
 }
@@ -55,9 +59,10 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   return new Promise((resolve, reject) => {
     let mine = Infinity;
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
-    const abort = () => { finish(); reject(unavailable(signal.reason)); };
-    const settle = () => {
-      if (host.position.state === "degraded") { finish(); reject(unavailable()); return; }
+    const abort = () => { finish(); reject(new DashboardReadModelError(signal.reason)); };
+    const settle = (failed?: readonly ViewKey[]) => {
+      const refused = request.kind === "model-open" && host.acknowledged >= mine && failed?.includes(request.key);
+      if (host.position.state === "degraded" || refused === true) { finish(); reject(new DashboardReadModelError()); return; }
       const value = read(mine);
       if (value !== undefined) { finish(); resolve(value); }
     };
@@ -66,7 +71,7 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     host.pending.add(settle);
     signal.addEventListener("abort", abort, { once: true });
     try { mine = issue(host, request); settle(); }
-    catch (error) { finish(); reject(unavailable(error)); }
+    catch (error) { finish(); reject(new DashboardReadModelError(error)); }
   });
 }
 
@@ -105,7 +110,7 @@ function publish(host: Host, frame: ModelFrame): void {
     host.acknowledged = 0;
     host.position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
   }
-  for (const settle of host.pending) settle();
+  for (const settle of host.pending) settle(frame.state === "live" ? frame.failed : undefined);
 }
 
 function reopen(host: Host): void {

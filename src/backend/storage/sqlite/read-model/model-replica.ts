@@ -2,7 +2,7 @@ import { runClaim } from "../../../../models/run/record.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
-import { AuthoritySnapshotChangedError } from "../authority-errors.js";
+import { AuthoritySnapshotChangedError, isAuthorityInspectionIntegrityFailure } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
@@ -68,12 +68,22 @@ export type QueueView = (input: { entities: ModelEntities; key: string; seq: num
   value: unknown; validUntil?: number;
 };
 
-function queueBody(replica: Replica, entities: ModelEntities, key: ViewKey, pinned: boolean): ViewBody | undefined {
+const QUEUE_FAILED = Symbol("queue-render-failed");
+type RenderedView = ViewBody | typeof QUEUE_FAILED | undefined;
+
+function queueBody(replica: Replica, entities: ModelEntities, key: ViewKey, pinned: boolean): RenderedView {
   const { queueView, cursor, queue } = replica;
   if (queueView === undefined || cursor === undefined) throw new Error("dashboard-queue-view-unregistered");
-  const result = currentHistoryView(replica, () => queueView({ entities, key, seq: cursor.seq, ...(queue === undefined ? {} : { queue }) }));
-  if (result === HISTORY_MOVED) return undefined;
-  return { key, pinned, body: JSON.stringify(result.value), processRevision: queue?.revision ?? 0, validUntil: result.validUntil };
+  const result = currentHistoryView<RenderedView>(replica, () => {
+    try {
+      const view = queueView({ entities, key, seq: cursor.seq, ...(queue === undefined ? {} : { queue }) });
+      return { key, pinned, body: JSON.stringify(view.value), processRevision: queue?.revision ?? 0, validUntil: view.validUntil };
+    } catch (error) {
+      if (error instanceof AuthoritySnapshotChangedError || error instanceof ModelSourceMovedError || isAuthorityInspectionIntegrityFailure(error)) throw error;
+      return QUEUE_FAILED;
+    }
+  });
+  return result === HISTORY_MOVED ? undefined : result;
 }
 
 const QUEUE_TABLES = new Set(["worker_slots", "worker_pools", "run_batches", "auth_leases", "commands", "command_audits",
@@ -137,7 +147,7 @@ function addActiveViews(dirty: Set<ViewKey>, id: string): void {
   dirty.add(`run-panel:${id}`);
 }
 
-function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewBody | undefined {
+function renderView(replica: Replica, model: ModelEntities, key: ViewKey): RenderedView {
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
@@ -150,12 +160,19 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
+function discardedOnRelease(replica: Replica, key: ViewKey): boolean {
+  if (replica.opened.has(key)) return false;
+  return key.startsWith("startup:") || (replica.releasing.has(key) && !replica.observed.has(key));
+}
+
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
-  const { dirty, bodies, observed, opened } = replica;
+  const { dirty, bodies, observed } = replica;
+  const failed: ViewKey[] = [];
   const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
   for (const key of dirty) {
-    const released = key.startsWith("startup:") && !opened.has(key);
+    const released = discardedOnRelease(replica, key);
     const item = released ? undefined : renderView(replica, model, key);
+    if (item === QUEUE_FAILED) { failed.push(key); removed.add(key); continue; }
     if (item !== undefined) { rendered.push(item); continue; }
     if (!released) retry.add(key);
     removed.add(key);
@@ -169,7 +186,7 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   replica.releasing.clear();
   for (const key of retry) dirty.add(key);
   if (rebuildExpired(replica)) { invalidate(replica, true); return; }
-  replica.emit({ state: "live", seq, views, removed: [...removed], acknowledged: replica.acknowledged });
+  replica.emit({ state: "live", seq, views, removed: [...removed], ...(failed.length === 0 ? {} : { failed }), acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
 

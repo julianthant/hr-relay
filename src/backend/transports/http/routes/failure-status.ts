@@ -1,3 +1,4 @@
+import { DashboardReadModelError } from "../../../storage/sqlite/read-model/read-model.js";
 import { ReadLaneRestartedError, ReadSupersededError } from "../../../storage/sqlite/dashboard-read-host.js";
 import { ERROR_CATALOG,createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { CredentialMaintenanceHold } from "../../../storage/configuration/canonical-credential-store.js";
@@ -38,7 +39,6 @@ export class MalformedCommandJsonError extends Error {
   }
 }
 
-// Map status by typed refusal kind, never by substrings in an error message.
 export function failureStatus(
   error: unknown,
 ): { status: 400 | 403 | 404 | 409 | 500 | 503; body: Record<string, unknown> } {
@@ -62,7 +62,7 @@ export function failureStatus(
   if (error instanceof ReadSupersededError) return { status: 409, body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };
   if (error instanceof ReadLaneRestartedError) return { status: 409, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
   if (error instanceof AuthoritySnapshotChangedError) return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
-  if (error instanceof DashboardSnapshotOvertakenError) return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
+  if (error instanceof DashboardSnapshotOvertakenError || error instanceof DashboardReadModelError) return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
   if (error instanceof DashboardReadFailedError) return { status: 500, body: wireError("DASHBOARD_READ_FAILED", ERROR_CATALOG.DASHBOARD_READ_FAILED.text, false) };
   if (error instanceof ActivitySnapshotError) return { status: 409, body: wireError(error.code, error.message, false) };
   if (error instanceof ActivityPopulationError) return { status: error.code === "ACTIVITY_POPULATION_RANGE_INVALID" || error.code === "ACTIVITY_POPULATION_BROWSE_INVALID" ? 400 : error.code === "ACTIVITY_POPULATION_SOURCE_MISMATCH" ? 500 : 409, body: wireError(error.code, error.message, false) };

@@ -19,7 +19,7 @@ export const ModelFrameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("rebuilding") }),
   z.strictObject({ state: z.literal("degraded") }),
   z.strictObject({ state: z.literal("live"), seq: z.int().nonnegative(), views: z.array(ViewBodySchema), removed: z.array(ViewKeySchema),
-    acknowledged: z.int().nonnegative() }),
+    failed: z.array(ViewKeySchema).optional(), acknowledged: z.int().nonnegative() }),
 ]);
 export type ModelFrame = z.infer<typeof ModelFrameSchema>;
 

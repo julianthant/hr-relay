@@ -79,6 +79,7 @@ it("returns a retryable model error when the dashboard GET reaches the rebuild d
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const response = h.app.request("/api/v1/dashboard?day=2026-09-09");
+    await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(9_999);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "model-open" }));
     assert.equal(send.mock.calls.length, 1);
