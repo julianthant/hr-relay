@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,13 +8,15 @@ import { z } from "zod";
 import type { Capture } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
 import { createHeapProbe, readHeapBreakdown } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoint-run.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
 vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
-  withCheckpointStore: (_mode: unknown, use: (store: object) => Promise<unknown>) => use({ workspace: "unused", retainClone: vi.fn() }),
+  withCheckpointStore: (_mode: unknown, use: (store: object) => Promise<unknown>) => use({
+    workspace: "unused", retainClone: vi.fn(), targets: { data: "copy", logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } },
+  }),
 }));
 vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
 
@@ -26,6 +29,7 @@ const traceEvents = [
 ];
 const outputs: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const path of outputs.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -111,16 +115,69 @@ async function launch(directory: string, scenario: string) {
   return { reads, longTasks: [], dayStream: { requestEpochMs: 102, responseEpochMs: 103 } };
 }
 
+function traceBrowser(scenario: string) {
+  const ended = Promise.withResolvers<void>();
+  const closed = vi.fn();
+  const cdp = Object.assign(new EventEmitter(), { send(method: string) {
+    if (method === "Tracing.end") {
+      cdp.emit("Tracing.dataCollected", { value: traceEvents });
+      if (!scenario.startsWith("unfinished")) cdp.emit("Tracing.tracingComplete", { dataLossOccurred: false });
+      ended.resolve();
+    }
+    return Promise.resolve();
+  } });
+  const locator = { first: () => ({ waitFor: vi.fn() }), waitFor: vi.fn() };
+  const page = {
+    setDefaultTimeout: vi.fn(), on: vi.fn(), goto: vi.fn(), locator: () => locator, getByRole: () => ({ click: vi.fn() }),
+    evaluate: (_callback: unknown, arg: unknown) => typeof arg === "string" ? [] : 1,
+  };
+  const context = { addInitScript: vi.fn(), newCDPSession: () => cdp };
+  browser.mockImplementation(async ({ probeSocket, signal }: { probeSocket: string; signal: AbortSignal }, use: (session: object) => Promise<unknown>) => {
+    const walk = await launch(probeSocket, scenario);
+    if (!probeSocket.includes("relay-checkpoint-profiled-")) return walk;
+    try { return await use({ page, context, signal, origin: "http://127.0.0.1" }); }
+    finally { closed(); }
+  });
+  return { cdp, ended: ended.promise, closed };
+}
+
 function run(scenario: string) {
   const output = mkdtempSync(join(tmpdir(), "checkpoint-run-"));
   outputs.push(output);
-  for (const screen of CHECKPOINT_SCREENS) writeFileSync(join(output, checkpointTraceFile(screen)), JSON.stringify({ traceEvents }));
-  browser.mockImplementation(({ probeSocket }: { probeSocket: string }) => launch(probeSocket, scenario));
+  const trace = traceBrowser(scenario);
+  const stop = new AbortController();
   const result = runCheckpointCommand({ kind: "copy", profile: "development" }, {
-    shape: "tsx", output, runs: 1, warmReads: 1, signal: AbortSignal.timeout(5000),
+    shape: "tsx", output, runs: 1, warmReads: 1, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]),
   });
-  return { output, result };
+  return { output, result, stop, ...trace };
 }
+
+it.each(["no lane", "exited"])("ignores valid leftover profiles for %s", async scenario => {
+  const { output, result } = run(scenario);
+  writeFileSync(join(output, "lane-search-99.cpuprofile"), JSON.stringify(cpu));
+  writeFileSync(join(output, "heap-ready-worker-99.heapprofile"), JSON.stringify(heap));
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).not.toContain("Read lane search-99");
+  expect(report).not.toContain("Live heap at ready, worker-99");
+  expect(report).toContain("Live heap at ready, main");
+  if (scenario === "exited") expect(report).toContain("Read lane search-1");
+});
+
+it.each(["abort", "timeout"])("cleans up a trace without completion on %s before writing reports", async reason => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { output, result, stop, cdp, ended, closed } = run(`unfinished ${reason}`);
+  await Promise.race([ended, result]);
+  const failure = expect(result).rejects.toThrow("checkpoint-trace-incomplete: trace-queue.json");
+  if (reason === "abort") stop.abort();
+  else await vi.advanceTimersByTimeAsync(60_000);
+  await failure;
+  expect(closed).toHaveBeenCalledOnce();
+  expect(cdp.listenerCount("Tracing.tracingComplete")).toBe(0);
+  expect(cdp.listenerCount("Tracing.dataCollected")).toBe(0);
+  expect(existsSync(join(output, "report.json"))).toBe(false);
+  expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+});
 
 it.each([
   ["lane", "lane-search-2.cpuprofile"], ["worker", "heap-ready-relay-dashboard-read-search.heapprofile"],
