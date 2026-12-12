@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { describe,it,vi } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders, validatePreviewRuntime } from "../../../../src/backend/app/config/launch-workspace.js";
+import { branchProfilesRoot, currentApplicationDataHostFacts, PREVIEW_FOLDER_MARKERS, previewViteCacheDirectory, reservePreviewFolders, validatePreviewRuntime } from "../../../../src/backend/app/config/launch-workspace.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
 import { runtimeProfiles } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
@@ -182,9 +182,12 @@ describe("disposable profile startup", () => {
     }
   });
 
-  it("refuses the real development workspace at bootstrap", async () => {
+  it.each([
+    ["development", applicationDataWorkspace(undefined, "development")],
+    ["branch", join(branchProfilesRoot(currentApplicationDataHostFacts()), "branch-example")],
+  ] as const)("refuses the real %s workspace at bootstrap", async (_, path) => {
     vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
-    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", applicationDataWorkspace(undefined, "development"));
+    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", path);
     vi.resetModules();
     try {
       await assert.rejects(import("../../../../src/backend/app/config/runtime-isolation.js"), (error: unknown) =>

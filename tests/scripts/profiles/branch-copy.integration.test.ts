@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +15,9 @@ afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: 
 function fixture() {
   const homeDirectory = realpathSync(mkdtempSync(join(tmpdir(), "branch-copy-")));
   homes.push(homeDirectory);
-  const host = { platform: "darwin", homeDirectory } as const;
+  const host = process.platform === "win32"
+    ? { platform: "win32", localAppData: homeDirectory } as const
+    : { platform: "darwin", homeDirectory } as const;
   const source = installedApplicationDataWorkspace(host, "development");
   for (const file of rehearsalControlFiles) {
     mkdirSync(dirname(join(source, file)), { recursive: true });
@@ -40,7 +43,9 @@ it("rebinds only the clone, preserves repeat data and frees a stopped branch's b
   expect(await runBranchCopy(options)).toBe(first);
   expect(readFileSync(registry)).toEqual(bytes);
   expect(readFileSync(join(folder, "local"), "utf8")).toBe("saved");
-  expect(() => validatePreviewStoreDirectory(folder, options.host)).toThrow("storeDirectory");
+  const empty = join(folder, "empty");
+  mkdirSync(empty);
+  expect(() => validatePreviewStoreDirectory(empty, options.host)).toThrow("storeDirectory");
   await expect(runBranchCopy({ ...options, branch: "task-one" })).rejects.toThrow(/task-one.*task\/one/u);
   const next = await runBranchCopy({ ...options, branch: "task/two" });
   expect(next).toContain(`backend ${String(branchProfilePorts.first + 4)}`);
@@ -79,3 +84,49 @@ it.each(["{", '{"schemaVersion":2,"profiles":[]}', '{"schemaVersion":1,"profiles
   await expect(runBranchCopy(options)).rejects.toThrow("registry-invalid");
   expect(readFileSync(registry, "utf8")).toBe(bytes);
 });
+
+it("keeps a substituted folder and its registration intact", async () => {
+  const { root, registry, options } = fixture();
+  await runBranchCopy(options);
+  const bytes = readFileSync(registry);
+  const marker = join(root, "branch-task-one", ".relay-branch");
+  writeFileSync(marker, "replacement");
+  await expect(runBranchCopy({ ...options, remove: true })).rejects.toThrow("branch-owner-mismatch");
+  expect(readFileSync(marker, "utf8")).toBe("replacement");
+  expect(readFileSync(registry)).toEqual(bytes);
+});
+
+it("refuses an overflowing allocation without rewriting the full registry", async () => {
+  const { root, registry, options } = fixture();
+  const { first, last } = branchProfilePorts;
+  const profiles = Array.from({ length: (last - first + 1) / 4 }, (_, index) => {
+    const port = first + index * 4;
+    return {
+      id: randomUUID(),
+      binding: {
+        branch: String(index), folder: `branch-${String(index)}`, profile: "development",
+        backendPort: port, lockPort: port + 1, launcherLockPort: port + 2, frontendPort: port + 3,
+      },
+    };
+  });
+  mkdirSync(root);
+  const bytes = JSON.stringify({ schemaVersion: 1, profiles });
+  writeFileSync(registry, bytes);
+  await expect(runBranchCopy(options)).rejects.toThrow(`branch-ports-exhausted: ${String(first)}-${String(last)}`);
+  expect(readFileSync(registry, "utf8")).toBe(bytes);
+});
+
+it.each([{ folder: "../Relay" }, { lockPort: 3943 }, { frontendPort: 18004 }, { profile: "production" }])(
+  "rejects an altered launch binding %j before removal", async change => {
+    const { options, registry, root } = fixture();
+    mkdirSync(root);
+    const binding = {
+      branch: options.branch, folder: "branch-task-one", profile: "development",
+      backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003, ...change,
+    };
+    const bytes = JSON.stringify({ schemaVersion: 1, profiles: [{ id: randomUUID(), binding }] });
+    writeFileSync(registry, bytes);
+    await expect(runBranchCopy({ ...options, remove: true })).rejects.toThrow("registry-invalid");
+    expect(readFileSync(registry, "utf8")).toBe(bytes);
+  },
+);
