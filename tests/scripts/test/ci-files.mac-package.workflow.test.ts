@@ -53,6 +53,23 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
     "tests/backend/storage/private-path.macos-native.integration.test.ts"]) expect(starts(file), file).toBe(false);
 });
 
+it.each([
+  ["true", "success", 0], ["false", "skipped", 0], ["true", "skipped", 1], ["true", "failure", 1],
+  ["true", "cancelled", 1], ["true", "", 1], ["false", "success", 1], ["", "skipped", 1],
+] as const)("checks Windows filter %s and proof %s", (changed, result, status) => {
+  const step = job(workflow, "development").split("      - name: Require the Windows proof\n")[1];
+  assert.ok(step);
+  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}");
+  expect(step).toContain("WINDOWS_RESULT: ${{ needs.windows.result }}");
+  const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script);
+  const execution = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    env: { ...process.env, WINDOWS_CHANGED: changed, WINDOWS_RESULT: result }, encoding: "utf8",
+  });
+  expect(execution.error).toBeUndefined();
+  expect(execution.status, execution.stderr).toBe(status);
+});
+
 it("uploads one arm64 update pair built on a native macOS runner", () => {
   expect(pair).toContain("runs-on: macos-26\n");
   expect(pair).toContain("run: npm run app:package:mac:update-pair");
@@ -76,7 +93,7 @@ it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base
   assert.ok(script, "Missing Development proof command");
   const execution = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
     env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: "success", PACKAGE_CHANGED: "false",
-      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped", WINDOWS_CHANGED: "false", WINDOWS_RESULT: "skipped",
+      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped",
       RESULTS: JSON.stringify(proof === "missing" ? {} : { "red-on-base": { result: proof } }) },
     encoding: "utf8",
   });
@@ -85,10 +102,6 @@ it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base
 });
 
 it.each([
-  ...["success", "failure", "cancelled", "skipped", ""].map(windows => ({
-    paths: "success", changed: "false", mac: "skipped", pair: "skipped", required: "true", windows, accepted: windows === "success",
-  })),
-  { paths: "success", changed: "false", mac: "skipped", pair: "skipped", required: "", windows: "skipped", accepted: false },
   { paths: "success", changed: "true", mac: "success", pair: "success", accepted: true },
   { paths: "success", changed: "false", mac: "skipped", pair: "skipped", accepted: true },
   { paths: "success", changed: "true", mac: "failure", pair: "success", accepted: false },
@@ -101,8 +114,8 @@ it.each([
   { paths: "success", changed: "false", mac: "success", pair: "skipped", accepted: false },
   { paths: "success", changed: "", mac: "skipped", pair: "skipped", accepted: false },
   { paths: "failure", changed: "false", mac: "skipped", pair: "skipped", accepted: false },
-].map(row => ({ required: "false", windows: "skipped", ...row })))("checks path proof %# for packaging and Windows", ({
-  paths, changed, mac, pair, required, windows, accepted,
+])("checks packaging path result $paths, filter $changed, macOS result $mac and pair result $pair", ({
+  paths, changed, mac, pair, accepted,
 }) => {
   expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}");
   expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}");
@@ -113,7 +126,7 @@ it.each([
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
     env: { ...process.env, CHECKS_RESULT: "success", RESULTS: '{"red-on-base":{"result":"success"}}',
       PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
-      MAC_UPDATE_PAIR_RESULT: pair, WINDOWS_CHANGED: required, WINDOWS_RESULT: windows },
+      MAC_UPDATE_PAIR_RESULT: pair },
     encoding: "utf8",
   });
   expect(result.error).toBeUndefined();
