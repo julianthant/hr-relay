@@ -119,78 +119,58 @@ export function draftResult(root: string, body: string, owned: string[] = []) {
   return runNamesCheck([...draftArgs, ...owned.flatMap(path => ["--owned", path])], root);
 }
 
-const frozen = { importer: "a", target: "one" };
-const retained = { importer: "a", target: "two" };
-const moduleRow = { folder: "stable", frozenImports: [retained] };
-const ruling = { path: "example.test.ts", title: "case", line: "first" };
-
-const folder = "src/backend/storage/admission";
-const installation = `${folder}/installation.ts`;
-const first = {
-  folder, interfaces: [installation], private: [`${folder}/flat-worker-custody.ts`],
-  privateImporters: [installation], frozenImports: [],
-};
-const second = { ...first, private: [`${folder}/installation/**`] };
-const siblings = {
-  path: "tests/architecture/tooling/helpers/module-interfaces.json",
-  before: { modules: [first, second] },
-};
+const vendor = { path: "src/vendor.ts", text: "// Vendor limit" };
+const first = { name: "lint" };
+const second = { name: "unit" };
 
 export const inventoryChanges = [
   {
-    ...siblings, label: "the first of two rows for one folder",
-    after: { modules: [{ ...first, privateImporters: [] }, second] },
-    changes: [`changed /modules ${folder} [1]`],
+    label: "changed required names with unchanged guards",
+    before: { guards: [first], rebuildRatchetActivation: { requiredGuardNames: ["lint"] } },
+    after: { guards: [first], rebuildRatchetActivation: { requiredGuardNames: ["unit"] } },
+    changes: ["#/rebuildRatchetActivation"],
   },
   {
-    ...siblings, label: "the second of two rows for one folder",
-    after: { modules: [first, { ...second, privateImporters: [] }] },
-    changes: [`changed /modules ${folder} [2]`],
+    label: "a nested policy leaf",
+    before: { policy: { limits: [1, 2] } },
+    after: { policy: { limits: [1, 3] } },
+    changes: ["#/policy"],
   },
   {
-    ...siblings, label: "a swap within a repeated folder",
-    after: { modules: [second, first] },
-    changes: [`changed /modules ${folder} [1]`, `changed /modules ${folder} [2]`],
+    label: "a reordered string array",
+    before: { reviewOrder: ["lint", "unit"] },
+    after: { reviewOrder: ["unit", "lint"] },
+    changes: ["#/reviewOrder"],
   },
   {
-    path: "tests/architecture/inventory.json",
-    label: "unknown nested leaves and added, changed and removed rows",
-    before: { rows: [{ name: "old" }, { name: "stable", limit: 1 }], policy: [{ nested: { limit: 1 } }] },
-    after: { rows: [{ name: "new" }, { name: "stable", limit: 2 }], policy: [{ nested: { limit: 2 } }] },
-    changes: ["removed /rows old", "added /rows new", "changed /rows stable", "changed /policy/0/nested/limit"],
+    label: "a reordered array with incidental names",
+    before: { reviewOrder: [first, second] },
+    after: { reviewOrder: [second, first] },
+    changes: ["#/reviewOrder"],
   },
   {
-    label: "a guard shadowed by a property",
-    before: { guards: [{ name: "first", limit: 1 }], "guards first": true },
-    after: { guards: [{ name: "first", limit: 2 }], "guards first": true },
-    changes: ["changed /guards first"],
+    label: "added and removed keys with unchanged siblings",
+    before: { removed: null, stable: true },
+    after: { added: null, stable: true },
+    changes: ["#/removed", "#/added"],
   },
   {
-    label: "both the guard and its lookalike pointer",
-    before: { guards: [{ name: "first", limit: 1 }], "guards first": true },
-    after: { guards: [{ name: "first", limit: 2 }], "guards first": false },
-    changes: ["changed /guards first", 'changed "/guards first"'],
-  },
-  { label: "a container replacement", before: { rows: [1] }, after: { rows: { "0": 1 } }, changes: ["changed /rows"] },
-  {
-    path: "tests/architecture/tooling/helpers/module-interfaces.json",
-    label: "modules and nested frozen imports before unchanged siblings",
-    before: { modules: [{ folder: "old" }, { ...moduleRow, frozenImports: [frozen, retained] }, { folder: "same" }, { folder: "same", private: [] }] },
-    after: { modules: [moduleRow, { folder: "same" }, { folder: "same", private: [] }] },
-    changes: ["removed /modules old", "removed /modules stable /frozenImports a one"],
+    label: "a container replacement",
+    before: { rows: [1] },
+    after: { rows: { "0": 1 } },
+    changes: ["#/rows"],
   },
   {
-    path: "tests/architecture/dashboard/fixtures/pending-wire-bindings.json",
-    label: "a wire binding",
-    before: { bindings: [{ binding: "old" }, { binding: "stable" }] },
-    after: { bindings: [{ binding: "stable" }] },
-    changes: ["removed /bindings old"],
+    label: "a guard and a similarly named top-level property",
+    before: { guards: [first], "guards lint": true },
+    after: { guards: [second], "guards lint": false },
+    changes: ["#/guards", "#/guards lint"],
   },
   {
-    path: "tests/architecture/tooling/helpers/loosened-assertion-rulings.json",
-    label: "an assertion ruling",
-    before: [ruling, { ...ruling, line: "second" }],
-    after: [{ ...ruling, line: "second" }],
-    changes: ["removed example.test.ts case first"],
+    path: "tests/architecture/tooling/helpers/kept-comments.json",
+    label: "a root array losing a comment with trailing whitespace",
+    before: [vendor, { ...vendor, text: vendor.text + " " }],
+    after: [vendor],
+    changes: [""],
   },
 ];

@@ -87,13 +87,13 @@ describe("names:check", () => {
 describe("task PR declarations", () => {
   it("rejects the missing Explorer reduction from #2706 b17018f518 and accepts its correction", () => {
     withTask(root => {
-      commitFiles(root, { [ceilings]: { files: { [explorer]: 731 } }, "src/owned.ts": "export {};" });
-      const draft = `Title: Explorer: shorten turns\nCloses #2706\n${ceilings} files src/other.ts 410 -> removed\n`;
-      const missing = `${ceilings} files ${explorer} 735 -> 731`;
+      commitFiles(root, { [ceilings]: { files: { [explorer]: 731, "src/other.ts": 410 } }, "src/owned.ts": "export {};" });
+      const draft = `Title: Explorer: shorten turns\nCloses #2706\n${ceilings}\n`;
+      const missing = `${ceilings}#/files`;
       const rejected = draftResult(root, draft);
       expect(rejected.status).toBe(1);
       expect(rejected.stderr.trim()).toBe(`PR_BODY: missing ${missing}`);
-      expect(draftResult(root, draft + missing.replace("731", "732")).status).toBe(1);
+      expect(draftResult(root, draft + `${ceilings} files ${explorer} 735 -> 732`).status).toBe(1);
       expect(draftResult(root, draft + missing).status).toBe(0);
     });
   });
@@ -104,8 +104,8 @@ describe("task PR declarations", () => {
       commitFiles(root, { [ceilings]: { roleBudgetVersion: 1, files } });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       commitFiles(root, { [ceilings]: { roleBudgetVersion: 2, files: { [explorer]: 731 } } });
-      const draft = `Closes #2706\n${ceilings} files ${explorer} 735 -> 731`;
-      const version = `${ceilings} /roleBudgetVersion 1 -> 2`;
+      const draft = `Closes #2706\n${ceilings}#/files`;
+      const version = `${ceilings}#/roleBudgetVersion`;
       expect(draftResult(root, draft).stderr.trim()).toBe(`PR_BODY: missing ${version}`);
       expect(draftResult(root, draft + "\n" + version).status).toBe(0);
     });
@@ -148,8 +148,8 @@ describe("task PR declarations", () => {
         [shape]: { complexity: { [explorer]: 1 } },
         [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "no-surface" }];',
       });
-      const body = `Closes #2706\n- ${shape} complexity ${explorer} 2 -> 1`;
-      const missing = [`${shape} depth ${explorer} 1 -> removed`, scan, "src/old.ts", "src/new.ts"];
+      const body = `Closes #2706\n${shape}#/complexity`;
+      const missing = [`${shape}#/depth`, scan, "src/old.ts", "src/new.ts"];
       const result = draftResult(root, body, [shape]);
       expect(result.status).toBe(1);
       for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
@@ -160,30 +160,28 @@ describe("task PR declarations", () => {
     });
   });
 
-  it("reports each changed registration, kept comment and implied path together", () => {
+  it("reports added and removed inventories and an implied path together", () => {
     withTask(root => {
       const kept = "tests/architecture/tooling/helpers/kept-comments.json";
       const inventory = "docs/guard-inventory.json";
+      commitFiles(root, { [inventory]: { guards: [{ name: "first" }] } });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      git(root, ["rm", "-q", inventory]);
       commitFiles(root, {
         [kept]: [{ path: "src/vendor.ts", text: "// Vendor limit" }],
-        [inventory]: { guards: [{ name: "first" }, { name: "second" }] },
         "src/importer.ts": "export {};",
       });
-      const draft = `Closes #2706\n${kept}\n${inventory}\nsrc/importer.tsx`;
+      const draft = `Closes #2706\n${inventory}#/guards\nsrc/importer.tsx`;
       const result = draftResult(root, draft);
       expect(result.status).toBe(1);
-      const declarations = [
-        `${kept} added src/vendor.ts // Vendor limit`,
-        `${inventory} added /guards first`, `${inventory} added /guards second`,
-        "src/importer.ts",
-      ];
+      const declarations = [kept, inventory, "src/importer.ts"];
       for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
       const body = [draft, ...declarations, "Reason: Update the moved import."].join("\n");
       const unexplained = draftResult(root, body);
       expect(unexplained.status).toBe(1);
       for (const path of [kept, inventory]) expect(unexplained.stderr).toContain(`missing reason for ${path}`);
-      const explained = body.replace("Vendor limit", "Vendor limit\nReason: Document the vendor constraint.")
-        .replace("added /guards second", "added /guards second\nReason: Register the new guards.");
+      const explained = body.replace(kept, `${kept}\nReason: Document the vendor constraint.`)
+        .replace(`\n${inventory}\n`, `\n${inventory}\nReason: Remove the inventory.\n`);
       expect(draftResult(root, explained).status).toBe(0);
     });
   });
@@ -195,7 +193,7 @@ describe("pre-review draft boundaries", () => {
       commitFiles(root, { [path]: before });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       commitFiles(root, { [path]: after });
-      const lines = changes.map(change => `${path} ${change}`);
+      const lines = changes.map(change => `${path}${change}`);
       const missing = draftResult(root, "Closes #2706", [path]);
       expect(missing.status).toBe(1);
       for (const line of lines) expect(missing.stderr).toContain(`missing ${line}\n`);
@@ -220,25 +218,6 @@ describe("pre-review draft boundaries", () => {
     });
   });
 
-  it("checks required guard names independently of unchanged guard rows", () => {
-    withTask(root => {
-      const path = "docs/guard-inventory.json";
-      const inventory = (name: string) => ({
-        guards: [{ name: "first" }, { name: "second" }],
-        rebuildRatchetActivation: { requiredGuardNames: [name] },
-      });
-      commitFiles(root, { [path]: inventory("first") });
-      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
-      commitFiles(root, { [path]: inventory("second") });
-      const draft = `Closes #2706\n${path} removed /rebuildRatchetActivation/requiredGuardNames first`;
-      const added = `${path} added /rebuildRatchetActivation/requiredGuardNames second`;
-      const result = draftResult(root, draft, [path]);
-      expect(result.status).toBe(1);
-      expect(result.stderr.trim()).toBe(`PR_BODY: missing ${added}`);
-      expect(draftResult(root, `${draft}\n${added}`, [path]).status).toBe(0);
-    });
-  });
-
   it("requires each changed coverage and ratchet setting in an owned inventory", () => {
     withTask(root => {
       const path = "docs/guard-inventory.json";
@@ -253,10 +232,7 @@ describe("pre-review draft boundaries", () => {
       commitFiles(root, { [path]: inventory(60, "before") });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       commitFiles(root, { [path]: inventory(61, "after") });
-      const settings = [
-        "coveragePolicy.minimumFloors.global", "coveragePolicy.branchPolicy.phase2Global",
-        "coveragePolicy.exclusionListSha256", "rebuildRatchetActivation.state", "rebuildRatchetActivation.sourceRoot",
-      ].map(key => `${path} changed /${key.replaceAll(".", "/")}`);
+      const settings = [`${path}#/coveragePolicy`, `${path}#/rebuildRatchetActivation`];
       const draft = ["Closes #2706", ...settings.slice(1)].join("\n");
       const missing = draftResult(root, "Closes #2706", [path]);
       expect(missing.status).toBe(1);
@@ -273,7 +249,7 @@ describe("pre-review draft boundaries", () => {
       commitFiles(root, { [path]: inventory });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
       commitFiles(root, { [path]: { ...inventory, [key]: "replacement" } });
-      const declaration = `${path} changed /${key === "future/setting~1" ? "future~1setting~01" : key}`;
+      const declaration = `${path}#/${key === "future/setting~1" ? "future~1setting~01" : key}`;
       const result = draftResult(root, "Closes #2706", [path]);
       expect(result.status).toBe(1);
       expect(result.stderr.trim()).toBe(`PR_BODY: missing ${declaration}`);
@@ -311,8 +287,8 @@ describe("pre-review draft boundaries", () => {
       for (const closing of ["# Closes #2706", "Closes #27`x`06", "Closes #2706`x`", "- Closes #2706"]) {
         expect(draftResult(root, closing + "\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
       }
-      expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(0);
-      expect(draftResult(root, "Closes #2706\n# " + path, [path]).status).toBe(0);
+      expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(1);
+      expect(draftResult(root, "Closes #2706\n# " + path, [path]).status).toBe(1);
       expect(draftResult(root, "Closes #2706\ntests/`x`architecture/example.ts", [path]).status).toBe(1);
       expect(draftResult(root, "Closes #2706\ntests&#47;architecture&sol;example.ts", [path]).status).toBe(0);
     });
@@ -333,7 +309,22 @@ describe("pre-review draft boundaries", () => {
     });
   });
 
-  it.each(["**Checks passed**", "docs/guard-inventory.json removed stale", "Reason:   "])(
+  it.each(["$path\n---", "> Quote\n$path", "- Item\n$path", "1. Item\n$path", "# $path"])(
+    "ignores nested declarations and reasons in %s",
+    template => {
+      withTask(root => {
+        const path = "src/implied.ts";
+        commitFiles(root, { [path]: "export {};" });
+        const draft = "Closes #2706\n\n";
+        const reason = "Reason: Update the import.";
+        const hidden = template.replace("$path", path + "\n" + reason);
+        expect(draftResult(root, draft + hidden).stderr).toContain(`missing ${path}`);
+        expect(draftResult(root, draft + hidden + "\n\n" + path + "\n" + reason).status).toBe(0);
+      });
+    },
+  );
+
+  it.each(["**Checks passed**", "docs/guard-inventory.json removed stale", "# Reason: Heading", "> Reason: Quote", "- Reason: Item", "Reason:   "])(
     "rejects %s as an implied edit explanation",
     following => {
       withTask(root => {
