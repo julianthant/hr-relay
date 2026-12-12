@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
-import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
+import { z } from "zod";
+import { reservePreviewFolders, validatePreviewStoreDirectory } from "../../../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
@@ -20,7 +21,7 @@ import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
-import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 
 function thrown(value: unknown): Error {
@@ -34,14 +35,30 @@ function storeFiles(root: string): Record<string, string> {
   }));
 }
 
-async function previewPorts() {
-  const locks: RuntimeLifetimeLock[] = [];
+const BoundPort = z.number().int().positive().max(65535);
+const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
+
+function launchPreview(directory: string) {
+  validatePreviewStoreDirectory(directory);
+  const release = reservePreviewFolders({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
   try {
-    for (let index = 0; index < 3; index += 1) locks.push(await RuntimeLifetimeLock.acquire(0));
-    const [backend, lifetime, frontend] = locks;
-    assert.ok(backend && lifetime && frontend);
-    return { backendPort: backend.port, lockPort: lifetime.port, frontendPort: frontend.port };
-  } finally { await Promise.all(locks.map(lock => lock.close())); }
+    const entry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
+    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
+      env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+        ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) },
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
+    const stopped = once(child, "close").then(([code]: unknown[]) => z.number().int().parse(code)).finally(release);
+    const stop = () => { child.kill("SIGTERM"); return stopped; };
+    const ready = Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
+      stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
+    ]);
+    return { ready, stop };
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
@@ -64,25 +81,27 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
 }
 
 async function startPreview(directory: string) {
-  const signals = new EventEmitter();
-  const ports = await previewPorts();
-  await assertPreviewPortsHeld(ports);
-  const stopped = runDevDashboard({ preview: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
-  const stop = () => { signals.emit("SIGTERM"); return stopped; };
-  const base = `http://127.0.0.1:${String(ports.backendPort)}`;
-  const read = async (path: string) => {
-    const response = await fetch(base + path);
-    if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
-    return await response.json() as unknown;
-  };
+  const { ready, stop } = launchPreview(directory);
   const deadline = Date.now() + 30_000;
-  let last: unknown;
-  while (Date.now() < deadline) {
-    try { await read("/api/v1/profile/state"); last = undefined; break; }
-    catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
+  try {
+    const ports = await ready;
+    await assertPreviewPortsHeld(ports);
+    const base = `http://127.0.0.1:${String(ports.backendPort)}`;
+    const read = async (path: string) => {
+      const response = await fetch(base + path);
+      if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
+      return await response.json() as unknown;
+    };
+    let last: unknown;
+    while (Date.now() < deadline) {
+      try { await read("/api/v1/profile/state"); return { base, read, stop }; }
+      catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
+    }
+    throw thrown(last);
+  } catch (error) {
+    await stop();
+    throw error;
   }
-  if (last !== undefined) { await stop(); throw thrown(last); }
-  return { base, read, stop };
 }
 
 async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
@@ -135,8 +154,8 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
   try {
     await seedStore("everyday", directory);
     const preview = await startPreview(directory);
-    const before = storeFiles(directory);
     stop = preview.stop;
+    const before = storeFiles(directory);
     const { base, read } = preview;
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "preview", scenario: "everyday" });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
