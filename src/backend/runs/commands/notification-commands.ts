@@ -28,23 +28,7 @@ export function executeNotification(
   if (request.target.actorId !== request.requestedBy) {
     reject(request, "invalid-state", "notification target actor does not match the admitted command actor");
   }
-  if (request.type === "notification-clear") {
-    const sources = notificationStandingSources(repositories);
-    // Every member is checked before any is cleared, so a refusal leaves the whole set as it was.
-    const rows = request.target.members.map(member => {
-      const current = repositories.notifications.get(member.notificationId);
-      if (current === undefined) reject(request, "target-not-found", `notification ${member.notificationId} does not exist`);
-      if (current.actorId !== request.target.actorId) reject(request, "invalid-state", `notification ${member.notificationId} belongs to another person`);
-      if (current.trigger === "backfill-gap") reject(request, "policy-refused", "a pinned backfill gap cannot be cleared");
-      if (current.clearedAt !== undefined || current.version !== member.expectedVersion) {
-        reject(request, "invalid-state", `notification ${member.notificationId} changed; reload the inbox`);
-      }
-      if (current.trigger === "command" && notificationStanding(current, sources)) reject(request, "policy-refused", "the result of this command is still unknown; check it before clearing this notice");
-      return current;
-    });
-    const changes = rows.map(row => applyNotificationState(repositories, row, "clear", now));
-    return applied(request, changes.map(change => change.target), changes.map(change => change.version));
-  }
+  if (request.type === "notification-clear") return clearNotifications(repositories, request, now);
   if ("members" in request.target) {
     const operation: NotificationCollectionOperation = request.type === "notification-read-all" ? "read" : request.type === "notification-unread-all" ? "unread"
       : request.type === "notification-snooze-all" ? "snooze" : "unsnooze";
@@ -54,15 +38,37 @@ export function executeNotification(
     const changes = rows.map(row => applyNotificationState(repositories, row, operation, now));
     return applied(request, changes.map(change => change.target), changes.map(change => change.version));
   }
-  const current = repositories.notifications.get(request.target.notificationId);
+  return updateNotification(repositories, request, request.target, now);
+}
+
+function clearNotifications(repositories: AuthorityRepositories, request: Extract<NotificationCommand, { type: "notification-clear" }>, now: string) {
+  const sources = notificationStandingSources(repositories);
+  const rows = request.target.members.map(member => {
+    const current = repositories.notifications.get(member.notificationId);
+    if (current === undefined) reject(request, "target-not-found", `notification ${member.notificationId} does not exist`);
+    if (current.actorId !== request.target.actorId) reject(request, "invalid-state", `notification ${member.notificationId} belongs to another person`);
+    if (current.trigger === "backfill-gap") reject(request, "policy-refused", "a pinned backfill gap cannot be cleared");
+    if (current.clearedAt !== undefined || current.version !== member.expectedVersion) {
+      reject(request, "invalid-state", `notification ${member.notificationId} changed; reload the inbox`);
+    }
+    if (current.trigger === "command" && notificationStanding(current, sources)) reject(request, "policy-refused", "the result of this command is still unknown; check it before clearing this notice");
+    return current;
+  });
+  const changes = rows.map(row => applyNotificationState(repositories, row, "clear", now));
+  return applied(request, changes.map(change => change.target), changes.map(change => change.version));
+}
+
+function updateNotification(repositories: AuthorityRepositories, request: NotificationCommand,
+  target: Extract<NotificationCommand["target"], { notificationId: string }>, now: string) {
+  const current = repositories.notifications.get(target.notificationId);
   if (current === undefined) {
-    reject(request, "target-not-found", `notification ${request.target.notificationId} does not exist`);
+    reject(request, "target-not-found", `notification ${target.notificationId} does not exist`);
   }
-  if (current.actorId !== request.target.actorId) {
+  if (current.actorId !== target.actorId) {
     reject(
       request,
       "invalid-state",
-      `notification ${request.target.notificationId} belongs to ${current.actorId}, not ${request.target.actorId}`,
+      `notification ${target.notificationId} belongs to ${current.actorId}, not ${target.actorId}`,
     );
   }
   if (current.trigger === "backfill-gap") {
@@ -73,14 +79,14 @@ export function executeNotification(
     );
   }
   if (current.clearedAt !== undefined) {
-    reject(request, "invalid-state", `notification ${request.target.notificationId} is already cleared; reload the inbox`);
+    reject(request, "invalid-state", `notification ${target.notificationId} is already cleared; reload the inbox`);
   }
-  if (current.version !== request.target.expectedVersion) {
+  if (current.version !== target.expectedVersion) {
     reject(
       request,
       "invalid-state",
-      `notification ${request.target.notificationId} moved to version ${String(current.version)} `
-      + `(you loaded ${String(request.target.expectedVersion)}); reload the inbox`,
+      `notification ${target.notificationId} moved to version ${String(current.version)} `
+      + `(you loaded ${String(target.expectedVersion)}); reload the inbox`,
     );
   }
   const operation: NotificationCollectionOperation = request.type === "notification-read" ? "read" : request.type === "notification-unread" ? "unread"
