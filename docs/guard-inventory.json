@@ -16,6 +16,7 @@
     }
   },
   "guards": [
+    {"name": "exception-growth", "file": "tests/architecture/tooling/exception-growth.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To catch unauthorized exception growth and ceiling workarounds, compare pins and shape changes with development and reconcile architecture and CI guards with this inventory."},
     {"name": "one-home-enums", "file": "tests/architecture/models/one-home-enums.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep process and wire schemas in sync, reject repeated literal enum sets across modules unless the declarations are individually exempted."},
     {"name": "test-layout", "file": "tests/architecture/test-layout.test.ts", "owner": "docs/reference/codebase-structure.md", "invariant": "To make test ownership discoverable, require each canonical test path to mirror its source or belong to a dedicated test tree."},
     {"name": "module-interface-lock", "file": "tests/architecture/tooling/module-interface-lock.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To stop a split from widening what callers must know, refuse outside imports of a deepened module's private files and new files that only re-export."},
@@ -127,8 +128,8 @@
     {"name": "authority-registration-inventory", "file": "tests/architecture/storage/authority-registration-inventory.test.ts", "owner": "docs/reference/clock-config-secrets.md", "invariant": "To find omitted authority table registrations on task CI, reconcile every required registration with the current migration replay."},
     {"name": "authority-repository-surfaces", "file": "tests/architecture/storage/authority-database.repositories-surface.test.ts", "owner": "docs/reference/codebase-structure.md", "invariant": "To catch repository method changes on task CI, reconcile the transaction repository surfaces with their exact method inventories."},
     {"name": "store-query-plan", "file": "tests/architecture/storage/store-query-plan.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep dashboard and worker queries fast as history grows, require indexed access or reviewed bounds on scans and sorts."},
-    {"name": "names-check", "file": "tests/architecture/tooling/names-check.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To avoid wasting CI on invalid metadata, enforce allowed branch, worktree, and pull-request naming rules."},
-    {"name": "allowed-workflows", "file": "tests/architecture/tooling/allowed-workflows.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep ad hoc workflows from bypassing the shared CI pipeline, reject unapproved workflow files unless the pull request has the required review label."}
+    {"name": "names-check", "ciFile": "scripts/ci/names-check.ts", "file": "tests/architecture/tooling/names-check.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To avoid wasting CI on invalid metadata, enforce allowed branch, worktree, and pull-request naming rules."},
+    {"name": "allowed-workflows", "ciFile": "scripts/ci/allowed-workflows.ts", "file": "tests/architecture/tooling/allowed-workflows.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep ad hoc workflows from bypassing the shared CI pipeline, reject unapproved workflow files unless the pull request has the required review label."}
   ],
   "rebuildRatchetActivation": {
     "sourceRoot": "src",
@@ -146,6 +147,8 @@
     "state": "active-with-target-family"
   },
   "repositoryChecks": [
+    {"name": "full-coverage", "ciFile": "scripts/ci/full-coverage.ts", "command": "node --import tsx scripts/ci/full-coverage.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To prevent coverage regressions, check the merged full-run coverage against configured floors."},
+    {"name": "full-run", "ciFile": "scripts/ci/full-run.ts", "command": "fullRunProof", "owner": "docs/engineering/branches-and-checks.md", "invariant": "To keep unverified content out of releases, require the matching successful staging run."},
     {
       "name": "read-order",
       "command": "npm test -- tests/backend/storage/sqlite/readonly-authority-snapshot.test.ts tests/backend/app/composition/dashboard/notification-health.integration.test.ts tests/dashboard/app/commands/command-readback.test.ts",
@@ -153,7 +156,7 @@
       "invariant": "To prevent late reads from displacing current results, reject replaced snapshots, publish command outcomes only for the current day request and reuse heartbeat retries only under the successful authority key."
     },
     {
-      "name": "docs-existence",
+      "name": "docs-existence", "ciFile": "scripts/ci/docs-existence.ts",
       "command": "npx vitest run --project unit tests/scripts/ci/docs-existence.test.ts",
       "owner": "docs/reference/guards-and-tests.md",
       "invariant": "To catch stale documentation in task CI, reject missing npm scripts, unindexed docs pages, and missing codebase-map paths."

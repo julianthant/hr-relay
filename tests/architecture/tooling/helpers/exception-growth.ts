@@ -1,0 +1,179 @@
+import ts from "typescript";
+import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl } from "./exception-entries.js";
+
+export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
+  if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
+  return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
+}
+
+export function auditModuleGrowth(before: string, after: string, targets: readonly string[], ledger: unknown) {
+  const { prior, current } = moduleEntries(before, after, targets);
+  return compareEntries("tests/architecture/tooling/helpers/module-interfaces.json", prior, current, ledger);
+}
+
+function compareEntries(path: string, prior: Map<string, number>, current: Map<string, number>, ledger: unknown) {
+  const permits = rulings.parse(ledger).filter(row => row.path === path);
+  const errors: string[] = [];
+  for (const [id, count] of current) {
+    const previous = prior.get(id) ?? 0;
+    if (count <= previous) continue;
+    const message = `${path}: ${id} ${previous} -> ${count}`;
+    if (previous && /(?:baseline|ceilings)\.json$/u.test(path)) {
+      errors.push(message + " exceeds an absolute ceiling");
+    } else {
+      const index = permits.findIndex(row => JSON.stringify(row.key) === id && row.count === count);
+      if (index < 0) errors.push(message + " requires a ruling");
+      else permits.splice(index, 1);
+    }
+  }
+  return [...errors, ...permits.map(row => path + ": unused ruling " + row.ruling)];
+}
+
+function shellEntries(entries: Set<string>, source: string) {
+  for (const command of source.split(/[\n;&|]+/u)) {
+    const args = command.trim().split(/\s+/u);
+    if (args[0] === "npx" && args[1] === "tsx") args.shift();
+    if (args[0] !== "node" && args[0] !== "tsx") continue;
+    let index = 1;
+    while (args[index]?.startsWith("-")) {
+      if (["--import", "--require", "-r", "--loader"].includes(args[index])) index++;
+      index++;
+    }
+    if (args[index]) entries.add(args[index].replace(/^["']|["']$/gu, "").replace(/^\.\//u, ""));
+  }
+}
+
+export function auditInventory(files: readonly string[], registered: string[], commands: string) {
+  const entries = new Set<string>();
+  shellEntries(entries, commands);
+  const missing = new Set(registered);
+  const errors: string[] = [];
+  for (const path of files) {
+    const architecture = path.startsWith("tests/architecture/") && path.endsWith(".test.ts");
+    const ci = /^scripts\/ci\/.+\.[cm]?[jt]s$/u.test(path)
+      && (entries.has(path) || missing.has(path));
+    if ((architecture || ci) && !missing.delete(path)) errors.push(path);
+  }
+  if (registered.length !== new Set(registered).size) errors.push("Duplicate guard registration");
+  return [...errors, ...missing];
+}
+
+function importedNames(tree: ts.SourceFile) {
+  const names = new Set<string>();
+  for (const node of tree.statements) {
+    if (!ts.isImportDeclaration(node) || !node.importClause) continue;
+    const { name, namedBindings } = node.importClause;
+    if (name) names.add(name.text);
+    if (!namedBindings) continue;
+    if (ts.isNamespaceImport(namedBindings)) names.add(namedBindings.name.text);
+    else for (const item of namedBindings.elements) names.add(item.name.text);
+  }
+  return names;
+}
+
+function fixtureExports(tree: ts.SourceFile): string[] {
+  const imports = importedNames(tree);
+  const findings: string[] = [];
+  for (const node of tree.statements) {
+    if (ts.isExportAssignment(node) && imports.has(node.expression.getText())) {
+      findings.push(node.getText());
+    }
+    if (!ts.isExportDeclaration(node)) continue;
+    const clause = node.exportClause;
+    if (!clause || ts.isNamespaceExport(clause)) {
+      findings.push(node.getText());
+      continue;
+    }
+    for (const item of clause.elements) {
+      const local = (item.propertyName ?? item.name).text;
+      if (node.moduleSpecifier || imports.has(local)) findings.push(`${node.moduleSpecifier?.getText() ?? ""}:${item.getText()}`);
+    }
+  }
+  return findings.map(text => "fixture re-export " + text);
+}
+
+function statementList(node: ts.Node) {
+  if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node) || ts.isCaseOrDefaultClause(node)) {
+    return node.statements;
+  }
+  return [];
+}
+
+function shapeFindings(path: string, source: string) {
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const findings = /^tests\/(?:.*\/)?fixtures\//u.test(path) ? fixtureExports(tree) : [];
+  const line = (position: number) => tree.getLineAndCharacterOfPosition(position).line;
+  const lines = source.split(/\r?\n/u);
+  const widths = lines.map(text => text.trimEnd().length);
+  function visit(node: ts.Node) {
+    let previous: ts.Statement | undefined;
+    for (const statement of statementList(node)) {
+      if (previous && line(previous.end) === line(statement.getStart())) {
+        findings.push("joined statements " + previous.getText() + " " + statement.getText());
+      }
+      previous = statement;
+    }
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isRegularExpressionLiteral(node)) {
+      const start = tree.getLineAndCharacterOfPosition(node.getStart());
+      const end = tree.getLineAndCharacterOfPosition(node.end);
+      if (start.line === end.line) widths[start.line] -= node.getWidth();
+      else {
+        widths[start.line] -= lines[start.line].trimEnd().length - start.character;
+        widths.fill(0, start.line + 1, end.line);
+        widths[end.line] -= end.character;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  widths.forEach((width, index) => {
+    if (width > 200) findings.push("over 200 code columns " + lines[index]);
+  });
+  return findings;
+}
+
+export function auditShapeChanges(path: string, before: string, after: string): string[] {
+  const previous = shapeFindings(path, before);
+  return shapeFindings(path, after).filter(finding => {
+    const index = previous.indexOf(finding);
+    if (index < 0) return true;
+    previous.splice(index, 1);
+    return false;
+  }).map(finding => `${path}: ${finding}`);
+}
+
+interface ListChange {
+  path: string;
+  source: string;
+  added: readonly number[];
+}
+
+function touchesList(change: ListChange) {
+  const tree = ts.createSourceFile(change.path, change.source, ts.ScriptTarget.Latest, true);
+  const line = (offset: number) => tree.getLineAndCharacterOfPosition(offset).line + 1;
+  function visit(node: ts.Node): boolean {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+    if (ts.isArrayLiteralExpression(node) || (ts.isNewExpression(node) && node.expression.getText() === "Set")) {
+      const start = line(node.getStart());
+      const end = line(node.end);
+      return change.added.some(number => number >= start && number <= end);
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  }
+  return tree.statements.some(node => (ts.isVariableStatement(node) || ts.isExportAssignment(node)) && visit(node));
+}
+
+function approvedFiles(body: string) {
+  const files = new Set<string>();
+  for (const line of body.split(/\r?\n/u)) {
+    const match = /^(?:[-*] )?`?(tests\/architecture\/\S+?\.tsx?)`?\s+Ruling:\s+(\S+)\s*$/u.exec(line);
+    if (match && rulingUrl.safeParse(match[2]).success) files.add(match[1]);
+  }
+  return files;
+}
+
+export function listRulingFiles(changes: readonly ListChange[], body?: string) {
+  const approved = approvedFiles(body ?? "");
+  return changes.filter(change => /^tests\/architecture\/.+\.tsx?$/u.test(change.path)
+    && !approved.has(change.path) && touchesList(change)).map(change => change.path);
+}

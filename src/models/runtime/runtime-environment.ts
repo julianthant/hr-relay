@@ -126,7 +126,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
-  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES",
+  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -149,9 +149,9 @@ const INERT_RETIRED_ENVIRONMENT_KEYS = [
 
 export const RETIRED_ENVIRONMENT_KEYS = deepFreeze([...MIGRATED_SETTINGS_ENVIRONMENT_KEYS]);
 
-const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES"]);
-
+const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY"]);
 const TEST_ONLY_ENVIRONMENT_OWNERS = {
+  PR_BODY: ["tests/architecture/tooling/exception-growth.test.ts"],
   NODE_OPTIONS: ["tests/support/duo-ceremony-setup.ts", "tests/support/helpers/credential-keychain-fake.ts"],
   RELAY_TEST_KEYCHAIN: ["tests/support/helpers/credential-keychain-fake.ts"],
   RELAY_TEST_NATIVE: ["vitest.config.ts", "tests/architecture/tooling/guard-manifest.test.ts"],

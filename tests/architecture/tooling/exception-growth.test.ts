@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "vitest";
+import { z } from "zod";
+import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
+import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { rulings } from "./helpers/exception-entries.js";
+import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
+import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
+import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+
+const helpers = "tests/architecture/tooling/helpers/";
+const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.json";
+const shape = helpers + "shape-baseline.json";
+const ruling = "https://github.com/julianthant/hr-relay/issues/123#issuecomment-456";
+const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
+
+function sqlSource(tables: Record<string, number>) {
+  return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
+}
+
+function addedLines(base: string, path: string) {
+  const diff = git(["diff", "--no-renames", "-U0", base, "HEAD", "--", path]).toString();
+  return [...diff.matchAll(/^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@/gmu)].flatMap(match =>
+    Array.from({ length: Number(match[2] ?? 1) }, (_, offset) => Number(match[1]) + offset));
+}
+
+function survivingTargets(base: string, readGit = git) {
+  const files = (revision: string) => readGit(["ls-tree", "-rz", "--name-only", revision, "--", "src", "scripts", "tests"])
+    .toString().split("\0").filter(path => /\.tsx?$/u.test(path));
+  const previous = new Set(files(base));
+  return files("HEAD").filter(path => previous.has(path));
+}
+
+function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
+  const body = process.env.PR_BODY;
+  const messages = listRulingFiles(lists, body).map(path => path + " requires a Ruling: link in the PR body");
+  if (body !== undefined) return messages;
+  for (const message of messages) process.stdout.write(message + "\n");
+  return [];
+}
+
+describe("exception growth", () => {
+  it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
+    const before = sqlSource({ commands: 1, run_search: 1 });
+    const grown = sqlSource({ commands: 1, run_search: 1, run_references: 1 });
+    assert.deepEqual(auditGrowth(sql, before, grown, []), [
+      sql + ': ["src/backend/storage/sqlite/authority-inspection.ts","tables","run_references"] 0 -> 1 requires a ruling',
+    ]);
+    assert.deepEqual(auditGrowth(sql, before, sqlSource({ run_search: 1, commands: 1 }), []), []);
+  });
+
+  it("compares counts even when the total decreases", () => {
+    assert.equal(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ b: 2 }), []).length, 1);
+    assert.deepEqual(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ a: 2 }), []), []);
+  });
+
+  it("requires an exact new entry ruling and never permits raising a baseline", () => {
+    const before = '{"rule":{"old":3}}';
+    const after = '{"rule":{"new":1}}';
+    const permit = { path: shape, key: ["rule", "new"], count: 1, ruling };
+    assert.equal(auditGrowth(shape, before, after, []).length, 1);
+    assert.deepEqual(auditGrowth(shape, before, after, [permit]), []);
+    assert.ok(auditGrowth(shape, before, after, [{ ...permit, count: 2 }]).length);
+    assert.ok(auditGrowth(shape, after, '{"rule":{"new":2}}', [{ ...permit, count: 2 }]).length);
+    assert.throws(() => auditGrowth(shape, before, after, [{ ...permit, ruling: ruling + "/fake" }]));
+  });
+
+  it.each([
+    ["kept-comments.json", '[{"path":"a.ts","text":"old"}]', '[{"path":"a.ts","text":"new"}]'],
+    ["source-size-ceilings.json", '{"files":{"a":401}}', '{"files":{"b":401}}'],
+    ["duplication-baseline.json", '{"lines":{"a":2}}', '{"lines":{"b":1}}'],
+    ["dead-code-baseline.json", '{"exports":{"a":2}}', '{"types":{"a":1}}'],
+  ])("prevents substitutions in %s", (file, before, after) => {
+    const empty = file === "kept-comments.json" ? "[]" : "{}";
+    assert.equal(auditGrowth(helpers + file, empty, before, []).length, 1);
+    assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
+    assert.deepEqual(auditGrowth(helpers + file, after, empty, []), []);
+  });
+
+  it("rejects long code even when a string appears on the same line", () => {
+    const source = 'const value = "a" + ' + "other + ".repeat(30) + "last;";
+    assert.equal(auditShapeChanges("src/example.ts", "", source).length, 1);
+  });
+
+  it("reads the migrated register with the same audit as the historical case", () => {
+    const source = read(sql);
+    const grown = source.replace("{", '{"added.ts":{"tables":{"extra":1}},');
+    assert.deepEqual(auditGrowth(sql, source, grown, []), [
+      sql + ': ["added.ts","tables","extra"] 0 -> 1 requires a ruling',
+    ]);
+  });
+
+  it.each([
+    ["untwinned-sources.json", '{"A":"covered"}', '{"A":"covered","B":"covered"}', '{"B":"covered"}'],
+    ["dashboard-presentation-file-set.json", '["a"]', '["a","b"]', '["b"]'],
+    ["shape-baseline.json", '{"a":1}', '{"a":1,"b":1}', '{"b":1}'],
+    ["pending-wire-bindings.json", '{"bindings":[{"binding":"a","direction":"x"}]}',
+      '{"bindings":[{"binding":"a","direction":"x"},{"binding":"a","direction":"y"}]}', '{"bindings":[{"binding":"a","direction":"y"}]}'],
+  ])("checks additions, replacements and reductions in %s", (file, one, both, other) => {
+    assert.equal(auditGrowth(helpers + file, one, both, []).length, 1);
+    assert.equal(auditGrowth(helpers + file, one, other, []).length, 1);
+    assert.deepEqual(auditGrowth(helpers + file, both, one, []), []);
+  });
+
+  it("tracks canonical selector bindings across additions, swaps and reductions", () => {
+    const file = "tests/architecture/systems/fixtures/selector-evidence-bindings.json";
+    const bindings = (...ids: string[]) => JSON.stringify({ entries: [{
+      system: "crm", legacyKey: "key", disposition: "ported", semanticKind: "element",
+      canonicalBindings: ids.map(canonicalId => ({ context: "example", canonicalId })),
+    }] });
+    assert.equal(auditGrowth(file, bindings("a"), bindings("a", "b"), []).length, 1);
+    assert.equal(auditGrowth(file, bindings("a"), bindings("b"), []).length, 1);
+    assert.deepEqual(auditGrowth(file, bindings("a", "b"), bindings("a"), []), []);
+  });
+
+  it("reads the checked-in catch register as structured data", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const source = read(file);
+    const data = "export const REVIEWED_CATCH_DEFAULTS = " + JSON.stringify(REVIEWED_CATCH_DEFAULTS) + " as const;";
+    assert.ok(auditGrowth(file, "", source, []).length > 0);
+    assert.deepEqual(auditGrowth(file, source, data, []), []);
+    assert.deepEqual(auditGrowth(file, data, source, []), []);
+  });
+
+  it("compares statement calls by fingerprint and count without evaluating source", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const source = (entry: string) =>
+      `export const REVIEWED_CATCH_DEFAULTS = [{ path: "a", reason: "ok", statements: [${entry}] }] as const satisfies readonly ReviewedCatchDefault[];`;
+    const one = source('statement("try", "a", 1)');
+    const two = source('statement("try", "a", 2)');
+    assert.equal(auditGrowth(file, one, two, []).length, 1);
+    assert.equal(auditGrowth(file, one, source('statement("try", "b", 1)'), []).length, 1);
+    assert.deepEqual(auditGrowth(file, two, one, []), []);
+    assert.throws(() => auditGrowth(file, one, source("unknown()"), []));
+  });
+
+  it("checks reviewed catch fingerprints and counts independently", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const source = (sha256: string, occurrences: number) => "export const REVIEWED_CATCH_DEFAULTS = " +
+      JSON.stringify([{ path: "a", statements: [{ kind: "try", sha256, occurrences }] }]) + " as const;";
+    assert.equal(auditGrowth(file, source("a", 1), source("b", 1), []).length, 1);
+    assert.equal(auditGrowth(file, source("a", 1), source("a", 2), []).length, 1);
+    assert.deepEqual(auditGrowth(file, source("a", 2), source("a", 1), []), []);
+  });
+
+  it("requires a fresh link when an assertion ruling changes identity", () => {
+    const file = helpers + "loosened-assertion-rulings.json";
+    const row = (line: string, link = ruling) => JSON.stringify([{ path: "a", title: "t", line, ruling: link }]);
+    assert.deepEqual(auditGrowth(file, "[]", row("a"), []), []);
+    assert.equal(auditGrowth(file, row("a"), row("b"), []).length, 1);
+    assert.deepEqual(auditGrowth(file, row("a"), row("b", ruling + "7"), []), []);
+    assert.deepEqual(auditGrowth(file, row("a"), "[]", []), []);
+    assert.throws(() => auditGrowth(file, "[]", row("a", "invalid"), []));
+  });
+
+  it("tracks caller transfers between private targets and folder-wide access", () => {
+    const targets = ["src/installation/a.ts", "src/flat-worker-custody.ts"];
+    const row = (target: string, privateImporters?: string[]) => ({
+      folder: "src", interfaces: [], private: [target], privateImporters, frozenImports: [],
+    });
+    const manifest = (first?: string[], second = ["b.ts"]) => JSON.stringify({
+      frozenReexportFiles: [],
+      modules: [row("src/installation/**", first), row("src/flat-worker-custody.ts", second)],
+    });
+    const before = manifest(["a.ts", "caller.ts"]);
+    assert.deepEqual(auditModuleGrowth(manifest(), manifest(["src/kit.ts"]), targets, []), []);
+    assert.equal(auditModuleGrowth(manifest(), manifest(["external.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts", "other.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts", "caller.ts", "other.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts"], ["b.ts", "caller.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(before, manifest(["a.ts"]), targets, []), []);
+  });
+
+  it("requires a ruling when a surviving file loses its last private owner", () => {
+    const target = "src/rules/onboarding/hire-result.ts";
+    const owner = { folder: "src", private: [target], interfaces: [], privateImporters: ["src/step.ts"], frozenImports: [] };
+    const restricted = JSON.stringify({ modules: [owner], frozenReexportFiles: [] });
+    const open = JSON.stringify({ modules: [], frozenReexportFiles: [] });
+    const path = helpers + "module-interfaces.json";
+    const key = ["privateImporters", target, "**"];
+    assert.deepEqual(auditModuleGrowth(restricted, open, [target], []), [
+      path + ": " + JSON.stringify(key) + " 0 -> 1 requires a ruling",
+    ]);
+    assert.deepEqual(auditModuleGrowth(restricted, open, [target], [{ path, key, count: 1, ruling }]), []);
+    assert.deepEqual(auditModuleGrowth(open, restricted, [target], []), []);
+    const deleted = survivingTargets("base", args => Buffer.from(args.includes("base") ? target + "\0" : "src/step.ts\0"));
+    assert.deepEqual(auditModuleGrowth(restricted, open, deleted, []), []);
+    const kept = survivingTargets("base", () => Buffer.from(target + "\0"));
+    assert.equal(auditModuleGrowth(restricted, open, kept, []).length, 1);
+  });
+
+  it("compares concrete files across private pattern changes and overlapping owners", () => {
+    const targets = ["src/kit/one.ts", "src/kit/two.ts"];
+    const owner = (pattern: string, ...callers: string[]) => ({
+      folder: "src", private: [pattern], interfaces: [], privateImporters: callers, frozenImports: [],
+    });
+    const manifest = (...modules: ReturnType<typeof owner>[]) => JSON.stringify({ modules, frozenReexportFiles: [] });
+    const wide = owner("src/kit/**", "a.ts", "b.ts");
+    const narrow = owner(targets[0], "a.ts");
+    const original = manifest(wide, narrow);
+    assert.equal(auditModuleGrowth(original, manifest(wide), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(manifest(wide), original, targets, []), []);
+    assert.equal(auditModuleGrowth(original, manifest(narrow), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(original, manifest(narrow), [targets[0]], []), []);
+    assert.deepEqual(auditModuleGrowth(original, manifest(narrow, owner(targets[1], "a.ts", "b.ts")), targets, []), []);
+  });
+
+  it.each([
+    ["opening", "other + ".repeat(30) + "`start\nend`"],
+    ["closing", "`start\nend`" + " + other".repeat(30)],
+  ])("counts code on the %s line of a multiline template", (_, expression) => {
+    assert.equal(auditShapeChanges("src/example.ts", "", "const value = " + expression).length, 1);
+  });
+
+  it("exempts long literal content on both template boundaries", () => {
+    const text = "x".repeat(250);
+    assert.deepEqual(auditShapeChanges("src/example.ts", "", "const value = `" + text + "\n" + text + "`;"), []);
+  });
+
+  it("registers itself and executable CI guards but excludes ordinary helpers", () => {
+    const sources = new Map([
+      ["tests/architecture/tooling/exception-growth.test.ts", ""],
+      ["scripts/ci/check.ts", "if (!valid) throw new Error();"],
+      ["scripts/ci/freeze.ts", "export const table = {};\nObject.freeze(table);"],
+      ["scripts/ci/validate.ts", "export const size = 1;\nif (size < 1) throw new Error();"],
+      ["scripts/ci/helper.ts", "export function read() { return true; }"],
+    ]);
+    const files = [...sources.keys()];
+    const guards = files.slice(0, 2);
+    const command = "node scripts/ci/check.ts";
+    assert.deepEqual(auditInventory(files, guards, command), []);
+    assert.deepEqual(auditInventory(files, [], command).sort(), guards.sort());
+    assert.deepEqual(auditInventory(files, guards, command + "\nnode scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
+  });
+
+  it("uses inventory entries and package executables without counting script arguments", () => {
+    const files = ["scripts/ci/check.ts", "scripts/ci/helper.ts", "scripts/ci/full-run.ts"];
+    const command = "npx tsx scripts/ci/check.ts scripts/ci/helper.ts";
+    assert.deepEqual(auditInventory(files, [files[2]], command), [files[0]]);
+    assert.deepEqual(auditInventory(files, [files[2], files[0]], command), []);
+    assert.deepEqual(auditInventory(files, ["scripts/ci/missing.ts"], ""), ["scripts/ci/missing.ts"]);
+  });
+
+  it.each([
+    'export const list = ["new"] as const;',
+    'const list = new Set(["new"]);',
+    'export default Object.freeze(["new"]);',
+    'const map = { file: ["new"] };',
+    'const list = [\n  "new",\n];',
+  ])("reports added architecture list lines in %s", source => {
+    const path = helpers + "sample.ts";
+    const change = { path, source, added: [source.includes("\n") ? 2 : 1] };
+    assert.deepEqual(listRulingFiles([change]), [path]);
+    assert.deepEqual(listRulingFiles([change], ""), [path]);
+    assert.deepEqual(listRulingFiles([change], path + " Ruling: " + ruling), []);
+    assert.deepEqual(listRulingFiles([change], path + ".other Ruling: " + ruling), [path]);
+    assert.deepEqual(listRulingFiles([change], path + " Ruling: invalid"), [path]);
+    assert.deepEqual(listRulingFiles([{ ...change, added: [] }]), []);
+  });
+
+  it("ignores local lists, unrelated lines and nonarchitecture files", () => {
+    const path = helpers + "sample.ts";
+    assert.deepEqual(listRulingFiles([
+      { path, source: "function f() { return []; }", added: [1] },
+      { path, source: "const a = [];\nconst b = 1;", added: [2] },
+      { path: "src/a.ts", source: "const a = [];", added: [1] },
+    ]), []);
+  });
+
+  it.each([
+    "const a = 1; const b = 2;",
+    "function f() { first(); second(); }",
+    'export * from "./fixture.js";',
+    'export type { A } from "./fixture.js";',
+    'import { a as b } from "./fixture.js";\nexport { b as c };',
+  ])("rejects a new fixture workaround %s", source => {
+    assert.ok(auditShapeChanges("tests/support/fixtures/demo.ts", "", source).length);
+  });
+
+  it("permits local exports, long literals, and unchanged existing debt", () => {
+    const file = "tests/support/fixtures/demo.ts";
+    const source = 'export * from "./fixture.js";';
+    assert.deepEqual(auditShapeChanges(file, source, source), []);
+    assert.deepEqual(auditShapeChanges(file, "", `const value = "${"x; ".repeat(150)}";\nexport { value };`), []);
+  });
+
+  it("reconciles architecture and CI entry points with the guard inventory", () => {
+    const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
+    const entries = [...inventory.guards, ...inventory.repositoryChecks];
+    const registered = entries.flatMap(entry => "ciFile" in entry && entry.ciFile ? [entry.ciFile] : []);
+    const manifest = z.object({ scripts: z.record(z.string(), z.string()) });
+    const { scripts } = manifest.parse(JSON.parse(read("package.json")));
+    const commands = Object.values(scripts).join("\n");
+    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands), []);
+  });
+
+  it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
+    const base = developmentRatchetBase(git);
+    const changes = changedTypeScriptFiles(git, base);
+    const violations: string[] = [];
+    const lists: { path: string; source: string; added: number[] }[] = [];
+    const before = (path: string) => git(["show", `${base}:${path}`]).toString();
+    const ledger = helpers + "exception-rulings.json";
+    const prior = git(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
+    const permits = rulings.parse(JSON.parse(read(ledger))).filter(row => !prior.some(old => old.ruling === row.ruling));
+    for (const { path, status } of changes) {
+      const old = status === "A" ? "" : before(path);
+      const source = read(path);
+      violations.push(...auditShapeChanges(path, old, source));
+      if (!path.startsWith("tests/architecture/")) continue;
+      lists.push({ path, source, added: addedLines(base, path) });
+      if (path.endsWith("/reviewed-catch-defaults.ts")) violations.push(...auditGrowth(path, old, source, permits));
+    }
+    violations.push(...listViolations(lists));
+    const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
+      .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
+    for (const path of json) {
+      const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
+      const errors = path === helpers + "module-interfaces.json"
+        ? auditModuleGrowth(old, read(path), survivingTargets(base), permits)
+        : auditGrowth(path, old, read(path), permits);
+      violations.push(...errors);
+    }
+    const audited = new Set([...json, ...changes.map(change => change.path).filter(path => path.endsWith("/reviewed-catch-defaults.ts"))]);
+    for (const row of permits) {
+      if (!audited.has(row.path) || !row.path.startsWith("tests/architecture/")) violations.push("Unused ruling " + row.ruling);
+    }
+    assert.deepEqual(violations, []);
+  });
+});
