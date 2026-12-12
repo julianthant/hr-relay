@@ -1475,7 +1475,7 @@
     "tests/support/processes/startup-upgrade-retention-cases.ts": 2
   },
   "eslint/max-nested-callbacks": {
-    "scripts/bench/read-lanes.ts": 7,
+    "scripts/bench/read-lanes.ts": 6,
     "scripts/dev/relay.ts": 1,
     "src/backend/app/composition/dashboard/run-detail-descriptors.ts": 3,
     "src/backend/profiles/profile-onboarding.ts": 1,
