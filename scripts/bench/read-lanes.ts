@@ -16,8 +16,9 @@ import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench, SEEDED_OPTIONS, seededProfile } from "./seeded-store.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
-import { readG4DaysOnCopy } from "./read-lanes-queue-admission.js";
-import { fetchG4Days, G4AdmissionError, g4DayEvidence, runG4Selection } from "./read-lanes-queue-rows.js";
+import { runG4Workload } from "./read-lanes-queue-admission.js";
+import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
+import { fetchG4Days, G4AdmissionError, g4DayEvidence } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
@@ -497,15 +498,13 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
   };
   const plan = Array.from({ length: repetitions }, (_, index) => selected.map(shape => ({ shape, index }))).flat();
   try {
-    await runG4Selection({ days, workflow, runs: plan,
-      readDays: list => readG4DaysOnCopy({ profile, days: list, admit: admitG4Copy, entry: fileURLToPath(import.meta.url) }),
-      withMeasuredCopy: use => withBenchProfileClone(profile, use),
-      async measure({ shape, index }, clone, retainClone) {
-        process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
-        const profileId = await admitG4Copy(clone);
-        results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
-          ...(logRun === undefined ? {} : { logRun }) }));
-      } });
+    await runG4Workload({ days, workflow, runs: plan, async measure({ shape, index }, clone, retainClone) {
+      process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
+      const profileId = await admitG4Copy(clone);
+      results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+        ...(logRun === undefined ? {} : { logRun }) }));
+    } }, { withCopy: use => withBenchProfileClone(profile, use), admit: admitG4Copy, fetchDays: fetchG4Days,
+      startBackend: (workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) }) });
   } catch (cause) {
     if (cause instanceof G4AdmissionError) throw cause;
     writeReport({ decision: "inconclusive" });

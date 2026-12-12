@@ -35,17 +35,6 @@ export async function admitG4Queue({ days, workflow, readDays, policy = WORKFLOW
   return counted;
 }
 
-export async function runG4Selection<Run, Result>({ runs, withMeasuredCopy, measure, ...admission }: G4Admission & Readonly<{
-  runs: readonly Run[];
-  withMeasuredCopy: <T>(use: (workspace: string, retainClone: () => void) => Promise<T>) => Promise<T>;
-  measure: (run: Run, workspace: string, retainClone: () => void) => Promise<Result>;
-}>): Promise<Result[]> {
-  await admitG4Queue(admission);
-  const results: Result[] = [];
-  for (const run of runs) results.push(await withMeasuredCopy((workspace, retainClone) => measure(run, workspace, retainClone)));
-  return results;
-}
-
 export async function fetchG4Days({ origin, session, days, timeoutMs }: {
   origin: string; session: string; days: readonly string[]; timeoutMs: number;
 }): Promise<readonly G4DayRead[]> {
