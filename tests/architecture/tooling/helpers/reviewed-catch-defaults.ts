@@ -17,7 +17,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/profiles/profile-onboarding.ts",
     reason: "A rejected opening clears only its lease's in-flight Show marker and binds the observed browser generation. The catch records and rethrows the original failure, attempts exact attempt closure, and aggregates retention or cleanup failures. It supplies no success, authority or closure default. Late Show failure controls preserve retired-resource custody after proved Reopen and retain foreign source failures.",
     statements: [
-      statement("try", "d3eafd256dab0eb2806500d5113268377709d7a508e215bc8bcd59e93d73f17d", 1)
+      statement("try", "9437680f74544d44dd208b57e3b00d4ba92faf43c7475ae1259f9edbef51c5ae", 1)
     ]
   },
   {
@@ -57,10 +57,10 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    path: "src/backend/accounts/chatgpt-account-service.ts",
+    path: "src/backend/accounts/chatgpt-stream.ts",
     reason: "The empty catch drains only the rejection of an invalid Promise-valued synchronous authority check; assertAssistantCurrent immediately throws CHATGPT_ASSISTANT_REFUSED unless the result is exactly true. No account authority or availability is substituted. A reader is released only after successful cancel/release or matching typed cancellation proof; other closure failures retain the exact reader and response as resource uncertainty. Other catches publish explicit errors or unconfirmed revocation.",
     statements: [
-      statement("try", "5c0efea2dd65f264a6bd373d34dbffc0d63f9acbb0e1216113dfeee1e44162d0", 1)
+      statement("try", "b3fd04446cfbd7a76bed2709a26e7e05e9decef66cea8b472664f9c3218fd09e", 1)
     ]
   },
   {
