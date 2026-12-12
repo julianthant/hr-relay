@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   compose, corrected, dashboardMap, diagnosticsMap, discovery, discoveryMap, discoveryText,
-  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, stale, upgrade,
+  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, planSections, stale, upgrade,
 } from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
@@ -164,7 +164,7 @@ describe("names:check draft documentation impact", () => {
     const root = mkdtempSync(join(tmpdir(), "docs-dir-"));
     const folder = "src/backend/logs/diagnostics";
     try {
-      prepare(root, diagnosticsMap, "", `${folder}/capture.ts`);
+      prepare(root, diagnosticsMap, `[Storage source](../../${folder})`, `${folder}/capture.ts`);
       writeFileSync(join(root, folder, "capture.ts"), "export {};");
       git(root, ["commit", "-qam", "edit capture"]);
       expect(checkDraft(root, "").status).toBe(0);
@@ -173,6 +173,28 @@ describe("names:check draft documentation impact", () => {
       const result = checkDraft(root, "");
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`${MAP_PAGE}:7: ${folder}/ changed`);
+      expect(result.stderr).toContain(`${linked}:1: ${folder}/ changed`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports identical plan text only under the owner that lost its file", () => {
+    const root = mkdtempSync(join(tmpdir(), "docs-section-"));
+    try {
+      prepare(root, planSections, "", "src/a/plan.ts");
+      mkdirSync(join(root, "src/b"));
+      writeFileSync(join(root, "src/b/plan.ts"), "export {};");
+      writeFileSync(join(root, "src/a/keep.ts"), "export {};");
+      git(root, ["add", "src"]);
+      git(root, ["commit", "-qm", "both owners"]);
+      git(root, ["branch", "-f", "origin/development"]);
+      git(root, ["rm", "src/a/plan.ts"]);
+      git(root, ["commit", "-qm", "remove first plan"]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:3: src/a/plan.ts changed`);
+      expect(result.stderr).not.toContain(`${MAP_PAGE}:6:`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -187,6 +209,8 @@ describe("names:check draft documentation impact", () => {
       const result = checkDraft(root, body);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(MAP_PAGE);
+      const line = body.split("\n").findLastIndex((text) => text.includes("Docs unaffected"));
+      expect(result.stderr).toContain(`Invalid Docs unaffected declaration on line ${line + 1}`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

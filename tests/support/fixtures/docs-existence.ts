@@ -95,7 +95,16 @@ export const discoveryMap = [
   "`helpers/runner-source-discovery.ts` checks the closure.",
 ].join("\n");
 export const diagnosticsMap = backendRow("`logs/diagnostics/`", "Diagnostic capture and retention.");
+export const planSections = [
+  "## A", "Paths relative to `src/a/`.", "Run `plan.ts`.",
+  "## B", "Paths relative to `src/b/`.", "Run `plan.ts`.",
+].join("\n");
 export const invalidDrafts = [
+  { label: "a list fence", body: ["- ```", `  ${explanation}`, "  ```"].join("\n") },
+  { label: "an ordered list fence", body: ["1. ~~~", `   ${explanation}`, "   ~~~"].join("\n") },
+  { label: "a list pre block", body: ["- <pre>", `  ${explanation}`, "  </pre>"].join("\n") },
+  { label: "a list marker after valid prose", body: `${explanation}\n- ${explanation}` },
+  { label: "an inline comment", body: `<!-- ${explanation} -->` },
   { label: "a TODO", body: `${declaration}TODO add reason.` },
   { label: "an instruction", body: `${declaration}Insert your explanation here.` },
   { label: "preformatted HTML", body: ["<PRE class='example'>", explanation, "</PRE>"].join("\n") },
