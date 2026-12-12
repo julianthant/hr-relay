@@ -15,7 +15,7 @@ import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admi
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { checkPersonLookupCanaryUnderReleaseLock } from "../../../../src/cli.js";
 import { TEST_DATA_USAGE } from "../../../../src/backend/runs/provenance/test-data-usage.js";
-import { configFixture, cliFixture } from "./registry-data-fixture.js";
+import { configFixture, cliFixture, type rosterRow } from "./registry-data-fixture.js";
 
 const { rebuildRuntimeIsolation } = runtimeIsolation;
 const {
@@ -357,7 +357,7 @@ function noValues(report: unknown): void {
 }
 
 describe("cli test-data", () => {
-  const { VALUE_EID, NOW, roots, removeCliRoots, checkout, run, rosterRow, cases } = cliFixture;
+  const { VALUE_EID, NOW, roots, removeCliRoots, checkout, run, cases } = cliFixture;
   afterEach(removeCliRoots);
 
   it("checks the fixed release canary while borrowing a real lifetime lock", async () => {

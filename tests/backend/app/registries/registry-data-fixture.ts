@@ -98,6 +98,7 @@ const cases = [
   }, startInput: { documentPath: "/fixture/packet.pdf", referenceWorkbookPath: "/fixture/action-history.xlsx" } },
 ] as const;
 
+export type { rosterRow };
 export const cliFixture = {
-  VALUE_EID, NOW: CLI_NOW, roots: cliRoots, removeCliRoots, checkout, run, rosterRow, cases,
+  VALUE_EID, NOW: CLI_NOW, roots: cliRoots, removeCliRoots, checkout, run, cases,
 };
