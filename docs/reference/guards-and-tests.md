@@ -466,7 +466,8 @@ executable enforcement.
 
 The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
 pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
-publish. A superseded readback leaves the foreground result intact. An unchanged authority reuses
+publish. The command executor publishes only the current day request, even when an older
+unslotted readback succeeds last. An unchanged authority reuses
 the successful heartbeat retry. The stale-key control must repeat the walk and fail the reuse check.
 
 The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
