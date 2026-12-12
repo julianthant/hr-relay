@@ -30,7 +30,6 @@ import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../.
 
 const SelectorKeySchema = z.string().regex(/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\(\)$/u);
 
-// Kuali DOM refs change on reload; exact accessible names avoid neighboring workflow-advancing controls.
 const KualiLocatorRecipeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("role-exact-name"),
@@ -38,7 +37,6 @@ const KualiLocatorRecipeSchema = z.discriminatedUnion("kind", [
     name: z.string().min(1),
     exact: z.literal(true),
   }),
-  // Kuali document search is substring-based; match the supplied number with an anchored accessible name.
   z.strictObject({
     kind: z.literal("role-anchored-value-name"),
     role: z.literal("link"),
@@ -48,13 +46,12 @@ const KualiLocatorRecipeSchema = z.discriminatedUnion("kind", [
 export type KualiLocatorRecipe = z.infer<typeof KualiLocatorRecipeSchema>;
 
 const KualiStateEvidenceRuleSchema = z.discriminatedUnion("kind", [
-  /** `…/build/space/<space>/actions/<actionId>` — which redirects to `…/view`. */
+
   z.strictObject({ kind: z.literal("action-view-url"), space: z.string().regex(/^[0-9a-f]{24}$/u) }),
 
   z.strictObject({ kind: z.literal("action-list-url"), space: z.string().regex(/^[0-9a-f]{24}$/u) }),
-  /** The level-1 heading is the document number; it is how we prove identity. */
+
   z.strictObject({ kind: z.literal("document-number-heading"), level: z.literal(1) }),
-  // The document title names the form; identical text in app lists cannot prove an open form.
   z.strictObject({ kind: z.literal("document-title-form-name"), formName: z.string().min(1) }),
   z.strictObject({ kind: z.literal("element"), element: ElementIdSchema }),
 ]);
@@ -63,11 +60,10 @@ const KualiObservationRecipeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("input-value"),
     element: ElementIdSchema,
-    // Kuali inputs may return whitespace-padded values.
     trim: z.literal(true),
     valueType: UiObservationValueTypeSchema,
   }),
-  /** Read off the page, not off a form control — the document's own identity. */
+
   z.strictObject({
     kind: z.literal("document-number-heading"),
     level: z.literal(1),
@@ -214,8 +210,6 @@ export function auditKualiUiRegistry(registryInput: unknown = KUALI_UI_REGISTRY)
     .flatMap((fact) => fact.searchTerms.map((term) => term.trim().toLowerCase()));
   if (new Set(searchTerms).size !== searchTerms.length) issues.push("Kuali search terms must resolve to one canonical id");
   const screens = new Set(registry.screens.map(({ id }) => id));
-  const elements = new Map(registry.elements.map((element) => [element.id, element]));
-  const states = new Map(registry.states.map((state) => [state.id, state]));
   const scenarios = new Set(registry.scenarios.map(({ id }) => id));
   const facts = [...registry.screens, ...registry.elements, ...registry.states, ...registry.observations];
   for (const fact of facts) {
@@ -227,21 +221,35 @@ export function auditKualiUiRegistry(registryInput: unknown = KUALI_UI_REGISTRY)
   for (const fact of [...registry.elements, ...registry.states, ...registry.observations]) {
     if (!screens.has(fact.screen)) issues.push(`${fact.id} references an unknown Kuali screen`);
   }
+  auditElements(registry, issues);
+  auditObservations(registry, issues);
+  const semanticIds = new Set(allIds);
+  const referencedScenarios = new Set(facts.flatMap(({ verification: value }) => value.scenarios));
+  for (const scenario of registry.scenarios) {
+    for (const id of scenario.semanticIds) {
+      if (!semanticIds.has(id)) issues.push(`${scenario.id} references unknown Kuali semantic id ${id}`);
+    }
+    if (!referencedScenarios.has(scenario.id)) issues.push(`Kuali verification scenario ${scenario.id} is vacuous`);
+  }
+  return issues;
+}
+
+type Registry = z.infer<typeof KualiUiRegistrySchema>;
+
+function auditElements(registry: Registry, issues: string[]) {
+  const states = new Map(registry.states.map((state) => [state.id, state]));
   for (const element of registry.elements) {
     for (const state of element.requiredStates) {
       const stateDefinition = states.get(state);
       if (stateDefinition === undefined) issues.push(`${element.id} references unknown state ${state}`);
       else if (stateDefinition.screen !== element.screen) issues.push(`${element.id} required state crosses screens`);
     }
-    // The one element that can mutate the outside world must say so, and no
-    // element that only observes may claim it.
     if (element.id === KUALI_RRSS_SAVE_BUTTON && element.effect !== "external-commit") {
       issues.push(`${element.id} must declare the external-commit effect`);
     }
     if (element.id !== KUALI_RRSS_SAVE_BUTTON && element.effect === "external-commit") {
       issues.push(`${element.id} may not claim the external-commit effect`);
     }
-    // Kuali's Save neighbourhood is the whole reason this registry is exact.
     if (element.locator.kind === "role-exact-name"
       && element.locator.role === "button" && !element.locator.exact) {
       issues.push(`${element.id} button recipe must be an exact-name match`);
@@ -252,6 +260,10 @@ export function auditKualiUiRegistry(registryInput: unknown = KUALI_UI_REGISTRY)
       issues.push(`${element.id} may not use the anchored Action-List link recipe`);
     }
   }
+}
+
+function auditObservations(registry: Registry, issues: string[]) {
+  const elements = new Map(registry.elements.map((element) => [element.id, element]));
   for (const state of registry.states) {
     for (const evidence of state.evidence) {
       if (evidence.kind === "element" && !elements.has(evidence.element)) {
@@ -266,14 +278,12 @@ export function auditKualiUiRegistry(registryInput: unknown = KUALI_UI_REGISTRY)
       issues.push(`${observation.id} reads an unknown Kuali element`);
     }
   }
-  // Require one subject-authoritative observation per subject identity.
   const subjectObservations = registry.observations.filter(({ authoritativeFor }) =>
     authoritativeFor.includes("subject"));
   const personSubjects = subjectObservations.filter(({ valueType }) => valueType === "eid");
   if (personSubjects.length !== 1) {
     issues.push("Kuali must expose exactly one person subject-authoritative observation for the write binding");
   }
-  // Require unambiguous document identity per screen; different screens have different bindings.
   const documentSubjects = subjectObservations.filter(({ valueType }) => valueType === "document-number");
   const documentSubjectScreens = documentSubjects.map(({ screen }) => screen);
   if (new Set(documentSubjectScreens).size !== documentSubjectScreens.length) {
@@ -289,15 +299,6 @@ export function auditKualiUiRegistry(registryInput: unknown = KUALI_UI_REGISTRY)
   if (new Set(globalScenarioIds).size !== globalScenarioIds.length) {
     issues.push("Kuali UI scenario ids must be globally unique");
   }
-  const semanticIds = new Set(allIds);
-  const referencedScenarios = new Set(facts.flatMap(({ verification: value }) => value.scenarios));
-  for (const scenario of registry.scenarios) {
-    for (const id of scenario.semanticIds) {
-      if (!semanticIds.has(id)) issues.push(`${scenario.id} references unknown Kuali semantic id ${id}`);
-    }
-    if (!referencedScenarios.has(scenario.id)) issues.push(`Kuali verification scenario ${scenario.id} is vacuous`);
-  }
-  return issues;
 }
 
 function portRowKey(row: z.infer<typeof UiPortMapRowReferenceSchema>): string {
@@ -321,39 +322,7 @@ export function auditKualiUiEvidenceBindings(input: unknown): readonly string[] 
     binding,
   ]));
   for (const fact of facts) {
-    const expectedRows = fact.verification.portMapRows.map(portRowKey);
-    for (const row of fact.verification.portMapRows) {
-      if (!bindingsByRow.has(portRowKey(row))) {
-        issues.push(`${fact.id} references unknown Kuali port-map row ${portRowKey(row)}`);
-      }
-    }
-    const evidenceRefs = [
-      [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
-      [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
-    ] as const;
-    for (const [ref, evidenceKind] of evidenceRefs) {
-      const manifest = evidenceByRef[ref];
-      if (manifest === undefined) {
-        issues.push(`${fact.id} is missing Kuali evidence manifest ${ref}`);
-        continue;
-      }
-      if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
-      if (manifest.system !== "kuali") issues.push(`${fact.id} ${ref} crosses systems`);
-      if (manifest.externalWriteAttempted !== false) issues.push(`${fact.id} ${ref} claims an external write`);
-      if (manifest.verifiedAt !== fact.verification.verifiedAt) issues.push(`${fact.id} ${ref} verification date drifted`);
-      if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
-      const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
-      if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
-      for (const assertion of assertions) {
-        if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
-        if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
-          issues.push(`${fact.id} ${ref} assertion scenario drifted`);
-        }
-        if (JSON.stringify(assertion.portMapRows.map(portRowKey)) !== JSON.stringify(expectedRows)) {
-          issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
-        }
-      }
-    }
+    auditFact(fact, { evidenceByRef, bindingsByRow }, issues);
   }
   for (const [ref, manifest] of Object.entries(evidenceByRef)) {
     for (const assertion of manifest.assertions) {
@@ -375,4 +344,55 @@ export function auditKualiUiEvidenceBindings(input: unknown): readonly string[] 
   return issues;
 }
 
+type BindingInput = z.infer<typeof KualiUiEvidenceBindingInputSchema>;
+type Fact = Registry["elements"][number] | Registry["states"][number] | Registry["observations"][number]
+  | (Registry["screens"][number] & { screen: Registry["screens"][number]["id"] });
+type Evidence = Pick<BindingInput, "evidenceByRef"> & {
+  bindingsByRow: ReadonlyMap<string, BindingInput["portBindings"][number]>;
+};
+
+function auditFact(fact: Fact, { evidenceByRef, bindingsByRow }: Evidence, issues: string[]) {
+  const expectedRows = fact.verification.portMapRows.map(portRowKey);
+  for (const row of fact.verification.portMapRows) {
+    if (!bindingsByRow.has(portRowKey(row))) {
+      issues.push(`${fact.id} references unknown Kuali port-map row ${portRowKey(row)}`);
+    }
+  }
+  const evidenceRefs = [
+    [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
+    [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
+  ] as const;
+  for (const [ref, evidenceKind] of evidenceRefs) {
+    const manifest = evidenceByRef[ref];
+    if (manifest === undefined) {
+      issues.push(`${fact.id} is missing Kuali evidence manifest ${ref}`);
+      continue;
+    }
+    if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
+    if (manifest.system !== "kuali") issues.push(`${fact.id} ${ref} crosses systems`);
+    if (manifest.externalWriteAttempted !== false) issues.push(`${fact.id} ${ref} claims an external write`);
+    if (manifest.verifiedAt !== fact.verification.verifiedAt) issues.push(`${fact.id} ${ref} verification date drifted`);
+    if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
+    const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
+    auditAssertions(fact, { assertions, expectedRows, ref }, issues);
+  }
+}
+
+function auditAssertions(fact: Fact, evidence: {
+  assertions: BindingInput["evidenceByRef"][string]["assertions"];
+  expectedRows: string[];
+  ref: string;
+}, issues: string[]) {
+  const { assertions, expectedRows, ref } = evidence;
+  if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
+  for (const assertion of assertions) {
+    if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
+    if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
+      issues.push(`${fact.id} ${ref} assertion scenario drifted`);
+    }
+    if (JSON.stringify(assertion.portMapRows.map(portRowKey)) !== JSON.stringify(expectedRows)) {
+      issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
+    }
+  }
+}
 export { KUALI_RRSS_SPACE_ID } from "./rrss-registry-evidence.js";
