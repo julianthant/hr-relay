@@ -193,12 +193,30 @@ export function stepHelperFiles(source = 'import "./read-input.js";') {
   };
 }
 
+const privatePath = '"../workflows/combo/steps/step-one/read-input.js"';
+
 export const outsideNonTargets = [
+  `void import("./public.js" || ${privatePath});`,
+  `void import(0 ?? ${privatePath});`,
+  `void import(false && ${privatePath});`,
+  `void import(true ? "./public.js" : ${privatePath});`,
+  `void import("" ? ${privatePath} : "./public.js");`,
+  `void import(${privatePath} && "./public.js");`,
+  `void import(${privatePath} + ".other");`,
   'void import("./public.js" as string | "../workflows/combo/steps/step-one/read-input.js");',
   'void import(check("../workflows/combo/steps/step-one/read-input.js") ? "./a.js" : "./b.js");',
 ];
 
 export const outsideHelperImports: [string, string][] = [
+  ["src/backend/or.js", `void import("" || ${privatePath});`],
+  ["src/backend/and.js", `void import(true && ${privatePath});`],
+  ["src/backend/nullish.js", `void import(null ?? ${privatePath});`],
+  ["src/backend/known.js", `void import(false ? "./public.js" : ${privatePath});`],
+  ["src/backend/unknown-or.js", `void import(flag || ${privatePath});`],
+  ["src/backend/unknown-and.js", `void import(flag && ${privatePath});`],
+  ["src/backend/unknown-nullish.js", `void import(flag ?? ${privatePath});`],
+  ["src/backend/joined.js", 'void import("../workflows/combo/steps/step-" + "one/" + "read-input.js");'],
+  ["src/backend/template.js", 'void import(`../workflows/combo/steps/${"step-one"}/${"read-input"}.js`);'],
   ["src/workflows/combo/tasks/input.ts", 'type Input = import("../steps/step-one/read-input.js").Input;'],
   ["src/workflows/combo/index.ts", 'void import("./steps/step-one/read-input.js");'],
   ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
@@ -217,6 +235,8 @@ export const localHelperImports = [
 ];
 
 export const invalidWorkflowImports = [
+  'void import("./read-" + "input.js");',
+  'void import(`./${"read-input"}.js`);',
   'void import(("./read-input.js"));',
   'void import("./read-input.js" as string);',
   'void import("./read-input.js" satisfies string);',
