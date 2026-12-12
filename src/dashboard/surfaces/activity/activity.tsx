@@ -10,7 +10,6 @@ import type { ActivityBrowse, ActivityDrilldownData, ActivitySelectionHandler } 
 import type { ActivityViewState } from './activity-view-model.js';
 import type { ActivityDateRange } from "./activity-model.js";
 
-/** What the report reads; the product passes useActivityWiring and a harness may pass a hook with the same shape. */
 export interface ActivityReportWiring {
   readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
   readonly exportCsv: (signal?: AbortSignal) => ReturnType<ActivityClient["exportActivityPopulationCsv"]>;
@@ -36,6 +35,7 @@ function ActivityReportBody({ range, onRange, client, today = "", useReport = us
   }, [navigation, setSelection, wire.exportReady]);
   const onExport = (format: "csv" | "xlsx") => {
     if (format !== "csv") { setNotice({ scope, text: ERROR_CATALOG.DASHBOARD_READ_FAILED.text }); return; }
+    setNotice(undefined);
     return wire.exportCsv().then(download => {
       const url = URL.createObjectURL(new Blob([download.bytes], { type: download.mediaType }));
       const link = document.createElement("a"); link.href = url; link.download = download.filename;

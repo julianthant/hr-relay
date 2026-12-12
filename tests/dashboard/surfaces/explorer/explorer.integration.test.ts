@@ -122,3 +122,13 @@ it("keeps the workflow picker mounted, focus included, when the definitions arri
   assert.equal(host.querySelector('[aria-label="Explorer workflow"]') === picker, true, "the same picker node");
   assert.equal(document.activeElement === picker, true);
 });
+
+it("opens on the workflow the address names until the operator picks another", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog, client, startingWorkflow: "onboarding" }))));
+  const shown = () => host.querySelector('[aria-label="Explorer workflow"]')?.getAttribute("data-value");
+  assert.equal(shown(), "onboarding");
+  await choose('[aria-label="Explorer workflow"]', "separations");
+  assert.equal(shown(), "separations");
+});

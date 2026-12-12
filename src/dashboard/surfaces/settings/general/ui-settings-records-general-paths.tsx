@@ -44,7 +44,7 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   }}>
     <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={error} disabled={editor.locked}>
       <div className="settings-compact-control">{leaf.input === "date"
-        ? <DateInput name={leaf.path} label={title} value={raw} onChange={value => editor.update(leaf.path, value)} valueFormat="us" hideLabel disabled={editor.locked} />
+        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value)} text={{ valueFormat: "us" }} disabled={editor.locked} />
         : <Input type="text" name={leaf.path} autoComplete="off" value={raw} disabled={editor.locked} onChange={event => editor.update(leaf.path, event.target.value)} />}
       </div>
     </Field>
