@@ -462,6 +462,7 @@ it("keeps the Queue body position through release after an unrelated commit and 
   const opened = readModel.open(queueKey, owner.signal, { revision: 1, facts: JSON.stringify(processInput.facts) });
   settle();
   const first = readModel.position().seq;
+  const lifecycle = readModel.body("lifecycle");
   expect(JSON.parse(await opened)).toMatchObject({ f: { position: first } });
   const at = systemClock.now().toISOString();
   f.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
@@ -476,6 +477,8 @@ it("keeps the Queue body position through release after an unrelated commit and 
   settle();
   expect(JSON.parse((await followup).body)).toMatchObject({ f: { position: next } });
   expect(readModel.body(queueKey)?.seq).toBe(next);
+  expect(readModel.body("lifecycle")).toEqual(lifecycle);
+  expect(readModel.position().state).toBe("live");
   settle();
 });
 
@@ -504,9 +507,81 @@ it("retries a failed worker card beside a healthy sibling without a commit or pr
   expect(partial.workerCards).toEqual([{ workerId: two.workerId }]);
   expect(partial.unavailableWorkerCards).toEqual([{ workerId: one.workerId }]);
   const before = readModel.position();
+  const other = readModel.body("lifecycle");
+  expect(readModel.body(queueKey)).toBeUndefined();
   leases.mockRestore();
   const complete = await read();
+  expect(readModel.body("lifecycle")).toEqual(other);
+  expect(readModel.position().state).toBe("live");
   expect(complete.unavailableWorkerCards).toBeUndefined();
   expect(complete.workerCards.map(card => card.workerId).sort()).toEqual([one.workerId, two.workerId].sort());
   expect(readModel.position()).toEqual(before);
+});
+
+it("refuses a Queue pin beyond the remaining bytes without dropping the active run or reopening the refused day", async () => {
+  const f = await fixture("read-model-queue-budget");
+  const run = runRecordOf({ seed: 73 });
+  claimRun(f.database, run, systemClock.now().toISOString());
+  const detail = `run-detail:${run.envelope.runId}` as const;
+  const panel = `run-panel:${run.envelope.runId}` as const;
+  const measured = lane(f.database);
+  measured.settle();
+  const protectedViews = [detail, panel, "lifecycle", "notifications"] as const;
+  const bytes = protectedViews.reduce((total, key) => total + Buffer.byteLength(measured.host.readModel.body(key)?.body ?? ""), 0);
+  const render = vi.fn(() => ({ value: "x".repeat(bytes) }));
+  const { host, settle, frames } = lane(f.database, { limit: bytes, queueView: render });
+  const owner = new AbortController();
+  const refused = expect(host.readModel.open(queueKey, owner.signal)).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+  const lifecycle = host.readModel.open("lifecycle", owner.signal);
+  settle();
+  await refused;
+  expect(await lifecycle).toBe(measured.host.readModel.body("lifecycle")?.body);
+  expect(host.readModel.body(queueKey)).toBeUndefined();
+  host.reopen();
+  settle();
+  expect(render).toHaveBeenCalledTimes(1);
+  for (const key of protectedViews) expect(host.readModel.body(key)).toEqual(measured.host.readModel.body(key));
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  owner.abort();
+  settle();
+});
+
+it("renders only the affected Queue days at a peer heartbeat and updates full month counts on insertion", async () => {
+  const f = await fixture("read-model-queue-dependencies");
+  const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "queue-dependency-peer", busyTimeoutMs: 250 });
+  cleanups.push(() => peer.close());
+  const run = runRecordOf({ seed: 74, enqueuedAt: "2026-09-09T12:00:00.000Z" });
+  const claim = claimRun(f.database, run, systemClock.now().toISOString());
+  const render = vi.fn<QueueView>(({ key, seq, dependencies }) => {
+    if (key === "queue-day:2026-08-10") dependencies?.add(`run:${run.envelope.runId}`);
+    return { value: { f: { position: seq } } };
+  });
+  const { host: { readModel }, frames, settle } = lane(f.database, { queueView: render });
+  const keys = [queueKey, "queue-day:2026-09-09:rows", "queue-day:2026-09-08", "queue-day:2026-09-08:rows",
+    "queue-day:2026-08-10", "queue-day:2026-08-10:rows"] as const;
+  const owner = new AbortController();
+  const opened = keys.map(key => readModel.open(key, owner.signal));
+  settle();
+  await Promise.all(opened);
+  const before = keys.map(key => readModel.body(key));
+  render.mockClear();
+  const renewed = peer.authority.runs.renewClaim({ runId: run.envelope.runId,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: new Date(systemClock.nowMs() + 1_000).toISOString() });
+  expect(renewed.state).toBe("renewed");
+  const seq = peer.changes.capturedChangeKey().changeLogSeq;
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
+  expect(readModel.body(queueKey)).toMatchObject({ seq, body: JSON.stringify({ f: { position: seq } }) });
+  expect(keys.slice(2).map(key => readModel.body(key))).toEqual(before.slice(2));
+  render.mockClear();
+  peer.authority.runs.enqueue(runRecordOf({ seed: 75, enqueuedAt: "2026-09-10T12:00:00.000Z" }));
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[2], keys[0]]);
+  render.mockClear();
+  peer.withAuthorityTransaction(repos => { admitFixtureSlot(repos, "person-lookup", 2, systemClock.now().toISOString()); });
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([...keys].sort());
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  owner.abort();
+  settle();
 });
