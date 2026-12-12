@@ -15,6 +15,7 @@
   "src/dashboard/app/loaded-app.tsx": "Rendered through the dashboard app in tests/dashboard/app/dashboard-app.pause.test.ts.",
   "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the worker card in tests/dashboard/surfaces/sessions/worker-card.pause-state.test.ts.",
   "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
+  "src/models/events/types.ts": "Timeline span and note wire schemas are covered by tests/models/events/timeline.span-wire.test.ts and tests/models/events/timeline.span-wire.integration.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
   "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts.",
   "src/workflow-kit/validation/scenario-execution.ts": "Covered through task scenarios in tests/workflow-kit/task.integration.test.ts.",

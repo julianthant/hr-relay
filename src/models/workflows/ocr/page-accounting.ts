@@ -118,7 +118,12 @@ export function ocrExtractionItemId(input: OcrPageInput) {
   return ItemIdSchema.parse(deriveItemId("ocr-page", ocrExtractionId(input)));
 }
 
-export function accountOcrPages(manifest: OcrSourceManifest, readingId: z.input<typeof ItemIdSchema>, outcomes: readonly OcrPageOutcome[], formType: OcrFormType = "emergency-contact", extractWithOcr?: boolean): OcrPageAccounting {
+export function accountOcrPages(
+  manifest: OcrSourceManifest,
+  readingId: z.input<typeof ItemIdSchema>,
+  outcomes: readonly OcrPageOutcome[],
+  ...[formType = "emergency-contact", extractWithOcr]: [formType?: OcrFormType, extractWithOcr?: boolean]
+): OcrPageAccounting {
   return deepFreeze(OcrPageAccountingSchema.parse({ formType, manifest, readingId, outcomes,
     ...(extractWithOcr === false ? { manualEntry: true } : {}) }));
 }

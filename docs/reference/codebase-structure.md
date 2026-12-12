@@ -250,6 +250,12 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/workflows/person-lookup/result.ts` | Person Lookup terminal result schema shared by its definition, retained CRM proof and OCR outcome fold. |
 | `src/models/config/` | Settings grammar, isolation shape, and immutable configuration snapshots. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
 | `src/models/config/dashboard-workflow-sources.ts` | Closed source policy for public, Assistant-only, and hidden dashboard workflows. Its startup parser checks source values against the workflow declarations. |
+| `src/models/workflow/graph.ts` | Graph node contracts. `graph-outcomes.ts` validates transaction and child outcomes. |
+| `src/models/workflow/completion.ts` | Completion programs and predicates. `completion-values.ts` defines their records and samples. |
+| `src/models/workflow/ingress.ts` | Run surfaces use `ingress-parser.ts` for entries and `ingress-template.ts` for typed fields and text. |
+| `src/models/workflow/presentation.ts` | Timeline and action declarations. `presentation-projections.ts` defines display and artifact projections. |
+| `src/models/workflow/step-omission.ts` | Manual declarations and field compatibility. `omission-facts.ts` validates forms, `omission-entries.ts` defines Start rows and requests, and `omission-plan.ts` plans omissions and cascades. |
+| `src/models/workflows/ocr/review-seed.ts` | Review checkpoints and retained evidence. `review-records.ts` derives page dispositions, grouping and roster matches. |
 | `src/models/workflow/review-spec.ts` | Strict step-owned Explorer page, line, field-source and branch-label declarations. `src/models/dashboard/explorer-review-spec.ts` owns their generated wire shape. |
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |

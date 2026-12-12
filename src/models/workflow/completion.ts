@@ -1,85 +1,19 @@
-/** The unified completion contract — ONE typed program in two arms, where a later stage receives the items the preceding stage ACTUALLY enqueued. */
 import { z } from "zod";
-import {
-  ActorIdSchema,
-  ArtifactIdSchema,
-  EidSchema,
-  IntakeSessionIdSchema,
-  IsoInstantSchema,
-  ItemIdSchema,
-  PositiveIntSchema,
-  PredicateIdSchema,
-  RunIdSchema,
-  StableRecordIdSchema,
-  WorkflowIdSchema,
-} from "../../rules/identity/ids.js";
+import { ItemIdSchema, PredicateIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 import type { ItemId } from "../../rules/identity/ids.js";
 import type { AnyWorkflowRef } from "./graph.js";
+import {
+  ApprovedDocumentSchema, CompletionProgramSampleSchema, type CompletionProgramSample,
+  type PreviewRecord, type ApproveContext, type ApprovedDocument, type MemberPlanEntry,
+} from "./completion-values.js";
 
-/* ── the values a program's derives read ─────────────────────────────────── */
+export {
+  ExtractedFieldSchema, type ExtractedField, PreviewRecordSchema, type PreviewRecord,
+  ApproveContextSchema, type ApproveContext, ApprovedDocumentSeedSchema, type ApprovedDocumentSeed,
+  ApprovedDocumentSchema, type ApprovedDocument, MemberPlanEntrySchema, type MemberPlanEntry,
+  CompletionProgramSampleSchema, type CompletionProgramSample,
+} from "./completion-values.js";
 
-/** One extracted field: a closed `present`/`absent` union rather than an optional string, because "read an empty box" and "never saw this field" are different facts. */
-export const ExtractedFieldSchema = z.strictObject({
-  key: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "extracted field key must be kebab-case"),
-  value: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("present"), text: z.string() }),
-    z.strictObject({ state: z.literal("absent") }),
-  ]),
-});
-export type ExtractedField = z.infer<typeof ExtractedFieldSchema>;
-
-/** A record admitted by extraction and shown in Review; `recordId` is minted at admission from the source-artifact digest plus stable page/form identity, never an array index. */
-export const PreviewRecordSchema = z.strictObject({
-  recordId: StableRecordIdSchema,
-  sourceArtifactId: ArtifactIdSchema,
-  page: PositiveIntSchema,
-  fields: z.array(ExtractedFieldSchema),
-});
-export type PreviewRecord = z.infer<typeof PreviewRecordSchema>;
-
-/** The approval act itself — who resolved the gate, on which parent, when. */
-export const ApproveContextSchema = z.strictObject({
-  parentRunId: RunIdSchema,
-  parentItemId: ItemIdSchema,
-  intakeSessionId: IntakeSessionIdSchema,
-  sourceArtifactId: ArtifactIdSchema,
-  approvedBy: ActorIdSchema,
-  approvedAt: IsoInstantSchema,
-});
-export type ApproveContext = z.infer<typeof ApproveContextSchema>;
-
-/** Everything a per-document stage sees EXCEPT the ids the record stage enqueued. */
-export const ApprovedDocumentSeedSchema = z.strictObject({
-  sourceArtifactId: ArtifactIdSchema,
-  intakeSessionId: IntakeSessionIdSchema,
-  context: ApproveContextSchema,
-});
-export type ApprovedDocumentSeed = z.infer<typeof ApprovedDocumentSeedSchema>;
-
-/** The per-document stage's input: `perRecordItemIds` is the ACTUALLY-enqueued set from the preceding record stage, which is the whole reason stages are ordered. */
-export const ApprovedDocumentSchema = z.strictObject({
-  ...ApprovedDocumentSeedSchema.shape,
-  perRecordItemIds: z.array(ItemIdSchema),
-});
-export type ApprovedDocument = z.infer<typeof ApprovedDocumentSchema>;
-
-/** One member of a completed delegated run's plan, consumed at the prepare seam; it carries its own `itemId` because the plan is minted before dispatch. */
-export const MemberPlanEntrySchema = z.strictObject({
-  recordId: StableRecordIdSchema,
-  itemId: ItemIdSchema,
-  parentRunId: RunIdSchema,
-  delegatedRunId: RunIdSchema,
-  sourceArtifactId: ArtifactIdSchema,
-  subject: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("eid"), emplId: EidSchema }),
-    z.strictObject({ kind: z.literal("name"), name: z.string().min(1) }),
-  ]),
-});
-export type MemberPlanEntry = z.infer<typeof MemberPlanEntrySchema>;
-
-/* ── named predicates (ref dashboard-surfaces  mechanism 1) ──────────────────────────── */
-
-/** A shared eligibility predicate, a named export in a shared module so two workflows can agree on "signed with a resolved EID" without importing each other's configuration. */
 export interface NamedPredicate {
   readonly id: z.infer<typeof PredicateIdSchema>;
   readonly test: (record: PreviewRecord) => boolean;
@@ -102,11 +36,8 @@ function assertFactorySealedPredicate(value: NamedPredicate, owner: string): voi
   }
 }
 
-/* ── the program ─────────────────────────────────────────────────────────── */
-
 export const CompletionModeSchema = z.enum(["staged-fanout", "complete-then-enqueue"]);
 export type CompletionMode = z.infer<typeof CompletionModeSchema>;
-/** The only gate a staged fan-out may resolve; a second gate id is a new arm, not a string. */
 export const CompletionGateSchema = z.literal("approval");
 export type CompletionGate = z.infer<typeof CompletionGateSchema>;
 
@@ -114,7 +45,6 @@ export interface PerRecordStage<Target extends AnyWorkflowRef> {
   readonly per: "record";
   readonly to: Target;
   readonly derive: (record: PreviewRecord, context: ApproveContext) => z.input<Target["input"]>;
-  /** Skipped records are NOT enqueued and their itemIds do NOT reach later stages. */
   readonly eligible?: NamedPredicate;
   readonly deriveItemId: (record: PreviewRecord, context: ApproveContext) => ItemId;
 }
@@ -132,7 +62,6 @@ export type FanOutStages = readonly [PerRecordStage<AnyWorkflowRef>, ...AnyFanOu
 export interface StagedFanOut<Stages extends FanOutStages> {
   readonly mode: "staged-fanout";
   readonly gate: CompletionGate;
-  /** ORDERED — stage N+1 consumes stage N's actually-enqueued itemIds. */
   readonly stages: Stages;
 }
 
@@ -141,9 +70,7 @@ export interface CompleteThenEnqueue<Target extends AnyWorkflowRef> {
   readonly then: Readonly<{
     per: "person";
     to: Target;
-    /** Runs at the PREPARE seam once the delegated run completes — not at an approve route. */
     derive: (plan: MemberPlanEntry) => z.input<Target["input"]>;
-    /** Pages that can never be searched become task-less display-only failed rows. */
     displayFailures: true;
   }>;
 }
@@ -152,12 +79,9 @@ export type CompletionProgram =
   | StagedFanOut<FanOutStages>
   | CompleteThenEnqueue<AnyWorkflowRef>;
 
-/* ── sealing ─────────────────────────────────────────────────────────────── */
-
 const COMPLETION_REVEAL: unique symbol = Symbol("completion-program-reveal");
 export type CompletionRevealKey = typeof COMPLETION_REVEAL;
 
-/** What a descriptor carries; the stages, derives, and predicates are not structurally reachable, which is what makes cross-spec borrowing a compile error. */
 export interface SealedCompletionProgram<Program extends CompletionProgram> {
   readonly kind: "sealed-completion-program";
   readonly mode: Program["mode"];
@@ -165,29 +89,11 @@ export interface SealedCompletionProgram<Program extends CompletionProgram> {
   readonly reveal: (key: CompletionRevealKey) => Program;
 }
 
-/** The single, greppable seam back to the program. Workflow modules may not call it. */
 export function revealCompletionProgram<Program extends CompletionProgram>(
   sealed: SealedCompletionProgram<Program>,
 ): Program {
   return sealed.reveal(COMPLETION_REVEAL);
 }
-
-/* ── construction, with the stage chain proven at build ──────────────────── */
-
-/** One sample per program arm: without it "the derive typechecks" is a claim about the shape of a function, not about the value it produces. */
-export const CompletionProgramSampleSchema = z.discriminatedUnion("mode", [
-  z.strictObject({
-    mode: z.literal("staged-fanout"),
-    record: PreviewRecordSchema,
-    context: ApproveContextSchema,
-    document: ApprovedDocumentSeedSchema,
-  }),
-  z.strictObject({
-    mode: z.literal("complete-then-enqueue"),
-    plan: MemberPlanEntrySchema,
-  }),
-]);
-export type CompletionProgramSample = z.infer<typeof CompletionProgramSampleSchema>;
 
 function assertWorkflowRef(target: AnyWorkflowRef, owner: string): void {
   WorkflowIdSchema.parse(target.id);
@@ -251,7 +157,6 @@ function proveCompleteThenEnqueue(
   program.then.to.input.parse(program.then.derive(sample.plan));
 }
 
-/** Build a completion program, prove it against one sample, and seal it; the returned handle keeps the exact stage tuple, so a renamed field fails `tsc` at the derive site. */
 export function defineCompletionProgram<const Program extends CompletionProgram>(
   program: Program,
   sampleInput: z.input<typeof CompletionProgramSampleSchema>,
@@ -260,8 +165,6 @@ export function defineCompletionProgram<const Program extends CompletionProgram>
   if (sample.mode !== program.mode) {
     throw new Error(`completion sample is for ${sample.mode} but the program is ${program.mode}`);
   }
-  // A generic value is not narrowed by its own discriminant, so the proof runs
-  // against the broad union view of the same object.
   const runtime: CompletionProgram = program;
   if (runtime.mode === "staged-fanout" && sample.mode === "staged-fanout") {
     proveStagedFanOut(runtime, sample);
@@ -282,16 +185,11 @@ export function defineCompletionProgram<const Program extends CompletionProgram>
   });
 }
 
-/* ── what a launching coordinator declares it consumes (ref dashboard-surfaces ) ─────── */
-
 export const CompletionConsumptionSpecSchema = z.strictObject({
-  /** Fan-out children are stamped `operation-member` only when the intent is a coordinator. */
   memberShape: z.enum(["operation-member", "natural"]),
-  /** Stage kinds this coordinator suppresses — oath signs only; oath-upload files its own ticket. */
   suppress: z.array(z.enum(["document"])).optional(),
 });
 export type CompletionConsumptionSpec = z.infer<typeof CompletionConsumptionSpecSchema>;
 
-/** A `display` coordinator is an operation row with no daemon task: its `run.queued` carries `displayOnly` and completion is the members-terminal rollup. */
 export const CoordinatorPolicySchema = z.enum(["display", "task"]);
 export type CoordinatorPolicy = z.infer<typeof CoordinatorPolicySchema>;

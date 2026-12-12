@@ -22,7 +22,6 @@
     "tests/backend/runs/queries/run-detail.dashboard-read-scan-bounds.integration.test.ts": 30,
     "tests/backend/runs/trust/canonical-reader.parked-write-and-receipt-binding.integration.test.ts": 39,
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 50,
-    "tests/backend/storage/events/timeline-emitter.jsonl-writers.integration.test.ts": 45,
     "tests/backend/storage/sqlite/authority-database.atomic-write-outbox.integration.test.ts": 33,
     "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 30,
     "tests/backend/transports/http/routes/commands.bff-flow.integration.test.ts": 74,
