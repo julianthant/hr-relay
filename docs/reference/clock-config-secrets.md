@@ -758,8 +758,7 @@ with `authority-native-schema-shape-mismatch`.
 Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
 notifications whose publication event carries that concern. Stopped upgrade and backup inspection
 validate the published predecessor records before cleanup. The dashboard health pass skips the
-active database integrity scan. Startup still repairs SQLite damage from the newest verified
-backup without a dashboard notice.
+active database integrity scan. Startup owns the repair decision.
 
 Schema 63 adds the Open assistant keyboard binding to retained settings snapshots and moves
 settings initialization records to the new settings schema. The conversion preserves saved overrides
@@ -874,6 +873,15 @@ or that proof is unreadable, startup holds the person with `STORAGE_AUTOMATIC_RE
 A missing file with SQLite companions also holds the person. Once the catalog and profile
 metadata are readable, later SQLite corruption or a failed `PRAGMA integrity_check` holds the
 person with the same code and keeps the database in place.
+
+For the current schema, startup can isolate checkpoint output digest mismatches to one
+terminal run. Full SQLite integrity, foreign keys, schema, profile binding and shared record
+checks must pass. The run must have no shared item, delegation, write dependency or replay.
+Each damaged checkpoint needs its own recorded timeline event with matching identity and time.
+Only the output hash may disagree. Relay leaves the bytes in place, refuses reads of that run
+with `RUN_UNREADABLE` and keeps other runs available. It repeats the proof on reopen and after
+changes. Backup verification stays strict. A second damaged owner or any unproved dependency
+holds the person.
 
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
