@@ -80,8 +80,39 @@ it.each([
   expect(() => parseTraceProfile(events)).toThrow(`checkpoint-profile-${error}`);
 });
 
-const timedTrace = [{ ...header, args: { data: { startTime: 50 } } }, root, render,
+const timedTrace = [{ ...header, args: { data: { startTime: 50, source: "devtools" } } }, root, render,
   traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [100] })];
+
+it.each([
+  ["end time", { endTime: 60 }],
+  ["samples", { cpuProfile: { samples: [2] }, timeDeltas: [100] }],
+] as const)("refuses a Profile header carrying %s", (_reason, extra) => {
+  const start = { ...header, args: { data: { startTime: 50, source: "devtools", ...extra } } };
+  expect(() => parseTraceProfile([start, ...timedTrace.slice(1)])).toThrow("checkpoint-profile-start-invalid");
+});
+
+it.each([
+  ["function name", { url: "", lineNumber: 0, columnNumber: 0 }],
+  ["URL", { functionName: "", lineNumber: 0, columnNumber: 0 }],
+  ["line", { functionName: "", url: "", columnNumber: 0 }],
+  ["column", { functionName: "", url: "", lineNumber: 0 }],
+] as const)("refuses a sampled frame missing its %s", (_reason, callFrame) => {
+  const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2] }, { id: 2, callFrame }];
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [100] })).toThrow("checkpoint-profile-invalid");
+  const child = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } });
+  expect(() => parseTraceProfile([header, root, child, sampleChunk])).toThrow("checkpoint-trace-chunk-invalid");
+});
+
+it("rejects undeclared Inspector fields while retaining explicit anonymous frames", () => {
+  const child = { id: 2, callFrame: { ...frame(""), scriptId: "1" }, hitCount: 1 };
+  const parent = { id: 1, callFrame: frame("(root)"), children: [2] };
+  const profile = { ...cpuProfile, nodes: [parent, child], samples: [2], timeDeltas: [1000] };
+  expect(topInclusive(parseCpuProfile(profile), { checkout })).toEqual([{ name: "(anonymous)", ms: 1 }]);
+  expect(() => parseCpuProfile({ ...profile, unexpected: true })).toThrow("checkpoint-profile-invalid");
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, unexpected: true }] })).toThrow("checkpoint-profile-invalid");
+  const callFrame = { ...child.callFrame, unexpected: true };
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, callFrame }] })).toThrow("checkpoint-profile-invalid");
+});
 
 it("accepts a completed trace through its exact end and refuses a sample past it", () => {
   const complete = parseTraceProfile([...timedTrace, traceChunk({ endTime: 150 })]);
