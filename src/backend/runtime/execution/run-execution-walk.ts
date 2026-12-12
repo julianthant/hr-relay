@@ -178,6 +178,11 @@ async function executeParallel(walk: Walk, node: Extract<RuntimeFlowNode, { kind
   outputs[String(node.id)] = JsonValueSchema.parse({ join: node.join, branches });
 }
 
+function gateBindingError(nodeId: NodeId, error: unknown): Error {
+  if (error instanceof WorkerLogChannelError) throw error;
+  return error instanceof Error ? error : new Error(`gate "${nodeId}" source binding failed`, { cause: error });
+}
+
 async function parkGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate" }>, index: number) {
   const { deps, runId, nodes, instant, getRun, requireOriginalClaim, workerTransition, checkCancellation } = walk.context;
   const { canonicalInput, scopeFor } = walk.state;
@@ -201,10 +206,7 @@ async function parkGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate
           parkedVersion: current.version + 1,
         });
       } catch (error) {
-        if (error instanceof WorkerLogChannelError) throw error;
-        return await failNode(node, undefined, error instanceof Error
-          ? error
-          : new Error(`gate "${node.id}" source binding failed`, { cause: error }));
+        return await failNode(node, undefined, gateBindingError(node.id, error));
       }
     }
     const resumeAt = nodes[index + 1]?.id ?? node.id;
