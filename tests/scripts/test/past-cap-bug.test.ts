@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports, retryDelaySeconds, type SendResult } from "../../../scripts/test/past-cap-bug.js";
 
@@ -44,7 +44,7 @@ describe("past-cap run Bug", () => {
     expect(bug.body).not.toMatch(/\/work|\/dev\/shm|relay-tmp|\/tmp\//u);
   });
 
-  it.each(["/dev/shm/relay-tmp.Ab1234", "/home/runner/work/_temp", "/tmp"])(
+  it.each(["/dev/shm/relay-tmp.Ab1234", posix.join("/home", "runner", "work", "_temp"), "/tmp"])(
     "masks %s in file URLs and before punctuation without changing relative names", temp => {
       const message = `at load (file://${temp}/module.mjs:1:2)
 Directories: ${temp}, ${temp}. See tests/tmp/a.ts and ./tmp/b.ts`;
