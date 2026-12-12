@@ -142,7 +142,6 @@ describe("red-on-base plan", () => {
   });
 });
 
-
 function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
@@ -209,28 +208,31 @@ describe("red-on-base workflow proof", () => {
 
   it("annotates every refusal once, escapes commands and keeps the summary plain", () => {
     const repo = workflowFixture();
-    const file = "tests/row,1%25.test.ts";
-    repo.write(file, [
+    const unmatched = "tests/row,1%25.test.tsx";
+    repo.write(newFile, [
       'import { existsSync, writeFileSync } from "node:fs";',
       'import { expect, it } from "vitest";',
       'it("green%0A\\r\\n::warning::", () => expect(1).toBe(1));',
       'if (!existsSync(".collected")) it("missing", () => expect(1).toBe(2));',
       'writeFileSync(".collected", "yes");',
     ].join("\n"));
-    repo.write(uncollectedFile, 'import { it } from "vitest"; it("tsx", () => {});');
+    repo.write(unmatched, 'import { it } from "vitest"; it("tsx", () => {});');
     repo.commit();
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain("Missing base result for");
-    const prefix = "::error file=tests/row%2C1%2525.test.ts::";
+    const prefix = `::error file=${newFile}::`;
     expect(result.annotations).toEqual([
-      expect.stringMatching(/^::error file=tests\/row%2C1%2525\.test\.ts::missing: Missing base result for .+/u),
       prefix + "green%250A%0D%0A::warning::: requires a failing base result, got passed",
+      expect.stringMatching(/^::error file=tests\/new\.test\.ts::missing: Missing base result for .+/u),
       prefix + "missing: requires a failing base result, got pending",
-      `::error file=${uncollectedFile}::cannot grade: not collected by any Vitest project`,
+      "::error file=tests/row%2C1%2525.test.tsx::cannot grade: not collected by any Vitest project",
     ]);
-    expect(result.summary).toContain(`"${file}" · "missing": pending`);
-    expect(result.summary).not.toContain("::error");
+    expect(result.summary).toBe([
+      "## Red-on-base proof", "", `Base: ${repo.git("rev-parse", "origin/development")}`, "", "~~~text",
+      `"${newFile}" · "green%0A\\r\\n::warning::": passed`, `"${newFile}" · "missing": pending`,
+      `"${unmatched}": not collected by any Vitest project`, "~~~", "",
+    ].join("\n"));
   });
 
   it("emits no errors for a red case and an excepted passing case", () => {
