@@ -269,7 +269,6 @@
     "tests/backend/app/composition/runtime-composition.test.ts": 687,
     "tests/backend/app/composition/storage-compose.integration.test.ts": 665,
     "tests/backend/app/composition/worker-compose.queued-run-claims.integration.test.ts": 694,
-    "tests/backend/app/registries/test-data.integration.test.ts": 701,
     "tests/backend/assistant/scenarios/chains.ts": 478,
     "tests/backend/assistant/service.m1.integration.test.ts": 752,
     "tests/backend/logs/diagnostics/run-diagnostic-capture.integration.test.ts": 706,
