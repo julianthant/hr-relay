@@ -1,3 +1,4 @@
+import { lifecycleModel } from "../../backend/lifecycle-model.js";
 import { resolveWriteCommandTarget } from "../../../../../src/backend/runs/commands/write-command-target.js";
 import { unusedWorkerPool } from "../../backend/unused-worker-pool.js";
 import { createScriptedExecutor } from "../served-fixtures/seeded-scripted-executor.js";
@@ -84,7 +85,6 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
   }) {
     const runReader = sqliteRunReader(database, clock);
     const trust = createReceiptService({ database, runReader, descriptors: scripting === undefined ? [personLookupDescriptor] : [personLookupDescriptor, ...SCRIPTED_WORKFLOWS.flatMap(script => [script.module, ...(script.children ?? [])]).map(module => module.descriptor).filter((descriptor, index, all) => descriptor.id !== personLookupDescriptor.id && all.findIndex(other => other.id === descriptor.id) === index)] });
-
 
     const doneReceipt = trust.ensureReceipt(runIds.doneRun);
     if (doneReceipt.output.length === 0) {
@@ -242,7 +242,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
           work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk })),
       },
       preflight: { ...healthyDashboardPreflightExecutor(clock), read: () => ({ state: "present" as const, report: healthyDashboardPreflightReport(clock) }) },
-      applicationLifecycle: createApplicationLifecycle({ database,
+      applicationLifecycle: createApplicationLifecycle({ database, model: lifecycleModel(database),
         requestQuit: () => { throw new Error("seeded fixture cannot quit the process"); },
         onFailure: error => { throw error; },
       }),

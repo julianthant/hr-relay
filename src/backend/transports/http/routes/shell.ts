@@ -7,9 +7,9 @@ import type { DashboardApp } from "./api-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
 
 export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
-  app.get("/api/v1/application-lifecycle", c => {
+  app.get("/api/v1/application-lifecycle", async c => {
     if (deps.applicationLifecycle === undefined) throw new SectionUnavailableError("Application lifecycle is unavailable");
-    return c.json(deps.applicationLifecycle.snapshot());
+    return c.json(await deps.applicationLifecycle.snapshot(c.req.raw.signal));
   });
   registerShellReadRoutes(app, deps);
 

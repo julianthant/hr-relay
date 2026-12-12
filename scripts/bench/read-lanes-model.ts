@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { createApplicationLifecycle } from "../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { ReadModel } from "../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -34,10 +35,20 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
   const after = database.changes.capturedChangeKey().changeLogSeq;
   const signal = AbortSignal.timeout(120_000);
   await model.whenAt(after, signal);
-  writeKeylessWorkload(database, workload);
-  const changed = keylessInvalidations(database, after);
-  await model.whenAt(changed.through, signal);
-  return { seed, changed, modelSequence: model.position().seq };
+  const lifecycle = createApplicationLifecycle({ database, model, requestQuit() { throw new Error("unexpected-quit"); },
+    onFailure: error => { throw error; }, updateHost: { pending: () => true, async install() { throw new Error("unexpected-install"); } } });
+  const probe = startModelStallSeries();
+  try {
+    writeKeylessWorkload(database, workload);
+    const committed = database.changes.capturedChangeKey().changeLogSeq;
+    const snapshot = await lifecycle.snapshot(signal);
+    const published = model.body("lifecycle")?.seq;
+    if (committed <= after || published !== committed || snapshot.update !== "deferred") throw new Error("read-lanes-lifecycle-update-unproved");
+    await delay(5, undefined, { signal });
+    const lifecycleUpdate = { committed, published, ...probe.result() };
+    const changed = keylessInvalidations(database, after);
+    return { seed, changed, modelSequence: model.position().seq, lifecycleUpdate };
+  } finally { probe.stop(); lifecycle.dispose(); }
 }
 
 export function startModelStallSeries() {

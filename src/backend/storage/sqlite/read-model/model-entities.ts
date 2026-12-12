@@ -1,4 +1,6 @@
-import type { RunRecord } from "../../../../models/run/record.js";
+import { applicationPauseOf, interruptTransition } from "../../../../rules/runs/run-interrupt.js";
+import { captureDelegationResume } from "../delegation-retry-lineage.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { ChangeEntry } from "../authority-change-log.js";
 import type { AuthorityDatabase } from "../authority-database.js";
@@ -71,8 +73,15 @@ export function readKeylessRows(database: AuthorityDatabase, table: typeof KEYLE
   return keylessReads[table](database);
 }
 
+function admissionFacts(authority: AuthorityRepositories) {
+  return { admission: authority.runs.admission().state, quitHeld: authority.runs.quitAdmission() !== undefined,
+    runtimeGeneration: authority.runtimeConfig.get()?.generation ?? null };
+}
+
 function readGlobals(database: AuthorityDatabase) {
   return {
+    application: admissionFacts(database.authority),
+    pendingArtifacts: database.authority.artifactOutbox.listPending().length > 0,
     notices: keylessReads.notifications(database),
     health: keylessReads.notification_states(database),
     pools: keylessReads.worker_pools(database),
@@ -157,5 +166,25 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  return { changed, globals, tables };
+  if (tables.has("commands") || tables.has("settings")) globals.application = admissionFacts(authority);
+  if (tables.has("artifacts")) globals.pendingArtifacts = authority.artifactOutbox.listPending().length > 0;
+  const lifecycleChanged = changed.size > 0 || globals.application !== entities.globals.application
+    || globals.leases !== entities.globals.leases || globals.pendingArtifacts !== entities.globals.pendingArtifacts;
+  return { changed, globals, tables, lifecycleChanged };
+}
+
+export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepositories) {
+  const { application, leases, pendingArtifacts } = entities.globals;
+  const active: RunRecord[] = [];
+  let busy = pendingArtifacts || leases.some(lease => lease.state === "held");
+  for (const { run, intents } of entities.runs.values()) {
+    if (run.lifecycle.state !== "terminal") active.push(run);
+    if (!busy && intents.some(intent => intent.status !== "committed" && intent.status !== "observed-present")) busy = true;
+  }
+  return { ...application, busy: busy || active.length > 0, pause: applicationPauseOf(active),
+    quitReady: active.every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused"),
+    runs: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version, workflow: run.envelope.workflow,
+      parkedWrite: run.lifecycle.state === "parked-write", pause: run.pause,
+      resumeUnavailable: run.pause !== undefined && captureDelegationResume(authority, run.envelope.runId) === undefined,
+      pauseRefused: interruptTransition(run, { kind: "pause" }).state === "refused" })) };
 }

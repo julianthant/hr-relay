@@ -94,15 +94,13 @@ const readDuoLeases = (connection: Pick<ActivityReadConnection, "prepare" | "par
 
 function readApplicationActivity(
   connection: Pick<ActivityReadConnection, "assertOpen" | "readSnapshot" | "prepare" | "parseNativeRow" | "listPendingArtifacts">,
-  runScope: "all" | "non-terminal" | "non-terminal-runs" | "duo-leases" = "all",
+  runScope: "all" | "non-terminal-runs" | "duo-leases" = "all",
 ): ApplicationActivity | RunRecord[] | DuoCeremonyLeaseRecord[] {
   connection.assertOpen();
   return connection.readSnapshot(() => {
     if (runScope === "non-terminal-runs") return readActiveRuns(connection);
     if (runScope === "duo-leases") return readDuoLeases(connection);
-    const runs: PredecessorRunRecord[] = runScope === "all"
-      ? connection.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow)
-      : readActiveRuns(connection);
+    const runs = connection.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow);
     return Object.freeze({
       runs,
       writeIntents: connection.prepare("SELECT * FROM write_intents ORDER BY id").all()
@@ -291,8 +289,8 @@ export function readActivityEvidence(
 export function bindApplicationActivity(connection: Parameters<typeof readApplicationActivity>[0]) {
   function read(runScope: "non-terminal-runs"): RunRecord[];
   function read(runScope: "duo-leases"): DuoCeremonyLeaseRecord[];
-  function read(runScope?: "all" | "non-terminal"): ApplicationActivity;
-  function read(runScope: "all" | "non-terminal" | "non-terminal-runs" | "duo-leases" = "all") {
+  function read(runScope?: "all"): ApplicationActivity;
+  function read(runScope: "all" | "non-terminal-runs" | "duo-leases" = "all") {
     return readApplicationActivity(connection, runScope);
   }
   return read;

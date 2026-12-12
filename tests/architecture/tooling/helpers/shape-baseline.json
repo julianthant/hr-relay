@@ -953,7 +953,6 @@
     "src/backend/runs/exports/operator-xlsx-export-service.ts": 3,
     "src/backend/runs/exports/operator-xlsx-workbook.ts": 3,
     "src/backend/runs/exports/search-metadata-export.ts": 1,
-    "src/backend/runs/lifecycle/application-lifecycle.ts": 1,
     "src/backend/runs/lifecycle/approved-ocr-records.ts": 1,
     "src/backend/runs/lifecycle/delegation-admission.ts": 5,
     "src/backend/runs/lifecycle/ocr-checkpoint-publication.ts": 2,

@@ -10,7 +10,7 @@ import type { AuthorityDatabase as Database } from "../../../../../src/backend/s
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
-import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -422,6 +422,18 @@ it("serves peer lease acquisition and release at their committed sequences witho
   await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
   peer.authority.duoCeremonyLeases.release({ token: lease.token, now });
   expect((await lifecycle.snapshot()).update).toBe("pending");
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  const run = runRecordOf({ seed: 91 });
+  peer.authority.runs.enqueue(run);
+  const service = testRunService(peer, systemClock);
+  const runId = run.envelope.runId;
+  expect(service.pause({ runId, expectedVersion: run.version, commandId: "a1000000-0000-4000-8000-000000000042" }).state).toBe("applied");
+  const paused = await lifecycle.snapshot();
+  expect(paused.pause).toBe("paused");
+  expect(paused.targets).toMatchObject([{ runId, expectedVersion: run.version + 1, pause: { state: "paused" } }]);
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  expect(service.resumePaused({ runId, expectedVersion: run.version + 1, commandId: "a1000000-0000-4000-8000-000000000043" }).state).toBe("applied");
+  expect((await lifecycle.snapshot()).pause).toBe("running");
   expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
   expect(reads).not.toHaveBeenCalled();
 });

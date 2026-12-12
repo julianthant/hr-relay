@@ -1,5 +1,8 @@
+import { closeParkedWriteFixtures, closeParkedWriteProfiles, fixture as parkedFixture, positive } from "./run-record-service.parked-write-fixture.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import assert from "node:assert/strict";
-import { afterEach, it, vi } from "vitest";
+import { afterAll, afterEach, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
@@ -27,17 +30,17 @@ it("polls current lifecycle facts without collecting the profile closure invento
     throw new Error("lifecycle must not scan retained JSON for artifacts");
   });
   cleanups.push(() => { inventory.mockRestore(); artifacts.mockRestore(); });
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; },
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; },
     updateHost: { pending: () => true, async install() {} } });
   cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().update, "pending");
-  assert.deepEqual(lifecycle.snapshot().targets, []);
+  assert.equal((await lifecycle.snapshot()).update, "pending");
+  assert.deepEqual((await lifecycle.snapshot()).targets, []);
   const run = f.create();
-  assert.equal(lifecycle.snapshot().update, "deferred");
-  assert.deepEqual(lifecycle.snapshot().targets, [{ runId: run.envelope.runId, expectedVersion: run.version, pauseUnavailable: false }]);
+  assert.equal((await lifecycle.snapshot()).update, "deferred");
+  assert.deepEqual((await lifecycle.snapshot()).targets, [{ runId: run.envelope.runId, expectedVersion: run.version, pauseUnavailable: false }]);
   const paused = f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000002", runId: run.envelope.runId, expectedVersion: run.version });
   assert.equal(paused.state, "applied");
-  const target = lifecycle.snapshot().targets[0]; assert.ok(target);
+  const target = (await lifecycle.snapshot()).targets[0]; assert.ok(target);
   assert.equal(target.expectedVersion, run.version + 1);
   assert.equal(target.pause?.state, "paused");
   assert.equal(inventory.mock.calls.length, 0);
@@ -47,13 +50,14 @@ it("polls current lifecycle facts without collecting the profile closure invento
 it("refuses changed physical run evidence on the next lifecycle poll", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const run = f.create();
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; } });
   cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().targets[0]?.expectedVersion, run.version);
+  assert.equal((await lifecycle.snapshot()).targets[0]?.expectedVersion, run.version);
   const peer = new DatabaseSync(f.path);
   try {
     peer.prepare("UPDATE runs SET version=version+1 WHERE id=?").run(run.envelope.runId);
-    assert.throws(() => lifecycle.snapshot(), /version.*whole-record JSON/u);
+    assert.throws(() => f.service.read(run.envelope.runId), /version.*whole-record JSON/u);
+    await assert.rejects(lifecycle.snapshot(), { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
   } finally {
     peer.prepare("UPDATE runs SET version=? WHERE id=?").run(run.version, run.envelope.runId);
     peer.close();
@@ -63,9 +67,8 @@ it("refuses changed physical run evidence on the next lifecycle poll", async () 
 it("refuses a queued run whose scalar state claims it is terminal", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const run = f.create();
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
-  cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().targets[0]?.runId, run.envelope.runId);
+  const poll = () => createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; } }).snapshot();
+  assert.equal((await poll()).targets[0]?.runId, run.envelope.runId);
   const peer = new DatabaseSync(f.path);
   const move = peer.prepare("UPDATE runs SET state=?, outcome=? WHERE id=?");
   const updateJson = peer.prepare("UPDATE runs SET lifecycle_json=? WHERE id=?");
@@ -74,34 +77,35 @@ it("refuses a queued run whose scalar state claims it is terminal", async () => 
   try {
     move.run("terminal", "cancelled", run.envelope.runId);
     assert.throws(() => f.service.read(run.envelope.runId), /state.*whole-record JSON/u);
-    assert.throws(() => lifecycle.snapshot(), /state.*whole-record JSON/u);
+    await assert.rejects(poll(), { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
     updateJson.run(`{"lifecycle":{"state":"terminal"},${row.lifecycle_json.slice(1)}`, run.envelope.runId);
-    assert.throws(() => lifecycle.snapshot(), /state.*whole-record JSON/u);
+    await assert.rejects(poll(), { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
   } finally {
     updateJson.run(row.lifecycle_json, run.envelope.runId);
     move.run("queued", null, run.envelope.runId);
     peer.close();
   }
-  assert.equal(lifecycle.snapshot().targets[0]?.runId, run.envelope.runId);
+  assert.equal((await poll()).targets[0]?.runId, run.envelope.runId);
 });
 
-it("keeps the same active targets and update state without decoding terminal runs", async () => {
+it("excludes terminal runs from targets and refuses a corrupt model", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const queued = f.create({ matchKey: "terminal" });
   const terminal = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId: queued.envelope.runId,
     expectedVersion: queued.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }));
   const active = f.create({ matchKey: "active" });
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; },
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; },
     updateHost: { pending: () => true, async install() {} } });
   cleanups.push(lifecycle.dispose);
+  const snapshot = await lifecycle.snapshot();
+  assert.equal(snapshot.update, "deferred");
+  assert.deepEqual(snapshot.targets, [{ runId: active.envelope.runId, expectedVersion: active.version, pauseUnavailable: false }]);
   const peer = new DatabaseSync(f.path);
   const update = peer.prepare("UPDATE runs SET version=? WHERE id=?");
   try {
     update.run(terminal.version + 1, terminal.envelope.runId);
     assert.throws(() => f.service.read(terminal.envelope.runId), /version.*whole-record JSON/u);
-    const snapshot = lifecycle.snapshot();
-    assert.equal(snapshot.update, "deferred");
-    assert.deepEqual(snapshot.targets, [{ runId: active.envelope.runId, expectedVersion: active.version, pauseUnavailable: false }]);
+    await assert.rejects(lifecycle.snapshot(), { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
   } finally {
     update.run(terminal.version, terminal.envelope.runId);
     peer.close();
@@ -112,13 +116,13 @@ it("holds durable current-runtime admission before awaiting an idle installer an
   const f = await settingsFixture(); cleanups.push(f.close);
   let rejectInstall: ((error: Error) => void) | undefined;
   let installs = 0;
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit: () => { throw new Error("unexpected quit"); },
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit: () => { throw new Error("unexpected quit"); },
     onFailure: error => { throw error; }, updateHost: { pending: () => true,
       install: () => { installs += 1; return new Promise<void>((_resolve, reject) => { rejectInstall = reject; }); } } });
   cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().update, "pending");
+  assert.equal((await lifecycle.snapshot()).update, "pending");
   const installing = lifecycle.installIdleUpdate();
-  assert.equal(installs, 1);
+  await vi.waitFor(() => assert.equal(installs, 1));
   assert.equal(f.database.authority.runs.admission().state, "draining");
   assert.throws(() => f.create());
   await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
@@ -133,6 +137,7 @@ it("holds durable current-runtime admission before awaiting an idle installer an
   f.database.authority.runtimeConfig.activate({ settingsRevision: active.settingsRevision, settingsFingerprint: active.settingsFingerprint,
     configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint, activatedAt: f.clock.now().toISOString() });
   assert.equal(f.database.authority.runs.admission().state, "open");
+  assert.equal((await lifecycle.snapshot()).runtimeGeneration, active.generation + 1);
 });
 
 it("defers idle updates while a paused run is retained", async () => {
@@ -141,11 +146,11 @@ it("defers idle updates while a paused run is retained", async () => {
   const pause = f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000001", runId: run.envelope.runId, expectedVersion: run.version });
   assert.equal(pause.state, "applied");
   let installs = 0;
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; },
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; },
     updateHost: { pending: () => true, async install() { installs += 1; } } });
   cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().update, "deferred");
-  const target = lifecycle.snapshot().targets.find(target => target.runId === run.envelope.runId);
+  assert.equal((await lifecycle.snapshot()).update, "deferred");
+  const target = (await lifecycle.snapshot()).targets.find(target => target.runId === run.envelope.runId);
   assert.equal(target?.pause?.state, "paused");
   assert.equal(target.pauseUnavailable, false);
   await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
@@ -192,9 +197,10 @@ async function pendingQuitWorld(queueError?: Error) {
   assert.ok(claim.state === "claimed" && claim.run.envelope.runId === stuck.envelope.runId);
   const waiting = f.create();
   let quits = 0;
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() { quits += 1; }, onFailure: error => { throw error; } });
+  const failures: unknown[] = [];
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() { quits += 1; }, onFailure: error => { failures.push(error); } });
   cleanups.push(lifecycle.dispose);
-  const targets = lifecycle.snapshot().targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
+  const targets = (await lifecycle.snapshot()).targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
   const reported: unknown[] = [];
   const commands = createDashboardCommandService({ kernel, quitAccepted: lifecycle.quitAccepted,
     projection: { ingestAuthority() { assert.fail("Pause all and quit refreshes its runs"); }, refreshRun(runId) {
@@ -216,19 +222,22 @@ async function pendingQuitWorld(queueError?: Error) {
   assert.equal(quits, 0);
   const acknowledgeStuck = (commandId: string) => f.service.acknowledgePause({ commandId, runId: stuck.envelope.runId,
     claim: { workerId: member.workerId, claimGeneration: claim.run.claimGeneration } }).state;
-  return { f, lifecycle, runtime, stuck, waiting, acknowledgeStuck, usedHistory, quits: () => quits,
+  return { f, lifecycle, failures, runtime, stuck, waiting, acknowledgeStuck, usedHistory, quits: () => quits,
     replayQuit: () => commands.submit(request), reported };
 }
 
 it("refuses to quit when a claimed run has a terminal scalar state", async () => {
-  const { f, stuck, quits } = await pendingQuitWorld();
+  const { f, stuck, quits, failures } = await pendingQuitWorld();
   const claimed = f.database.authority.runs.get(stuck.envelope.runId);
   assert.ok(claimed?.lifecycle.state === "claimed");
   const peer = new DatabaseSync(f.path);
   const move = peer.prepare("UPDATE runs SET state=?, outcome=?, owner_worker_id=?, heartbeat_at=? WHERE id=?");
   try {
     move.run("terminal", "cancelled", null, null, stuck.envelope.runId);
-    await assert.rejects(vi.advanceTimersByTimeAsync(50), /state.*whole-record JSON/u);
+    await vi.advanceTimersByTimeAsync(50);
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0] instanceof Error && failures[0].name === "DashboardReadModelError");
+    assert.throws(() => f.service.read(stuck.envelope.runId), /state.*whole-record JSON/u);
     assert.equal(quits(), 0);
   } finally {
     move.run("claimed", null, claimed.lifecycle.workerId, claimed.lifecycle.heartbeatAt, stuck.envelope.runId);
@@ -238,13 +247,13 @@ it("refuses to quit when a claimed run has a terminal scalar state", async () =>
 
 it("ends a Pause all and quit that cannot complete when the operator resumes a paused run", async () => {
   const { f, lifecycle, waiting, quits } = await pendingQuitWorld();
-  assert.equal(lifecycle.snapshot().state, "pausing");
+  assert.equal((await lifecycle.snapshot()).state, "pausing");
   const paused = f.database.authority.runs.get(waiting.envelope.runId); assert.ok(paused);
   assert.equal(paused.pause?.state, "paused");
   const resumed = f.service.resumePaused({ commandId: "a1000000-0000-4000-8000-000000000011", runId: waiting.envelope.runId, expectedVersion: paused.version });
   assert.equal(resumed.state, "applied");
   assert.equal(f.database.authority.runs.admission().state, "open");
-  assert.equal(lifecycle.snapshot().state, "ready");
+  assert.equal((await lifecycle.snapshot()).state, "ready");
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits(), 0);
   f.create({ matchKey: "settings-proof-after-quit" });
@@ -254,7 +263,7 @@ it("quits once the last claimed run of a Pause all and quit reaches its boundary
   const { lifecycle, acknowledgeStuck, usedHistory, quits } = await pendingQuitWorld();
   assert.equal(usedHistory, false, "Pause All must not read canonical history pages");
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
-  assert.equal(lifecycle.snapshot().state, "pausing");
+  assert.equal((await lifecycle.snapshot()).state, "pausing");
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits(), 1);
 });
@@ -276,7 +285,7 @@ it("does not quit for a released Pause all and quit when a logout hold takes adm
   const resumed = f.database.authority.runs.get(waiting.envelope.runId); assert.ok(resumed);
   assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000013", runId: waiting.envelope.runId, expectedVersion: resumed.version }).state, "applied");
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
-  assert.equal(lifecycle.snapshot().state, "pausing");
+  assert.equal((await lifecycle.snapshot()).state, "pausing");
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits(), 0);
   assert.equal((await replayQuit()).state, "already-applied");
@@ -288,9 +297,9 @@ it("does not quit for a released Pause all and quit when a logout hold takes adm
 
 it("serves one application pause from Pause all and quit until every run that can pause has paused", async () => {
   const { lifecycle, acknowledgeStuck } = await pendingQuitWorld();
-  assert.equal(lifecycle.snapshot().pause, "pause-pending");
+  assert.equal((await lifecycle.snapshot()).pause, "pause-pending");
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
-  assert.equal(lifecycle.snapshot().pause, "paused");
+  assert.equal((await lifecycle.snapshot()).pause, "paused");
 });
 
 it("withdraws every pending pause and ends the quit when the operator resumes all before the pauses are processed", async () => {
@@ -300,7 +309,7 @@ it("withdraws every pending pause and ends the quit when the operator resumes al
     assert.equal(f.service.resumePaused({ commandId: `a1000000-0000-4000-8000-00000000002${index}`, runId: run.envelope.runId, expectedVersion: current.version }).state, "applied");
   }
   assert.equal(f.database.authority.runs.admission().state, "open");
-  assert.deepEqual([lifecycle.snapshot().state, lifecycle.snapshot().pause], ["ready", "running"]);
+  assert.deepEqual([(await lifecycle.snapshot()).state, (await lifecycle.snapshot()).pause], ["ready", "running"]);
   assert.equal(acknowledgeStuck("a1000000-0000-4000-8000-000000000014"), "applied");
   const released = f.database.authority.runs.get(stuck.envelope.runId); assert.ok(released);
   assert.deepEqual([released.lifecycle.state, released.pause], ["queued", undefined]);
@@ -313,67 +322,62 @@ it("withholds Pause all and quit while an active run's workflow is missing from 
   const current = f.create({ matchKey: "current" });
   const retired = f.create({ matchKey: "retired", workflow: "retired-workflow" });
   const lifecycle = (registered: (workflowId: string) => boolean) => {
-    const read = createApplicationLifecycle({ database: f.database, workflowRegistered: registered, requestQuit() {}, onFailure: error => { throw error; } });
+    const read = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), workflowRegistered: registered, requestQuit() {}, onFailure: error => { throw error; } });
     cleanups.push(read.dispose);
     return read.snapshot();
   };
-  const mixed = lifecycle(workflowId => workflowId === "person-lookup");
+  const mixed = await lifecycle(workflowId => workflowId === "person-lookup");
   assert.equal(mixed.quitUnavailable, true);
   assert.deepEqual(new Map(mixed.targets.map(target => [target.runId, target.pauseUnavailable])),
     new Map([[current.envelope.runId, false], [retired.envelope.runId, true]]));
-  assert.equal(lifecycle(() => true).quitUnavailable, undefined);
-});
-
-it("reads authority once for repeated polls and again after any authority change", async () => {
-  const f = await settingsFixture(); cleanups.push(f.close);
-  const run = f.create();
-  const activity = vi.spyOn(f.database.dashboard, "readApplicationActivity");
-  cleanups.push(() => activity.mockRestore());
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
-  cleanups.push(lifecycle.dispose);
-  const first = lifecycle.snapshot();
-  assert.deepEqual(lifecycle.snapshot(), first);
-  assert.deepEqual(lifecycle.snapshot(), first);
-  assert.equal(activity.mock.calls.length, 1);
-  assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000031", runId: run.envelope.runId, expectedVersion: run.version }).state, "applied");
-  assert.equal(lifecycle.snapshot().targets[0]?.pause?.state, "paused");
-  const afterChange = activity.mock.calls.length;
-  assert.ok(afterChange > 1);
-  lifecycle.snapshot();
-  assert.equal(activity.mock.calls.length, afterChange);
+  assert.equal((await lifecycle(() => true)).quitUnavailable, undefined);
 });
 
 it("applies workflow registration at every poll over cached authority facts", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
   const run = f.create();
   let registered = true;
-  const lifecycle = createApplicationLifecycle({ database: f.database, workflowRegistered: () => registered, requestQuit() {}, onFailure: error => { throw error; } });
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), workflowRegistered: () => registered, requestQuit() {}, onFailure: error => { throw error; } });
   cleanups.push(lifecycle.dispose);
-  assert.equal(lifecycle.snapshot().targets[0]?.pauseUnavailable, false);
+  assert.equal((await lifecycle.snapshot()).targets[0]?.pauseUnavailable, false);
   registered = false;
-  const retired = lifecycle.snapshot();
+  const retired = await lifecycle.snapshot();
   assert.deepEqual([retired.targets[0]?.runId, retired.targets[0]?.pauseUnavailable, retired.quitUnavailable], [run.envelope.runId, true, true]);
 });
 
-it("keeps cached facts across storage health writes and reads again when a run changes with one", async () => {
+it("refuses an update if work commits between the model read and the admission transaction", async () => {
   const f = await settingsFixture(); cleanups.push(f.close);
-  const run = f.create();
-  const activity = vi.spyOn(f.database.dashboard, "readApplicationActivity");
-  cleanups.push(() => activity.mockRestore());
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
+  const model = lifecycleModel(f.database);
+  const lifecycle = createApplicationLifecycle({ database: f.database, model, requestQuit() {}, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
   cleanups.push(lifecycle.dispose);
-  const observeHealth = () => {
-    const at = f.clock.now().toISOString();
-    f.database.withAuthorityTransaction(repositories => repositories.notificationHealth.put(
-      { concern: "disk-space", active: false, occurrence: 0, observedAt: at, samples: [], createdAt: at }));
-  };
-  const first = lifecycle.snapshot();
-  for (let pass = 0; pass < 2; pass += 1) {
-    observeHealth();
-    assert.deepEqual(lifecycle.snapshot(), first);
-  }
-  assert.equal(activity.mock.calls.length, 1);
-  assert.equal(f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000041", runId: run.envelope.runId, expectedVersion: run.version }).state, "applied");
-  observeHealth();
-  assert.equal(lifecycle.snapshot().targets[0]?.pause?.state, "paused");
+  assert.equal((await lifecycle.snapshot()).update, "pending");
+  const body = model.body("lifecycle");
+  assert.ok(body);
+  const racing = createApplicationLifecycle({ database: f.database, model: { ...model, body() { f.create(); return body; } },
+    requestQuit() {}, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
+  cleanups.push(racing.dispose);
+  await assert.rejects(racing.installIdleUpdate(), /application-update-work-active/u);
+  assert.equal(f.database.authority.runs.admission().state, "open");
+});
+
+afterAll(closeParkedWriteProfiles);
+
+it("updates quit eligibility at the peer sequence when a parked write returns to the queue", async () => {
+  const f = await parkedFixture();
+  cleanups.push(closeParkedWriteFixtures);
+  const database = AuthorityDatabase.open({ path: f.path, migrationOwner: "lifecycle-peer", busyTimeoutMs: 250 });
+  cleanups.push(() => database.close());
+  const model = lifecycleModel(database);
+  const lifecycle = createApplicationLifecycle({ database, model, workflowRegistered: () => false,
+    requestQuit() {}, onFailure: error => { throw error; } });
+  cleanups.push(lifecycle.dispose);
+  assert.equal((await lifecycle.snapshot()).quitUnavailable, undefined);
+  assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
+  positive(f).apply();
+  const queued = await lifecycle.snapshot();
+  assert.equal(queued.quitUnavailable, true);
+  assert.equal(queued.targets[0]?.runId, f.run.envelope.runId);
+  assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
 });
