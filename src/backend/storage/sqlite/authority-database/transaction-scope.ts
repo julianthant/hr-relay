@@ -174,8 +174,13 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     state.dirty = false;
     slow.settled();
   }
-  const callbacks = state.commitCallbacks.splice(0);
-  for (const callback of callbacks) callback();
+  const failures: unknown[] = [];
+  for (const callback of state.commitCallbacks.splice(0)) {
+    try { callback(); }
+    catch (error) { failures.push(error); }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "authority-commit-publication-failed", { cause: failures[0] });
   return result;
 }
 
