@@ -352,8 +352,7 @@
     "tests/support/helpers/separations-composition-fixtures.ts": 479,
     "tests/types/flow-graph.typecheck.ts": 597,
     "tests/workflow-kit/workflow-definition.test.ts": 575,
-    "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412,
-    "tests/workflows/onboarding/workflow.integration.test.ts": 619
+    "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412
   },
   "functions": {
     "scripts/bench/read-lanes.ts#measureG4": 243,
