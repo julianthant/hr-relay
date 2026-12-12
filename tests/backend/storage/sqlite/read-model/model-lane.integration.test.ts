@@ -564,11 +564,14 @@ it("renders only the affected Queue days at a peer heartbeat and updates full mo
   settle();
   await Promise.all(opened);
   const before = keys.map(key => readModel.body(key));
+  const priorSeq = readModel.position().seq;
   render.mockClear();
   const renewed = peer.authority.runs.renewClaim({ runId: run.envelope.runId,
     claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: new Date(systemClock.nowMs() + 1_000).toISOString() });
   expect(renewed.state).toBe("renewed");
   const seq = peer.changes.capturedChangeKey().changeLogSeq;
+  const entries = peer.withAuthorityReadSnapshot(() => peer.changes.readChangePage(priorSeq));
+  expect(entries.map(entry => entry.table)).toEqual(expect.arrayContaining(["runs", "run_search"]));
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
   expect(readModel.body(queueKey)).toMatchObject({ seq, body: JSON.stringify({ f: { position: seq } }) });
