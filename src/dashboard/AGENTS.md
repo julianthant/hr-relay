@@ -45,6 +45,19 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
   Use the [shape lint config](../../.oxlintrc.shape.json) for JSX and component exports and the
   [shape arms](../../tests/architecture/tooling/helpers/shape-arms.ts) for hook and prop budgets.
 
+## Split cost
+
+The minifier shortens local names but never property names, so a behaviour-neutral split grows the
+bundle when closure variables become object properties. Apply these rules when splitting dashboard code.
+
+- Keep a factory's mutable state in its closure. When an inner function moves to module level, pass
+  the values it reads as positional parameters and return what it changes. A shared mutable state
+  record costs every field name at every read and write (+140 bytes on a three-field example).
+- Pass an options object only across a public interface. Each key in `{ client, open, nowMs }` ships
+  as text at every call site; positional arguments ship as one-letter names.
+- Before pushing a split, build the dashboard on the base and the head and state the script-byte delta
+  in the PR body.
+
 ## Before a change
 
 Use `/ui`. Keep absent product features absent unless assigned; the dashboard contract owns that scope.
