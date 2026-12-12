@@ -25,14 +25,13 @@ const label = () => "Windowed fixture";
 it("mounts a window of a long day and brings a keyboard selection past its edge into view", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const render = (selectedRunId?: string) => act(async () => root.render(createElement(VirtuosoMockContext.Provider, { value: { viewportHeight: 600, itemHeight: 120 } },
-    createElement(QueuePanel, { surfaces, panelLabel: "Windowed fixture", day: "2026-08-03", state: { selectedRunId, nowIso: now, openWells }, handlers: { onSelect: () => undefined }, workflowLabelOf: label }))));
+    createElement(QueuePanel, { surfaces, panel: { panelLabel: "Windowed fixture", day: "2026-08-03" }, state: { selectedRunId, nowIso: now, openWells }, handlers: { onSelect: () => undefined }, workflowLabelOf: label }))));
   const mounted = () => [...host.querySelectorAll<HTMLElement>("[data-demo-row-id]")].map(row => row.dataset.demoRowId);
   const pressed = () => host.querySelector('[data-queue-open][aria-pressed="true"]')?.closest<HTMLElement>("[data-demo-row-id]")?.dataset.demoRowId;
   try {
     await render();
     const scroller = host.querySelector<HTMLElement>("[data-queue-scroll]");
     if (!scroller) throw new Error("queue scroller missing");
-    // jsdom has no layout: give the scroller the mocked viewport, keep scrollTop as written and tell the list it moved.
     Object.defineProperties(scroller, { offsetHeight: { value: 600 }, scrollHeight: { value: 300 * 120 } });
     scroller.getBoundingClientRect = () => DOMRect.fromRect({ width: 420, height: 600 });
     scroller.scrollTo = (options?: ScrollToOptions | number) => {

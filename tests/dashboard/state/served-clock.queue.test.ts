@@ -8,7 +8,6 @@ import { useQueueWiring } from "../../../src/dashboard/state/queue-wiring-adapte
 import { QueuePanel } from "../../../src/dashboard/surfaces/queue/queue.js";
 import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-day.js";
 
-// Footer controls and header chips count their renders: the header reads the test-instance systems once per render.
 const controlRenders = vi.hoisted(() => ({ footer: 0, header: 0 }));
 vi.mock("../../../src/dashboard/surfaces/shared/actions/actions.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../src/dashboard/surfaces/shared/actions/actions.js")>();
@@ -31,18 +30,17 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   const clock = createServedClock(FIXTURE_NOW);
   let rowRenders = 0;
   const workflowLabelOf = (): string => { rowRenders += 1; return "Workflow"; };
-  // Stable props, as the app memoizes them.
   const input: Parameters<typeof useQueueWiring>[0] = { allRows: rows, rows, activeWorkflowId: running.workflowId, filter: ["all"], selectedRunId: undefined,
     openWells: new Set<string>(), now: clock.now, selectRun: () => undefined, openRelatedRun: () => undefined, onWells: () => undefined,
     setBatchGrouping: async () => undefined, runQueueAction: () => undefined };
+  const panel = { panelLabel: "Workflow", day: FIXTURE_DAY };
   let parentRenders = 0;
   function Queue() {
-    // The parent ticks as the whole app once did; the rows must still stay put.
     useServedView(FIXTURE_NOW, now => now);
     parentRenders += 1;
     const wiring = useQueueWiring(input);
     return createElement(QueuePanel, { surfaces: wiring.surfaces, state: wiring.viewState, handlers: wiring.queueHandlers,
-      actionsOf: wiring.actionsOf, workflowLabelOf, panelLabel: "Workflow", day: FIXTURE_DAY });
+      actionsOf: wiring.actionsOf, workflowLabelOf, panel });
   }
   const host = document.createElement("div");
   const root = createRoot(host);
