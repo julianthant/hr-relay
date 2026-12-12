@@ -11,6 +11,11 @@ import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency
 const descriptor = compileWorkflow(emergencyContactMemberWorkflow).descriptor;
 const nodes = descriptorRuntimeNodes(descriptor);
 
+it("describes live UCPath saves, dry runs and optional OnBase filing", () => {
+  assert.match(descriptor.summary ?? "", /saves .*in UCPath.*optionally files .*to OnBase.*Dry runs .*without saving or filing/u);
+  assert.equal(descriptor.timeline.find(step => step.key === "contact-preview")?.label, "Save primary contact changes in UCPath");
+});
+
 it("files to OnBase as the member's third step, declared after the Save without depending on it", () => {
   assert.deepEqual(descriptor.timeline.map(step => step.key), ["reference-check", "contact-plan", "contact-preview", "onbase-filing"]);
   const save = nodes.findIndex(node => node.id === "contact-preview"), filing = nodes.findIndex(node => node.id === "onbase-filing");
@@ -23,7 +28,6 @@ it("files to OnBase as the member's third step, declared after the Save without 
   assert.equal(node.policy.onChildFailed, "allow-partial");
   assert.equal(node.policy.afterChildRetry, "resume-parent");
   assert.equal(node.await, "terminal");
-  // A 0 ms derived read would expire between the Save and admission, so the child binds from input alone.
   assert.deepEqual(node.dependsOn, []);
 });
 

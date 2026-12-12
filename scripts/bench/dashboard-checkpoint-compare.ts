@@ -18,8 +18,6 @@ const cell = (value: number | undefined) => value === undefined ? "n/a" : value 
 const range = (row: MeasureSummary) => `${cell(row.min)}–${cell(row.max)}`;
 
 function difference(base: MeasureSummary, head: MeasureSummary): string {
-  const note = base.note ?? head.note;
-  if (note !== undefined) return note;
   if (base.min === undefined || base.max === undefined || head.min === undefined || head.max === undefined) return "unmeasured";
   if (base.min <= head.max && head.min <= base.max) return "no measurable difference";
   return head.max < base.min ? "head lower" : "head higher";

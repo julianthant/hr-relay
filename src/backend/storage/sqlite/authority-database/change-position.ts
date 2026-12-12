@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, type AuthorityTableName } from "../../../../models/config/authority.js";
-import { CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, readAuthorityChanges, changeLogHighWater } from "../authority-change-admission.js";
+import { CHANGE_LOG_PAGE_ENTRIES, CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, readAuthorityChanges, changeLogHighWater } from "../authority-change-admission.js";
 import { AuthorityMetaSchema, type MetaRowSchema, readIntPragma, readMetaRow } from "../authority-connection.js";
 import { validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
 import type { SessionReader } from "./session.js";
@@ -242,6 +242,11 @@ export function bindChangePositionConnection(session: SessionReader<"assertOpen"
 
 export function bindChanges(session: SessionReader<"changePositionConnection">) {
   return {
+    readChangePage: (since: number) => {
+      const connection = session().changePositionConnection;
+      if (connection.mode() !== "read") throw new Error("change-page-read-snapshot-required");
+      return connection.readChanges(z.int().nonnegative().parse(since), CHANGE_LOG_PAGE_ENTRIES);
+    },
     readChangeInterval: (since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> => readChangeInterval(session().changePositionConnection, since, tables, ignoreSettingsCommands),
     capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(session().changePositionConnection),
     pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(session().changePositionConnection),

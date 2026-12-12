@@ -13,6 +13,7 @@ afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
 describe("required browser task captures", () => {
   for (const placement of ["finish", "task", "swallowed-failure"] as const) it(`enforces ${placement} capture before a task checkpoint`, async () => {
+    let swallowedCaptureFailure = false;
     const task = defineTask(ucpathDriver, SearchPersonOrg, {
       screenshots: "task",
       sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
@@ -20,7 +21,7 @@ describe("required browser task captures", () => {
         const output = await ctx.driver.searchPersonOrg(input);
         if (placement === "task") await ctx.captureScreenshot();
         if (placement === "swallowed-failure") {
-          try { await ctx.captureScreenshot(); } catch { /* Exercise a swallowed capture failure. */ }
+          try { await ctx.captureScreenshot(); } catch { swallowedCaptureFailure = true; }
         }
         ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
         return output;
@@ -30,19 +31,23 @@ describe("required browser task captures", () => {
     const claimed = enqueueAndClaim(h.authority.database, personLookupQueuedRun(), h.authority.clock.now().toISOString());
     let captures = 0;
     const original = h.manager.withDriver.bind(h.manager);
-    const withDriver: typeof h.manager.withDriver = (need, instance, signal, operation, owner) => original(need, instance, signal,
-      (driver, capture) => operation(driver, async () => {
-        if (owner?.nodeId === "searching") {
-          captures += 1;
-          assert.equal(owner.attempt, claimed.run.envelope.attempt);
-          if (placement === "swallowed-failure") throw new Error("synthetic required capture failed");
-        }
-        await capture();
-      }), owner);
+    const withDriver: typeof h.manager.withDriver = (...args) => {
+      const [need, instance, signal, operation, owner] = args;
+      return original(need, instance, signal,
+        (driver, capture) => operation(driver, async () => {
+          if (owner?.nodeId === "searching") {
+            captures += 1;
+            assert.equal(owner.attempt, claimed.run.envelope.attempt);
+            if (placement === "swallowed-failure") throw new Error("synthetic required capture failed");
+          }
+          await capture();
+        }), owner);
+    };
     vi.spyOn(h.manager, "withDriver").mockImplementation(withDriver);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, placement === "swallowed-failure" ? "failed" : "done");
     assert.equal(captures, 1);
+    assert.equal(swallowedCaptureFailure, placement === "swallowed-failure");
     const checkpoint = h.authority.database.authority.runCheckpoints.latest("person-lookup", claimed.run.envelope.itemId, "searching");
     assert.equal(checkpoint === undefined, placement === "swallowed-failure");
   });
@@ -56,8 +61,11 @@ describe("required browser task captures", () => {
     const claimed = enqueueAndClaim(h.authority.database, personLookupQueuedRun(), h.authority.clock.now().toISOString());
     const captures: string[] = [];
     const original = h.manager.withDriver.bind(h.manager);
-    const withDriver: typeof h.manager.withDriver = (need, instance, signal, operation, owner) => original(need, instance, signal,
-      (driver, capture) => operation(driver, async () => { if (owner !== undefined) captures.push(owner.nodeId); await capture(); }), owner);
+    const withDriver: typeof h.manager.withDriver = (...args) => {
+      const [need, instance, signal, operation, owner] = args;
+      return original(need, instance, signal,
+        (driver, capture) => operation(driver, async () => { if (owner !== undefined) captures.push(owner.nodeId); await capture(); }), owner);
+    };
     vi.spyOn(h.manager, "withDriver").mockImplementation(withDriver);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "done");

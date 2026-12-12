@@ -40,14 +40,25 @@ afterAll(() => profiles.close());
 const world = createRunExecutorTestWorld(profiles.create);
 afterEach(world.cleanup);
 
-async function fixture(mode: "single" | "prerequisites" | "parallel" | "read-preview" | "unsupported-preview" | "gate-resume" | "delegated-prerequisite" | "dispatch-preview" | "empty-preview" | "nested-preview" = "single", dryRun = false) {
-  const prerequisites = mode === "prerequisites", parallel = mode === "parallel", readPreview = mode === "read-preview", unsupportedPreview = mode === "unsupported-preview";
-  const withReads = prerequisites || readPreview || unsupportedPreview || mode === "gate-resume";
-  const delegatedPrerequisite = mode === "delegated-prerequisite" || mode === "dispatch-preview" || mode === "empty-preview" || mode === "nested-preview";
+const fixtureRoots = {
+  single: root,
+  prerequisites: childPrerequisiteRoot,
+  parallel: parallelChildWriteRecoveryRoot,
+  "read-preview": childReadPreviewRoot,
+  "unsupported-preview": childUnsupportedPreviewRoot,
+  "gate-resume": childGateResumeRoot,
+  "delegated-prerequisite": childPreviewPrerequisiteRoot,
+  "dispatch-preview": childPreviewDispatchRoot,
+  "empty-preview": childPreviewEmptyRoot,
+  "nested-preview": childPreviewNestedRoot,
+};
+
+async function fixture(mode: keyof typeof fixtureRoots = "single", dryRun = false) {
+  const selectedRoot = fixtureRoots[mode];
+  const parallel = mode === "parallel";
+  const withReads = ["prerequisites", "read-preview", "unsupported-preview", "gate-resume"].includes(mode);
+  const delegatedPrerequisite = ["delegated-prerequisite", "dispatch-preview", "empty-preview", "nested-preview"].includes(mode);
   const driver = createWriteFixtureWorld(), graph = withReads || parallel || delegatedPrerequisite ? childPrerequisiteModules(driver) : undefined;
-  const selectedRoot = mode === "nested-preview" ? childPreviewNestedRoot : mode === "dispatch-preview" ? childPreviewDispatchRoot : mode === "empty-preview" ? childPreviewEmptyRoot
-    : delegatedPrerequisite ? childPreviewPrerequisiteRoot : mode === "gate-resume" ? childGateResumeRoot : readPreview ? childReadPreviewRoot : unsupportedPreview ? childUnsupportedPreviewRoot
-    : parallel ? parallelChildWriteRecoveryRoot : prerequisites ? childPrerequisiteRoot : root;
   if (parallel && dryRun) createWorkflowDescriptorRegistry([selectedRoot.descriptor], [plan1Leaf.descriptor, childCrashWrite.descriptor]);
   if (delegatedPrerequisite) createWorkflowDescriptorRegistry([selectedRoot.descriptor], [childCrashWrite.descriptor,
     ...(mode === "nested-preview" ? [childPreviewPrerequisiteRoot.descriptor] : [])]);
@@ -113,7 +124,6 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
   assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
   const dependencies = f.database.authority.dependencies.listByParentRun(f.run.envelope.runId);
   const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId);
-  // Worker custody is in memory: stopping a worker that holds no claim commits nothing, however often it runs.
   const generation = f.database.getMeta().authorityGeneration;
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });

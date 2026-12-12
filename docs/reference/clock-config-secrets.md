@@ -281,6 +281,8 @@ validated. Auth, token, discovery and JWKS JSON retain their 64,000-byte budget.
 Successful inference accepts `text/event-stream` or an absent Content-Type only after bounded SSE
 decoding, a valid `response.completed`, and operation-specific output validation. Explicit other
 media types, malformed bytes, incomplete streams and inconsistent output remain refused.
+An optional `[DONE]` marker may follow `response.completed`. An earlier marker ends the request
+with delivery uncertain, even if more events follow.
 The completed event supplies terminal success when its optional response status is absent; an explicit
 status must be `completed`. IDs, model, output and error/incomplete consistency remain validated.
 Output comes from finalized `response.output_item.done` events, ordered by their declared indices.
@@ -611,6 +613,9 @@ metadata. `profile-registry-proof.ts` holds dashboard and operation-local read p
 invalidates them around installation mutations. Stopped control receipts, their retained file
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
+`control-upgrade-inventory.ts` uses one registry document for profile membership and source evidence.
+Each browser plan or credential publication check reads one receipt. Browser plan writes read back
+the new receipt before returning.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
 issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
@@ -955,7 +960,7 @@ removes them from current control.
 
 ### Isolated library import
 
-`npm run profile:<staging|development> -- --source-person <uuid>` uses `importIsolatedProfileData`
+`npm run profile -- <staging|development> --source-person <uuid>` uses `importIsolatedProfileData`
 in `storage/maintenance/isolated-library-import.ts` to seed one staging or development person from
 the newest backup for the selected production person. `importIsolatedWorkbookLibrary` in the same
 module imports only the workbook library.

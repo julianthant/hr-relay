@@ -21,7 +21,7 @@ import {
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
-import { shortHash } from "../shared/status/format.js";
+import { plural, shortHash } from "../shared/status/format.js";
 import {
   abbreviated,
   rerunIdentifierFacts,
@@ -147,7 +147,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
         This plan differs from the selected earlier import. The changed file, mapping, schema and membership facts are below.
       </Banner>
       <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-        <MetaLine items={[`prior manifest ${shortHash(stage.manifestId)}…`, `${String(stage.axes.length)} changed axes`]} />
+        <MetaLine items={[`prior manifest ${shortHash(stage.manifestId)}…`, plural(stage.axes.length, "changed axis", "changed axes")]} />
         <IdentifierPopover
           label="Show full prior manifest and changed-axis hashes"
           title="Prior manifest and changed axes"
