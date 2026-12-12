@@ -12,6 +12,8 @@ import { personStartupTransition,PersonStartupStandingRefusedError,UNCHECKED_STA
 import { systemClock,type Clock } from "../../../rules/time/clock.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { rebuildRuntimeIsolation,runtimeProfile } from "../../app/config/runtime-isolation.js";
+import { admitLostStore } from "../admission/lost-store.js";
+import { inspectStartupStore, StoreWitnessRefused } from "../admission/stopped-store-witness.js";
 import { acquireRecoveryRuntimeRestore,type RuntimeAdmission,type StartupRegistrationProof } from "../admission/admission.js";
 import { acquireEntrypointAdmission } from "../admission/bootstrap-admission.js";
 import { readAuthorityRestoreJournal,recoverFixedLayoutPublication,withDefaultLayoutSource,type FixedLayoutPublication } from "../admission/installation.js";
@@ -211,8 +213,7 @@ async function resumePendingAutomaticRestore(dependencies: StartupPersonStoreDep
 
 async function repairRegisteredPerson(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, profileId: string, clock: Clock, inspection: unknown): Promise<void> {
   const { withStoppedMachineStorage } = dependencies;
-  lifetime.assertHeld();
-  assertMaintenanceCustodyAvailable("restore");
+  lifetime.assertHeld(); assertMaintenanceCustodyAvailable("restore");
   const classification = await withStoppedMachineStorage(workspace, lifetime, async machine => AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId));
   if (classification.kind === "version-skew") throw classification.error;
   if (classification.kind === "intact") throw inspection;
@@ -223,7 +224,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
         owned.push(admission);
         AuthorityDatabase.stopped.repairMissingRunSearchProjection(admission, operation, clock);
       });
-      await withStoppedMachineStorage(workspace, lifetime, async machine => { AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); });
+      await withStoppedMachineStorage(workspace, lifetime, async machine => inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId).schemaVersion));
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
       throw new StartupProjectionRepairError(error);
@@ -231,7 +232,7 @@ async function repairRegisteredPerson(dependencies: StartupPersonStoreDependenci
     return;
   }
   await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    const operation = machine.machine.maintenanceOperation(), admission = machine.profiles.admitStoppedProfileRepair(profileId, operation);
+    const operation = machine.machine.maintenanceOperation(), admission = admitLostStore(machine, profileId, operation);
     owned.push(admission);
     await restoreNewestPersonBackup(dependencies, admission, operation, clock);
   });
@@ -250,8 +251,7 @@ async function restoreNewestPersonBackup(dependencies: StartupPersonStoreDepende
   return service.restoreNewest(operation);
 }
 
-async function upgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock,
-  hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
+async function upgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock = systemClock): Promise<void> {
   return AuthorityDatabase.stopped.withUpgradeInspections(() => inspectAndUpgradeRegisteredPersonStores(dependencies, workspace, lifetime, hostFacts, clock));
 }
 
@@ -279,11 +279,11 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
-        let inspection: ReturnType<typeof AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup> | undefined;
-        try { inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId); }
-        catch (error) { hold(profileId, error, "upgrade-inspection"); }
-        if (inspection === undefined) return [];
-        return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !inspection.requiresContinuation ? [] : [profileId];
+        try {
+          const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
+          if (!standings.has(profileId)) inspectStartupStore(machine, profileId, inspection.schemaVersion);
+          return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !inspection.requiresContinuation ? [] : [profileId];
+        } catch (error) { hold(profileId, error, "upgrade-inspection"); return []; }
       });
     });
     for (const profileId of profiles) {
@@ -326,7 +326,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild());
+        inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()).schemaVersion);
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
@@ -336,7 +336,7 @@ async function prepareStartupUpgrades(dependencies: StartupPersonStoreDependenci
       }
       catch (repair) {
         if (machineWideStartupFailure(repair)) throw new AggregateError([error, repair], "startup-inspection-and-repair-failed", { cause: repair });
-        const refusal = repair instanceof AuthorityFormatUnsupportedError || repair instanceof StartupProjectionRepairError ? repair
+        const refusal = repair instanceof StoreWitnessRefused || repair instanceof AuthorityFormatUnsupportedError || repair instanceof StartupProjectionRepairError ? repair
           : new AutomaticPersonRepairRefusedError(new AggregateError([error, repair], "startup-inspection-and-repair-failed", { cause: repair }));
         advanceStartupStanding(standings, profileId, { type: "step-failed", step: "repair", code: refusal.code, cause: refusal });
         logHeldPerson(dependencies, workspace, refusal, "profile-startup-repair", clock);

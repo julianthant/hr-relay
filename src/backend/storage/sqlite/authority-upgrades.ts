@@ -12,6 +12,7 @@ import { LogoutOperationSchema, type LogoutOperation } from "../../../models/pro
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../models/run/record.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { commitWithStoreWitness } from "../admission/stopped-store-witness.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { inspectArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
@@ -262,10 +263,10 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
       .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
     optimizeAuthorityPlanner(database);
     const inspection = inspectNormalAuthority(database);
-    commitVerifiedUpgrade(database, path, inspection);
+    commitWithStoreWitness({ admission, database, path, upgrade: { generation: meta.authority_generation, schemaVersion: version } }, () => commitVerifiedUpgrade(database, path, inspection));
     return { ...inspection, schemaVersion: version, authorityContentFingerprint: fingerprint };
   } catch (error) {
-    try { database.exec("ROLLBACK"); }
+    try { if (database.isTransaction) database.exec("ROLLBACK"); }
     catch (rollbackError) { throw retainAuthoritySourceClosure([error, rollbackError], { database }); }
     throw error;
   }

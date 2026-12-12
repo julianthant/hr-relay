@@ -6,6 +6,8 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { fsyncPath } from "../../private-path.js";
 import { assertProfileRestoreDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
+import { assertLoss } from "../lost-store.js";
+import { assertReplayWitness, inspectStoppedStore } from "../stopped-store-witness.js";
 import { lstatMaybe } from "../process-root.js";
 import {
   AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, GenerationSchema, ProfileRestoreContextSchema,
@@ -36,7 +38,7 @@ type RestoreRegistryFiles = Readonly<{ continuityPath: string; registryPath: str
 
 export function createAuthorityRestore(lease: RestoreLease): AuthorityRestoreMethods {
   return {
-    captureProfileRestore: (profileId, credentials) => captureProfileRestore(lease, profileId, credentials),
+    captureProfileRestore: (profileId, credentials, loss) => captureProfileRestore(lease, profileId, credentials, loss),
     assertProfileRestoreHeld: (input, restore) => assertProfileRestoreHeld(lease, input, restore),
     readAuthorityRestore: operationId => readAuthorityRestore(lease, operationId),
     beginAuthorityRestore: (input, restore) => beginAuthorityRestore(lease, input, restore),
@@ -45,15 +47,16 @@ export function createAuthorityRestore(lease: RestoreLease): AuthorityRestoreMet
 }
 
 function captureProfileRestore(lease: RestoreLease, profileId: string,
-  credentials: ProfileRestoreContext["credentials"]): ProfileRestoreContext {
+  credentials: ProfileRestoreContext["credentials"], loss?: ProfileRestoreContext["loss"]): ProfileRestoreContext {
   const { control, resolvedLocator: locator } = lease;
   lease.assertHeld();
   const binding = { installationId: locator.installationId, profileId }, root = join(locator.stateRoot, "profiles", profileId);
   lease.readRegistry();
   if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "journal.json"))) fail("profile-restore-operation-busy");
   const continuity = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-  assertProfileRestoreDatabaseBinding(join(root, "state.db"), binding);
-  const context = ProfileRestoreContextSchema.parse({ binding, continuity, credentials });
+  if (loss) assertLoss({ control, stateRoot: locator.stateRoot, binding }, loss);
+  else assertProfileRestoreDatabaseBinding(join(root, "state.db"), binding);
+  const context = ProfileRestoreContextSchema.parse({ binding, continuity, credentials, ...(loss ? { loss } : {}) });
   assertRestoreCredentialSnapshot(locator, context);
   return context;
 }
@@ -88,7 +91,8 @@ function beginAuthorityRestore(lease: RestoreLease, input: AuthorityRestoreInput
   const { control, workspace, resolvedLocator: locator } = lease;
   const parsed = AuthorityRestoreInputSchema.parse(input);
   lease.assertHeld(); lease.assertRestoreHeld(restore); checkRestoreInput(locator, parsed);
-  assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
+  if (parsed.profile.loss) assertLoss({ control, stateRoot: locator.stateRoot, binding: parsed.profile.binding }, parsed.profile.loss);
+  else assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
   assertProfileRestoreDatabaseBinding(parsed.stagedPath, parsed.profile.binding);
   lease.mutate(() => {
     lease.assertHeld(); lease.assertRestoreHeld(restore);
@@ -99,7 +103,9 @@ function beginAuthorityRestore(lease: RestoreLease, input: AuthorityRestoreInput
     assertRestoreCredentialSnapshot(locator, parsed.profile);
     if (existsSync(join(control, "journal.json"))) fail("installation operation already pending");
     if (canonicalJsonStringify(rawLocator(control, workspace)) !== canonicalJsonStringify(locator)) fail("restore source locator changed");
-    sameRestoreFile(parsed.authorityPath, parsed.live); sameRestoreFile(parsed.stagedPath, parsed.staged);
+    if (parsed.live) sameRestoreFile(parsed.authorityPath, parsed.live);
+    else if (lstatMaybe(parsed.authorityPath)) fail("restore-source-reappeared");
+    sameRestoreFile(parsed.stagedPath, parsed.staged);
     assertRestoreSuspect(parsed);
     if (restoreFileBinding(parsed.manifestPath).sha256 !== parsed.manifestSha256
       || restoreFileBinding(parsed.backupPath).sha256 !== parsed.backupSha256) fail("restore backup binding mismatch");
@@ -189,6 +195,9 @@ function settleAuthorityRestore(lease: RestoreLease, input: AuthorityRestoreInpu
       operationId: parsed.operationId, backupTime: parsed.backupTime, restoredAt: parsed.restoredAt,
       authorityGeneration: parsed.authorityGeneration, manifestFileName: basename(parsed.manifestPath) });
     if ("refused" in authorityRestoreTransition(authorityRestoreStageOf(journal, existsSync(parsed.stagedPath)), "unlink")) fail("profile-restore-invalidation-missing");
+    const store = { control, stateRoot: locator.stateRoot, binding: parsed.profile.binding };
+    if (parsed.profile.loss) assertReplayWitness(store, parsed.profile.loss.witness, parsed.operationId, pending.invalidation !== undefined);
+    inspectStoppedStore(store, "restore", parsed.operationId);
     unlinkSync(join(control, "journal.json")); fsyncPath(control);
   });
 }
