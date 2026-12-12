@@ -145,8 +145,7 @@ function runProof(root: string) {
   });
   return { annotations: result.stdout.split("\n").filter(line => line.startsWith("::error")), status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
 }
-function proveFile(source: string, file = newFile) {
-  const repo = workflowFixture();
+function proveFile(source: string, file = newFile, repo = workflowFixture()) {
   repo.write(file, source);
   repo.commit();
   return runProof(repo.root);
@@ -278,34 +277,35 @@ describe("red-on-base workflow proof", () => {
   function checkHook(phase: string, ran = phase !== "beforeEach", throws = true) {
     const repo = workflowFixture();
     const marker = join(repo.root, ".ran");
-    const hook = ["beforeEach", "afterAll"].includes(phase) ? phase + "(fail)" : phase;
+    const named = ["beforeEach", "afterAll"].includes(phase);
     const fixture = phase === "fixture";
-    const accepted = phase === "callback" || (fixture && ran);
-    repo.write(newFile, `import { describe, test as base, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
-      import { writeFileSync } from "node:fs";
+    const option = ["retry", "repeats"].includes(phase);
+    const accepted = ran && ["callback", "fixture", "retry", "repeats"].includes(phase);
+    const result = proveFile(`import { describe, test as base, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
+      import { appendFileSync } from "node:fs";
       describe("nested", () => {
         const fail = () => { throw new Error("broken hook"); };
         const it = ${fixture ? `base.extend({ item: async ({}, use) => { if (!${ran}) fail(); await use("ran"); } })` : "base"};
-        ${accepted || fixture ? "" : hook};
-        it("proof", (${fixture ? "{ item }" : ""}) => {
-          writeFileSync(${JSON.stringify(marker)}, ${fixture ? "item" : '"ran"'}); if (${throws}) throw new Error("callback red");
+        ${named ? phase + "(fail)" : phase.includes("(") ? phase : ""};
+        it("proof", ${option ? `{ ${phase}: 1 },` : ""} (${fixture ? "{ item }" : ""}) => {
+          appendFileSync(${JSON.stringify(marker)}, ${fixture ? "item" : '"ran"'}); if (${throws}) throw new Error("callback red");
         });
-      });`);
-    repo.commit();
-    const result = runProof(repo.root);
-    expect(existsSync(marker)).toBe(ran);
+      });`, newFile, repo);
+    expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe(ran ? "ran" : "");
     expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
-    const failure = hook === phase ? "hook-failed" : `hook-failed (${phase})`;
-    expect(result.summary).toContain(accepted ? '"proof": failed' : failure);
+    expect(result.summary).toContain(accepted ? '"proof": failed' : "ambiguous");
+    if (named) expect(result.summary).toContain(`hook-failed (${phase})`);
   }
   it.each([
     ["beforeEach(() => fail)", true, false],
     ["beforeEach(() => fail)", true, true],
     ["beforeEach(() => { onTestFinished(fail); })", true, false],
+    ["beforeEach(() => { onTestFinished(fail); })", true, true],
     ["aroundEach(fail)", false, false],
     ["aroundEach(async run => { await run(); fail(); })", true, false],
   ] as const)("refuses %s (ran=%s, throws=%s)", checkHook);
   it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", phase => checkHook(phase));
+  it.each(["retry", "repeats"])("runs a throwing callback once despite %s", phase => checkHook(phase));
   it("rejects failed fixture setup before handler entry", () => checkHook("fixture", false));
   it("accepts a throwing handler after fixture use", () => checkHook("fixture", true));
   it("rejects a nested afterAll failure alongside a red callback", () => checkHook("afterAll"));
