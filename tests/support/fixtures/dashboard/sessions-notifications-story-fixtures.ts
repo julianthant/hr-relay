@@ -1,7 +1,6 @@
-/** Fixtures for the sessions and notifications state stories: one worker per state, one browser per state, one notice per tone and kind. */
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { SessionBrowserState, SessionNode, SessionWorker, SessionWorkerState } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
-import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import type { NotificationItem, NotificationKind, NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 export const SESSION_STORY_WORKFLOWS = [{ id: "separations", label: "Separations" }, { id: "person-lookup", label: "Person Lookup" }] as const;
@@ -14,7 +13,6 @@ const browser = (id: string, label: string, state: SessionBrowserState) => ({ id
 const READY_BROWSERS = [browser("kuali", "Kuali", "ready"), browser("ucpath", "UCPath", "ready")];
 const BASE = { workflowId: "separations", workflow: "Separations", subject: "Alex Morgan", elapsed: "2m 14s" } as const;
 
-/** A worker in each state a card can show, with the run, step and reason that state carries. */
 export const SESSION_WORKER_BY_STATE: Readonly<Record<SessionWorkerState, SessionWorker>> = {
   running: { ...BASE, id: "worker-running", label: "Worker 1", state: "running", action: "Kronos timecard", timeline: timeline(1, "active"), browsers: [browser("kuali", "Kuali", "ready"), browser("ucpath", "UCPath", "ready"), browser("kronos", "Kronos", "active")] },
   starting: { ...BASE, id: "worker-starting", label: "Worker 2", state: "starting", elapsed: "12s", action: "Open browser sessions", timeline: timeline(0, "active"), browsers: [browser("kuali", "Kuali", "ready"), browser("ucpath", "UCPath", "starting")] },
@@ -27,19 +25,16 @@ export const SESSION_WORKER_BY_STATE: Readonly<Record<SessionWorkerState, Sessio
     problem: "No actions until it can be read.", browsersNote: "Relay can't read this worker right now.", browsers: [] },
 };
 
-/** One running worker whose single browser row is in `state`; a served reason rides along where one explains the state. */
 export function workerWithBrowser(state: SessionBrowserState): SessionWorker {
   const reason = state === "unavailable" ? { reason: "Relay can't read this browser." } : {};
   return { ...SESSION_WORKER_BY_STATE.running, id: `worker-browser-${state}`, browsers: [{ ...browser("ucpath", "UCPath", state), ...reason }] };
 }
 
-/** More systems than a card holds at the normal width, two with nicknames whose full names ride in a tooltip. */
 export const WIDE_WORKER: SessionWorker = { ...SESSION_WORKER_BY_STATE.running, id: "worker-wide", browsers: [
   browser("kuali", "Kuali", "ready"), browser("ucpath", "UCPath", "ready"), browser("kronos", "Kronos", "active"),
   { id: "servicenow", label: "SNow", name: "ServiceNow", state: "ready" }, { id: "sharepoint", label: "SP", name: "SharePoint", state: "starting" },
 ] };
 
-/** Idle workers with nothing to say: each is a card, like every other worker. */
 export const QUIET_IDLE: readonly SessionWorker[] = [0, 1, 2].map(index => ({ ...SESSION_WORKER_BY_STATE.idle, id: `worker-quiet-${index}`, label: `Worker ${index + 9}`,
   workflowId: index % 2 === 0 ? "person-lookup" : "separations", workflow: index % 2 === 0 ? "Person Lookup" : "Separations" }));
 
@@ -55,7 +50,6 @@ const run = (n: number) => RunIdSchema.parse(`00000000-000${n}-4000-8000-0000000
 const none = { kind: "none" } as const;
 const NOTICE_BASE = { subject: "", workflow: "", age: "2 min ago", at, read: false, action: "", destination: none } as const;
 
-/** One notice for each tone. */
 export const NOTICE_BY_TONE: Readonly<Record<NotificationItem["tone"], NotificationItem>> = {
   danger: { ...NOTICE_BASE, id: "tone-danger", kind: "run", priority: true, title: "Run failed", subject: "EID 10555001", workflow: "Person Lookup", detail: "Cross Verification failed.", tone: "danger", action: "Open log",
     destination: { kind: "run", runId: run(4), day: "2026-08-26" } },
@@ -66,7 +60,6 @@ export const NOTICE_BY_TONE: Readonly<Record<NotificationItem["tone"], Notificat
   info: { ...NOTICE_BASE, id: "tone-info", kind: "storage", title: "Relay repaired a saved file", detail: "Nothing needs your attention.", tone: "info" },
 };
 
-/** One notice for each source. */
 export const NOTICE_BY_KIND: Readonly<Record<NotificationKind, NotificationItem>> = {
   storage: { ...NOTICE_BASE, id: "kind-storage", kind: "storage", priority: true, title: "Your disk is full", detail: "Free up space; Relay cannot save anything until then.", tone: "danger" },
   chatgpt: { ...NOTICE_BASE, id: "kind-chatgpt", kind: "chatgpt", priority: true, title: "ChatGPT usage limit reached", detail: "Runs that read scans wait until 3:40 PM.", tone: "warning", action: "Open settings",
@@ -78,7 +71,6 @@ export const NOTICE_BY_KIND: Readonly<Record<NotificationKind, NotificationItem>
 
 export const notificationsReady = (...items: readonly NotificationItem[]): NotificationsState => ({ state: "ready", items, pinned: [] });
 
-/** Notices for the bell popover stories, shaped like a real week: repeats folded with a count, storage with hundreds, a long name, one deleted run. */
 const notice = (id: string, item: Partial<NotificationItem> & Pick<NotificationItem, "title" | "detail" | "tone">): NotificationItem =>
   ({ ...NOTICE_BASE, id, kind: "run", priority: item.tone === "danger" || item.tone === "warning", action: "Open log", destination: { kind: "run", runId: run(4), day: "2026-08-26" }, ...item });
 export const POPOVER_FAILED = notice("popover-failed", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10555001", detail: "CRM sign-in failed.", tone: "danger", count: 3, age: "12 min ago" });

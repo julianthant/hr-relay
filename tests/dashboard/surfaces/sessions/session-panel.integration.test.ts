@@ -7,7 +7,7 @@ import { CommandExecutor, type CommandExecutionScope } from "../../../../src/das
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { SessionPanel } from "../../../support/helpers/dashboard/sessions-host.js";
-import type { SessionCommandBinding } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionCommandBinding } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";

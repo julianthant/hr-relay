@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { IDLE_REFRESH_MS } from "../../../../src/dashboard/surfaces/sessions/session-idle-model.js";
-import { useSessionPreviewCommands, type SessionPreviewCommandPort, type SessionPreviewRequest, type SessionPreviewResult } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { useSessionPreviewCommands } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewCommandPort, SessionPreviewRequest, SessionPreviewResult } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import { SessionsView } from "../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import type { SessionsViewState } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { createFixtureSessionPort, previewSessionControl, sessionsSample } from "../../../support/fixtures/dashboard/sessions-sample.js";
@@ -28,7 +29,6 @@ async function mount(element: ReturnType<typeof createElement>) {
   await act(async () => root?.render(createElement(TooltipProvider, null, element)));
   return host;
 }
-// Small steps let React render between timers, as it does in the browser.
 const advance = async (ms: number) => { for (let step = 0; step < ms; step += 250) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(250, ms - step)); }); };
 const paused = (port: SessionPreviewCommandPort, problems: string[] = []) => {
   const initial = sessionsSample("active");

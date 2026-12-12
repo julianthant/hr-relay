@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { type DashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-command-effect.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";

@@ -36,7 +36,7 @@ import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harne
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { sessionsFromDay } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
-import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-command-effect.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP as SERVED_CATALOG_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-start.js";

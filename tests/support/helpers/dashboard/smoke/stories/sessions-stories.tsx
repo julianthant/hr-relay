@@ -1,4 +1,3 @@
-/** Sessions stories: the real Sessions bar and its worker cards on fixture workers, one story per worker state, browser state, bar state and command operation. */
 import { useEffect, useState } from "react";
 import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
 import { AddWorkers } from "../../../../../../src/dashboard/surfaces/sessions/add-workers.js";
@@ -6,7 +5,7 @@ import { ConsoleToggle } from "../../../../../../src/dashboard/surfaces/sessions
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import type { SessionBrowserState, SessionWorker, SessionWorkerState, SessionsViewState } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
-import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import {
   QUIET_IDLE, SESSION_OPERATION_BY_STATE, SESSION_STORY_WORKFLOWS, SESSION_WORKER_BY_STATE, WIDE_WORKER, workerWithBrowser,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";
@@ -21,7 +20,6 @@ const bar = (title: string, data: SessionsViewState, { open = true, operations, 
   ready: open ? BODY : '[aria-label="Session Panel"]',
   render: () => <StoryFrame theme={theme}><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS}
     {...(operations === undefined ? {} : { operations })} /></StoryFrame>, ...extra });
-/** Raises one result toast once the story has mounted, as the app does after a command settles. */
 const TOAST_TITLES = ["Workers added", "Worker removed", "Idle sessions refreshed"] as const;
 const TOAST_LINES = {
   title: [],
@@ -36,7 +34,6 @@ function RaiseToast({ count, lines = "title" }: { count: number; lines?: ToastLi
   useEffect(() => { if (mounted) TOAST_TITLES.slice(0, count).forEach((title, index) => { const description: string | undefined = TOAST_LINES[lines][index]; toast({ tone: "success", title, ...(description === undefined ? {} : { description }) }); }); }, [mounted, count, lines, toast]);
   return null;
 }
-/** The approved design's own toast: an error in front of two results, title and one short line. */
 function RaiseErrorStack() {
   const { toast } = useToasts();
   const [mounted, setMounted] = useState(false);
@@ -90,7 +87,6 @@ const ADDING: Readonly<Record<string, SessionPreviewOperation>> = { add: { reque
 const DUO_SETUP_REFUSED: SessionWorker = { ...SESSION_WORKER_BY_STATE.idle, state: "failed", action: "Worker setup stopped.",
   elapsed: "0s", browsers: [], browsersNote: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text };
 
-/** The combinations a person meets: a closed bar, an empty pool, a mixed pool, a stale day, a wide card and the Add workers dialog. */
 const COMBINATION = {
   closed: bar("The bar collapsed, counts only", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), { open: false }),
   "running-and-idle": bar("A running worker beside an idle one", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)),
@@ -118,7 +114,6 @@ const COMBINATION = {
     } },
 } satisfies Record<string, Story>;
 
-/** The sidebar icon: each dot, and pressed while the console is open. With the panel closed it is all that shows. */
 const icon = (title: string, data: SessionsViewState, open = false): Story => ({ title, ready: 'button[aria-label="Sessions console"]',
   render: () => <StoryFrame><div className="flex"><ConsoleToggle data={data} open={open} onOpenChange={noop} /></div></StoryFrame> });
 const ICON = {
@@ -128,7 +123,6 @@ const ICON = {
   open: icon("Panel open: the icon is pressed", ready(SESSION_WORKER_BY_STATE.idle), true),
 } satisfies Record<string, Story>;
 
-/** Toasts sit top centre at every panel height: collapsed, empty, one row and several. */
 const TOAST = {
   collapsed: withToast("A result toast over the collapsed bar", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), false),
   empty: withToast("A result toast over the empty panel", ready()),

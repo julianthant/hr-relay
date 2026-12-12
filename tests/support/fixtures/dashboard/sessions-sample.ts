@@ -1,5 +1,5 @@
 import type { SessionsHarness } from "../../../../src/dashboard/surfaces/sessions/use-sessions.js";
-import type { SessionPreviewCommandPort, SessionPreviewResult } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewCommandPort, SessionPreviewResult } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import type { SessionControl, SessionNode, SessionWorker, SessionsViewState } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 
@@ -66,7 +66,6 @@ export function previewSessionAdd(data: SessionsViewState, catalog: readonly Wor
   }))] };
 }
 
-/** Explicit mock fixture acknowledgment and readback. */
 export function createFixtureSessionPort(initial: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], scenario: 'normal' | 'refused' | 'uncertain' = 'normal'): SessionPreviewCommandPort {
   let data = initial;
   const outcomes = new Map<string, SessionPreviewResult>();
@@ -88,7 +87,6 @@ export function createFixtureSessionPort(initial: SessionsViewState, catalog: re
   };
 }
 
-/** The mock harness's sessions source: the `sessionsPreview` sample workers and a `workerCommandPreview` command port. */
 export const sessionsSampleHarness: SessionsHarness = catalog => {
   const search = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
   const initial = sessionsSample(search.get("sessionsPreview") ?? "active");

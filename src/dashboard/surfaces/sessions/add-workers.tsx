@@ -4,7 +4,7 @@ import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogTrigger,
 import { useViewState } from "../../app/navigation/view-route-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
 import type { SessionsViewState } from "./sessions-view-model.js";
-import type { SessionPreviewOperation } from "./session-preview-command-model.js";
+import type { SessionPreviewOperation } from "./session-preview-contract.js";
 
 type WorkflowOption = { id: string; label: string };
 

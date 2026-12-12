@@ -6,11 +6,10 @@ import { cn } from "../../lib/utils.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionsViewState } from "./sessions-view-model.js";
-import type { SessionPreviewOperation } from "./session-preview-command-model.js";
+import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
-/** The bar's counts: one quiet summary line. */
 function BarCounts({ data }: { data: SessionsViewState }) {
   if (data.state !== "ready") return <span className="text-body text-ui-muted">{data.state === "loading" ? "Loading" : "Unavailable"}</span>;
   const tallies = sessionTallies(data.workers).filter(tally => tally.count > 0);
@@ -19,7 +18,6 @@ function BarCounts({ data }: { data: SessionsViewState }) {
     <span className="tabular-nums">{tally.count} {SESSION_STATE_LABELS[tally.state].toLocaleLowerCase()}</span></span>)}{data.stale && <StaleMark />}</span>;
 }
 
-/** Says the counts are from the day last read with a small spinner; like a skeleton, it shows only once the new day has been slow. */
 function StaleMark() {
   return <span data-sessions-stale className="ml-1.5 inline-flex size-4 items-center justify-center align-middle"><DelayedSpinner /></span>;
 }
@@ -36,7 +34,6 @@ const MIN_HEIGHT = 120;
 const DEFAULT_HEIGHT = 320;
 const RESIZE_STEP = 24;
 
-/** The Sessions console: a docked panel under the queue and the log, resizable from its top border; it sizes to its cards up to the dragged height. */
 export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: {
   workflows?: readonly { id: string; label: string }[];
   data: SessionsViewState; open: boolean; onOpenChange: (open: boolean) => void;
@@ -63,7 +60,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
-    // The panel may be shorter than the dragged height, so it grows from that height and shrinks from what shows.
     resize(event.key === "ArrowUp" ? height + RESIZE_STEP : Math.min(height, consoleRef.current?.offsetHeight || height) - RESIZE_STEP);
   };
   const actionable = data.state === "ready" && !data.stale;
@@ -73,7 +69,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const adding = pendingAdd !== undefined;
   const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
   const stripRef = useRef<HTMLDivElement>(null);
-  // The Starting card is first, so a strip scrolled away from it comes back.
   useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
   const announcement = [
     pendingAdd && `Starting ${pendingAdd.count > 1 ? `${String(pendingAdd.count)} workers` : "a worker"} for ${pendingAddLabel ?? ""}.`,
