@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { readLocalDebugLog } from "../../src/backend/storage/events/local-debug-log.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { benchServeEnvironment } from "./clone-browser.js";
+import { runSpeedSettings } from "./profile-launch.js";
 import type { UpgradeObserver } from "./profile-clone.js";
 import type { SpeedOptions } from "./speed-profile-report.js";
 import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
@@ -84,8 +83,6 @@ export async function logTarget(store: CheckpointStore) {
 
 export function settingsSamples(store: Pick<CheckpointStore, "workspace" | "signin">) {
   const entry = fileURLToPath(new URL("./speed-profile-settings.ts", import.meta.url));
-  const output = execFileSync(process.execPath, ["--import", "tsx", entry, store.workspace], {
-    env: benchServeEnvironment(store.workspace, store.signin !== undefined), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
-  });
+  const output = runSpeedSettings(entry, store.workspace, store.signin !== undefined);
   return z.array(z.number().nonnegative()).length(20).parse(JSON.parse(output));
 }

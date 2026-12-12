@@ -1,6 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { benchDirectory, copySpeedApp, signSpeedApp } from "./profile-launch.js";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { _electron, type ElectronApplication } from "playwright";
@@ -52,9 +51,7 @@ function instrumentShell(entry: string): string {
 }
 
 async function preparePackage(directory: string) {
-  const app = join(directory, "Relay.app"), resources = join(app, "Contents/Resources");
-  const arch = process.arch === "arm64" ? "mac-arm64" : "mac";
-  cpSync(join("dist/mac-package", arch, "Relay.app"), app, { recursive: true, verbatimSymlinks: true });
+  const app = copySpeedApp(directory), resources = join(app, "Contents/Resources");
   const runtime = join(resources, "relay"), workers = currentGeneration(join(runtime, "dist/backend"));
   if (workers === undefined) throw new Error("speed-profile-package-workers-missing");
   const output = join(runtime, "dist/dashboard-checkpoint");
@@ -69,12 +66,12 @@ async function preparePackage(directory: string) {
   const entry = join(output, generation, CHECKPOINT_SERVE_ENTRY + ".js");
   await build({ bundle: true, platform: "node", format: "esm", target: "node24", external: ["electron"], outfile: join(shell, "main.mjs"),
     stdin: { contents: instrumentShell(entry), resolveDir: resolve("electron"), loader: "ts" } });
-  execFileSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
+  signSpeedApp(app);
   return join(app, "Contents/MacOS/Relay");
 }
 
 export async function withSpeedPackage<T>(use: (executable: string, retain: () => void) => Promise<T>) {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-speed-app-"));
+  const directory = benchDirectory("relay-speed-app-");
   let retained = false;
   try { return await use(await preparePackage(directory), () => { retained = true; }); }
   finally {
