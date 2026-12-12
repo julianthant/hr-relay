@@ -1,17 +1,20 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
-import { prepareBenchProfile } from "../../../scripts/bench/profile-clone.js";
-import { upgradeStages, withLogCopy } from "../../../scripts/bench/speed-profile-store.js";
-import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
+import { speedOptions } from "../../../scripts/bench/speed-profile-report.js";
+import { upgradeStages, withLogStore } from "../../../scripts/bench/speed-profile-store.js";
 
-vi.mock("../../../scripts/bench/profile-clone.js", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../scripts/bench/profile-clone.js")>(),
-  prepareBenchProfile: vi.fn(),
-  refuseBenchKeychainWrites: vi.fn(),
+const builders = vi.hoisted(() => ({ seed: vi.fn(), clone: vi.fn(), prepare: vi.fn() }));
+vi.mock("../../../scripts/bench/profile-clone.js", () => ({
+  withBenchProfileClone: builders.clone, prepareBenchProfile: builders.prepare,
 }));
+vi.mock("../../../scripts/bench/seeded-store.js", () => ({
+  withSeededStore: builders.seed, nativeStatePath: (root: string) => join(root, "target", "state.db"),
+}));
+vi.mock("../../../scripts/bench/seeded-store-signin.js", () => ({ readSeededSignin: (root: string) => ({ email: root }) }));
+vi.mock("../../../scripts/bench/dashboard-checkpoint-targets.js", () => ({ readCheckpointTargets: (stateRoot: string) => ({ stateRoot }) }));
 
 const migration = ["admission", "backup-closure", "backup", "migration", "readback"];
 const markers = (names: string[]) => names.map((name, index) => ({ name, at: index * 10 }));
@@ -32,27 +35,42 @@ it("refuses a silent pending migration even if all optional logging failed", () 
   expect(() => upgradeStages(["migration"], [], 50)).toThrow("speed-profile-upgrade-admission-incomplete");
 });
 
-it.each(["relay-bench-seeded-", "relay-bench-run-"])("isolates each log push and preserves target history in %s", async prefix => {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), prefix));
-  const history = (workspace: string) => join(workspace, ".tracker", "data", "profiles", "target", "timeline.db");
+it.each(["seeded", "development"])("isolates each log push and preserves target history for %s", async kind => {
+  vi.clearAllMocks();
+  const mode = speedOptions(kind === "seeded" ? ["--seeded"] : []).mode;
+  const root = mkdtempSync(join(tmpdir(), "log-history-"));
+  const history = (workspace: string) => join(workspace, "timeline.db");
   const rows = (db: DatabaseSync) => db.prepare("SELECT message FROM timeline_events WHERE run_id='target'").all();
-  try {
-    for (const file of rehearsalControlFiles) {
-      mkdirSync(dirname(join(root, file)), { recursive: true });
-      writeFileSync(join(root, file), JSON.stringify({ workspace: root }));
-    }
-    if (prefix === "relay-bench-seeded-") writeFileSync(join(root, ".relay-preview-store"), "bench-seeded");
-    mkdirSync(dirname(history(root)), { recursive: true });
-    const initial = new DatabaseSync(history(root));
+  function initialize(workspace: string) {
+    mkdirSync(workspace, { recursive: true });
+    const db = new DatabaseSync(history(workspace));
     try {
-      initial.exec("CREATE TABLE timeline_events(run_id TEXT, message TEXT); INSERT INTO timeline_events VALUES ('target', 'original')");
-    } finally { initial.close(); }
+      db.exec("CREATE TABLE timeline_events(run_id TEXT, message TEXT); INSERT INTO timeline_events VALUES ('target', 'original')");
+    } finally { db.close(); }
+  }
+  try {
+    initialize(root);
     for (let index = 0; index < 2; index++) {
-      vi.mocked(prepareBenchProfile).mockClear();
-      await withLogCopy(root, async workspace => {
-        expect(workspace).not.toBe(root);
-        expect(prepareBenchProfile).toHaveBeenCalledExactlyOnceWith(workspace);
-        const copy = new DatabaseSync(history(workspace));
+      const directory = join(root, String(index));
+      const builder = mode.kind === "seeded" ? builders.seed : builders.clone;
+      builder.mockImplementationOnce((_input: unknown, use: (workspace: string, retain: () => void) => Promise<void>) => {
+        initialize(directory);
+        return use(directory, vi.fn());
+      });
+      builders.prepare.mockResolvedValue({ stateRoot: join(directory, "target"), activeProfileId: "target" });
+      await withLogStore(mode, async store => {
+        expect(store.workspace).toBe(directory);
+        expect(store.workspace).not.toBe(root);
+        expect(store.targets).toEqual({ stateRoot: join(directory, "target") });
+        if (mode.kind === "seeded") {
+          expect(builders.seed).toHaveBeenCalledWith(mode.size, expect.any(Function), { signin: true, logPush: true });
+          expect(builders.prepare).not.toHaveBeenCalled();
+          expect(store.signin?.email).toBe(directory);
+        } else {
+          expect(builders.clone).toHaveBeenCalledWith("development", expect.any(Function));
+          expect(builders.prepare).toHaveBeenNthCalledWith(index + 1, directory, undefined);
+        }
+        const copy = new DatabaseSync(history(store.workspace));
         try {
           expect(rows(copy)).toEqual([{ message: "original" }]);
           copy.exec("INSERT INTO timeline_events VALUES ('target', 'synthetic note')");
