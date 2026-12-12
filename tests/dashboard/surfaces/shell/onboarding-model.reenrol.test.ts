@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DuoReenrolStateSchema, PROFILE_PENDING_WAITS, PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
-import { useDuoReenrol } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { useDuoReenrol } from "../../../../src/dashboard/surfaces/shell/onboarding-reenrol-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const operationId = "00000000-0000-4000-8000-000000000001", profileId = "00000000-0000-4000-8000-000000000003";
@@ -129,7 +129,6 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
 
 it("keeps a waiting switch available with its last counts through every later wait until it commits", async () => {
   vi.useFakeTimers();
-  // each later reply: [commit reply, read reply before the next retry]
   const waits = [...PROFILE_PENDING_WAITS["duo-switch"]].map((code, index) => [{ state: "refused", code },
     index === 0 ? Response.json(ready) : Response.json({ state: "refused", code }, { status: 409 })] as const);
   const commits: unknown[] = [busy, ...waits.map(([reply]) => reply)];
@@ -233,7 +232,6 @@ it("ends a cancellation that waited on a switch in another tab once the retry fi
   const f = await fixture({
     "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
     "/api/v1/profile/duo/reenrol/read": () => gone ? Response.json(stale, { status: 409 }) : Response.json(ready),
-    // The other tab's switch holds the draft, then commits it.
     "/api/v1/profile/duo/reenrol/cancel": () => { cancels++; if (cancels === 1) return Response.json(busy, { status: 409 }); gone = true; return Response.json(stale, { status: 409 }); },
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });

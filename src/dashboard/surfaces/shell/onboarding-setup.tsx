@@ -2,7 +2,8 @@ import { operatorFailureSentence } from "../../../models/failures/error-catalog.
 import { useEffect, useRef, useState } from "react";
 import { Check, KeyRound, LoaderCircle } from "lucide-react";
 import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
-import { duoSummary, useServedDuoSetup, useWaitStage, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { useServedDuoSetup, useWaitStage } from "./onboarding-duo-model.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
 
@@ -24,7 +25,6 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     setConfirmation(undefined);
   };
   const [closing, setClosing] = useState<"complete" | "cancel">();
-  /** Shared by both close actions and set at dispatch, so a second press before React re-renders sends nothing. */
   const closeLatch = useRef(false);
   const [closeFailure, setCloseFailure] = useState<string>();
   const reenrolSwitch = port.reenrolSwitch;

@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, vi } from "vitest";
-import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, duoSummary, signInProblems, useDuoBrowser, usePublicProfileSession, useServedDuoSetup, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, duoSummary, signInProblems, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { useDuoBrowser, useServedDuoSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-duo-model.js";
+import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { PROFILE_PENDING_WAITS, type ProfileOnboardingMethodState } from "../../../../src/models/profiles/public-profile.js";
 
 describe("onboarding validation", () => {
@@ -122,7 +124,6 @@ describe("a pending log out across every reply it can meet", () => {
   const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
   const pendingLogout = { state: "cancelling", operationId, busyCounts: counts };
   const details = { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password", ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" };
-  // reply to a sign-in while the log out is pending -> the sign-in line the form shows beside the log out wait
   it.each([
     ["PROFILE_TRANSITION_BLOCKED", { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: { ...counts, artifacts: 0 } }, /waits until the other profile logs out/u],
     ["PROFILE_SIGN_IN_REFUSED", { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" }, /Wrong email or password/u],
@@ -159,7 +160,6 @@ it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s
   vi.useFakeTimers();
   const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 } };
   const retries: unknown[] = [{ state: "refused", code }, { state: "signed-out", signUpRequired: false }], paths: string[] = [];
-  // The served read reports the held log out; each such read is followed by asking again.
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
     if (path.endsWith("/state")) return Response.json(blocked, { status: 409 });
@@ -184,7 +184,6 @@ it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s
 it("asks a refused log out again while the session reads active, until it settles", async () => {
   vi.useFakeTimers();
   const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000003", epoch: 2, duoState: "ready" };
-  // A log out that met a Duo switch draining in another tab is refused before its hold, so the session still reads active.
   const logouts: unknown[] = [{ state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, { state: "signed-out", signUpRequired: false }], paths: string[] = [];
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
