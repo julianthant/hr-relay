@@ -15,7 +15,7 @@ import {
 } from "./workflow-layout-audit.js";
 import {
   cleanFixtureFiles, cleanFixtureModules, FIXTURES, invalidWorkflowImports, localHelperImports, outsideHelperImports,
-  outsideNonTargets, step, stepHelperFiles, type WorkflowLayoutModule,
+  outsideNonLiteralImports, outsideNonTargets, step, stepHelperFiles, type WorkflowLayoutModule,
 } from "../../support/fixtures/workflow-layout-fixtures.js";
 
 function fixtureViolations(files: Record<string, string>, modules: readonly WorkflowLayoutModule[] = cleanFixtureModules()) {
@@ -100,8 +100,14 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     assert.deepEqual(violations, [path + ":2: module reference must be a bare string literal"]);
   });
 
-  it.each(outsideNonTargets)("ignores helper paths that cannot supply the import target in %s", source => {
+  it.each(outsideNonTargets)("allows an unrelated outside import in %s", source => {
     assert.deepEqual(fixtureViolations({ ...helpers, "src/backend/probe.ts": source }), []);
+  });
+
+  it.each(outsideNonLiteralImports)("refuses a possible outside helper reference in %s", source => {
+    const path = "src/backend/probe.ts";
+    const violations = fixtureViolations({ ...helpers, [path]: "\n" + source });
+    assert.deepEqual(violations, [path + ":2: non-literal import argument may reach a workflow private helper"]);
   });
 
   it.each(outsideHelperImports)("names the outside importer %s and the private step helper", (path, source) => {
