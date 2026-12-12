@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { lstatSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -16,216 +16,18 @@ import { noSymlinkAncestry, readPrivateFile, statDirectory, type DirectoryIdenti
 import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { ErrorCatalogCodeSchema } from "../../src/models/failures/error-catalog.js";
-import { ProfileRegistryDocumentSchema, ProfileRegistryRowSchema, ProfileVerifierDocumentSchema } from "../../src/models/profiles/profile.js";
-import { ProfilePasswordChangeRequestSchema, type PublicProfileState } from "../../src/models/profiles/public-profile.js";
-import { CommandRejectionCodeSchema, ProtectedSettingsCommandRequestSchema } from "../../src/rules/commands/commands.js";
+import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
+import { ProtectedSettingsCommandRequestSchema } from "../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { runDevDashboard } from "../dev/dashboard.js";
 import { assertCopySigninTarget, driveCopySignin, readCopySigninCredentials } from "../profiles/copy-signin.js";
+import {
+  BuildSchema, CommitSchema, digest, ProofRefusal, refused, RegistrySchema, requireProof, runAccountsUpgradeProof,
+  type Build, type InspectedCopy, type ProofSession, type ProofState, type Snapshot, type TestPasswords, type UpgradeProofDependencies,
+} from "./accounts-upgrade-proof.js";
 
-const CommitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
-const BuildSchema = z.strictObject({ candidate: CommitSchema, checkout: CommitSchema });
-type Build = z.infer<typeof BuildSchema>;
-const RegistrySchema = ProfileRegistryDocumentSchema.extend({ profiles: z.array(ProfileRegistryRowSchema.extend({ relayEmail: z.string().min(1).optional() })) });
-type RegistryRow = z.infer<typeof RegistrySchema>["profiles"][number];
-type ProofState = Pick<Extract<PublicProfileState, { state: "active" }>, "state" | "profileId">
-  | Pick<Extract<PublicProfileState, { state: "refused" | "error" }>, "state" | "code">
-  | Readonly<{ state: "signed-out" | "cancelling" | "onboarding" }>;
-
-interface Snapshot {
-  readonly selected: string | null;
-  readonly row: Pick<RegistryRow, "profileId" | "relayEmail">;
-  readonly protectedBytes: Buffer;
-  readonly verifierBytes: Buffer;
-}
-
-interface InspectedCopy {
-  readonly snapshot: Snapshot;
-  readonly ucpathUsername: string;
-  readonly ucpathPassword: string;
-  readonly pairProvesVerifier: boolean;
-  readonly loginWrittenLast: boolean;
-}
-
-interface ProofSession {
-  resume(): Promise<ProofState>;
-  recover(): Promise<{ state: ProofState; password: string }>;
-  changeRelayPassword(currentPassword: string, newPassword: string): Promise<void>;
-  saveUcpathPassword(password: string): Promise<void>;
-  verifyUcpathPassword(password: string): Promise<void>;
-}
-
-type TestPasswords = Readonly<{ relay: string; ucpath: string }>;
-
-export interface UpgradeProofDependencies {
-  inspect(profileId?: string): Promise<InspectedCopy>;
-  snapshot(profileId?: string): Snapshot;
-  withSession(run: (session: ProofSession) => Promise<void>): Promise<void>;
-  approveRecovery(): Promise<boolean>;
-  testPasswords(): TestPasswords;
-}
-
-const RefusalCodeSchema = z.union([ErrorCatalogCodeSchema, CommandRejectionCodeSchema]);
-type ProofCode = z.infer<typeof RefusalCodeSchema>
-  | "COPY_ADMISSION_UNCONFIRMED" | "COPY_AUTHORITY_CHANGED" | "COPY_DASHBOARD_UNAVAILABLE" | "COPY_NOT_PRISTINE"
-  | "COPY_RESTORE_UNCONFIRMED" | "COPY_SESSION_NOT_ISSUED" | "COPY_TARGET_REFUSED" | "COPY_VERIFIER_MISMATCH"
-  | "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED" | "RELAY_CHANGE_UNCONFIRMED" | "UCPATH_SAVE_UNCONFIRMED";
-
-class ProofRefusal extends Error {
-  constructor(readonly code: ProofCode) { super(code); this.name = "ProofRefusal"; }
-}
-
-function requireProof(condition: unknown, code: ProofCode): asserts condition {
-  if (!condition) throw new ProofRefusal(code);
-}
-
-const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
-
-function snapshotHashes(snapshot: Snapshot) {
-  return { protected: digest(snapshot.protectedBytes), verifiers: digest(snapshot.verifierBytes), registryRow: digest(JSON.stringify(snapshot.row)) };
-}
-
-function verifierMaterial(snapshot: Snapshot, omitActive = false): string {
-  const { profiles } = ProfileVerifierDocumentSchema.parse(JSON.parse(snapshot.verifierBytes.toString("utf8")));
-  requireProof(new Set(profiles.map(row => row.profileId)).size === profiles.length && profiles.some(row => row.profileId === snapshot.row.profileId), "COPY_VERIFIER_MISMATCH");
-  return JSON.stringify(profiles.filter(row => !omitActive || row.profileId !== snapshot.row.profileId)
-    .map(({ profileId, emailKey, salt, passwordVerifier }) => ({ profileId, emailKey, salt, passwordVerifier }))
-    .sort((a, b) => a.profileId.localeCompare(b.profileId)));
-}
-
-function refused(state: ProofState): ProofCode | undefined {
-  return "code" in state ? ErrorCatalogCodeSchema.parse(state.code) : undefined;
-}
-
-export async function runAccountsUpgradeProof(build: Build, deps: UpgradeProofDependencies) {
-  const receipt = {
-    issue: 464, proof: "4.6(1)", build: BuildSchema.parse(build), outcome: "failed" as "failed" | "passed" | "operator-required",
-    interruptedLoginRepaired: false,
-    checks: {
-      sessionIssued: false, protectedUnchangedOnAdmission: false, verifierRowsUnchangedOnAdmission: false,
-      registryGainedRelayEmail: false, protectedUnchangedOnRelayChange: false, verifiersUnchangedOnUcpathSave: false,
-      passwordsRestored: false,
-    },
-    hashes: {} as Partial<Record<"before" | "resumeRefused" | "repaired" | "admitted" | "relayChanged" | "relayRestored" | "ucpathSaved" | "restored", ReturnType<typeof snapshotHashes>>>,
-    codes: [] as ProofCode[],
-  };
-  let failureCode: ProofCode = "COPY_TARGET_REFUSED";
-  try {
-    const raw = deps.snapshot();
-    const profileId = raw.row.profileId;
-    receipt.hashes.before = snapshotHashes(raw);
-    requireProof(raw.selected === profileId && raw.row.relayEmail === undefined, "COPY_NOT_PRISTINE");
-    const before = await deps.inspect(profileId);
-    const observed = before.snapshot;
-    requireProof(observed.selected === raw.selected && JSON.stringify(observed.row) === JSON.stringify(raw.row)
-      && observed.protectedBytes.equals(raw.protectedBytes) && observed.verifierBytes.equals(raw.verifierBytes), "COPY_AUTHORITY_CHANGED");
-    const originalMaterial = verifierMaterial(raw);
-    let originalPassword = before.ucpathPassword;
-    let repaired: Snapshot | undefined;
-    const checkAndChange = async (session: ProofSession, state: ProofState, baseline: Snapshot) => {
-      requireProof(state.state === "active" && state.profileId === profileId, refused(state) ?? "COPY_SESSION_NOT_ISSUED");
-      const admitted = deps.snapshot(profileId);
-      receipt.hashes.admitted = snapshotHashes(admitted);
-      const { checks } = receipt;
-      checks.sessionIssued = admitted.selected === profileId;
-      checks.protectedUnchangedOnAdmission = admitted.protectedBytes.equals(baseline.protectedBytes);
-      checks.verifierRowsUnchangedOnAdmission = verifierMaterial(admitted) === originalMaterial;
-      checks.registryGainedRelayEmail = admitted.row.relayEmail !== undefined
-        && (repaired === undefined ? admitted.row.relayEmail === before.ucpathUsername : admitted.row.relayEmail === repaired.row.relayEmail);
-      requireProof(checks.sessionIssued && checks.protectedUnchangedOnAdmission && checks.verifierRowsUnchangedOnAdmission
-        && checks.registryGainedRelayEmail, "COPY_ADMISSION_UNCONFIRMED");
-
-      failureCode = "COPY_RESTORE_UNCONFIRMED";
-      const passwords = deps.testPasswords();
-      requireProof(passwords.relay !== originalPassword && passwords.ucpath !== originalPassword, "COPY_TARGET_REFUSED");
-      requireProof(ProfilePasswordChangeRequestSchema.safeParse({ currentPassword: passwords.relay, newPassword: originalPassword }).success,
-        "COPY_RESTORE_UNCONFIRMED");
-      const otherVerifiers = verifierMaterial(admitted, true);
-      failureCode = "RELAY_CHANGE_UNCONFIRMED";
-      await session.changeRelayPassword(originalPassword, passwords.relay);
-      try {
-        const changed = deps.snapshot(profileId);
-        receipt.hashes.relayChanged = snapshotHashes(changed);
-        checks.protectedUnchangedOnRelayChange = changed.protectedBytes.equals(admitted.protectedBytes);
-        requireProof(checks.protectedUnchangedOnRelayChange && verifierMaterial(changed) !== originalMaterial
-          && verifierMaterial(changed, true) === otherVerifiers, "RELAY_CHANGE_UNCONFIRMED");
-      } finally {
-        await session.changeRelayPassword(passwords.relay, originalPassword);
-      }
-      const relayRestored = deps.snapshot(profileId);
-      receipt.hashes.relayRestored = snapshotHashes(relayRestored);
-      requireProof(relayRestored.protectedBytes.equals(admitted.protectedBytes)
-        && verifierMaterial(relayRestored, true) === otherVerifiers, "COPY_RESTORE_UNCONFIRMED");
-
-      failureCode = "UCPATH_SAVE_UNCONFIRMED";
-      await session.saveUcpathPassword(passwords.ucpath);
-      try {
-        const saved = deps.snapshot(profileId);
-        receipt.hashes.ucpathSaved = snapshotHashes(saved);
-        checks.verifiersUnchangedOnUcpathSave = saved.verifierBytes.equals(relayRestored.verifierBytes);
-        requireProof(checks.verifiersUnchangedOnUcpathSave && !saved.protectedBytes.equals(relayRestored.protectedBytes), "UCPATH_SAVE_UNCONFIRMED");
-        await session.verifyUcpathPassword(passwords.ucpath);
-      } finally {
-        await session.saveUcpathPassword(originalPassword);
-      }
-      failureCode = "COPY_DASHBOARD_UNAVAILABLE";
-    };
-
-    failureCode = "COPY_DASHBOARD_UNAVAILABLE";
-    await deps.withSession(async session => {
-      const state = await session.resume();
-      if (state.state === "active") {
-        requireProof(before.pairProvesVerifier, "COPY_VERIFIER_MISMATCH");
-        await checkAndChange(session, state, raw);
-        return;
-      }
-      const code = refused(state) ?? "COPY_SESSION_NOT_ISSUED";
-      receipt.codes.push(code);
-      const afterRefusal = deps.snapshot(profileId);
-      receipt.hashes.resumeRefused = snapshotHashes(afterRefusal);
-      if (code !== "PROFILE_AUTHORITY_UNAVAILABLE" || before.pairProvesVerifier || !before.loginWrittenLast) return;
-      requireProof(afterRefusal.row.relayEmail === undefined && afterRefusal.protectedBytes.equals(raw.protectedBytes)
-        && verifierMaterial(afterRefusal) === originalMaterial, "COPY_AUTHORITY_CHANGED");
-      if (!await deps.approveRecovery()) { receipt.outcome = "operator-required"; return; }
-      failureCode = "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED";
-      const recovered = await session.recover();
-      const afterRepair = deps.snapshot(profileId);
-      receipt.hashes.repaired = snapshotHashes(afterRepair);
-      requireProof(recovered.state.state === "active" && recovered.state.profileId === profileId,
-        refused(recovered.state) ?? "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED");
-      requireProof(afterRepair.row.relayEmail !== undefined && !afterRepair.protectedBytes.equals(raw.protectedBytes)
-        && verifierMaterial(afterRepair) === originalMaterial, "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED");
-      originalPassword = recovered.password;
-      repaired = afterRepair;
-      failureCode = "COPY_DASHBOARD_UNAVAILABLE";
-    });
-
-    if (repaired !== undefined) {
-      const recovery = await deps.inspect(profileId);
-      requireProof(recovery.pairProvesVerifier && recovery.ucpathPassword === originalPassword
-        && recovery.snapshot.protectedBytes.equals(repaired.protectedBytes), "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED");
-      receipt.interruptedLoginRepaired = true;
-      const repairedBaseline = repaired;
-      await deps.withSession(async session => { await checkAndChange(session, await session.resume(), repairedBaseline); });
-    }
-    if (!receipt.checks.sessionIssued) return receipt;
-    failureCode = "COPY_RESTORE_UNCONFIRMED";
-    const restored = await deps.inspect(profileId);
-    receipt.hashes.restored = snapshotHashes(restored.snapshot);
-    receipt.checks.passwordsRestored = restored.pairProvesVerifier && restored.ucpathPassword === originalPassword
-      && restored.ucpathUsername === (repaired?.row.relayEmail ?? before.ucpathUsername)
-      && receipt.hashes.restored.verifiers === receipt.hashes.relayRestored?.verifiers;
-    requireProof(receipt.checks.passwordsRestored, failureCode);
-    receipt.outcome = "passed";
-  } catch (error) {
-    receipt.outcome = "failed";
-    const code = error instanceof ProofRefusal ? error.code : error instanceof Error && "code" in error
-      ? RefusalCodeSchema.safeParse(error.code).data ?? failureCode : failureCode;
-    if (!receipt.codes.includes(code)) receipt.codes.push(code);
-  }
-  return receipt;
-}
+export { runAccountsUpgradeProof, type UpgradeProofDependencies };
 
 const ports = runtimeProfiles.development;
 const origin = `http://127.0.0.1:${String(ports.frontendPort)}`;
@@ -359,6 +161,34 @@ function copySession(dashboard: DashboardClient): ProofSession {
   };
 }
 
+async function runBrowserSession(browserDirectory: string, stop: AbortController, run: (session: ProofSession) => Promise<void>) {
+  const { chromium } = await import("playwright");
+  const context = await chromium.launchPersistentContext(browserDirectory, { headless: true, channel: "chromium", serviceWorkers: "block",
+    acceptDownloads: false, args: ["--no-proxy-server", "--disable-features=PasswordManagerOnboarding,PasswordImport,PasswordManagerEnabled"] });
+  try {
+    await context.route("**/*", route => route.request().url() === `${origin}/`
+      ? route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Relay upgrade proof</title>" }) : route.abort());
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto(origin);
+    let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
+    requireProof(proof !== null, "PROFILE_SIGN_IN_REFUSED");
+    const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+      const url = new URL(input);
+      requireProof(url.origin === origin && !url.username && !url.password, "DASHBOARD_FRONTEND_NOT_OWNED");
+      const headers = new Headers(init?.headers);
+      if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
+      const response = await fetch(url, { ...init, headers, redirect: "error", signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)]) });
+      const next = response.ok ? response.headers.get("x-relay-resume") : null;
+      if (next !== null) {
+        proof = next;
+        await page.evaluate(({ key, value }) => { localStorage.setItem(key, value); }, { key: resumeKey, value: next });
+      }
+      return response;
+    } });
+    await run(copySession(dashboard));
+  } finally { await context.close(); }
+}
+
 export async function withCopySession(workspace: string, run: (session: ProofSession) => Promise<void>): Promise<void> {
   assertCopySigninTarget("development", workspace, rebuildRuntimeIsolation);
   const browserDirectory = join(workspace, "copy-signin-browser");
@@ -379,31 +209,7 @@ export async function withCopySession(workspace: string, run: (session: ProofSes
       throw new ProofRefusal("COPY_DASHBOARD_UNAVAILABLE");
     })]);
     await waitForFrontend(nonce, stop.signal);
-    const { chromium } = await import("playwright");
-    const context = await chromium.launchPersistentContext(browserDirectory, { headless: true, channel: "chromium", serviceWorkers: "block",
-      acceptDownloads: false, args: ["--no-proxy-server", "--disable-features=PasswordManagerOnboarding,PasswordImport,PasswordManagerEnabled"] });
-    try {
-      await context.route("**/*", route => route.request().url() === `${origin}/`
-        ? route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Relay upgrade proof</title>" }) : route.abort());
-      const page = context.pages()[0] ?? await context.newPage();
-      await page.goto(origin);
-      let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
-      requireProof(proof !== null, "PROFILE_SIGN_IN_REFUSED");
-      const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
-        const url = new URL(input);
-        requireProof(url.origin === origin && !url.username && !url.password, "DASHBOARD_FRONTEND_NOT_OWNED");
-        const headers = new Headers(init?.headers);
-        if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
-        const response = await fetch(url, { ...init, headers, redirect: "error", signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)]) });
-        const next = response.ok ? response.headers.get("x-relay-resume") : null;
-        if (next !== null) {
-          proof = next;
-          await page.evaluate(({ key, value }) => { localStorage.setItem(key, value); }, { key: resumeKey, value: next });
-        }
-        return response;
-      } });
-      await run(copySession(dashboard));
-    } finally { await context.close(); }
+    await runBrowserSession(browserDirectory, stop, run);
     operationCompleted = true;
   } finally {
     halt();

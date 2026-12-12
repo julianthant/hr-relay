@@ -43,22 +43,27 @@ describe("GitHub promotion", () => {
   it("merges through GitHub at the approved head and publishes at the merge commit", () => {
     let promoted = false;
     let publishedTag: string | undefined;
-    const run = vi.fn((program: string, args: string[]) => {
-      const [command, route] = args;
-      if (program === "gh" && command === "api" && route === prRoute) {
+    const apiResponse = (args: string[]) => {
+      const route = args[1];
+      if (route === prRoute) {
         return JSON.stringify(promoted ? { ...pull, state: "closed", merged: true, merge_commit_sha: merged } : pull);
       }
-      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
-      if (program === "gh" && command === "api" && route === "--method") {
+      if (route === "--method") {
         expect(args).toEqual(["api", "--method", "PUT", `${prRoute}/merge`, "-f", `sha=${sha}`, "-f", "merge_method=merge"]);
         promoted = true;
         return JSON.stringify({ merged: true, sha: merged });
       }
-      if (program === "gh" && command === "api" && route === `${api}/branches/main`) return JSON.stringify({ commit: { sha: merged } });
-      if (program === "gh" && command === "api" && route === `${api}/commits/${merged}`) {
+      if (route === `${api}/branches/main`) return JSON.stringify({ commit: { sha: merged } });
+      if (route === `${api}/commits/${merged}`) {
         return JSON.stringify({ parents: [{ sha: base }, { sha }] });
       }
-      if (program === "gh" && command === "api" && route === `${api}/releases`) return "";
+      if (route === `${api}/releases`) return "";
+      throw new Error("Unexpected command.");
+    };
+    const run = vi.fn((program: string, args: string[]) => {
+      const [command, route] = args;
+      if (program === "gh" && command === "api") return apiResponse(args);
+      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
       if (program === "git" && command === "ls-remote") return publishedTag === undefined ? "" : `${merged}\trefs/tags/${publishedTag}`;
       if (program === "gh" && command === "release" && route === "create") {
         expect(args[2]).toMatch(/^v\d{4}\.\d{2}\.\d{2}$/u);

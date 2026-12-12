@@ -1,4 +1,5 @@
 [
+  { "path": "scripts/release/production.ts", "text": "// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`." },
   { "path": "src/backend/runtime/browser/browser-session-factory.ts", "text": "// Object methods: tsx wraps a named inner function in a __name helper the page realm lacks." },
   { "path": "tests/dashboard/app/dashboard-app.integration.test.ts", "text": "// @vitest-environment jsdom" },
   { "path": "tests/dashboard/app/dashboard-app.notifications.test.ts", "text": "// @vitest-environment jsdom" },

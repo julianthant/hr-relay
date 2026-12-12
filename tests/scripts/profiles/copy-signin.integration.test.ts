@@ -7,8 +7,6 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
 
-// Every test here holds the development lifetime lock, so they share one file and run in turn.
-// The development profile is read once at import, and its application data lives under a temporary home.
 const fixture = vi.hoisted(() => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
   return { home: "", keychain: [] as string[][] };
@@ -61,7 +59,6 @@ async function compose(workspace: string) {
   } finally { await lifetime.close(); }
 }
 
-// The no-flag launcher's custody and Duo selection; the POSIX home layout matches the launcher's macOS target.
 it.skipIf(process.platform === "win32")("keeps the OS keychain and the real Duo provider in the development composition and refuses another workspace", async () => {
   fixture.home = temporaryRoot();
   expect(runtimeProfile).toBe("development");
@@ -86,7 +83,6 @@ const credentials = {
   UCPATH_USERNAME: "fixturecopysigninalias@ucsd.edu",
   UCPATH_PASSWORD: "ucpath-password-sentinel",
 };
-// HOME moves to the fixture, so Playwright keeps the installed browsers explicitly.
 const browsers = chromium.executablePath().split(`${sep}chromium-`)[0];
 const sentinels = Object.values(credentials);
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -101,7 +97,6 @@ function leaks(text: string, root: string, envFile: string, operationPath: strin
   }
   const relayField = `"relay":${JSON.stringify(relay)}`;
   if (!content.includes(relayField)) throw new Error("copy sign-in operation lacks the expected Relay field encoding");
-  // Mask the permitted email in memory and scan the rest of the operation's original bytes.
   const operationBytes = Buffer.from(content.replace(relayField, `"relay":${JSON.stringify({ ...relay, email: "" })}`));
   const found = sentinels.filter(value => text.includes(value)).map(() => "output");
   const walk = (directory: string): void => {
@@ -110,7 +105,7 @@ function leaks(text: string, root: string, envFile: string, operationPath: strin
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && path !== envFile) {
         const bytes = path === operationPath ? operationBytes : readFileSync(path);
-        for (const value of sentinels) if (bytes.includes(value)) found.push(path);
+        found.push(...sentinels.filter(value => bytes.includes(value)).map(() => path));
       }
     }
   };
@@ -129,7 +124,6 @@ async function launch(root: string, workspace: string): Promise<{ code: number |
   return { code, output };
 }
 
-// The launcher finds the env file through HOME, which Windows does not use.
 it.skipIf(process.platform === "win32")("keeps sign-in secrets out of the real launcher's and owned backend's output and written files", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-signin-fixture-")));
   try {
@@ -139,7 +133,6 @@ it.skipIf(process.platform === "win32")("keeps sign-in secrets out of the real l
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
     writeFileSync(envFile, Object.entries(credentials).map(([name, value]) => `${name}="${value}"`).join("\n"), { mode: 0o600 });
     const { code, output } = await launch(root, workspace);
-    // The owned backend took the sign-up, kept its key in the fixture store and the real owned browser submitted the UCPath sentinels to the synthetic UCSD SSO form.
     expect(output).toContain("copy-signin-duo-unconfirmed");
     expect(output).toContain(`"code":"UCSD_SSO_FIELDS"`);
     expect(code).toBe(1);

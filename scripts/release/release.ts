@@ -5,13 +5,12 @@ export function nextReleaseTag(today: string, existing: Iterable<string>): strin
     if (tag === base) latest = Math.max(latest, 1);
     else if (tag.startsWith(`${base}.`)) {
       const suffix = tag.slice(base.length + 1);
-      if (/^[1-9]\d*$/u.test(suffix)) {
-        const sequence = Number(suffix);
-        if (!Number.isSafeInteger(sequence) || sequence === Number.MAX_SAFE_INTEGER) {
-          throw new Error("Release tag suffix exceeds the supported range.");
-        }
-        latest = Math.max(latest, sequence);
+      if (!/^[1-9]\d*$/u.test(suffix)) continue;
+      const sequence = Number(suffix);
+      if (!Number.isSafeInteger(sequence) || sequence === Number.MAX_SAFE_INTEGER) {
+        throw new Error("Release tag suffix exceeds the supported range.");
       }
+      latest = Math.max(latest, sequence);
     }
   }
   return latest === 0 ? base : `${base}.${latest + 1}`;

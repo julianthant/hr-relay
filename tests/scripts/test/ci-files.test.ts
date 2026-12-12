@@ -44,7 +44,7 @@ const ubuntuIntegration = [...portable, ...LINUX_NATIVE_FILES.filter(file => fil
 const durations = { [portable[0] ?? ""]: 50, [SERIAL_FILES[0] ?? ""]: 200 };
 
 const run = (listed: readonly string[], project: "unit" | "integration", runner: "ubuntu" | "native" | "serial" | "storage", jobs: number) =>
-  Array.from({ length: jobs }, (_, i) => selectCiFiles(listed, project, runner, i + 1, jobs, durations)).flat();
+  Array.from({ length: jobs }, (_, i) => selectCiFiles(listed, project, runner, { job: i + 1, jobs, durations })).flat();
 
 describe("CI file selection", () => {
   it("gives each file to exactly one job", () => {
@@ -73,13 +73,13 @@ describe("CI file selection", () => {
 
   it("keeps serial proofs apart and balances measured time", () => {
     const serialHeaviest = Object.fromEntries(integration.map(file => [file, SERIAL_FILES.includes(file) ? 200 : 1]));
-    const serialJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(job => selectCiFiles(integration, "integration", "serial", job, 8, serialHeaviest).length);
+    const serialJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(job => selectCiFiles(integration, "integration", "serial", { job, jobs: 8, durations: serialHeaviest }).length);
     expect(Math.max(...serialJobs)).toBe(1);
     expect(balance(["x", "y", "z", "w"], 2, file => ({ x: 4, y: 3, z: 2, w: 1 })[file]!)).toEqual([["w", "x"], ["y", "z"]]);
   });
 
   it("refuses a pinned file Vitest no longer lists", () => {
-    expect(() => selectCiFiles(portable, "integration", "ubuntu", 1, 1, durations)).toThrow(/does not list/u);
+    expect(() => selectCiFiles(portable, "integration", "ubuntu", { job: 1, jobs: 1, durations })).toThrow(/does not list/u);
   });
 
   it("runs upgrade proofs separately from native proofs and parallel storage files", () => {
@@ -122,7 +122,7 @@ describe("CI file selection", () => {
   });
 
   it("gives untimed files work even when the committed timings round to zero", () => {
-    const shards = [1, 2, 3].map(job => selectCiFiles(integration, "integration", "ubuntu", job, 3, { [portable[0]]: 0 }));
+    const shards = [1, 2, 3].map(job => selectCiFiles(integration, "integration", "ubuntu", { job, jobs: 3, durations: { [portable[0]]: 0 } }));
     expect(shards.every(files => files.length > 0)).toBe(true);
     expect(shards.flat().sort()).toEqual(ubuntuIntegration);
   });
