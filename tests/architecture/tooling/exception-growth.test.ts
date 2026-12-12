@@ -7,7 +7,7 @@ import inventory from "../../../docs/guard-inventory.json" with { type: "json" }
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
-import { auditGrowth, auditInventory, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
+import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
 const helpers = "tests/architecture/tooling/helpers/";
@@ -133,22 +133,53 @@ describe("exception growth", () => {
   });
 
   it("tracks caller transfers between private targets and folder-wide access", () => {
-    const path = helpers + "module-interfaces.json";
+    const targets = ["src/installation/a.ts", "src/flat-worker-custody.ts"];
     const row = (target: string, privateImporters?: string[]) => ({
-      folder: "src", private: [target], privateImporters, frozenImports: [],
+      folder: "src", interfaces: [], private: [target], privateImporters, frozenImports: [],
     });
     const manifest = (first?: string[], second = ["b.ts"]) => JSON.stringify({
       frozenReexportFiles: [],
       modules: [row("src/installation/**", first), row("src/flat-worker-custody.ts", second)],
     });
     const before = manifest(["a.ts", "caller.ts"]);
-    assert.deepEqual(auditGrowth(path, manifest(), manifest(["src/kit.ts"]), []), []);
-    assert.equal(auditGrowth(path, manifest(), manifest(["external.ts"]), []).length, 1);
-    assert.equal(auditGrowth(path, before, manifest(["a.ts", "other.ts"]), []).length, 1);
-    assert.equal(auditGrowth(path, before, manifest(["a.ts", "caller.ts", "other.ts"]), []).length, 1);
-    assert.equal(auditGrowth(path, before, manifest(["a.ts"], ["b.ts", "caller.ts"]), []).length, 1);
-    assert.equal(auditGrowth(path, before, manifest(), []).length, 1);
-    assert.deepEqual(auditGrowth(path, before, manifest(["a.ts"]), []), []);
+    assert.deepEqual(auditModuleGrowth(manifest(), manifest(["src/kit.ts"]), targets, []), []);
+    assert.equal(auditModuleGrowth(manifest(), manifest(["external.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts", "other.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts", "caller.ts", "other.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(["a.ts"], ["b.ts", "caller.ts"]), targets, []).length, 1);
+    assert.equal(auditModuleGrowth(before, manifest(), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(before, manifest(["a.ts"]), targets, []), []);
+  });
+
+  it("requires a ruling when a surviving file loses its last private owner", () => {
+    const target = "src/rules/onboarding/hire-result.ts";
+    const owner = { folder: "src", private: [target], interfaces: [], privateImporters: ["src/step.ts"], frozenImports: [] };
+    const restricted = JSON.stringify({ modules: [owner], frozenReexportFiles: [] });
+    const open = JSON.stringify({ modules: [], frozenReexportFiles: [] });
+    const path = helpers + "module-interfaces.json";
+    const key = ["privateImporters", target, "**"];
+    assert.deepEqual(auditModuleGrowth(restricted, open, [target], []), [
+      path + ": " + JSON.stringify(key) + " 0 -> 1 requires a ruling",
+    ]);
+    assert.deepEqual(auditModuleGrowth(restricted, open, [target], [{ path, key, count: 1, ruling }]), []);
+    assert.deepEqual(auditModuleGrowth(open, restricted, [target], []), []);
+    assert.deepEqual(auditModuleGrowth(restricted, open, [], []), []);
+  });
+
+  it("compares concrete files across private pattern changes and overlapping owners", () => {
+    const targets = ["src/kit/one.ts", "src/kit/two.ts"];
+    const owner = (pattern: string, ...callers: string[]) => ({
+      folder: "src", private: [pattern], interfaces: [], privateImporters: callers, frozenImports: [],
+    });
+    const manifest = (...modules: ReturnType<typeof owner>[]) => JSON.stringify({ modules, frozenReexportFiles: [] });
+    const wide = owner("src/kit/**", "a.ts", "b.ts");
+    const narrow = owner(targets[0], "a.ts");
+    const original = manifest(wide, narrow);
+    assert.equal(auditModuleGrowth(original, manifest(wide), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(manifest(wide), original, targets, []), []);
+    assert.equal(auditModuleGrowth(original, manifest(narrow), targets, []).length, 1);
+    assert.deepEqual(auditModuleGrowth(original, manifest(narrow), [targets[0]], []), []);
+    assert.deepEqual(auditModuleGrowth(original, manifest(narrow, owner(targets[1], "a.ts", "b.ts")), targets, []), []);
   });
 
   it.each([
