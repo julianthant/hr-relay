@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
-import { maskTestDiagnostic } from "./pc.js";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
 
 const reportSchema = z.object({
   shard: z.string().min(1),

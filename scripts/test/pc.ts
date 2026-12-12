@@ -2,13 +2,13 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite } from "vitest/node";
 import { z } from "zod";
 import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
 
 const projects = ["unit", "integration", "architecture"];
 const vitest = "node_modules/vitest/vitest.mjs";
@@ -75,10 +75,6 @@ export function pcFingerprint(error: string): string {
     .replaceAll(/\d+/gu, "<n>")
     .trim();
   return createHash("sha256").update(stable).digest("hex");
-}
-
-export function maskTestDiagnostic(message: string, temp: string | RegExp, root: string): string {
-  return stripVTControlCharacters(message).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
 }
 
 function fileResult(path: string, row: ReportRow, temp: string, root: string): PcResult["files"][number] {
