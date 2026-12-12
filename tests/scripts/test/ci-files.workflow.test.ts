@@ -14,14 +14,14 @@ describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: [development, 'task/**', 'feasibility/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
-    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development", "past-cap-plan", "past-cap", "past-cap-bugs"]);
+    expect(jobNames(development)).toEqual(["task-switch", "checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development", "past-cap-plan", "past-cap", "past-cap-bugs"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
-    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(["    if: github.ref_name != 'development'"]);
+    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(["    needs: task-switch", "    if: ${{ !cancelled() && github.ref_name != 'development' && needs.task-switch.outputs.skip != 'true' }}"]);
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
-    expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair]");
+    expect(gate).toContain("needs: [task-switch, checks, docs, package-paths, mac-package, mac-update-pair]");
     expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");

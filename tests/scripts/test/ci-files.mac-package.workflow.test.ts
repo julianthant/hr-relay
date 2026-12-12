@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { expression, job as workflowJob } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
 const gate = workflow.split("\n  development:\n")[1];
@@ -11,10 +12,59 @@ assert.ok(mac, "Missing macOS package job");
 const pair = workflow.match(/^ {2}mac-update-pair:\n([\s\S]+?)^ {2}development:\n/mu)?.[1];
 assert.ok(pair, "Missing macOS update pair job");
 
+it.each([
+  { ref: "task/demo", value: "", checks: true, taskJobs: true, warn: false },
+  { ref: "task/demo", value: "false", checks: true, taskJobs: true, warn: false },
+  { ref: "task/demo", value: "TRUE", checks: true, taskJobs: true, warn: false },
+  { ref: "task/demo", value: "true", checks: false, taskJobs: false, warn: true },
+  { ref: "development", value: "true", checks: false, taskJobs: false, warn: false },
+  { ref: "feasibility/demo", value: "true", checks: true, taskJobs: false, warn: false },
+])("selects Development jobs for $ref with SKIP_TASK_CI=$value", ({ ref, value, checks, taskJobs, warn }) => {
+  const selector = workflowJob(workflow, "task-switch");
+  expect(selector).toContain("if: startsWith(github.ref_name, 'task/') && vars.SKIP_TASK_CI == 'true'");
+  expect(selector).toContain("SKIP_TASK_CI: ${{ vars.SKIP_TASK_CI }}");
+  expect(selector).toContain("skip: ${{ steps.select.outputs.skip }}");
+  const script = selector.split("      - id: select\n")[1]?.match(/^ {8}run: (.+)$/mu)?.[1];
+  assert.ok(script);
+  const selected = ref.startsWith("task/") && value.toLowerCase() === "true";
+  const result = spawnSync("bash", ["-ec", `GITHUB_OUTPUT=$(mktemp)
+    trap 'rm -f "$GITHUB_OUTPUT"' EXIT
+    ${script}
+    cat "$GITHUB_OUTPUT"`], {
+    encoding: "utf8", env: { ...process.env, SKIP_TASK_CI: value },
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const skip = selected && result.stdout === "skip=true\n" ? "true" : "";
+  const needs = { "task-switch": { outputs: { skip } } };
+  const enabled = (body: string) => {
+    const condition = body.match(/^ {4,8}if: (.+)$/mu)?.[1];
+    assert.ok(condition);
+    return expression(condition, needs, { ref_name: ref });
+  };
+  for (const name of ["checks", "docs", "package-paths"]) {
+    const body = workflowJob(workflow, name);
+    expect(body).toContain("needs: task-switch");
+    expect(enabled(body)).toBe(name === "checks" ? checks : taskJobs);
+  }
+  const required = workflowJob(workflow, "development");
+  expect(enabled(required)).toBe(taskJobs || warn);
+  const steps = required.split("\n      - ").slice(1).filter(enabled);
+  if (warn) {
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toContain('run: echo "::warning::SKIP_TASK_CI=true');
+  } else if (taskJobs) {
+    expect(steps.map(step => step.split("\n")[0])).toEqual([
+      "name: Require the docs check", "uses: actions/checkout@v7", "uses: actions/setup-node@v7",
+      "run: npm ci", "name: Require every fast proof",
+    ]);
+    expect(steps[0]).toContain('run: test "$DOCS_RESULT" = success');
+  }
+});
+
 it("selects the macOS package proof only for packaging paths on task pushes", () => {
   const paths = workflow.match(/^ {2}package-paths:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
   assert.ok(paths, "Missing package path job");
-  expect(paths).toContain("if: startsWith(github.ref_name, 'task/')");
+  expect(paths).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') && needs.task-switch.outputs.skip != 'true' }}");
   expect(paths).toContain("base: development");
   expect(paths).toContain("changed: ${{ steps.filter.outputs.packaging }}");
   const filter = paths.match(/^ {12}packaging:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
