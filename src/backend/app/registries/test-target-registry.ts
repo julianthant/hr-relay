@@ -36,9 +36,6 @@ export {
   resolveSeparationsKualiFinalizationTestTarget,
   resolveSeparationsTestTarget,
   resolveWorkflowDryRunCanary,
-  type PersonLookupTestTargetResolution,
-  type SeparationsKualiFinalizationTestTargetResolution,
-  type SeparationsTestTargetResolution,
 } from "./test-target-resolution.js";
 
 const TEST_TARGET_REGISTRY_MEMBER = "subjects";

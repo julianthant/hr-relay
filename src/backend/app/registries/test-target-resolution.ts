@@ -50,9 +50,7 @@ const TestTargetBlockedResolutionSchema = z.strictObject({
 
 export const SeparationsKualiFinalizationTestTargetResolutionSchema =
   TestTargetBlockedResolutionSchema;
-export type SeparationsKualiFinalizationTestTargetResolution = z.output<
-  typeof SeparationsKualiFinalizationTestTargetResolutionSchema
->;
+type BlockedResolution = z.output<typeof TestTargetBlockedResolutionSchema>;
 
 const SeparationsReadyTestTargetSchema = z.strictObject({
   state: z.literal("ready"),
@@ -60,13 +58,7 @@ const SeparationsReadyTestTargetSchema = z.strictObject({
   canonicalInput: SeparationsInput.pick({ documentNumber: true, reRead: true }),
   protectedBindings: ProtectedInputBindingsSchema,
 });
-const SeparationsTestTargetResolutionSchema = z.discriminatedUnion(
-  "state",
-  [TestTargetBlockedResolutionSchema, SeparationsReadyTestTargetSchema],
-);
-export type SeparationsTestTargetResolution = z.output<
-  typeof SeparationsTestTargetResolutionSchema
->;
+type SeparationsTestTargetResolution = BlockedResolution | z.output<typeof SeparationsReadyTestTargetSchema>;
 
 const PersonLookupReadyTestTargetSchema = z.strictObject({
   state: z.literal("ready"),
@@ -74,13 +66,7 @@ const PersonLookupReadyTestTargetSchema = z.strictObject({
   canonicalInput: PersonLookupCanonicalInput,
   protectedBindings: ProtectedInputBindingsSchema,
 });
-const PersonLookupTestTargetResolutionSchema = z.discriminatedUnion(
-  "state",
-  [TestTargetBlockedResolutionSchema, PersonLookupReadyTestTargetSchema],
-);
-export type PersonLookupTestTargetResolution = z.output<
-  typeof PersonLookupTestTargetResolutionSchema
->;
+type PersonLookupTestTargetResolution = BlockedResolution | z.output<typeof PersonLookupReadyTestTargetSchema>;
 
 function registryDefect(
   target: TestTargetRegistryEntry,
@@ -102,7 +88,7 @@ function inputFailureDetail(error: unknown): string {
 function blocked(
   label: string,
   reason: string,
-): z.output<typeof TestTargetBlockedResolutionSchema> {
+): BlockedResolution {
   return TestTargetBlockedResolutionSchema.parse({ state: "blocked", label, reason });
 }
 
@@ -206,7 +192,7 @@ function readyCanary(
 export function resolveSeparationsKualiFinalizationTestTarget(
   registry: TestTargetRegistry,
   label: string,
-): SeparationsKualiFinalizationTestTargetResolution {
+): BlockedResolution {
   const target = registry.targets.find((candidate) => candidate.label === label);
   if (target === undefined) return blocked(label, `blocked: needs ${label}`);
 
