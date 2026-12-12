@@ -314,7 +314,7 @@
     "tests/perf/dashboard-benchmark.ts": 538,
     "tests/perf/dashboard-fixture.ts": 742,
     "tests/perf/storage-read-benchmark.ts": 313,
-    "tests/scripts/release/production-smoke.test.ts": 551,
+    "tests/scripts/release/production-smoke.test.ts": 550,
     "tests/smoke/dashboard-live-updates.smoke.ts": 477,
     "tests/smoke/dashboard-skeletons.smoke.ts": 438,
     "tests/smoke/dashboard-workflow-trace.smoke.ts": 638,

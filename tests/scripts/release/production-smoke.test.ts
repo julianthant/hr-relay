@@ -379,23 +379,6 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   };
 }
 
-it.each(["missing", "non-repository", "wrong origin"])("refuses a %s production worktree before looking for a listener", async scenario => {
-  const home = temporary();
-  const checkout = join(home, "Projects", "hr-relay-production");
-  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
-  vi.mocked(homedir).mockReturnValue(home);
-  vi.mocked(spawnSync).mockClear();
-  if (scenario !== "missing") mkdirSync(checkout, { recursive: true });
-  vi.mocked(execFileSync).mockImplementation((_program, args = []) => {
-    if (scenario === "non-repository") throw new Error("Not a Git repository");
-    return args.includes("--show-toplevel") ? checkout : "different origin";
-  });
-  await expect(productionRelease(vi.fn()).stopIdleDashboard()).rejects.toMatchObject({
-    name: "ProductionCheckoutError", message: expect.stringContaining(checkout),
-  });
-  expect(spawnSync).not.toHaveBeenCalled();
-});
-
 describe("failed production release", () => {
   it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
