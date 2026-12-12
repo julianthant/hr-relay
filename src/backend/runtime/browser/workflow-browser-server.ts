@@ -106,10 +106,10 @@ export function serveWorkflowBrowser<Tab extends HostTab>(options: Options<Tab>)
     close(): Promise<void> {
       stopping = true;
       return closing ??= Promise.resolve().then(async () => {
-        let results: PromiseSettledResult<void>[] = [];
-        try { results = await Promise.allSettled([...peers].map(release => release())); }
-        finally { await host.close(); }
+        const results = await Promise.allSettled([...peers].map(async release => release()));
         const failures = results.flatMap(result => { if (result.status === "fulfilled") return []; const reason: unknown = result.reason; return [reason]; });
+        try { await host.close(); }
+        catch (error) { if (failures.length === 0) throw error; failures.push(error); }
         if (failures.length > 0) throw new BrowserSessionClosureUnprovedError(failures, "Shared browser worker handoff failed");
       }).then(undefined, (error: unknown) => { closing = undefined; throw error; });
     },

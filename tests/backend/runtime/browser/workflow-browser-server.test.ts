@@ -176,3 +176,19 @@ it("keeps the signing source in settlement even after the browser-resident broke
   assert.equal(host.launches[0]?.closed, true);
   assert.equal(host.duo[0]?.scope.signal?.aborted, true);
 });
+
+it("retains worker source and native closure failures together during shutdown", async () => {
+  const host = fakeHost(), worker = workerPipe(host.server);
+  worker.raw();
+  assert.equal((await worker.request(open("onbase"))).kind, "workflow-browser-response");
+  const source = new AuthoritySourceClosureUnprovedError([new Error("source still open")]);
+  const native = new Error("native close failed");
+  host.control.closeTab = async () => { throw source; };
+  host.control.closeBrowser = async () => { throw native; };
+  await assert.rejects(host.server.close(), error => error instanceof BrowserSessionClosureUnprovedError
+    && hasUnprovedSourceClosure(error) && error.errors.includes(native));
+  host.control.closeTab = tab => tab.close();
+  host.control.closeBrowser = async () => {};
+  await host.server.close();
+  assert.equal(host.launches[0]?.closed, true);
+});

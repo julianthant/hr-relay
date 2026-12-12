@@ -1,3 +1,4 @@
+import { taskFailures } from "./explorer-traversal.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -226,9 +227,8 @@ it("serves each step's Logs title, description, checks and complete fictional pa
   for (const workflow of (await served()).filter(candidate => ["i9-check-start", "i9-check", "i9-lookup"].includes(candidate.id))) {
     const spec = workflow.reviewSpec;
     assert.deepEqual(spec.steps.map(entry => [entry.id, entry.title]), workflow.timeline.map(group => [group.key, group.label]));
-    // A step without its own system shows the one system its tasks or the workflow it starts sign in to.
     assert.deepEqual(spec.steps.map(entry => entry.system), STEP_SYSTEMS[workflow.id]);
-    for (const entry of spec.steps) {
+    spec.steps.forEach(entry => {
       assert.ok(entry.description.some(line => line.text.trim()), entry.title);
       assert.ok(entry.checks.length > 0, entry.title);
       const cards = blocks(spec, entry.id, "card");
@@ -245,7 +245,7 @@ it("serves each step's Logs title, description, checks and complete fictional pa
           for (const read of source.reads) assert.ok(spec.steps.some(candidate => candidate.id === read.step));
         }
       }
-    }
+    });
   }
 });
 
@@ -253,9 +253,9 @@ it("lists every declared task failure explicitly; only undeclared failures delib
   for (const workflow of (await served()).filter(candidate => ["i9-check-start", "i9-check", "i9-lookup"].includes(candidate.id))) {
     const spec = workflow.reviewSpec;
     assert.equal(spec.unlistedFailure, "Anything not listed stops the run with a failure card.");
-    for (const group of workflow.timeline) {
+    workflow.timeline.forEach(group => {
       const decisions = blocks(spec, group.key, "decision");
-      for (const node of workflow.nodes.filter(candidate => group.nodes.includes(candidate.id))) for (const task of node.tasks) for (const code of task.errorCodes) {
+      for (const { code } of taskFailures(workflow.nodes.filter(candidate => group.nodes.includes(candidate.id)))) {
         if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
         const decision = decisions.find(candidate => candidate.outcomes.some(outcome => outcome.value === code)); assert.ok(decision, `${group.label}: ${code}`);
         const outcome = decision.outcomes.find(candidate => candidate.value === code); assert.ok(outcome);
@@ -266,7 +266,7 @@ it("lists every declared task failure explicitly; only undeclared failures delib
       for (const decision of decisions) for (const outcome of decision.outcomes) {
         assert.ok(outcome.label.trim()); assert.ok(outcome.then.trim()); assert.notEqual(outcome.label, "Anything else");
       }
-    }
+    });
   }
 });
 
@@ -285,7 +285,7 @@ it("keeps operator prose and samples free of task names, failure codes and Socia
       Object.values(spec.sources).map(source => [source.origin, source.detail, source.reads.map(read => [read.page, read.field])]),
     ]);
     assert.doesNotMatch(text, /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|Sampleworker|Casefixture|workflow:|read-people|read-requests|match-outcome|lookup-source/u);
-    for (const node of workflow.nodes) for (const task of node.tasks) {
+    for (const task of workflow.nodes.flatMap(node => node.tasks)) {
       assert.ok(!text.includes(task.taskId), task.taskId);
       for (const code of task.errorCodes) assert.ok(!text.includes(code), code);
     }

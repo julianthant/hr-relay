@@ -150,7 +150,9 @@ function UnsubscribedDay({ children, today }: { children: ReactNode; today?: str
   return createElement(DashboardCommandBindingProvider, { binding: { ...binding,
     authority: { ...binding.authority, ...(today === undefined ? {} : { today, now: () => `${today}T17:10:00.000Z` }), dayState: { ...binding.authority.dayState, day: { state: "loading" } } } }, children });
 }
-async function mount(client: ReturnType<typeof createDashboardClient>, capture: (value: ReturnType<typeof useIntakeCommands>) => void, adopt: (session: IntakeSessionWire) => void, actorId: string = ACTOR, requestKey = 0, visible = true, unsubscribed = false, today?: string) {
+interface MountOptions { actorId?: string; requestKey?: number; visible?: boolean; unsubscribed?: boolean; today?: string }
+async function mount(client: ReturnType<typeof createDashboardClient>, capture: (value: ReturnType<typeof useIntakeCommands>) => void, adopt: (session: IntakeSessionWire) => void,
+  { actorId = ACTOR, requestKey = 0, visible = true, unsubscribed = false, today }: MountOptions = {}) {
   if (root === undefined) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId, requestKey,
     children: visible ? (unsubscribed || today !== undefined ? createElement(UnsubscribedDay, { today, children: createElement(Harness, { client, adopt, capture }) }) : createElement(Harness, { client, adopt, capture })) : null }) })); });
@@ -177,6 +179,28 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.ok(!document.body.textContent?.includes("Recover exact command"));
   });
 
+  it("the workspace shows progress only on the mapping suggestion that was pressed", async () => {
+    const [suggestion] = FIXTURE_INTAKE_MAPPING.suggestions.filter(entry => entry.targetFieldId === "name");
+    const other = FIXTURE_INTAKE_MAPPING.columns.find(column => column.sourceColumnId !== suggestion?.sourceColumnId);
+    assert.ok(suggestion !== undefined && other !== undefined);
+    const session = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, bindings: [],
+      suggestions: [suggestion, { ...suggestion, sourceColumnId: other.sourceColumnId }] });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const client = clientFor(() => session, async command => { await held; return applied(command); });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
+        workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
+        sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
+      }) }) }) })); });
+    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
+    assert.equal(suggested().length, 2);
+    await act(async () => { suggested()[1].click(); });
+    assert.deepEqual(suggested().map(button => button.getAttribute("aria-busy")), [null, "true"]);
+    await act(async () => { release(); await held; });
+  });
+
   it("ordinary Intake commands dispatch and prove their effects without a subscribed workflow day", async () => {
     let session = FIXTURE_INTAKE_MAPPING;
     const sent: IntakeRequest[] = [];
@@ -197,7 +221,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     });
     let model!: ReturnType<typeof useIntakeCommands>;
     const adopted: IntakeSessionWire[] = [];
-    await mount(client, value => { model = value; }, value => { adopted.push(value); }, ACTOR, 0, true, true);
+    await mount(client, value => { model = value; }, value => { adopted.push(value); }, { unsubscribed: true });
     const commands: IntakeCommand[] = [
       { type: "inspect-intake", payload: {} },
       { type: "confirm-intake-mapping", payload: { targetFieldId: held.targetFieldId, sourceColumnId: held.sourceColumnId, headerFingerprint: session.headerFingerprint ?? "" } },
@@ -232,7 +256,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(adopted.length, 0);
     assert.ok(model.recovery);
     assert.ok(!model.problem?.message.includes("private transport cause"));
-    await mount(client, capture, adopt, ACTOR, 0, false);
+    await mount(client, capture, adopt, { visible: false });
     await mount(client, capture, adopt);
     await act(async () => { model.issue(before, { type: "inspect-intake", payload: {} }, "inspect"); });
     assert.equal(sent.length, 1);
@@ -282,7 +306,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     await mount(client, capture, adopt);
     await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
     assert.equal(model.pending, "validate");
-    await mount(client, capture, adopt, "other-operator", 1);
+    await mount(client, capture, adopt, { actorId: "other-operator", requestKey: 1 });
     assert.equal(model.pending, null);
     assert.ok(model.recovery);
     await act(async () => { release(applied(sent[0])); });
@@ -335,7 +359,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     await mount(client, capture, adopt);
     await act(async () => { model.issue(before, { type: "enqueue-intake-manifest", payload: { dryRun: true, reviewBinding: before.reviewBinding } }, "run"); });
     assert.ok(model.recovery);
-    await mount(client, capture, adopt, ACTOR, 1, true, true, tomorrow.toISOString().slice(0, 10));
+    await mount(client, capture, adopt, { requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
     await act(async () => { model.recovery?.retry(); });
     assert.equal(sent.length, 1);
     assert.deepEqual(dayReads, firstDelivery === "ack-lost" ? [originalDay] : []);
@@ -355,13 +379,13 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.ok(capturedExecutor);
     const executor = capturedExecutor;
     const count = executor.retainedAttempts().length;
-    await mount(client, capture, adopt, ACTOR, 0, false);
+    await mount(client, capture, adopt, { visible: false });
     await act(async () => { unmountedIssue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
     assert.equal(sent.length, 0);
     assert.equal(executor.retainedAttempts().length, count);
     await mount(client, capture, adopt);
     const replacedIssue = model.issue;
-    await mount(client, capture, adopt, ACTOR, 1);
+    await mount(client, capture, adopt, { requestKey: 1 });
     await act(async () => { replacedIssue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
     assert.equal(sent.length, 0);
     assert.equal(executor.retainedAttempts().length, count);
@@ -380,14 +404,14 @@ describe("mounted Intake shares retained executor attempts", () => {
     const executor = capturedExecutor;
     const count = executor.retainedAttempts().length;
     const unmountedRecovery = model.recovery.retry;
-    await mount(client, capture, adopt, ACTOR, 0, false);
+    await mount(client, capture, adopt, { visible: false });
     await act(async () => { unmountedRecovery(); });
     assert.equal(sent.length, 1);
     assert.equal(executor.retainedAttempts().length, count);
     await mount(client, capture, adopt);
     assert.ok(model.recovery);
     const replacedRecovery = model.recovery.retry;
-    await mount(client, capture, adopt, ACTOR, 1);
+    await mount(client, capture, adopt, { requestKey: 1 });
     await act(async () => { replacedRecovery(); });
     assert.equal(sent.length, 1);
     assert.equal(executor.retainedAttempts().length, count);

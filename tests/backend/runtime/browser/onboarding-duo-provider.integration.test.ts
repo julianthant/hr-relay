@@ -240,13 +240,16 @@ for (const pendingClose of [false, true]) it(pendingClose
     failure = error;
     if (context && !context.isClosed()) failure = new Error(`onboarding native boundary: ${JSON.stringify({ submissions, pages: context.pages().map(page => page.url()) })}`, { cause: error });
   }
-  try { await profile.logout.close(); }
-  catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding fixture and cleanup failed"); }
-  try { await context?.close(); }
-  catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding browser cleanup failed"); }
-  try { machine.release(); }
-  catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding admission cleanup failed"); }
-  if (failure !== undefined) throw new Error("onboarding fixture failed", { cause: failure });
+  const closeOnboarding = async () => {
+    try { await profile.logout.close(); }
+    catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding fixture and cleanup failed"); }
+    try { await context?.close(); }
+    catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding browser cleanup failed"); }
+    try { machine.release(); }
+    catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "onboarding admission cleanup failed"); }
+    if (failure !== undefined) throw new Error("onboarding fixture failed", { cause: failure });
+  };
+  await closeOnboarding();
 });
 
 for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrollment bridge: ${scenario}`, async () => {
@@ -324,15 +327,16 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       const done = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key;
       assert.equal(done.portalAccepted, true); assert.equal(done.operatorConfirmed, false);
     }
-    {
-        const events = onboardingDebug(machine, draft.profileId);
-        const reasons = events.flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
-        assert.ok(reasons.includes("intercepted"));
-        if (scenario === "software") {
-          for (const reason of ["forwarded", "backend-received", "replied"]) assert.ok(reasons.includes(reason), reason);
-        } else assert.ok(reasons.includes(scenario === "abort" ? "aborted" : "timed-out"));
-        assert.doesNotMatch(JSON.stringify(events), /synthetic-enrollment@ucsd.edu|synthetic-enrollment-password|synthetic-handle|synthetic-enrollment-challenge|privateKey|publicKey|stack/);
-    }
+    const assertEnrollmentEvents = () => {
+      const events = onboardingDebug(machine, draft.profileId);
+      const reasons = events.flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
+      assert.ok(reasons.includes("intercepted"));
+      if (scenario === "software") {
+        for (const reason of ["forwarded", "backend-received", "replied"]) assert.ok(reasons.includes(reason), reason);
+      } else assert.ok(reasons.includes(scenario === "abort" ? "aborted" : "timed-out"));
+      assert.doesNotMatch(JSON.stringify(events), /synthetic-enrollment@ucsd.edu|synthetic-enrollment-password|synthetic-handle|synthetic-enrollment-challenge|privateKey|publicKey|stack/);
+    };
+    assertEnrollmentEvents();
     if (scenario === "software") {
       const attemptId = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.attemptId;
       assert.ok(attemptId);
@@ -358,17 +362,20 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       failure = new Error(`enrollment fixture ${scenario}: ${reasons.join(", ")}`, { cause: error });
     } catch (diagnosticError) { failure = new AggregateError([error, diagnosticError], "enrollment fixture and diagnostics failed"); }
   }
-  try {
-    if (!finished && profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.state === "unknown") {
-      await assert.rejects(profile.logout.close(), error => error instanceof RuntimeCustodyUncertainError
-        && error.errors.some(cause => cause instanceof AggregateError && cause.message === "profile-onboarding-custody-unproved"));
-    } else await profile.logout.close();
-  } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and profile cleanup failed"); }
-  try { await context?.close(); }
-  catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and browser cleanup failed"); }
-  try { machine.release(); }
-  catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and admission cleanup failed"); }
-  if (failure !== undefined) throw new Error("enrollment fixture failed", { cause: failure });
+  const closeEnrollment = async () => {
+    try {
+      if (!finished && profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.state === "unknown") {
+        await assert.rejects(profile.logout.close(), error => error instanceof RuntimeCustodyUncertainError
+          && error.errors.some(cause => cause instanceof AggregateError && cause.message === "profile-onboarding-custody-unproved"));
+      } else await profile.logout.close();
+    } catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and profile cleanup failed"); }
+    try { await context?.close(); }
+    catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and browser cleanup failed"); }
+    try { machine.release(); }
+    catch (error) { failure = failure === undefined ? error : new AggregateError([failure, error], "enrollment fixture and admission cleanup failed"); }
+    if (failure !== undefined) throw new Error("enrollment fixture failed", { cause: failure });
+  };
+  await closeEnrollment();
 });
 
 it("copy enrollment clicks the owned Duo tab after arming and records the Fast Duo security-key receipt", async () => {
