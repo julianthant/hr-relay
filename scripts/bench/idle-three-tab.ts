@@ -62,7 +62,7 @@ export function assertHeadlessCopySettings(settings: EditableSettingsOverride | 
   }
 }
 
-export function serveBackendProbe(path: string, threshold = stallMs, usage = process.threadCpuUsage) {
+export function serveBackendProbe(path: string, threshold = stallMs, usage = (start?: NodeJS.CpuUsage) => process.threadCpuUsage(start)) {
   let start: { iso: string; monotonicMs: number; cpu: ReturnType<typeof process.threadCpuUsage>; rss: number } | undefined;
   let timer: NodeJS.Timeout | undefined, last = 0;
   let probeCpuMicros = 0;

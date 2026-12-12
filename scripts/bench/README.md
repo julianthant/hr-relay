@@ -70,8 +70,9 @@ evidence. Both data modes use the same per-lane first-read gate.
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
-On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command checks the
-holder against the calling Fleet session before the build and again before measuring. Missing
+On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
+`fleet custody started timing-window-mac2` before the build and again before measuring.
+Fleet verifies the current dispatch and terminal against the held window and records the start once. Missing
 or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
 The operator manages take and release separately. A standalone shell without Fleet session
 credentials cannot measure. For real data use the stopped, signed-in Development copy or the

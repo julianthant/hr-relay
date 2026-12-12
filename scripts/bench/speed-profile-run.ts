@@ -74,9 +74,11 @@ export async function measureSpeed(options: SpeedOptions, signal: AbortSignal, r
   try {
     const launches = await withCheckpointStore(options.mode, async store => {
       signal.throwIfAborted();
+      const needsDashboard = options.metrics.some(key => key !== "upgrade-admission" && key !== "settings-build");
+      const measured = needsDashboard ? await launchesFor(store, { options, runs, signal, samples }) : [];
+      signal.throwIfAborted();
       if (options.metrics.includes("settings-build")) samples["settings-build"] = settingsSamples(store);
-      if (options.metrics.every(key => key === "upgrade-admission" || key === "settings-build")) return [];
-      return launchesFor(store, { options, runs, signal, samples });
+      return measured;
     }, workspace => observeUpgrade(workspace, stages));
     samples["upgrade-admission"] = stages.filter(stage => stage.name === "admission").map(stage => stage.ms);
     return { rows: reportRows(options.metrics, launches, samples), stages, load: stop() };

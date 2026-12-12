@@ -39,23 +39,8 @@ export async function openBenchmarkBrowser({ workspace, origin, profileId, signa
   existing?: BrowserContext;
   workspace: string; origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
 }, acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
-  const [{ createDashboardClient }, { operatorCredentials, resumeKey }, { DEFAULT_BROWSER_LAUNCHER }] = await Promise.all([
-    import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
-    import("../../src/backend/runtime/browser/native-browser.js"),
-  ]);
-  let proof: string | undefined, sessionToken: string | undefined;
-  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-    const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
-    if (response.ok) sessionToken = response.headers.get("x-relay-session") ?? sessionToken;
-    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-    return response;
-  } });
-  const before = await client.readProfileSession();
-  if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) throw new Error("bench-browser-session-refused");
-  const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
-  if (signedIn.state !== "active" || signedIn.profileId !== profileId || signedIn.duoState !== "ready" || proof === undefined) {
-    throw new Error("bench-browser-sign-in-refused");
-  }
+  const { proof, sessionToken, resumeKey } = await signInBrowser({ origin, profileId, signal, seeded });
+  const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
   const directory = join(workspace, "dashboard-browser");
   const context = existing ?? await DEFAULT_BROWSER_LAUNCHER.launch({ headless: true, nativeOnly: true, timeoutMs: 60_000,
     profileDirectory: directory, downloadsPath: directory, acceptDownloads: false, extensionDirectory: "",
@@ -69,6 +54,32 @@ export async function openBenchmarkBrowser({ workspace, origin, profileId, signa
     if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
   }, { owner: origin, key: resumeKey, value: proof });
   return { sessionToken, context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
+}
+
+async function signInBrowser({ origin, profileId, signal, seeded }: {
+  origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
+}) {
+  const [{ createDashboardClient }, { operatorCredentials, resumeKey }] = await Promise.all([
+    import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
+  ]);
+  let proof: string | undefined, sessionToken: string | undefined;
+  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
+    const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
+    if (response.ok) sessionToken = response.headers.get("x-relay-session") ?? sessionToken;
+    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
+    return response;
+  } });
+  const before = await client.readProfileSession();
+  if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) throw new Error("bench-browser-session-refused");
+  const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
+  if (signedIn.state !== "active") {
+    const reason = signedIn.state === "refused" || signedIn.state === "error" ? signedIn.code : signedIn.state;
+    throw new Error(`bench-browser-sign-in-refused: ${reason}`);
+  }
+  if (signedIn.profileId !== profileId) throw new Error("bench-browser-sign-in-profile-mismatch");
+  if (signedIn.duoState !== "ready") throw new Error("bench-browser-sign-in-duo-unavailable");
+  if (proof === undefined) throw new Error("bench-browser-sign-in-proof-missing");
+  return { proof, sessionToken, resumeKey };
 }
 
 function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: string; RELAY_PASSWORD: string }): SeededSignin {

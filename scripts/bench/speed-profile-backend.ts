@@ -12,7 +12,7 @@ export const SpeedProbeSchema = z.strictObject({
 });
 
 export function startSpeedProbe(directory: string) {
-  if (existsSync(join(directory, "idle-mode"))) serveBackendProbe(join(directory, "idle.sock"), 20, process.cpuUsage);
+  if (existsSync(join(directory, "idle-mode"))) serveBackendProbe(join(directory, "idle.sock"), 20, start => process.cpuUsage(start));
   const histogram = monitorEventLoopDelay({ resolution: 1 });
   const log = createG4LogProbe(() => true);
   const authority: number[] = [], turns: number[] = [];

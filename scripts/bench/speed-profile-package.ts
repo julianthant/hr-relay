@@ -127,8 +127,13 @@ export async function withPackagedBrowser<T>(input: BrowserInput, use: (session:
       () => { throw new Error("speed-profile-package-browser-refused"); });
     return await use(session);
   } finally {
-    try { await request(app, "speedQuit", []); }
-    catch (error) { input.retainClone(); throw error; }
-    finally { await app.close().catch((error: unknown) => { input.retainClone(); throw error; }); }
+    await closePackagedBrowser(app, input.retainClone);
   }
+}
+
+async function closePackagedBrowser(app: ElectronApplication, retain: () => void) {
+  try {
+    try { await request(app, "speedQuit", []); }
+    finally { await app.close(); }
+  } catch (error) { retain(); throw error; }
 }

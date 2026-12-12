@@ -7,7 +7,7 @@ import { verifySpeedCustody } from "./speed-profile-custody.js";
 import { speedOptions, speedReport } from "./speed-profile-report.js";
 
 const options = speedOptions(process.argv.slice(2));
-await verifySpeedCustody();
+verifySpeedCustody();
 process.env[RUNTIME_PROFILE_ENV] = "development";
 if (options.mode.kind === "seeded") delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
 const stop = new AbortController();
@@ -19,7 +19,7 @@ try {
   const build = options.packaged ? ["app:package:mac", "--", process.arch] : ["web:build"];
   execFileSync("npm", ["run", ...build], { env: workerBootstrapEnvironment(), stdio: "inherit" });
   const { measureSpeed } = await import("./speed-profile-run.js");
-  await verifySpeedCustody();
+  verifySpeedCustody();
   const result = await measureSpeed(options, stop.signal);
   const report = { commit, ...options, ...result };
   const output = join(mkdtempSync(join(realpathSync(tmpdir()), "relay-speed-")), "report.json");
