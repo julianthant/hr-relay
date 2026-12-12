@@ -35,6 +35,7 @@ it("observes prepared and memoized reads per render and closes observation on fa
     const tables = new Set<string>();
     const read = () => database.changes.observeReads(table => tables.add(table), () => {
       expect(runs.get(id)).toBeUndefined();
+      expect(database.authority.failures.listByRuns([id]).size).toBe(0);
       const queries = vi.spyOn(DatabaseSync.prototype, "prepare");
       try {
         expect(runs.admission()).toEqual({ state: "open" });
@@ -45,9 +46,11 @@ it("observes prepared and memoized reads per render and closes observation on fa
     expect(read).toThrow("authority-observation-snapshot-required");
     database.withAuthorityReadSnapshot(() => {
       runs.get(id);
+      database.authority.failures.listByRuns([id]);
       runs.admission();
       read();
       expect(tables.has("runs")).toBe(true);
+      expect(tables.has("run_failures")).toBe(true);
       expect(tables.has("commands")).toBe(true);
       const first = new Set(tables);
       tables.clear();
