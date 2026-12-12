@@ -1,80 +1,34 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { z } from "zod";
+import type { z } from "zod";
 import { RunRecordSchema } from "../../src/models/run/record.js";
 import {
-  RunDryRunPreviewResultSchema, RunResultRecordSchema, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest,
-  deriveRunResultDigest, deriveTerminalDependencyDigest, terminalGateDependencyRecord,
+  RunDryRunPreviewResultSchema,
+  RunResultRecordSchema,
+  deriveCheckpointOutputDigest,
+  deriveCheckpointProvenanceDigest,
+  deriveRunResultDigest,
+  deriveTerminalDependencyDigest,
+  terminalGateDependencyRecord,
 } from "../../src/models/run/result.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
-import { defineCanonicalInput } from "../../src/models/workflow/canonical-input.js";
 import { OperatorGateResultRecordSchema, deriveGateResultCheckpointFingerprint } from "../../src/models/workflow/gates.js";
-import { STANDARD_WORKFLOW_ACTIONS } from "../../src/models/workflow/presentation.js";
 import { delegationInvocationCommandId } from "../../src/rules/commands/lifecycle-command-id.js";
-import { DelegationEdgeIdSchema, FingerprintSchema, NodeIdSchema } from "../../src/rules/identity/ids.js";
+import { NodeIdSchema } from "../../src/rules/identity/ids.js";
 import { manualClock } from "../../src/rules/time/clock.js";
-import { flow } from "../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor, workflowTerminalResultExecution } from "../../src/workflow-kit/workflow.js";
+import { workflowTerminalResultExecution } from "../../src/workflow-kit/workflow.js";
 import { FixtureChildResult, FixtureChildWorkflow, FixtureReadReceipt, fixtureChildItemId } from "../support/fixtures/descriptor-fixtures.js";
 import { HASH_A, HASH_B, LATER, NOW, UUID_1, UUID_4, UUID_5, UUID_6, UUID_7 } from "../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../support/fixtures/phase1f-run-fixtures.js";
-
-const inputSchema = FixtureReadReceipt.input;
-const input = inputSchema.parse({ eid: "10800000" });
-const edgeId = DelegationEdgeIdSchema.parse("notify-child");
-const policy = { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } as const;
-const childInput = { eid: input.eid, note: "Fixture" };
-const approvalSchema = z.strictObject({ approved: z.boolean() });
-
-const graph = flow(inputSchema)
-  .step("read", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => input })
-  .step("typed", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => input })
-  .step("skipped", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => input })
-  .step("conditional", FixtureReadReceipt, {
-    dependsOn: ["read"], replay: "checkpoint", bind: ({ input }) => input,
-    when: { kind: "is-false", of: { from: "node", nodeId: "read", path: "present" } },
-  })
-  .gate("approval", { dependsOn: ["read"], label: "Approval", resolvedBy: "operator", result: approvalSchema })
-  .childRun("notify", FixtureChildWorkflow, {
-    dependsOn: ["approval"], edgeId, cardinality: "one", await: "terminal", join: "one", policy,
-    bind: () => childInput, deriveChildItemId: fixtureChildItemId,
-  })
-  .build({
-    schema: z.strictObject({ read: z.boolean(), typed: z.boolean(), approved: z.boolean(), acknowledged: z.boolean() }),
-    dependsOn: ["read", "typed", "skipped", "conditional", "approval", "notify"],
-    derive: ({ outputs }) => ({
-      read: outputs.read.present,
-      typed: outputs.typed.present,
-      approved: outputs.approval.approved,
-      acknowledged: outputs.notify.state === "done" && outputs.notify.output.acknowledged,
-    }),
-  });
-const descriptor = defineWorkflowDescriptor({
-  id: "terminal-dependency-kinds-fixture", version: 1,
-  contractFingerprint: FingerprintSchema.parse(HASH_A),
-  code: "tdk", label: "Terminal dependency kinds fixture", icon: "Search", category: "operations",
-  canonicalInput: defineCanonicalInput(inputSchema, inputSchema, [input]),
-  inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
-  surfaces: {}, details: [],
-  identity: { matchKey: ({ eid }) => `eid:${eid}` },
-  presentation: { title: () => "Terminal dependency kinds fixture" },
-  scenarios: ["terminal-dependency-kinds-fixture/happy"],
-  timeline: [
-    { key: "reading", label: "Reading", nodes: ["read"] },
-    {
-      key: "typing", label: "Typing", nodes: ["typed"],
-      manual: {
-        form: { fields: [{ key: "present", label: "Present", kind: "boolean" }] },
-        produces: { typed: ({ facts }) => ({ eid: input.eid, present: facts.present }) },
-      },
-    },
-    { key: "skipping", label: "Skipping", nodes: ["skipped"], manual: { off: "manual", form: { fields: [] }, produces: {}, skips: ["skipped"] } },
-    { key: "checking", label: "Checking", nodes: ["conditional"] },
-    { key: "approving", label: "Approving", nodes: ["approval"] },
-    { key: "notifying", label: "Notifying", nodes: ["notify"] },
-  ],
-  flow: graph,
-});
+import {
+  approvalSchema,
+  childInput,
+  descriptor,
+  edgeId,
+  input,
+  inputSchema,
+  policy,
+} from "../support/fixtures/workflow/terminal-dependency-kinds.js";
 
 const TYPING = { step: "typing", facts: { present: true } };
 const SKIPPING = { step: "skipping", facts: {} };
