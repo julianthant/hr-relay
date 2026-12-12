@@ -159,3 +159,14 @@ it.each([
     expect(() => requiredTests(body, tracked)).toThrow(`line 2: Checks: ${group.split("\n")[0]}`);
   }
 });
+
+it("refuses a direct path alongside a fixture URL owner", () => {
+  const { root, write, commit } = createFixture(roots);
+  const folder = "tests/support/processes";
+  write(`${folder}/sample-worker.ts`, "export const value = 1;");
+  write("tests/support/helpers/process-urls/sample-worker.ts", 'export const sampleWorkerUrl = new URL("../../processes/sample-worker.ts", import.meta.url);');
+  const base = commit();
+  write("tests/extra.integration.test.ts", 'new URL("./support/processes/sample-worker.ts", import.meta.url);');
+  const head = commit();
+  expect(() => createAffectedTestsPlanner(root)(base, head)).toThrow("tests/extra.integration.test.ts");
+});
