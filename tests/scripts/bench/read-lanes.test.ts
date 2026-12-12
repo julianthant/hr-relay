@@ -137,7 +137,11 @@ it("counts a recovered change-page failure before render even when the next publ
   probe.step(provedModelStep, { ...input, outbox: [{ state: "rebuilding" }], step: () => true });
   probe.step(provedModelStep, { ...input, step: () => false });
   expect(events).toEqual(["failed", "failed", "failed"]);
-  expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures: events.length } }],
+  const scanFailures = events.length;
+  probe.step(provedModelStep, { ...input, step() { probe.begin(); return false; },
+    outbox: [{ state: "live", seq: 1, acknowledged: 1, removed: [], views: [{ key: "notifications", body: "{}", pinned: true }] }] });
+  expect(events).toEqual(["failed", "failed", "failed", expect.objectContaining({ cached: false })]);
+  expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }],
     admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
 });
 
