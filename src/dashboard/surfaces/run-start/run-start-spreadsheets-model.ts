@@ -123,16 +123,25 @@ function catalogSettled(library: SpreadsheetLibrary): boolean {
   return !library.catalogLoading && !library.catalogRefreshing && !library.catalogError;
 }
 
+type RowLibrary = SpreadsheetLibrary["catalog"][number];
+
+function rowReadReady(library: SpreadsheetLibrary, rowLibrary: RowLibrary | undefined, rowReference: RowReference | undefined, worksheetSources: readonly WorksheetSource[]): boolean {
+  return catalogSettled(library) && rowLibrary !== undefined && rowReference !== undefined && rowSheetsServed(rowReference, rowLibrary.version, worksheetSources);
+}
+
+function rowIdentityOf({ actorId, workflowId, workflow, inputRun }: RunStartWorkbookRowsOptions, rowReference: RowReference | undefined, rowLibrary: RowLibrary | undefined): string {
+  return canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
+}
+
 export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions) {
   const { spreadsheets: { library, workbookReference, worksheetSources }, draft: { referenceSelections }, client, commandBinding,
-    open, isRerun, actorId, workflowId, workflow, inputRun } = options;
+    open, isRerun, inputRun } = options;
   const rowCapability = !isRerun && inputRun.state === "present" ? inputRun.surface.workbookRows : undefined;
   const rowReference = rowCapability === undefined ? undefined : referenceSelections[rowCapability.typeId];
   const rowLibrary = library.catalog.find(entry => entry.libraryId === rowReference?.libraryId && entry.state.origin.kind === "local" && !entry.state.removed);
-  const rowReadReady = catalogSettled(library) && rowLibrary !== undefined && rowReference !== undefined && rowSheetsServed(rowReference, rowLibrary.version, worksheetSources);
-  const rowIdentity = canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
+  const rowIdentity = rowIdentityOf(options, rowReference, rowLibrary);
   const workbookRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
-    ready: rowReadReady, libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
+    ready: rowReadReady(library, rowLibrary, rowReference, worksheetSources), libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
   const rowsToRun = workbookRows.choices.filter(choice => choice.key.state === "available");
   return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowsToRun };
 }
@@ -155,17 +164,24 @@ function libraryUnsettled(library: SpreadsheetLibrary): boolean {
   return !catalogSettled(library) || library.compatibility === undefined;
 }
 
+function libraryReading(library: SpreadsheetLibrary): boolean {
+  return library.catalogLoading || library.catalogRefreshing || library.compatibility === undefined;
+}
+
+function referencesBlocked({ library, checkPending, compatibilityMissing, requiredTypes }: RunStartSpreadsheets): boolean {
+  return checkPending || compatibilityMissing || requiredTypes.length > 0 && libraryUnsettled(library);
+}
+
 export function runStartSpreadsheetReadiness(
   spreadsheets: RunStartSpreadsheets,
   referenceSelections: launchDraft.LaunchDraft["referenceSelections"], isRerun: boolean, snapshot: RerunValuesSnapshot | null,
 ) {
   if (snapshot?.retainedSteps !== undefined) return { ...SPREADSHEETS_SETTLED };
-  const { library, workbookReference, workbookCheck, compatibilityMissing, checkPending, requiredTypes } = spreadsheets;
+  const { library, workbookReference, workbookCheck, compatibilityMissing } = spreadsheets;
   const usesSpreadsheets = workbookReference !== undefined || workbookCheck !== undefined;
   const spreadsheetsError = isRerun && usesSpreadsheets && (Boolean(library.catalogError) || compatibilityMissing);
-  const spreadsheetsReading = usesSpreadsheets && !spreadsheetsError && (library.catalogLoading || library.catalogRefreshing || library.compatibility === undefined);
+  const spreadsheetsReading = usesSpreadsheets && !spreadsheetsError && libraryReading(library);
   const spreadsheetGone = usesSpreadsheets && !spreadsheetsReading && !spreadsheetsError
     && (referenceGone(spreadsheets, referenceSelections) || checkPicksChanged(spreadsheets, snapshot));
-  const referencesUnavailable = checkPending || compatibilityMissing || requiredTypes.length > 0 && libraryUnsettled(library);
-  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, referencesUnavailable };
+  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, referencesUnavailable: referencesBlocked(spreadsheets) };
 }

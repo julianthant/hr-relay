@@ -79,6 +79,14 @@ function ParsedInput({ preview, editable, locked, onRemove }: {
   </RunList>;
 }
 
+function dateControlsOf(declaration: TypedDeclaration | undefined, mode: TypedMode): TypedDateControl[] {
+  return declaration?.controls.filter((control): control is TypedDateControl => control.placement === "input" && control.modes.includes(mode?.value ?? "") && "kind" in control) ?? [];
+}
+
+function inputLabelOf(surface: InputRunSurface, mode: TypedMode): string {
+  return mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
+}
+
 export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, draft = {}, locked = false, onValue, rows }: {
   surface: InputRunSurface;
   workflowId: string;
@@ -95,11 +103,11 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const declaration = surface.typedInput;
   const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
   const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
-  const dates = declaration?.controls.filter((control): control is TypedDateControl => control.placement === "input" && control.modes.includes(mode?.value ?? "") && "kind" in control) ?? [];
+  const dates = dateControlsOf(declaration, mode);
   const editableParser = editableParserOf(surface, mode);
   const separator = entrySeparator(editableParser, declaration);
   const entryText = (entries: RunInputPreview["entries"]) => entries.map(entry => entry.sourceText).join(separator);
-  const inputLabel = mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
+  const inputLabel = inputLabelOf(surface, mode);
   const normalize = () => {
     if (editableParser === undefined || preview.problem !== null) return;
     const normalized = entryText(preview.entries);

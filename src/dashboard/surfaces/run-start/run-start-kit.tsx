@@ -70,6 +70,10 @@ function ReferenceStatus({ reference, chosen, worksheets }: { reference: RunRefe
   return null;
 }
 
+function rowsShown(reference: RunReferenceSheet | undefined, chosen: ReferenceSheet | undefined, check: CheckControls | undefined): boolean {
+  return reference !== undefined && chosen !== undefined || check?.sheets.some(sheet => sheet.pickedSheetIds !== undefined) === true;
+}
+
 export function RunSpreadsheets({ reference, check, busy: reading, locked = false, catalogError, onRefresh, inspectWorksheets = false }: {
   reference?: RunReferenceSheet | undefined; check?: CheckControls | undefined;
   busy: boolean; locked?: boolean; catalogError: string | null; onRefresh: () => void; inspectWorksheets?: boolean;
@@ -82,10 +86,9 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   const title = "References";
   const description = reference === undefined ? "Optional." : "";
   if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><ReferenceFailure locked={locked} onRefresh={onRefresh} /></RunSection></div>;
-  const showsRows = reference !== undefined && chosen !== undefined || check?.sheets.some(sheet => sheet.pickedSheetIds !== undefined);
   return <div className="flex min-w-0 flex-col gap-3">
     <SpreadsheetSection title={title} description={description} picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
-      {showsRows && <>
+      {rowsShown(reference, chosen, check) && <>
       {reference !== undefined && chosen && <ChosenReferenceRow reference={reference} chosen={chosen} worksheets={worksheets} reading={reading} locked={locked} inspectWorksheets={inspectWorksheets} />}
       {check !== undefined && <CheckPickedRows busy={busy} locked={locked} {...check} />}
       </>}

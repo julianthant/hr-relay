@@ -30,7 +30,9 @@ function parseTypedEntries(surface: TypedInputSurface, text: string, draft: Type
   return tupleEntries(text, parser.delimiter).map(entry => parseNameTupleEntry(parser, entry, named, options));
 }
 
-function typedPeople(declaration: TypedInputSurface, mode: TypedMode, text: string, values: TypedInputDraft, sourceInput: JsonValue | undefined): readonly JsonValue[] {
+function typedPeople({ declaration, mode, text, values, sourceInput }: {
+  declaration: TypedInputSurface; mode: TypedMode; text: string; values: TypedInputDraft; sourceInput: JsonValue | undefined;
+}): readonly JsonValue[] {
   if (sourceInput !== undefined) restoreTypedInput(declaration, sourceInput);
   const source = sourceInput === undefined ? undefined : typedRecord(sourceInput);
   if (source !== undefined && recordMode(declaration, source) === mode.value && text === typedInputText(declaration, source)) {
@@ -52,7 +54,7 @@ function uniquePeople(mode: TypedMode, people: readonly JsonValue[]): JsonValue[
 function previewTyped(declaration: TypedInputSurface, text: string, draft: TypedInputDraft, sourceInput: JsonValue | undefined): RunInputPreview {
   const mode = requireMode(declaration, draft);
   const values = { ...typedInputDefaults(declaration, mode.value), ...draft };
-  const submissions = uniquePeople(mode, typedPeople(declaration, mode, text, values, sourceInput));
+  const submissions = uniquePeople(mode, typedPeople({ declaration, mode, text, values, sourceInput }));
   return { entries: submissions.map((person, index) => ({ index, sourceText: typedInputText(declaration, person) })), submissions, problem: null };
 }
 

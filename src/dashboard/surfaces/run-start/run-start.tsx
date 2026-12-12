@@ -6,7 +6,6 @@ import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, dsFocus, dsIcon } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
-import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import "./launch-presentation.css";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";

@@ -34,9 +34,13 @@ function sameIds(left: readonly string[] | undefined, right: readonly string[] |
 
 type SyncPlan = 'drop' | 'keep' | 'schedule';
 
+function awaitingAttempt(prior: Deadline | undefined, lifetimeKey: string | undefined, operation: SessionPreviewOperation | undefined): boolean {
+  return prior?.attempted === true && prior.lifetimeKey === lifetimeKey && operation !== undefined && operation.request.id === prior.requestId;
+}
+
 function syncPlan(prior: Deadline | undefined, next: Omit<Deadline, 'dueAt' | 'attempted'>, operation: SessionPreviewOperation | undefined): SyncPlan {
   if (operation !== undefined && operation.request.action !== "refresh" && operation.state === "pending") return 'drop';
-  if (prior?.attempted && prior.lifetimeKey === next.lifetimeKey && operation !== undefined && operation.request.id === prior.requestId) return 'keep';
+  if (awaitingAttempt(prior, next.lifetimeKey, operation)) return 'keep';
   if (operation?.request.action === "refresh" && ["pending", "refused"].includes(operation.state)) return 'drop';
   return !sameIds(prior?.browserIds, next.browserIds) || prior?.authorityKey !== next.authorityKey ? 'schedule' : 'keep';
 }

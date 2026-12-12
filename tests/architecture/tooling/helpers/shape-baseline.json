@@ -1862,7 +1862,6 @@
     "src/dashboard/surfaces/run-detail/logs/decision-card.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed.tsx": 1,
     "src/dashboard/surfaces/run-detail/review/review.tsx": 2,
-    "src/dashboard/surfaces/run-start/run-launch.tsx": 1,
     "src/dashboard/surfaces/settings/navigation/settings-search-disclosure.tsx": 1,
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
@@ -2046,7 +2045,7 @@
     "src/dashboard/surfaces/intake/intake-model.ts": 17,
     "src/dashboard/surfaces/queue/queue-model.ts": 29,
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 11,
-    "src/dashboard/surfaces/shell/shell-model.ts": 15,
+    "src/dashboard/surfaces/shell/shell-model.ts": 11,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts": 6,
     "src/workflow-kit/workflow.ts": 2,
     "src/workflows/separations/steps/identity-check/step.ts": 6

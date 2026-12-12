@@ -10,13 +10,17 @@ export function launchPlanIdentityMismatch(): Error {
 type PlanClient = Pick<DashboardClient, "submitStartPlan">;
 type PlanWire = ReturnType<typeof StartPlanWireSchema.parse>;
 
+function planRerunMatches(plan: PlanWire, request: StartPlanRequest): boolean {
+  return canonicalJsonStringify(plan.rerun?.source ?? null) === canonicalJsonStringify(request.rerunSource ?? null)
+    && (request.warningAcknowledgment === undefined || plan.rerun?.acknowledgment === request.warningAcknowledgment);
+}
+
 function planIdentityMatches(plan: PlanWire, request: StartPlanRequest, actorId: string): boolean {
   return plan.workflowId === request.workflowId && plan.plannedBy === actorId && plan.dryRun === request.dryRun
     && (plan.browserMode === undefined || plan.browserMode === request.browserMode)
     && (plan.captureBrowserScreenshots === undefined || plan.captureBrowserScreenshots === request.captureBrowserScreenshots)
     && plan.priority === (request.priority ?? "interactive")
-    && canonicalJsonStringify(plan.rerun?.source ?? null) === canonicalJsonStringify(request.rerunSource ?? null)
-    && (request.warningAcknowledgment === undefined || plan.rerun?.acknowledgment === request.warningAcknowledgment);
+    && planRerunMatches(plan, request);
 }
 
 function refusedEntriesMatch(refusedEntries: readonly number[], plannedCount: number, entryCount: number): boolean {
