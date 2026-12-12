@@ -471,3 +471,27 @@ it("keeps settled operation evidence in state and refuses it through log ingress
     } finally { database.close(); }
   } finally { await profile.close(); }
 });
+
+it("delivers queued logs across failed commit callbacks and reports every failure in order", async () => {
+  const { database, clock, dispose } = await openAuthorityHarness();
+  try {
+    const first = new Error("first-publication");
+    const second = new Error("second-publication");
+    const delivered: string[] = [];
+    database.bindLogPublisher(mutation => { delivered.push(mutation.kind); });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    assert.throws(() => database.withAuthorityTransaction(() => {
+      database.afterAuthorityCommit(() => { throw first; });
+      writer.emit({ category: "worker", phase: "settled", correlationId: "committed-log" });
+      database.afterAuthorityCommit(() => { throw second; });
+      database.afterAuthorityCommit(() => { delivered.push("last"); });
+      assert.deepEqual(delivered, []);
+    }), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [first, second]);
+      return true;
+    });
+    database.withAuthorityTransaction(() => undefined);
+    assert.deepEqual(delivered, ["append", "last"]);
+  } finally { await dispose(); }
+});
