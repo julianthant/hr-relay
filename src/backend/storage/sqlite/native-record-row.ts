@@ -14,6 +14,7 @@ import type { FailureRecord } from "../../../models/trust/failure.js";
 import { FailureResolutionSchema } from "../../../models/trust/failure-resolution.js";
 import { type AuthorityTableName } from "../../../models/config/authority.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 export function initialFailureColumns(record: FailureRecord) {
@@ -154,10 +155,23 @@ function assertExtraColumns(table: NativeOrdinaryTable, row: NativeRow, extras: 
   if (Object.keys(row).length !== expectedKeys.length || !expectedKeys.every(key => Object.hasOwn(row, key))) throw nativeRecordIntegrityError(`${table}-row-columns-mismatch`);
 }
 
+export class CheckpointDigestMismatch extends Error {
+  readonly owner: Pick<RunCheckpointRecord, "runId" | "workflowId" | "itemId" | "attempt" | "claimGeneration" | "nodeId" | "writtenAt">;
+
+  constructor({ runId, workflowId, itemId, attempt, claimGeneration, nodeId, writtenAt }: RunCheckpointRecord) {
+    super("run_checkpoints-row-output_digest-mismatch");
+    this.name = "CheckpointDigestMismatch";
+    this.owner = { runId, workflowId, itemId, attempt, claimGeneration, nodeId, writtenAt };
+    nativeRecordIntegrityFailures.add(this);
+  }
+}
+
 function decodeNativeCheckpoint(row: NativeRow): RunCheckpointRecord {
   const record = RunCheckpointRecordSchema.parse(JSON.parse(z.string().parse(row.payload_json)));
   assertMappedColumns("run_checkpoints", row, record);
-  assertExtraColumns("run_checkpoints", row, { id: checkpointRecordKey(record), output_digest: deriveCheckpointOutputDigest(record.output) });
+  const digest = FingerprintSchema.parse(row.output_digest);
+  assertExtraColumns("run_checkpoints", row, { id: checkpointRecordKey(record), output_digest: digest });
+  if (digest !== deriveCheckpointOutputDigest(record.output)) throw new CheckpointDigestMismatch(record);
   return record;
 }
 

@@ -385,6 +385,7 @@
   {"code":"RUN_START_READINESS_CHANGED","text":"Readiness changed during the check. Review the plan and start again.","parameterKeys":[]},
   {"code":"RUN_START_READINESS_UNAVAILABLE","text":"Readiness could not be checked. Try Start again.","parameterKeys":[]},
   {"code":"RUN_START_RESTART_REQUIRED","text":"Restart Relay before starting this run.","parameterKeys":[]},
+  {"code":"RUN_UNREADABLE","text":"Run unreadable. Relay could not read this run’s saved data.","parameterKeys":[]},
   {"code":"SAMPLE_RUN_REFUSED","text":"Sample run: nothing runs.","parameterKeys":[]},
   {"code":"SAVED_EFFECT_MISMATCH","text":"UCPath Save did not match the approved plan. Resolve it by hand.","parameterKeys":[]},
   {"code":"SAVE_REFUSED","text":"Kuali did not confirm saving the termination receipt.","parameterKeys":[]},

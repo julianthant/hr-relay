@@ -29,6 +29,15 @@ export class AuthorityWriterBusyError extends Error {
   }
 }
 
+export class RunUnreadableError extends Error {
+  readonly code = "RUN_UNREADABLE";
+
+  constructor() {
+    super(ERROR_CATALOG.RUN_UNREADABLE.text);
+    this.name = "RunUnreadableError";
+  }
+}
+
 export class AuthoritySnapshotChangedError extends Error {
   readonly code = "STORAGE_SNAPSHOT_CHANGED";
   constructor() {
