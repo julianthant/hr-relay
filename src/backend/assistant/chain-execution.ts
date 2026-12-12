@@ -252,24 +252,26 @@ async function approve(flow: Flow, bound: NonNullable<AssistantM1Attempt["accept
   }
 }
 
-async function savingStep(flow: Flow, step: Step, index: number, operation: AssistantChainOperation) {
-  const { ports, change, wait, signal, check, draftParts, chain } = flow;
+function savingStep(flow: Flow, step: Step, index: number, operation: AssistantChainOperation) {
+  const { ports, change, wait, signal, check, chain } = flow;
   const { hasCurrentAnswer, needsReview } = reviewHistory(flow);
   const approved = proposalId(step);
   if (approved !== undefined && ports.proposals.hasCurrentChainAnswer(approved, step.id) && !needsReview(step)) {
     change("running", step, { next: "running", event: { phase: "started" } });
-    const result = await ports.proposals.runChainStep(approved, step.id, signal, check, wait);
-    if (result.unknown === true) throw new StepFailure(unknown, "The step outcome is unknown.");
-    if (result.failure !== undefined) {
-      draftParts.push(...(result.duplicateParts ?? []));
-      throw new StepFailure(result.failure.code, result.failure.text);
-    }
-    return "done" as const;
+    return { kind: "execute" as const, execution: ports.proposals.runChainStep(approved, step.id, signal, check, wait) };
   }
   const candidates = depends(operation) ? [step] : chain.steps.slice(index).filter(candidate =>
     candidate.kind === "saving" && candidate.state !== "done" && !depends(candidate.operation) && notes(candidate, "done") === undefined
     && (!hasCurrentAnswer(candidate) || needsReview(candidate)));
-  return review(flow, candidates);
+  return { kind: "review" as const, review: review(flow, candidates) };
+}
+
+function verifySave(flow: Flow, result: Awaited<ReturnType<Flow["ports"]["proposals"]["runChainStep"]>>) {
+  if (result.unknown === true) throw new StepFailure(unknown, "The step outcome is unknown.");
+  if (result.failure !== undefined) {
+    flow.draftParts.push(...(result.duplicateParts ?? []));
+    throw new StepFailure(result.failure.code, result.failure.text);
+  }
 }
 
 async function lookupStep(flow: Flow, step: Step, operation: Extract<AssistantChainOperation, { kind: "lookup" }>) {
@@ -288,8 +290,8 @@ async function lookupStep(flow: Flow, step: Step, operation: Extract<AssistantCh
   return people;
 }
 
-async function sessionStep(flow: Flow, step: Step, operation: Extract<AssistantChainOperation, { kind: "session" }>) {
-  const { runIds, ports, run, change, attempt, local, signal, check, wait } = flow;
+function sessionRuns(flow: Flow, step: Step, operation: Extract<AssistantChainOperation, { kind: "session" }>) {
+  const { runIds, ports, run, change, attempt, local, signal, check } = flow;
   const prior = runIds(step);
   const session = notes(step, "session");
   const claimed = session?.phase === "session" ? ports.readClaim(session.sessionClaimId)?.outcome : undefined;
@@ -297,16 +299,15 @@ async function sessionStep(flow: Flow, step: Step, operation: Extract<AssistantC
     throw new StepFailure(unknown, "The step outcome is unknown.");
   const hasLiveOrDone = prior.some(id => { const { lifecycle } = run(id); return lifecycle.state !== "terminal" || lifecycle.outcome === "done"; });
   change("running", step, { next: "running", event: { phase: "started" } });
-  const started = hasLiveOrDone || prior.length > operation.entries.length ? prior : (await ports.session.start(attempt.acceptedTurn, {
+  if (hasLiveOrDone || prior.length > operation.entries.length) return { prior };
+  return { start: ports.session.start(attempt.acceptedTurn, {
     workflowId: operation.workflow,
     entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E", "X"])),
   }, { approvalMode: "ask", signal, assertCurrent: check, chainStep: { id: step.id, claim: (claim, admit) => ports.atomic(() => {
     if (!admit()) return false;
     change("running", step, { next: "running", event: { phase: "session", sessionClaimId: claim.actionId } });
     return true;
-  }) } })).map(record => record.envelope.runId);
-  change("running", step, { next: "running", event: { phase: "runs", runIds: started } });
-  for (const runId of started) await wait(runId);
+  }) } }) };
 }
 
 function failureReason(error: unknown, step: Step) {
@@ -332,35 +333,50 @@ function chainFailure(flow: Flow, error: unknown) {
   return answer();
 }
 
+function nextOperation(flow: Flow, step: Step, index: number) {
+  flow.current = step;
+  flow.check();
+  const operation = step.operation;
+  if (operation === undefined) throw refused();
+  const phase = step.events.at(-1)?.phase;
+  if (phase === "unknown" || phase === "done") return phase;
+  return step.kind === "saving" ? savingStep(flow, step, index, operation) : operation;
+}
+
 async function runSteps(flow: Flow) {
-  const { check, render, change, answer, get, id, progress } = flow;
+  const { render, change, signal } = flow;
   for (let index = 0; index < flow.chain.steps.length; index++) {
     const step = flow.chain.steps[index];
     if (step === undefined || step.state === "done") continue;
-    flow.current = step;
-    check();
-    const operation = step.operation;
-    if (operation === undefined) throw refused();
-    const phase = step.events.at(-1)?.phase;
-    if (phase === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
+    const operation = nextOperation(flow, step, index);
+    if (operation === "done") { change("running", step, { next: "done" }); continue; }
+    if (operation === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
       assistantFailurePart(unknown, "The step outcome is unknown.") ] };
-    if (phase === "done") { change("running", step, { next: "done" }); continue; }
-    if (step.kind === "saving") {
-      const result = await savingStep(flow, step, index, operation);
-      if (result === undefined) continue;
-      if (result !== "done") return result;
+    if (operation.kind === "review") {
+      const result = await operation.review;
+      if (result !== undefined) return result;
+      continue;
+    }
+    if (operation.kind === "execute") {
+      verifySave(flow, await operation.execution);
     } else if (operation.kind === "lookup") {
       const people = await lookupStep(flow, step, operation);
       change("running", step, { next: "done", event: { phase: "done", people } });
       continue;
-    } else if (operation.kind === "session") await sessionStep(flow, step, operation);
-    else throw refused();
+    } else if (operation.kind === "session") {
+      const session = sessionRuns(flow, step, operation);
+      const runIds = session.start === undefined ? session.prior : (await session.start).map(record => record.envelope.runId);
+      signal.throwIfAborted();
+      change("running", step, { next: "running", event: { phase: "runs", runIds } });
+      for (const runId of runIds) await flow.wait(runId);
+    } else throw refused();
+    signal.throwIfAborted();
     change("running", step, { next: "done", event: { phase: "done" } });
   }
-  flow.chain = get(id);
+  flow.chain = flow.get(flow.id);
   if (flow.chain.steps.some(step => step.state !== "done")) throw refused();
-  flow.chain = progress(flow.chain, "done");
-  return answer();
+  flow.chain = flow.progress(flow.chain, "done");
+  return flow.answer();
 }
 
 export async function advanceChain(state: ChainState, id: string, attempt: AssistantM1Attempt, input: { context: AssistantToolContext; retry: boolean }) {
