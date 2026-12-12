@@ -1,3 +1,4 @@
+import type { TextTemplate, SurfaceField, SurfaceValue } from "./ingress.js";
 import { z } from "zod";
 
 export const InputFieldNameSchema = z.string().regex(
@@ -15,25 +16,21 @@ export const TextTemplateSegmentSchema = z.discriminatedUnion("kind", [
     plural: z.string().min(1),
   }),
 ]);
-export type TextTemplateSegment = z.infer<typeof TextTemplateSegmentSchema>;
 
 export const TextTemplateSchema = z.strictObject({
   segments: z.array(TextTemplateSegmentSchema).min(1),
 });
-export type TextTemplate = z.infer<typeof TextTemplateSchema>;
 
 export const SurfaceValueSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("text"), text: z.string() }),
   z.strictObject({ kind: z.literal("boolean"), value: z.boolean() }),
   z.strictObject({ kind: z.literal("count"), value: z.number().int().nonnegative() }),
 ]);
-export type SurfaceValue = z.infer<typeof SurfaceValueSchema>;
 
 export const SurfaceFieldSchema = z.strictObject({
   field: InputFieldNameSchema,
   value: SurfaceValueSchema,
 });
-export type SurfaceField = z.infer<typeof SurfaceFieldSchema>;
 
 function surfaceValueText(value: SurfaceValue): string {
   switch (value.kind) {

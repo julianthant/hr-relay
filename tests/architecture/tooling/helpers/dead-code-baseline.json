@@ -435,7 +435,7 @@
     "src/models/workflow/ingress.ts": 7
   },
   "nsTypes": {
-    "src/models/workflow/ingress.ts": 5
+    "src/models/workflow/ingress.ts": 4
   },
   "types": {
     "src/backend/app/composition/dashboard/compose.ts": 2,
@@ -604,7 +604,7 @@
     "src/models/workflow/node-condition.ts": 3,
     "src/models/workflow/operation-action-identity.ts": 3,
     "src/models/workflow/presentation.ts": 10,
-    "src/models/workflow/step-omission.ts": 3,
+    "src/models/workflow/step-omission.ts": 2,
     "src/models/workflows/separations/match-active-employment.ts": 1,
     "src/models/workflows/separations/match-department-option.ts": 1,
     "src/models/workflows/separations/match-identity.ts": 1,

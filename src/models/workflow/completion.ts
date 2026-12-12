@@ -1,15 +1,19 @@
 import { z } from "zod";
-import { ItemIdSchema, PredicateIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
-import type { ItemId } from "../../rules/identity/ids.js";
+import { ItemIdSchema, PredicateIdSchema, WorkflowIdSchema, type ItemId } from "../../rules/identity/ids.js";
 import type { AnyWorkflowRef } from "./graph.js";
 import {
   ApprovedDocumentSchema, CompletionProgramSampleSchema, type CompletionProgramSample,
-  type PreviewRecord, type ApproveContext, type ApprovedDocument, type MemberPlanEntry,
+  type PreviewRecord, type ApprovedDocument, type MemberPlanEntry,
+  type ExtractedFieldSchema, type ApprovedDocumentSeedSchema, type ApproveContextSchema,
 } from "./completion-values.js";
 
+export type ExtractedField = z.infer<typeof ExtractedFieldSchema>;
+export type ApprovedDocumentSeed = z.infer<typeof ApprovedDocumentSeedSchema>;
+export type ApproveContext = z.infer<typeof ApproveContextSchema>;
+
 export {
-  ExtractedFieldSchema, type ExtractedField, PreviewRecordSchema, type PreviewRecord,
-  ApproveContextSchema, type ApproveContext, ApprovedDocumentSeedSchema, type ApprovedDocumentSeed,
+  ExtractedFieldSchema, PreviewRecordSchema, type PreviewRecord,
+  ApproveContextSchema, ApprovedDocumentSeedSchema,
   ApprovedDocumentSchema, type ApprovedDocument, MemberPlanEntrySchema, type MemberPlanEntry,
   CompletionProgramSampleSchema, type CompletionProgramSample,
 } from "./completion-values.js";

@@ -5,13 +5,18 @@ import { ChildVisibilitySchema } from "./delegation-policy.js";
 import { ContractFieldSideSchema } from "../task/contract-vocabulary.js";
 import { RunOutcomeToneSchema, RowShapeSchema } from "./presentation-vocabulary.js";
 
+import type { DetailProjectionSpecRuntimeSchema, SubjectProjectionSpecRuntimeSchema, DurableArtifactProjectionSpecRuntimeSchema } from "./presentation-projections.js";
+export type DetailProjectionSpecRuntime = z.infer<typeof DetailProjectionSpecRuntimeSchema>;
+export type SubjectProjectionSpecRuntime = z.infer<typeof SubjectProjectionSpecRuntimeSchema>;
+export type DurableArtifactProjectionSpecRuntime = z.infer<typeof DurableArtifactProjectionSpecRuntimeSchema>;
+
 export {
-  type DetailCondition, DetailProjectionSpecRuntimeSchema, type DetailProjectionSpecRuntime,
-  SubjectProjectionSpecRuntimeSchema, type SubjectProjectionSpecRuntime, ResultTitleProjectionSchema,
+  type DetailCondition, DetailProjectionSpecRuntimeSchema,
+  SubjectProjectionSpecRuntimeSchema, ResultTitleProjectionSchema,
   type ResultTitleProjection, ResultSubtitleProjectionSchema, type ResultSubtitleProjection,
   OutcomeProjectionSchema, type OutcomeProjection, ArtifactSinkIdSchema, ArtifactSinkKeySchema,
   type ArtifactSinkId, DurableArtifactProjectionSpecRuntimeSchema,
-  type DurableArtifactProjectionSpecRuntime, StepProjectionSchema, type StepProjection,
+  StepProjectionSchema, type StepProjection,
   GateProjectionDefinitionSchema, type GateProjectionDefinition,
 } from "./presentation-projections.js";
 

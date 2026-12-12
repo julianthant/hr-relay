@@ -2,24 +2,30 @@ import { z } from "zod";
 import type { JsonObject, JsonValue } from "../../rules/validation/canonical-json.js";
 import { EID_PATTERN, type IsoInstant } from "../../rules/identity/ids.js";
 import type { RuntimeScope } from "./graph.js";
-import { US_DATE_PATTERN, usDateCalendarCheck, type StepOmissionField, type StepOmissionForm } from "./omission-facts.js";
-import type { StartRowOff, StepOmissionEntry } from "./omission-entries.js";
+import { US_DATE_PATTERN, usDateCalendarCheck, scalarFacts, type StepOmissionFieldSchema, type StepOmissionForm } from "./omission-facts.js";
+import type { StartRowOff, StepOmissionEntrySchema, OmittedStepResultArmSchema } from "./omission-entries.js";
+
+export type StepOmissionEntry = z.infer<typeof StepOmissionEntrySchema>;
+export type OmittedStepResultArm = z.infer<typeof OmittedStepResultArmSchema>;
+
+export type StepOmissionField = z.infer<typeof StepOmissionFieldSchema>;
 
 export {
-  StepOmissionFieldSchema, type StepOmissionField, StepOmissionFormSchema, type StepOmissionForm,
-  parseUsDateFact, UsDateFactSchema, IsoDateFactSchema, EidFactSchema, stepOmissionFieldFactSchema,
-  stepOmissionFactsSchema,
+  StepOmissionFieldSchema, StepOmissionFormSchema, type StepOmissionForm,
+  parseUsDateFact, stepOmissionFieldFactSchema,
 } from "./omission-facts.js";
 export {
   StepLockReasonSchema, type StepLockReason, StartRowLockReasonSchema, type StartRowLockReason,
   StartRowKindSchema, type StartRowKind, StartRowOffSchema, type StartRowOff, StartRowMemberSchema,
   type StartRowMember, StartRowTargetSchema, type StartRowTarget, StartRowDeclarationSchema,
-  type StartRowDeclaration, StepOmissionEntrySchema, type StepOmissionEntry, StepOmissionsSchema,
-  type StepOmissions, delegatedStepOmissions, OmittedStepResultArmSchema, type OmittedStepResultArm,
+  type StartRowDeclaration, StepOmissionEntrySchema, StepOmissionsSchema,
+  type StepOmissions, delegatedStepOmissions, OmittedStepResultArmSchema,
 } from "./omission-entries.js";
 export {
-  planStepOmissions, stepOmissionPlaceholderFacts, stepOmissionCascade,
+  stepOmissionFactsSchema, planStepOmissions, stepOmissionPlaceholderFacts, stepOmissionCascade,
 } from "./omission-plan.js";
+
+export const { "us-date": UsDateFactSchema, "iso-date": IsoDateFactSchema, eid: EidFactSchema } = scalarFacts;
 
 export type StepOmissionInput = Readonly<{ submissions: readonly unknown[] }> | Readonly<{ canonicalInput: unknown }>;
 

@@ -20,14 +20,12 @@ export const DetailProjectionSpecRuntimeSchema = z.strictObject({
   display: DetailDisplayKindSchema,
   when: DetailConditionSchema.optional(),
 });
-export type DetailProjectionSpecRuntime = z.infer<typeof DetailProjectionSpecRuntimeSchema>;
 
 export const SubjectProjectionSpecRuntimeSchema = z.strictObject({
   nodeId: NodeIdSchema,
   fieldPath: ContractFieldPathSchema,
   eidFieldPath: ContractFieldPathSchema.optional(),
 });
-export type SubjectProjectionSpecRuntime = z.infer<typeof SubjectProjectionSpecRuntimeSchema>;
 
 export const ResultTitleProjectionSchema = z.strictObject({
   fieldPath: ContractFieldPathSchema,
@@ -70,8 +68,6 @@ export const DurableArtifactProjectionSpecRuntimeSchema = z.strictObject({
   sink: ArtifactSinkIdSchema,
   blocking: z.literal(true),
 });
-export type DurableArtifactProjectionSpecRuntime =
-  z.infer<typeof DurableArtifactProjectionSpecRuntimeSchema>;
 
 export const StepProjectionSchema = z.strictObject({
   key: z.string().regex(

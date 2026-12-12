@@ -1,3 +1,4 @@
+import type { StepOmissionEntry } from "./step-omission.js";
 import { OperationWritePhaseSchema } from "../task/contract-vocabulary.js";
 import { z } from "zod";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
@@ -40,7 +41,6 @@ export const StepOmissionEntrySchema = z.strictObject({
   facts: JsonFactsSchema,
   labels: z.record(z.string(), z.string().min(1)).optional(),
 });
-export type StepOmissionEntry = z.infer<typeof StepOmissionEntrySchema>;
 
 const uniqueSteps = (entries: readonly StepOmissionEntry[], ctx: z.RefinementCtx): void => {
   const seen = new Set<string>();
@@ -64,4 +64,3 @@ export const OmittedStepResultArmSchema = z.strictObject({
   state: z.literal("omitted"),
   step: TimelineCategoryKeySchema,
 });
-export type OmittedStepResultArm = z.infer<typeof OmittedStepResultArmSchema>;

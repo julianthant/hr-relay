@@ -2,18 +2,27 @@ import { z } from "zod";
 import { PositiveIntSchema } from "../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { TimelineCategoryKeySchema } from "./presentation.js";
-import { InputFieldNameSchema, SurfaceFieldSchema, TextTemplateSchema } from "./ingress-template.js";
-import { InputParserSpecSchema } from "./ingress-parser.js";
+import { InputFieldNameSchema, SurfaceFieldSchema, TextTemplateSchema, type TextTemplateSegmentSchema, type SurfaceValueSchema } from "./ingress-template.js";
+import { InputParserSpecSchema, type EntryPatternNameSchema, type EntryRuleSchema, type ParsedInputEntrySchema } from "./ingress-parser.js";
+
+export type TextTemplateSegment = z.infer<typeof TextTemplateSegmentSchema>;
+export type TextTemplate = z.infer<typeof TextTemplateSchema>;
+export type SurfaceField = z.infer<typeof SurfaceFieldSchema>;
+export type SurfaceValue = z.infer<typeof SurfaceValueSchema>;
+
+export type EntryPatternName = z.infer<typeof EntryPatternNameSchema>;
+export type EntryRule = z.infer<typeof EntryRuleSchema>;
+export type ParsedInputEntry = z.infer<typeof ParsedInputEntrySchema>;
 
 export {
-  InputFieldNameSchema, TextTemplateSegmentSchema, type TextTemplateSegment, TextTemplateSchema,
-  type TextTemplate, SurfaceValueSchema, type SurfaceValue, SurfaceFieldSchema, type SurfaceField,
+  InputFieldNameSchema, TextTemplateSegmentSchema, TextTemplateSchema,
+  SurfaceValueSchema, SurfaceFieldSchema,
   renderTextTemplate,
 } from "./ingress-template.js";
 export {
-  ENTRY_PATTERNS, EntryPatternNameSchema, type EntryPatternName, ENTRY_PATTERN_NOUNS, EntryRuleSchema,
-  type EntryRule, entryRuleFields, InputParserSpecSchema, type InputParserSpec, ParsedInputEntrySchema,
-  type ParsedInputEntry, splitEntries, parseInputRunText, toRawSubmission, inputRunValueNoun,
+  ENTRY_PATTERNS, EntryPatternNameSchema, ENTRY_PATTERN_NOUNS, EntryRuleSchema,
+  entryRuleFields, InputParserSpecSchema, type InputParserSpec, ParsedInputEntrySchema,
+  splitEntries, parseInputRunText, toRawSubmission, inputRunValueNoun,
   inputRunSeparatorLabel, inputRunParserLabel,
 } from "./ingress-parser.js";
 

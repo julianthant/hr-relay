@@ -1,6 +1,7 @@
+import type { EntryPatternName, EntryRule, ParsedInputEntry, SurfaceValue } from "./ingress.js";
 import { z } from "zod";
 import { collapseWhitespace } from "../fields/cell-coercion.js";
-import { InputFieldNameSchema, SurfaceFieldSchema, type SurfaceValue } from "./ingress-template.js";
+import { InputFieldNameSchema, SurfaceFieldSchema } from "./ingress-template.js";
 
 export const ENTRY_PATTERNS = Object.freeze({
   eid: /^10\d{6}$/,
@@ -12,7 +13,6 @@ export const ENTRY_PATTERNS = Object.freeze({
   "non-empty": /\S/,
 });
 export const EntryPatternNameSchema = z.enum(["eid", "ucpath-transaction", "ucpath-emergency-contacts", "digits", "document-number", "email", "non-empty"]);
-export type EntryPatternName = z.infer<typeof EntryPatternNameSchema>;
 
 const ENTRY_PATTERN_PROSE = Object.freeze({
   eid: { one: "an employee ID", many: "employee IDs", shape: "eight digits beginning 10" },
@@ -53,7 +53,6 @@ export const EntryRuleSchema = z.strictObject({
   message: "Only the UCPath transaction pattern requires a second output field.",
   path: ["secondCapture"],
 });
-export type EntryRule = z.infer<typeof EntryRuleSchema>;
 
 export function entryRuleFields(rule: EntryRule): readonly string[] {
   return rule.secondCapture === undefined ? [rule.emit] : [rule.emit, rule.secondCapture];
@@ -78,7 +77,6 @@ export const ParsedInputEntrySchema = z.strictObject({
   sourceText: z.string().min(1),
   fields: z.array(SurfaceFieldSchema).min(1),
 });
-export type ParsedInputEntry = z.infer<typeof ParsedInputEntrySchema>;
 
 export function splitEntries(spec: InputParserSpec, text: string): readonly string[] {
   if (spec.split.kind === "whole-text") {

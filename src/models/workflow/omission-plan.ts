@@ -1,13 +1,21 @@
+import { z } from "zod";
 import type { JsonObject, JsonValue } from "../../rules/validation/canonical-json.js";
 import { I9ReadSection2Signer } from "../systems/i9/read-section2-signer.js";
 import { CRM_MANUAL_RECORDS_EXAMPLE } from "../workflows/crm-doc-download/manual-records.js";
 import { OCR_MANUAL_DOCUMENT_EXAMPLE, OCR_MANUAL_PAGE_EXAMPLE } from "../workflows/ocr-page/input.js";
-import { JsonFactsSchema, RequestedOmissionsSchema, type StepOmissionEntry } from "./omission-entries.js";
-import { StepOmissionFormSchema, stepOmissionFactsSchema, type StepOmissionField, type StepOmissionForm } from "./omission-facts.js";
+import { JsonFactsSchema, RequestedOmissionsSchema } from "./omission-entries.js";
+import { StepOmissionFormSchema, stepOmissionFieldFactSchema, refineFacts, type StepOmissionForm } from "./omission-facts.js";
 import type {
   StepOmissionCascadeRow, StepOmissionGraphView, StepOmissionPlan, StepOmissionProduceContext,
-  StepOmissionRefusal, StepOmissionSpec,
+  StepOmissionRefusal, StepOmissionSpec, StepOmissionEntry, StepOmissionField, StepOmissionInput,
 } from "./step-omission.js";
+
+export function stepOmissionFactsSchema(form: StepOmissionForm, input?: StepOmissionInput): z.ZodObject<Record<string, z.ZodType<JsonValue>>> {
+  const parsed = StepOmissionFormSchema.parse(form);
+  const shape: Record<string, z.ZodType<JsonValue>> = {};
+  for (const field of parsed.fields) shape[field.key] = stepOmissionFieldFactSchema(field, input);
+  return z.strictObject(shape).superRefine(refineFacts(parsed));
+}
 
 function planningState(graph: StepOmissionGraphView) {
   const asserted = new Map<string, { step: string; facts: JsonObject; produce: (context: StepOmissionProduceContext) => unknown }>();

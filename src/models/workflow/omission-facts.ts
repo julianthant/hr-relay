@@ -1,11 +1,11 @@
 import { z } from "zod";
-import type { JsonValue } from "../../rules/validation/canonical-json.js";
+import type { JsonObject, JsonValue } from "../../rules/validation/canonical-json.js";
 import { DateOnlySchema, EID_PATTERN } from "../../rules/identity/ids.js";
 import { I9SignerOutputSchema, manualI9Signer } from "../systems/i9/read-section2-signer.js";
 import { crmManualRecordsIssue } from "../workflows/crm-doc-download/manual-records.js";
 import { parseManualOcrDocumentValues, parseManualOcrPageValues } from "../workflows/ocr-page/input.js";
 import { ValueFieldPathSchema } from "./rerun-values.js";
-import type { StepOmissionInput } from "./step-omission.js";
+import type { StepOmissionField, StepOmissionInput } from "./step-omission.js";
 
 const FieldKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9]*$/u, "an omission field key is a camelCase identifier");
 
@@ -29,7 +29,6 @@ export const StepOmissionFieldSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...FieldBase, kind: z.literal("enum"), values: z.array(z.string().min(1)).min(1) }),
   z.strictObject({ ...FieldBase, kind: z.literal("text-list"), format: z.literal("ocr-document-readings").optional() }),
 ]);
-export type StepOmissionField = z.infer<typeof StepOmissionFieldSchema>;
 
 export const StepOmissionFormSchema = z.strictObject({
   format: z.literal("i9-signer-result").optional(),
@@ -61,9 +60,11 @@ export function parseUsDateFact(text: string): string | undefined {
 
 export const usDateCalendarCheck = z.refine<string>((text) => parseUsDateFact(text) !== undefined,
   "a date fact must be a valid calendar date in MM/DD/YYYY");
-export const UsDateFactSchema = z.string().check(usDateCalendarCheck);
-export const IsoDateFactSchema = z.iso.date();
-export const EidFactSchema = z.string().regex(EID_PATTERN, "an employee id fact must be eight digits beginning with 10");
+export const scalarFacts = Object.freeze({
+  "us-date": z.string().check(usDateCalendarCheck),
+  "iso-date": z.iso.date(),
+  eid: z.string().regex(EID_PATTERN, "an employee id fact must be eight digits beginning with 10"),
+});
 
 function fieldSchema(field: StepOmissionField, input?: StepOmissionInput): z.ZodType<JsonValue> {
   switch (field.kind) {
@@ -78,9 +79,9 @@ function fieldSchema(field: StepOmissionField, input?: StepOmissionInput): z.Zod
         if (message !== undefined) context.addIssue({ code: "custom", message });
       });
     }
-    case "us-date": return UsDateFactSchema;
-    case "iso-date": return IsoDateFactSchema;
-    case "eid": return EidFactSchema;
+    case "us-date":
+    case "iso-date":
+    case "eid": return scalarFacts[field.kind];
     case "integer": return field.min === undefined ? z.number().int() : z.number().int().min(field.min);
     case "boolean": return z.boolean();
     case "enum": return z.string().refine((value) => field.values.includes(value), { message: `expected one of: ${field.values.join(", ")}` });
@@ -99,11 +100,8 @@ export function stepOmissionFieldFactSchema(field: StepOmissionField, input?: St
   return field.optional === true ? schema.nullable() : schema;
 }
 
-export function stepOmissionFactsSchema(form: StepOmissionForm, input?: StepOmissionInput): z.ZodObject<Record<string, z.ZodType<JsonValue>>> {
-  const { fields, format, allOrNone } = StepOmissionFormSchema.parse(form);
-  const shape: Record<string, z.ZodType<JsonValue>> = {};
-  for (const field of fields) shape[field.key] = stepOmissionFieldFactSchema(field, input);
-  return z.strictObject(shape).superRefine((facts, ctx) => {
+export function refineFacts({ fields, format, allOrNone }: StepOmissionForm) {
+  return (facts: JsonObject, ctx: z.RefinementCtx) => {
     const requireAll = allOrNone === true && fields.some(field => facts[field.key] !== null);
     for (const field of fields) {
       if (facts[field.key] !== null) continue;
@@ -121,5 +119,5 @@ export function stepOmissionFactsSchema(form: StepOmissionForm, input?: StepOmis
       const keys = issue.code === "unrecognized_keys" ? issue.keys : [issue.path[0] ?? "i9Status"];
       for (const key of keys) ctx.addIssue({ code: "custom", path: [key], message: "Enter the values required for the selected I-9 status." });
     }
-  });
+  };
 }

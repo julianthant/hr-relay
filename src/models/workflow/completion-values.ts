@@ -8,7 +8,6 @@ export const ExtractedFieldSchema = z.strictObject({
     z.strictObject({ state: z.literal("absent") }),
   ]),
 });
-export type ExtractedField = z.infer<typeof ExtractedFieldSchema>;
 
 export const PreviewRecordSchema = z.strictObject({
   recordId: StableRecordIdSchema,
@@ -26,14 +25,12 @@ export const ApproveContextSchema = z.strictObject({
   approvedBy: ActorIdSchema,
   approvedAt: IsoInstantSchema,
 });
-export type ApproveContext = z.infer<typeof ApproveContextSchema>;
 
 export const ApprovedDocumentSeedSchema = z.strictObject({
   sourceArtifactId: ArtifactIdSchema,
   intakeSessionId: IntakeSessionIdSchema,
   context: ApproveContextSchema,
 });
-export type ApprovedDocumentSeed = z.infer<typeof ApprovedDocumentSeedSchema>;
 
 export const ApprovedDocumentSchema = z.strictObject({
   ...ApprovedDocumentSeedSchema.shape,
