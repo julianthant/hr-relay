@@ -38,9 +38,6 @@ import {
 
 type RowReject = z.infer<typeof RowRejectSchema>;
 
-/* ── validation review ────────────────────────────────────────────────────── */
-
-/** Resolve each source row once through correction or reasoned exclusion; there is no ignore arm. */
 export function ValidationReview({
   session,
   busy,
@@ -75,10 +72,8 @@ export function ValidationReview({
   const validation = session.validation;
   const rejects = [...validation.rejected].sort((left, right) => left.sourceRow - right.sourceRow);
   const locked = busy || session.state === "enqueued" || session.state === "discarded";
-  // Label correction targets with operator field names, not transport paths.
   const labelOf = (targetFieldId: string): string =>
     session.targets.find((target) => target.targetFieldId === targetFieldId)?.label ?? targetFieldId;
-  // Name the checkbox from the visible label; label-for alone does not name Radix’s button.
   const reviewLabel = rejects.length === 0 ? "" : rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size);
 
   return (
@@ -119,7 +114,6 @@ export function ValidationReview({
             </>
           )}
 
-          {/* Keep recorded corrections visible after they remove rows from the rejection list. */}
           {session.corrections.length > 0 && (
             <Well aria-label="Corrected cells" className="flex flex-col gap-[var(--ds-space-tight)]">
               <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
@@ -171,7 +165,6 @@ function RejectedRowsTable({
     value: string;
   }> | null>(null);
   const [exclusion, setExclusion] = useState<Readonly<{ sourceRow: number; reason: string }> | null>(null);
-  // Cancel unmounts its own button; hand focus back to the row button that opened the editor.
   const openers = useRef(new Map<string, HTMLButtonElement>());
   const opener = (key: string) => (node: HTMLButtonElement | null) => {
     if (node === null) openers.current.delete(key);
@@ -209,7 +202,7 @@ function RejectedRowsTable({
                   </TD>
                   <TD>
                     <span className="flex flex-col">
-                      <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? reject.field : "—"}</span>
+                      <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? labelOf(reject.field) : "—"}</span>
                       {"column" in reject && <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>“{reject.column.header}”</span>}
                       {raw !== undefined && <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{raw}</span>}
                     </span>

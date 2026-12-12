@@ -94,9 +94,9 @@ meaning; depth comes from surface steps and hairline borders (`ds/theme/tokens.c
 Paths below are relative to `src/dashboard/` unless they start with `tests/`, `src/` or `docs/`.
 `ds/ui.tsx` is the one import for primitives and token names; `ds/theme/dashboard-theme.css` owns
 the palette; `ds/theme/tokens.css` owns every other value; `ds/theme/tokens.ts` owns the names
-builders type. `kit.html` renders the real primitives (`kit/kit-page.tsx`); start it with
-`npm run web` and open `http://localhost:5174/kit.html`. What each surface shows is the
-[dashboard contract](docs/reference/dashboard-surfaces.md); this file covers how it looks and reads.
+builders type. `kit.html` renders the real primitives (`kit/kit-page.tsx`). In a staging or
+development checkout, run `npm run web` and open `/kit.html` at the Vite address. The
+[dashboard contract](docs/reference/dashboard-surfaces.md) describes what each surface shows.
 
 ## Colors
 

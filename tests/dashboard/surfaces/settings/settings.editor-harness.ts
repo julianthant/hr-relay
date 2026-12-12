@@ -1,0 +1,118 @@
+import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/helpers/dashboard/mock-world/fixture-settings.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
+import { ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
+import { ProtectedSettingsCommandRequestSchema, deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import assert from "node:assert/strict";
+import { act, createElement, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, vi } from "vitest";
+import { createDashboardClient, createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
+import { StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+const DOCUMENT = FIXTURE_EDITABLE_SETTINGS;
+
+let root: Root | undefined;
+let host: HTMLElement | undefined;
+let streamRows: RowStoreWriter | undefined;
+const authorities: Awaited<ReturnType<typeof syntheticSettingsAuthority>>[] = [];
+
+afterEach(async () => {
+  if (root !== undefined) act(() => { root?.unmount(); });
+  host?.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  for (const authority of authorities.splice(0)) await authority.close();
+  root = undefined;
+  host = undefined;
+  streamRows = undefined;
+});
+
+async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" = "confirmed") {
+  const authority = await syntheticSettingsAuthority();
+  authorities.push(authority);
+  let stored = false;
+  const rows = createRowStore();
+  streamRows = rows;
+  let release!: () => void;
+  const responseReady = mode === "held" ? new Promise<void>(resolve => { release = resolve; }) : Promise.resolve();
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
+    if (url.endsWith("/settings/editable")) return new Response(JSON.stringify(stored || mode === "lost" ? authority.read() : DOCUMENT), { status: 200 });
+    if (url.endsWith("/commands") && typeof init?.body === "string") {
+      const request: unknown = JSON.parse(init.body);
+      applied.push(request);
+      if (mode === "lost") {
+        const command = ProtectedSettingsCommandRequestSchema.parse(request);
+        const result = authority.credentials.apply(ProtectedSettingsApplyInputSchema.parse({
+          ...command.payload, commandId: command.commandId, commandFingerprint: deriveSettingsCommandFingerprint(command),
+          expectedRevision: command.target.expectedRevision, updatedAt: command.requestedAt,
+        }));
+        assert.equal(result.state, "applied");
+        throw new Error("synthetic-uncertain");
+      }
+      const result = authority.execute(request);
+      stored = true;
+      if (result.state === "applied" && result.settingsRevision !== undefined) {
+        rows.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: authority.read() } })]);
+      }
+      await responseReady;
+      return new Response(JSON.stringify(result), { status: 200 });
+    }
+    throw new Error("unexpected-settings-editor-request");
+  } });
+  return { client, authority, release: () => { release(); } };
+}
+
+async function mountSettingsPage(client: DashboardClient, section: string, options: Partial<ComponentProps<typeof SettingsPage>> = {}) {
+  const nowIso = "2026-08-28T18:00:00.000Z";
+  const element = document.createElement("div");
+  host = element;
+  document.body.append(element);
+  await act(async () => {
+    root = createRoot(element);
+    root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, ...(streamRows === undefined ? {} : { rows: streamRows }),
+        children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
+          section, actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSection: () => undefined, ...options }),
+      }),
+    }) }));
+  });
+  await act(async () => undefined);
+  return element;
+}
+
+function button(name: string): HTMLButtonElement {
+  const found = [...(host?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent === name);
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} button`);
+  return found;
+}
+
+function overlayButton(name: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === name);
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} overlay button`);
+  return found;
+}
+
+function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof createElement>): (open: boolean) => Promise<void> {
+  host = document.createElement("div"); document.body.append(host);
+  const element = host;
+  return async open => { await act(async () => {
+    root ??= createRoot(element);
+    root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso: "2026-08-28T18:00:00.000Z",
+        children: open ? page?.() ?? createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined, section: "general", actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSection: () => undefined }) : null }) }) }));
+  }); await act(async () => undefined); };
+}
+
+async function mountSurface(client: DashboardClient, Surface: () => ReturnType<typeof createElement> | null) {
+  host = document.createElement("div"); document.body.append(host);
+  await act(async () => { root = createRoot(host!); root.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", children: createElement(Surface) }) })); });
+  return host;
+}
+
+export { DOCUMENT, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, settingsClient };
