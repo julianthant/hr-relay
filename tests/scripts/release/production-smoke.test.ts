@@ -45,7 +45,6 @@ function temporary(): string {
   return directory;
 }
 
-/** A production checkout with its own install, separate from the tooling checkout running the release. */
 function releaseCheckout(output: string, status = 0, checkout = temporary()): string {
   const bin = join(checkout, "node_modules", ".bin");
   mkdirSync(bin, { recursive: true });
@@ -263,7 +262,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   failedBuilds?: readonly ("attempted" | "previous")[];
 } = {}) {
   const home = temporary();
-  const checkout = join(home, "Projects", "hr-relay");
+  const checkout = join(home, "Projects", "hr-relay-production");
   if (postSmokeLookup === undefined) releaseCheckout("failed: sign-in route\n", 1, checkout);
   else releaseCheckout("passed\n", 0, checkout);
   const before = { tag: `${target.tag}.2`, commit: "b".repeat(40) };
@@ -380,6 +379,23 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   };
 }
 
+it.each(["missing", "non-repository", "wrong origin"])("refuses a %s production worktree before looking for a listener", async scenario => {
+  const home = temporary();
+  const checkout = join(home, "Projects", "hr-relay-production");
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  vi.mocked(homedir).mockReturnValue(home);
+  vi.mocked(spawnSync).mockClear();
+  if (scenario !== "missing") mkdirSync(checkout, { recursive: true });
+  vi.mocked(execFileSync).mockImplementation((_program, args = []) => {
+    if (scenario === "non-repository") throw new Error("Not a Git repository");
+    return args.includes("--show-toplevel") ? checkout : "different origin";
+  });
+  await expect(productionRelease(vi.fn()).stopIdleDashboard()).rejects.toMatchObject({
+    name: "ProductionCheckoutError", message: expect.stringContaining(checkout),
+  });
+  expect(spawnSync).not.toHaveBeenCalled();
+});
+
 describe("failed production release", () => {
   it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
@@ -391,7 +407,7 @@ describe("failed production release", () => {
     expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
       `git switch --detach refs/tags/${attempted.tag}`, "npm ci", "npm run web:build",
       "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
-      `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
+      `git fetch origin refs/heads/main:refs/remotes/origin/main refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
       `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
     ]);
     expect(operations).not.toContain("start dashboard");
@@ -439,7 +455,7 @@ describe("failed production release", () => {
       "start dashboard", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
       `git rev-parse refs/tags/${attempted.tag}^{commit}`, "stop dashboard", "lock",
       "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
-      `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
+      `git fetch origin refs/heads/main:refs/remotes/origin/main refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
       `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
     ]);
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
