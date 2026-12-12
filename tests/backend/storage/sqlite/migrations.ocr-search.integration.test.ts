@@ -12,7 +12,7 @@ import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { correctOcrField } from "../../../support/fixtures/ocr/source-pages.js";
 import { restoreSchema40OcrSearchTerms } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { scaledMs } from "../../../support/time-scale.js";
 
@@ -30,6 +30,7 @@ it("upgrades a stopped schema-40 profile and indexes the latest OCR review", asy
     assert.deepEqual(f.database.authority.runs.listNonTerminal(), []);
     const generation = f.database.getMeta().authorityGeneration;
     f.harness.authority.closeDatabase();
+    prepareUnenrolledPredecessor(profile.machine, profileId);
     profile.admission.release();
 
     const start = new DatabaseSync(f.path);

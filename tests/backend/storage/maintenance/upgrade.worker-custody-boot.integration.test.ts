@@ -19,7 +19,7 @@ import { CommandResultSchema } from "../../../../src/rules/commands/commands.js"
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { restoreSchema22WorkerCustodyFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../support/helpers/admission-fixture.js";
 import { createDashboardChildTestWorld, fixtureWorkerLaunch, type RealChildRecord } from "../../../support/helpers/backend/dashboard-child-world.js";
 import { startAdmissionFixture } from "../../../support/helpers/backend/start-admission-world.js";
 import { takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
@@ -42,14 +42,12 @@ function query<T>(path: string, read: (raw: DatabaseSync) => T): T {
 }
 
 it("boots a person restored from a schema-21 backup through the startup upgrade, then one worker runs a new start to done with no custody refusal", async () => {
-  // A queued run whose worker never started, left by a stopped build.
   const before = await startAdmissionFixture();
   const { workspace, path, stateRoot } = before.profile, profileId = before.profile.admission.profileBinding.profileId;
   children.cleanups.push(() => before.profile.close());
   const plan = StartPlanWireSchema.parse(await (await before.post("start-plans", START)).json());
   const queued = CommandResultSchema.parse(await (await before.post("commands", startCommand(plan, before.clock.now().toISOString()))).json());
   assert.ok(queued.state === "applied" && queued.workerStartup === undefined, JSON.stringify(queued));
-  // The refusing spawner fails the start after the reply; let it settle before the dashboard stops.
   await vi.waitFor(() => assert.equal(before.startupFaults().length, 1));
   const [stale] = before.context.database.authority.runs.listByWorkflow("person-lookup");
   assert.ok(stale?.lifecycle.state === "queued");
@@ -57,7 +55,6 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   children.cleanups.push(() => lifetime.close());
   assert.ok(![3938, 3939, 5174].includes(lifetime.port));
-  // A schema-21 file admits only through the startup upgrade, so the stopped backup keeps an admission bound before the rewind.
   const stopped = acquireEntrypointAdmission(workspace, "exclusive", lifetime), owner = stopped.profiles.admitProfile(profileId);
 
   const raw = new DatabaseSync(path);
@@ -68,13 +65,13 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
     assert.equal(inspectNativeAuthority(raw, 21).schemaVersion, 21);
   } finally { raw.close(); }
 
+  prepareUnenrolledPredecessor(stopped, profileId);
   const backups = join(stateRoot, "backups", "authority");
   const manifests = () => readdirSync(backups).filter(name => name.endsWith(".manifest.json")).map(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backups, name), "utf8"))));
   try {
     assert.equal((await takeStoppedProfileBackupFixture(owner, systemClock)).state, "verified");
     assert.deepEqual(manifests().map(manifest => manifest.schemaVersion), [21]);
   } finally { owner.release(); stopped.release(); }
-  // The automatic repair's restore under its stopped repair admission: the newest verified backup replaces the person's store.
   const repair = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime), operation = repair.machine.maintenanceOperation();
   try {
     const repaired = repair.profiles.admitStoppedProfileRepair(profileId, operation);
@@ -91,7 +88,6 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
     assert.equal(inspectNativeAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(database.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)).filter(isWorkerCustodyDroppedTable), []);
     assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
-    // The build-id upgrade settles and deletes every non-terminal run of the previous build.
     assert.equal(database.prepare("SELECT count(*) AS count FROM runs WHERE id=?").get(stale.envelope.runId)?.count, 0);
     assert.equal(database.prepare("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?").get(stale.envelope.runId)?.count, 1);
   });

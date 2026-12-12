@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
@@ -37,9 +38,7 @@ async function recovered(extra: (fence: FenceSpan) => readonly unknown[] = () =>
   const fence = h.spans().flatMap(event => event.t === "transaction.fenced" ? [event] : [])[0];
   assert.ok(fence);
   const timeline = createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock });
-  // The worker's span sink persists the fence; the conversion reads it from the timeline.
   for (const event of [fence, ...extra(fence)]) timeline.emit(ExecutorSpanEventSchema.parse(event));
-  // The fixture worker's release is proved on current authority before the file moves to schema 22.
   stopSyntheticDatabaseWorkers({ database: h.database, path: h.profile.path });
   detachBoundFixtureWorkers(h.database);
   const raw = new DatabaseSync(h.profile.path);
@@ -80,6 +79,7 @@ it("keeps the committed write evidence through a verified backup and the startup
   raw.close();
   const profileId = h.profile.admission.profileBinding.profileId;
   h.database.close(); h.profile.admission.release();
+  prepareUnenrolledPredecessor(h.profile.machine, profileId);
   assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, h.profile.machine, profileId, { primaryDisplay: null }, systemClock)).state, "upgraded");
   const after = new DatabaseSync(h.profile.path, { readOnly: true });
   try {

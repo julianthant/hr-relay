@@ -8,7 +8,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { hostFacts, readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 const statementDigests = [
@@ -86,6 +86,7 @@ it.each([59, 60])("opens a stopped schema-%i profile with the original workbook 
         PRAGMA user_version=${version};
         COMMIT`);
     }
+    prepareUnenrolledPredecessor(profile.machine, profile.admission.profileBinding.profileId);
     const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
       profile.admission.profileBinding.profileId, hostFacts, systemClock);
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
@@ -123,6 +124,7 @@ it("opens an upgraded pre-master workbook with current content and creation evid
       predecessor.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
       predecessor.prepare("INSERT INTO workbook_library_history(workbook_id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
     }
+    prepareUnenrolledPredecessor(profile.machine, profile.claim);
     const upgrade = await upgradeReadyProfileStorage(profileBrowserClosure, profile.machine, profile.claim, { plan: false, hostFacts }, systemClock);
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 12, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);

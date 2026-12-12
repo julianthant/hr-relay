@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
@@ -81,6 +82,7 @@ it.each([
     return { ...retainedEvidence(predecessor), guard };
   })();
 
+  prepareUnenrolledPredecessor(world.machine, world.admission.profileBinding.profileId);
   let mutated = false;
   const upgrade = upgradeProfileAtStartup(profileBrowserClosure, world.machine, world.admission.profileBinding.profileId,
     { primaryDisplay: null }, clock, stage => {
