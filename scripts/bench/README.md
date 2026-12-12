@@ -270,6 +270,16 @@ node --import tsx scripts/bench/read-lanes.ts development --g4 --shape A \
   --days <day-1,day-2> --workflow <workflow-id> --query <query> --g2 <g2-report.json> --log-push <private.json>
 ```
 
+Before any measured copy starts, G4 admits the workload on a separate throwaway copy: it starts that
+copy's backend, signs in over HTTP (no browser) and reads both days, so the reads never warm a
+measured backend's day cache. It reads both days and applies the dashboard's
+own rules: the workflow must be `served` in `config/dashboard-workflow-sources.json`, and each day
+needs a top-level row of it that the Queue draws. It refuses with
+`read-lanes-g4-workflow-not-served`, `read-lanes-g4-day-read-failed` or
+`read-lanes-g4-workflow-has-no-queue-rows`. Rows nested inline under another workflow's run, such
+as the Person Lookup children of an Emergency Contact run, are not drawn in that workflow's Queue.
+Pick a served workflow that owns top-level rows on both days.
+
 Queue latency ends at the first visible, non-busy frame for the selected day after its
 stream responds successfully. Each sample in the JSON report also records when the driver
 observed readiness. The Queue p95 limit remains 800 ms.
