@@ -173,11 +173,15 @@ describe("the Run dialog's Checks section", () => {
     await slow.type(h.TYPED);
     await slow.press("Next");
     const section = document.body.querySelector('section[aria-label="Checks"]');
+    const announcement = section?.querySelector('[role="status"]');
+    assert.ok(announcement?.textContent?.includes("Checking"));
     assert.equal(section?.querySelectorAll('[aria-label="Checking"]').length, 1);
     assert.equal(section?.querySelectorAll('.ds-run-row, [data-slot="skeleton"]').length, 0);
     assert.equal(h.buttons().find(button => h.buttonName(button) === "Start run")?.getAttribute("aria-busy"), "true");
     await act(async () => { pending.resolve(h.readiness([PASSING])); });
     assert.equal(section?.querySelector('[aria-label="Checking"]') === null, true);
+    assert.equal(section?.querySelectorAll('[role="status"]').length, 1);
+    assert.equal(announcement?.textContent, "Ready to start");
   });
 
   it("draws a failed check's fix as the row's one button, with its whole summary readable", async () => {
@@ -380,7 +384,6 @@ describe("a refused re-check through the real client", () => {
       preflightScopes: real.preflightScopes?.bind(real), rerunPreflight: real.rerunPreflight.bind(real) });
     return { reports, client };
   }
-  /** Opens the dialog and lets its evidence read settle, so the count after it is what reaching Checks adds. */
   async function openSettled(client: Parameters<typeof h.openDialog>[0], reports: readonly unknown[]) {
     const dialog = await h.openDialog(client);
     await dialog.type(h.TYPED);
