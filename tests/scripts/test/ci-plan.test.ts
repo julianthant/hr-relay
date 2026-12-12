@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createCiPlan, hasTimingArtifact, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
@@ -14,11 +17,43 @@ const portableResults = { changes: { result: "success" }, lint: { result: "succe
 const releaseResults = { ...portableResults, macos: { result: "success" },
   "unit-proofs": { result: "success" } };
 
-function cli(command: string, input: unknown, results?: unknown) {
+function cli(command: string, input: unknown, results?: unknown, preload?: string) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"),
+    ...(preload ? ["--import", pathToFileURL(preload).href] : []),
     fileURLToPath(new URL("../../../scripts/test/ci-plan.ts", import.meta.url)), command, JSON.stringify(input),
     ...(results === undefined ? [] : [JSON.stringify(results)])], { encoding: "utf8" });
 }
+
+it.each(["lookup", "send"])("file-run-bug retains both red files when %s throws", stage => {
+  const root = mkdtempSync(join(tmpdir(), "filing-"));
+  try {
+    const preload = join(root, "github.mjs");
+    writeFileSync(preload, `
+      import child from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      child.spawnSync = (program, args) => {
+        if (program !== "gh") throw new Error("unexpected command");
+        if (args.includes("POST")) {
+          process.stdout.write("POST");
+          throw new Error("send refused");
+        }
+        return { status: ${stage === "lookup" ? 1 : 0}, stdout: "", stderr: "lookup refused" };
+      };
+      syncBuiltinESMExports();
+    `);
+    const testResults = ["a", "b"].map(id => ({ name: join(root, "tests", id + ".integration.test.ts"), status: "failed" }));
+    writeFileSync(join(root, "past-cap-report-1.json"), JSON.stringify({ testResults }));
+    const result = cli("file-run-bug", {
+      root, reportsDir: root, repo: "owner/repo", runId: "77", runUrl: "run", sha: "abc", jobUrls: {}, deadlineMs: 0,
+    }, undefined, preload);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(stage + " refused");
+    expect(result.stderr).toContain("Red files:\ntests/a.integration.test.ts\ntests/b.integration.test.ts");
+    expect(result.stdout).toBe(stage === "lookup" ? "" : "POST");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe("flat CI plan", () => {
   it("plans only three unit and two architecture shards for development, with a unit-only draft", () => {
