@@ -222,13 +222,21 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   });
   syncBuiltinESMExports();
   const read = () => lanes.read(laneSleep, { tag: "custody", ms: 0 });
-  const assertReusedCustody = async () => {
+  const assertReusedCustody = async (churn = false) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       const unchanged = fixture.profile.admission.checks.observeDashboardReadCustody(fixture.path);
       assert.ok(unchanged);
       await read();
       const first = registryReads;
-      await read();
+      if (churn && attempt === 0) {
+        const sibling = join(fixture.profile.workspace, "temporary-sibling");
+        const links = statSync(fixture.profile.workspace).nlink;
+        fs.mkdirSync(sibling);
+        try {
+          await read();
+          if (statSync(fixture.profile.workspace).nlink !== links) assert.ok(registryReads > first, "changed ancestry requires a fresh proof");
+        } finally { fs.rmdirSync(sibling); }
+      } else await read();
       if (unchanged()) {
         assert.equal(registryReads, first, `the next reply reuses unchanged custody; extra opens:\n${registryOpeners.slice(first).join("\n---\n")}`);
         return;
@@ -247,7 +255,7 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
     await read();
     const afterProof = registryReads;
     assert.ok(afterProof > afterCommit, "the WAL commit requires a fresh proof");
-    await assertReusedCustody();
+    await assertReusedCustody(true);
 
     await assert.rejects(lanes.read(laneStuck, {}), /read-lane-restarted/u);
     const afterRestart = registryReads;
