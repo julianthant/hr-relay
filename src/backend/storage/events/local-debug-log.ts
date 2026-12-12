@@ -208,24 +208,28 @@ export function readLocalDebugLog(stateRoot: string) {
 function captureLocalDebugLog(stateRoot: string) {
   const { current, directory } = bootLogPaths(stateRoot);
   const parent = fileStatus(directory, true);
-  const assertParent = () => {
-    if (parent === undefined || !sameFile(parent, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
+  const assertParent = (requirePrivate: boolean) => {
+    const named = fileStatus(directory);
+    if (parent === undefined || !sameFile(parent, named) || !named.isDirectory()
+      || requirePrivate && privatePathRejects(directory, named, "private")) throw new Error("boot-log-path-unsafe");
   };
   const files = [...bootLogSegments(directory).map(name => join(directory, name)), current].flatMap(path => {
     const captured = withLockedBootLog(path, constants.O_RDONLY, (fd, file) => {
-      assertParent();
+      assertParent(false);
       assertBootLogFile(path, file, path !== current);
       if (path === current && privateFileNumber(file.size) === 0) return undefined;
-      return { path, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
+      return { path, file, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
     });
     return captured === undefined || captured === "not-current" ? [] : [captured];
   });
   const records = files.flatMap(file => parseLocalDebugLog(file.content));
+  if (files.length > 0) assertParent(true);
+  for (const captured of files) assertBootLogFile(captured.path, captured.file, true);
   const remove = () => {
     for (const pending of files) {
       withLockedBootLog(pending.path, constants.O_RDONLY, (fd, file) => {
-        assertParent();
-        assertBootLogFile(pending.path, file, pending.path !== current);
+        assertParent(true);
+        assertBootLogFile(pending.path, file, true);
         if (fileIdentity(file) === pending.identity && readBootLogContent(fd, file) === pending.content) unlinkSync(pending.path);
       });
     }
