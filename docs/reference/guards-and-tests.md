@@ -450,22 +450,25 @@ A directory includes its descendants.
 Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
-one standalone `Closes #<issue>` line. Copy each missing declaration on its own line, optionally
-as a bullet or wrapped in backticks on one line. Keep the closing line and declarations
-outside code blocks, multiline code spans, link reference definitions and HTML comments.
+one standalone `Closes #<issue>` line. Copy each missing declaration on its own line.
+Use visible text in a paragraph, heading or list item. The check ignores inline and block
+code, HTML, reference definitions, and the destinations and titles of links and images.
 Each declaration includes its file path, so listing the path again is unnecessary.
 
-- Baselines require the rule, entry and exact counts, such as
+- Baseline rows require the rule, entry and exact counts, such as
   `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
   Use `added` for an absent old count and `removed` for an absent new count.
-- Kept comments require the action, source path and exact text. Include the verification source
-  in the surrounding prose.
-- JSON inventories require each changed row, even in owned files. Use the action and guard
-  name for guard records. For required guards, follow the inventory path with a declaration
-  such as `added rebuildRatchetActivation.requiredGuardNames import-cycles`. Declare changes
-  to `architectureRoot` and `testScript` separately, as in `docs/guard-inventory.json changed testScript`.
-  For coverage and ratchet settings, use the action and dotted field path, such as
-  `docs/guard-inventory.json changed coveragePolicy.minimumFloors.global`.
+  For top-level settings, include the JSON Pointer and values, as in
+  `tests/architecture/tooling/helpers/source-size-ceilings.json /roleBudgetVersion 1 -> 2`.
+- JSON inventories require every changed leaf or keyed row, even in owned files.
+  Give the action (`added`, `removed` or `changed`) and JSON Pointer, as in
+  `docs/guard-inventory.json changed /coveragePolicy/minimumFloors/global`.
+  Escape `~` as `~0` and `/` as `~1` within a key. Use array indices for unkeyed rows.
+- For named rows and string lists, follow the array pointer with the unique name or string,
+  as in `docs/guard-inventory.json changed /guards names-check` or
+  `docs/guard-inventory.json added /rebuildRatchetActivation/requiredGuardNames import-cycles`.
+  Kept comments use the source path and exact comment text as the row identity.
+  Include the verification source in the surrounding prose.
 - Name every changed file under `tests/architecture/`, including owned helpers and fixtures.
   A JSON row declaration names its file. For TypeScript, list the filename alone. The reviewer
   checks the changed rows in the diff.

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { parse, postprocess, preprocess } from "micromark";
 
 interface DraftOptions {
@@ -8,7 +9,7 @@ interface DraftOptions {
   owned: string[];
 }
 
-type Entries = Map<string, string>;
+type Entries = Map<string, unknown>;
 
 const baseline = /^tests\/architecture\/tooling\/helpers\/(?:source-size-ceilings|(?:shape|dead-code|duplication)-baseline)\.json$/u;
 
@@ -20,94 +21,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) throw new Error("Expected a declaration object");
-  return value;
+function rowIdentity(row: unknown): string | undefined {
+  if (typeof row === "string") return row;
+  if (!isRecord(row)) return undefined;
+  if (typeof row.name === "string") return row.name;
+  if (typeof row.path === "string" && typeof row.text === "string") return `${row.path} ${row.text}`;
+  return undefined;
 }
 
-function field(value: unknown, key: string): string {
-  const item = record(value)[key];
-  if (typeof item !== "string" || !item) throw new Error(`Invalid declaration field ${key}`);
-  return item;
-}
-
-function baselineEntries(data: unknown): Entries {
-  const entries: Entries = new Map();
-  for (const [rule, counts] of Object.entries(record(data))) {
-    if (rule === "roleBudgetVersion") continue;
-    for (const [key, count] of Object.entries(record(counts))) {
-      if (typeof count !== "number") throw new Error(`Invalid count for ${rule} ${key}`);
-      entries.set(`${rule} ${key}`, String(count));
-    }
+function collectRows(entries: Entries, pointer: string, rows: unknown[]): boolean {
+  const identities = rows.map(rowIdentity);
+  if (!identities.every(id => id !== undefined) || new Set(identities).size !== rows.length) return false;
+  for (const [index, identity] of identities.entries()) {
+    const key = pointer ? `${pointer} ${identity}` : identity;
+    entries.set(key, rows[index]);
   }
-  return entries;
+  return true;
 }
 
-function addSettings(entries: Entries, prefix: string, settings: Record<string, unknown>): void {
-  for (const [key, value] of Object.entries(settings)) {
-    const name = `${prefix}.${key}`;
-    if (isRecord(value)) addSettings(entries, name, value);
-    else entries.set(name, JSON.stringify(value));
+function collectEntries(entries: Entries, pointer: string, value: unknown): void {
+  const children = Array.isArray(value) || isRecord(value) ? Object.entries(value) : [];
+  if (!children.length) {
+    entries.set(pointer, value);
+    return;
+  }
+  if (Array.isArray(value) && collectRows(entries, pointer, value)) return;
+  for (const [key, child] of children) {
+    const segment = key.replaceAll("~", "~0").replaceAll("/", "~1");
+    collectEntries(entries, `${pointer}/${segment}`, child);
   }
 }
 
-function inventoryEntries(data: unknown): Entries {
-  const entries: Entries = new Map();
-  const inventory = record(data);
-  for (const key of ["architectureRoot", "testScript"]) {
-    if (inventory[key] !== undefined) entries.set(key, field(inventory, key));
-  }
-  for (const group of ["guards", "repositoryChecks"]) {
-    const rows = inventory[group];
-    if (rows === undefined) continue;
-    if (!Array.isArray(rows)) throw new Error(`Invalid ${group}`);
-    for (const row of rows) entries.set(field(row, "name"), JSON.stringify(row));
-  }
-  if (inventory.coveragePolicy !== undefined) {
-    addSettings(entries, "coveragePolicy", record(inventory.coveragePolicy));
-  }
-  if (inventory.rebuildRatchetActivation !== undefined) {
-    const { requiredGuardNames: names, ...settings } = record(inventory.rebuildRatchetActivation);
-    addSettings(entries, "rebuildRatchetActivation", settings);
-    if (!Array.isArray(names)) throw new Error("Invalid requiredGuardNames");
-    for (const name of names) {
-      if (typeof name !== "string" || !name) throw new Error("Invalid required guard name");
-      entries.set(`rebuildRatchetActivation.requiredGuardNames ${name}`, name);
-    }
-  }
-  return entries;
-}
-
-function jsonEntries(path: string, data: unknown): Entries {
-  if (baseline.test(path)) return baselineEntries(data);
-  if (path === "docs/guard-inventory.json") return inventoryEntries(data);
-  const entries: Entries = new Map();
-  if (path.endsWith("/kept-comments.json")) {
-    if (!Array.isArray(data)) throw new Error("Invalid kept comments");
-    for (const row of data) entries.set(`${field(row, "path")} ${field(row, "text")}`, JSON.stringify(row));
-  } else if (Array.isArray(data)) {
-    for (const row of data) entries.set(typeof row === "string" ? row : JSON.stringify(row), JSON.stringify(row));
-  } else return groupedEntries(record(data));
-  return entries;
-}
-
-function groupedEntries(data: Record<string, unknown>): Entries {
-  const entries: Entries = new Map();
-  for (const [key, value] of Object.entries(data)) {
-    if (!Array.isArray(value)) {
-      entries.set(key, JSON.stringify(value));
-      continue;
-    }
-    for (const row of value) entries.set(`${key} ${JSON.stringify(row)}`, JSON.stringify(row));
-  }
-  return entries;
+function baselineKey(pointer: string): string {
+  const parts = pointer.split("/");
+  if (parts.length !== 3) return pointer;
+  return parts.slice(1).map(part => part.replaceAll("~1", "/").replaceAll("~0", "~")).join(" ");
 }
 
 function entriesAt(path: string, revision: string): Entries {
   if (path !== "docs/guard-inventory.json" && !(path.startsWith("tests/architecture/") && path.endsWith(".json"))) {
     return new Map();
   }
-  return jsonEntries(path, JSON.parse(git("show", `${revision}:${path}`)));
+  const entries: Entries = new Map();
+  collectEntries(entries, "", JSON.parse(git("show", `${revision}:${path}`)));
+  return entries;
 }
 
 function changes(path: string, before: Entries, after: Entries): string[] {
@@ -115,12 +72,14 @@ function changes(path: string, before: Entries, after: Entries): string[] {
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const old = before.get(key);
     const current = after.get(key);
-    if (old === current) continue;
+    if (isDeepStrictEqual(old, current)) continue;
     if (baseline.test(path)) {
-      lines.push(`${path} ${key} ${old ?? "added"} -> ${current ?? "removed"}`);
+      const from = before.has(key) ? JSON.stringify(old) : "added";
+      const to = after.has(key) ? JSON.stringify(current) : "removed";
+      lines.push(`${path} ${baselineKey(key)} ${from} -> ${to}`);
     } else {
       const action = !before.has(key) ? "added" : after.has(key) ? "changed" : "removed";
-      lines.push(`${path} ${action} ${key}`);
+      lines.push(`${path} ${action} ${key || '""'}`);
     }
   }
   return lines;
@@ -134,8 +93,8 @@ function declarations(owned: string[]) {
   const required = new Map<string, string>();
   for (let i = 0; i < delta.length - 1; i += 2) {
     const path = delta[i + 1];
-    const before = delta[i] === "A" ? new Map<string, string>() : entriesAt(path, base);
-    const after = delta[i] === "D" ? new Map<string, string>() : entriesAt(path, "HEAD");
+    const before: Entries = delta[i] === "A" ? new Map() : entriesAt(path, base);
+    const after: Entries = delta[i] === "D" ? new Map() : entriesAt(path, "HEAD");
     const lines = changes(path, before, after);
     if (!lines.length && (path.startsWith("tests/architecture/") || implied.has(path))) lines.push(path);
     for (const line of lines) required.set(line, path);
@@ -143,16 +102,30 @@ function declarations(owned: string[]) {
   return { required, implied };
 }
 
+const textBlocks = new Set(["paragraph", "atxHeadingText", "setextHeadingText"]);
+const textContainers = new Set([
+  "emphasis", "emphasisText", "strong", "strongText", "link", "label", "labelText", "characterEscape",
+]);
+
 function visibleLines(body: string): string[] {
-  const lines = body.split(/\r?\n/u);
-  const hidden = new Set(["codeFenced", "codeIndented", "definition", "htmlFlow", "htmlText"]);
+  const lines: string[] = [];
+  const ancestors: string[] = [];
   const events = postprocess(parse().document().write(preprocess()(body, "utf8", true)));
-  for (const [action, token] of events) {
-    if (action !== "enter") continue;
-    const multilineSpan = token.type === "codeText" && token.start.line !== token.end.line;
-    if (hidden.has(token.type) || multilineSpan) lines.fill("", token.start.line - 1, token.end.line);
+  for (const [action, token, context] of events) {
+    if (action === "exit") {
+      ancestors.pop();
+      continue;
+    }
+    if (token.type === "data" || token.type === "characterEscapeValue") {
+      const block = ancestors.findLastIndex(type => textBlocks.has(type));
+      if (block >= 0 && ancestors.slice(block + 1).every(type => textContainers.has(type))) {
+        const line = token.start.line - 1;
+        lines[line] = (lines[line] ?? "") + context.sliceSerialize(token);
+      }
+    }
+    ancestors.push(token.type);
   }
-  return lines;
+  return lines.map(line => line.trim());
 }
 
 function hasReason(lines: string[], path: string, required: Map<string, string>): boolean {
@@ -165,11 +138,10 @@ function hasReason(lines: string[], path: string, required: Map<string, string>)
 export function draftProblems(options: DraftOptions): string[] {
   if (!options.issue || !/^[1-9]\d*$/u.test(options.issue)) return ["expected --issue <number>"];
   if (!options.draft) return ["expected --draft <path>"];
-  const body = visibleLines(readFileSync(options.draft, "utf8"));
-  const closing = body.filter(line => /^Closes #\d+[ \t]*$/u.test(line));
+  const lines = visibleLines(readFileSync(options.draft, "utf8"));
+  const closing = lines.filter(line => /^Closes #\d+[ \t]*$/u.test(line));
   const expected = `Closes #${options.issue}`;
   const problems = closing.length === 1 && closing[0].trim() === expected ? [] : [`expected only ${expected}`];
-  const lines = body.map(line => line.trim().replace(/^[-*] +/u, "").replace(/^`(.*)`$/u, "$1"));
   const { required, implied } = declarations(options.owned);
   const present = new Set(lines);
   const needsReason = new Set<string>();
