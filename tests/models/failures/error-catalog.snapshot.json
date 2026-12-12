@@ -446,6 +446,7 @@
   {"code":"STORAGE_RELOCATION_DRAFT_UNCHANGED","text":"The draft matches the current plan. Undo the edit or pick another folder.","parameterKeys":[]},
   {"code":"STORAGE_RELOCATION_OUTCOME_UNCERTAIN","text":"The plan may be saved already. Retry the same attempt; your draft is kept.","parameterKeys":[]},
   {"code":"STORAGE_SNAPSHOT_CHANGED","text":"Saved data changed while loading. Loading again.","parameterKeys":[]},
+  {"code":"STORAGE_STOPPED_STORE_WITNESS_REFUSED","text":"Relay cannot verify the last saved writes and deleted runs. This person stays signed out.","parameterKeys":[]},
   {"code":"STORAGE_UPDATE_HISTORY_UNAVAILABLE","text":"Storage update history couldn’t be checked.","parameterKeys":[]},
   {"code":"SUBJECT_AMBIGUOUS","text":"More than one UCPath person matches the name on the document.","parameterKeys":[]},
   {"code":"SUBJECT_MISMATCH","text":"A different employee appeared than this run expects. Stop and review.","parameterKeys":[]},

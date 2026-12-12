@@ -55,6 +55,10 @@ function captureCurrentControlRemovals({ lifetime, workspace, options, coldLogou
     coldLogoutObservations.record(locator, operation, () => lifetime.assertStartupWorkspace(workspace));
   }
   const registered = new Set(readProfilePublicationSource(control, locator).document.profiles.map(row => row.profileId));
+  for (const id of registered) {
+    const remove = capturePriorPrivateFileLock(control, `stopped-store-${id}.lock`);
+    if (remove) removals.push(remove);
+  }
   const operating = new Set(profileOperationInventory(locator.stateRoot)
     .map(entry => readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema).profileId));
   const publishing = lstatMaybe(join(control, "profile-publication.json")) !== undefined;
@@ -88,7 +92,6 @@ function captureMachineRemovals({ workspace, options, readLocator, readMachineRe
 }
 
 function captureBrowserRemovals({ machine, removals }: StartupFiles): void {
-  // Startup custody rules out a live browser-registry writer. An unrenamed stage is unpublished.
   if (lstatMaybe(machine) === undefined) return;
   const rootsLock = capturePriorPrivateFileLock(machine, ".browser-roots.lock");
   if (rootsLock !== undefined) removals.push(rootsLock);

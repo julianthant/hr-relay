@@ -112,6 +112,33 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
   return { freeBytes: Number(filesystem.bavail * filesystem.bsize), walBytes: existsSync(wal) ? statSync(wal).size : 0, failedBackups, leaseExpired };
 }
 
+function healthState(concern: z.infer<typeof StorageHealthConcernSchema>) {
+  return concern === "backup" ? "failed" as const : "degraded" as const;
+}
+
+function healthActive(concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, growing: boolean) {
+  return concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
+}
+
+function healthSources({ started, occurrence }: ReturnType<typeof healthOccurrence>, concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, published: Set<string>) {
+  if (concern === "backup") return reading.failedBackups.filter(file => !published.has(file));
+  return started ? [String(occurrence)] : [];
+}
+
+function walSamples(prior: { samples: readonly { at: string; bytes: number }[] } | undefined, at: string, bytes: number) {
+  return [...(prior?.samples ?? []), { at, bytes }].slice(-3);
+}
+
+function walGrowing(samples: { at: string; bytes: number }[]) {
+  return samples.length === 3 && samples.every(sample => sample.bytes >= 256 * 1024 * 1024)
+    && samples.every((sample, index) => index === 0 || sample.bytes > samples[index - 1].bytes && Date.parse(sample.at) - Date.parse(samples[index - 1].at) >= 60_000);
+}
+
+function healthOccurrence(previous: { occurrence: number; active: boolean; createdAt: string } | undefined, active: boolean, at: string) {
+  const started = active && previous?.active !== true;
+  return { started, createdAt: previous?.createdAt ?? at, occurrence: (previous?.occurrence ?? 0) + (started ? 1 : 0) };
+}
+
 export function createNotificationHealthObserver(input: { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }) {
   let publishedBackups = new Set<string>();
   return async () => {
@@ -125,23 +152,22 @@ export function createNotificationHealthObserver(input: { database: AuthorityDat
     catch (error) { if (stopped()) return; throw error; }
     if (stopped()) return;
     const at = clock.now().toISOString();
-    const samples = [...(priorWal?.samples ?? []), { at, bytes: reading.walBytes }].slice(-3);
-    const growing = samples.length === 3 && samples.every(sample => sample.bytes >= 256 * 1024 * 1024)
-      && samples.every((sample, index) => index === 0 || sample.bytes > samples[index - 1].bytes && Date.parse(sample.at) - Date.parse(samples[index - 1].at) >= 60_000);
+    const samples = walSamples(priorWal, at, reading.walBytes);
+    const growing = walGrowing(samples);
     const records: z.input<typeof NotificationHealthSchema>[] = [];
     for (const concern of StorageHealthConcernSchema.options) {
       if (concern === "outbox-stalled") continue;
       const previous = database.authority.notificationHealth.get(concern);
-      const active = concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
-      const occurrence = (previous?.occurrence ?? 0) + (active && previous?.active !== true ? 1 : 0);
-      const sources = concern === "backup" ? reading.failedBackups.filter(file => !publishedBackups.has(file))
-        : active && previous?.active !== true ? [String(occurrence)] : [];
+      const active = healthActive(concern, reading, growing);
+      const occurrenceInfo = healthOccurrence(previous, active, at);
+      const { occurrence, createdAt } = occurrenceInfo;
+      const sources = healthSources(occurrenceInfo, concern, reading, publishedBackups);
       for (const source of sources) {
-        await input.inbox.publish({ kind: "storage-degraded", concern, state: concern === "backup" ? "failed" : "degraded",
+        await input.inbox.publish({ kind: "storage-degraded", concern, state: healthState(concern),
           diagnosticFingerprint: sha256Hex(`notification-health:${concern}`) },
         { identity: sha256Hex(`notification-health:${concern}:${source}`), occurredAt: at });
       }
-      records.push({ concern, active, occurrence, observedAt: at, samples: concern === "wal-growth" ? samples : [], createdAt: previous?.createdAt ?? at });
+      records.push({ concern, active, occurrence, observedAt: at, samples: concern === "wal-growth" ? samples : [], createdAt });
     }
     const advanced = ownWrite(database, () => database.withAuthorityTransaction(repos => {
       for (const record of records) repos.notificationHealth.put(record);

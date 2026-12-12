@@ -90,7 +90,6 @@ function execution(nodeId: string, taskId: string) {
 }
 
 
-/* ── the gated-descriptor fixture (separations chunk 3) ──────────────────── */
 
 const IDENTITY_PACKET = buildIdentityEvidencePacket({
   documentNumber: "4510",
@@ -196,13 +195,12 @@ function identityComparisonCheckpoint(): RunCheckpointRecord {
       "comparison",
       MatchIdentityOutputSchema,
       value,
-      leaves(value, "").map((path) => FactProvenanceSchema.parse({
+      { provenance: leaves(value, "").map((path) => FactProvenanceSchema.parse({
         path: ContractFieldPathSchema.parse(path),
         source: "derived",
         observedAt: EARLIER,
         originalObservedAt: EARLIER,
-      })),
-      EARLIER,
+      })), writtenAt: EARLIER },
     ),
     workflowId: separationsIdentityCheckDescriptor.id,
     descriptorVersion: separationsIdentityCheckDescriptor.version,
@@ -250,17 +248,17 @@ function dependencyCheckpoints(): Readonly<{
     { direction: "read", field: "selection", value: person.selection },
   ]);
   const searchEvidence = searchCollector.finalizeRead(person);
-  const search = checkpointFrom("searching", SearchPersonOrg.output, person, searchEvidence.provenance);
+  const search = checkpointFrom("searching", SearchPersonOrg.output, person, { provenance: searchEvidence.provenance });
 
   const input = PersonLookupInput.parse({ emplId: candidate.emplId });
   const identity = resolvePersonLookupIdentity({ input, person });
   const initialCollector = collector("search-identity", ReadResolvedIdentity.id, [search]);
   initialCollector.recordData(Object.entries(identity).map(([field,value]) => ({ direction: "read" as const, field, value })));
-  const initial = checkpointFrom("search-identity", ReadResolvedIdentity.output, identity, initialCollector.finalizeRead(identity).provenance);
+  const initial = checkpointFrom("search-identity", ReadResolvedIdentity.output, identity, { provenance: initialCollector.finalizeRead(identity).provenance });
   const discovery = { state: "checked" as const, records: [{ recordId: "ONB-40213", recordUrl: "https://example.invalid/record", emplId: candidate.emplId, name: candidate.name, department: candidate.department, firstDayOfService: "", dateSigned: "" }] };
   const crmCollector = collector("cross-verify", CrmSearchOnboardingRecords.id, [initial, search], EARLIER);
   crmCollector.recordData(Object.entries(discovery).map(([field,value]) => ({ direction: "read" as const, field, value })));
-  const crm = checkpointFrom("cross-verify", CrmSearchOnboardingRecords.output, discovery, crmCollector.finalizeRead(discovery).provenance, EARLIER);
+  const crm = checkpointFrom("cross-verify", CrmSearchOnboardingRecords.output, discovery, { provenance: crmCollector.finalizeRead(discovery).provenance, writtenAt: EARLIER });
   return Object.freeze({ search, crm, initial });
 }
 
@@ -285,7 +283,6 @@ describe("task provenance collector", () => {
       clock: advancingClock,
       onRecord: recordBatch,
     });
-    // A batch is one observation of the page, so it is one sink call...
     provenance.recordData([
       { direction: "read", field: "results", value: person.results },
       { direction: "read", field: "selection", value: person.selection },
@@ -293,14 +290,10 @@ describe("task provenance collector", () => {
     assert.equal(observedBatches.length, 1);
     assert.equal(observedBatches[0]?.points.length, 2);
     assert.equal(clockReads, 1);
-    // ...stamped ONCE, so the emitted event carries an honest `observedAt`
-    // rather than one derived from whichever point happened to be first.
     assert.deepEqual([...new Set(observedBatches[0]?.points.map((point) => point.recordedAt))],
       [NOW]);
     assert.equal(observedBatches[0]?.recordedAt, NOW);
 
-    // The sink is called BEFORE finalization, which is the whole point: a task
-    // that throws after reading the page has still read the page.
     assert.equal(observedBatches.length, 1);
     provenance.finalizeRead(person);
     assert.equal(observedBatches.length, 1);
@@ -331,7 +324,6 @@ describe("task provenance collector", () => {
     assert.deepEqual(result.points[0]?.execution, execution("searching", SearchPersonOrg.id));
   });
 
-  // Gate evidence lives in gate_results, never in a checkpoint row.
   it("accepts a gate result as a declared dependency's upstream evidence, and only a declared one", () => {
     const gateNow = "2026-08-02T19:00:00.000Z";
     const identityGate = descriptorRuntimeNodes(separationsIdentityCheckDescriptor).find(node => String(node.id) === "identity-approval");
@@ -384,8 +376,6 @@ describe("task provenance collector", () => {
 
     assert.equal(result.provenance.every(({ originalObservedAt }) => originalObservedAt === EARLIER), true);
 
-    // Without the gate row the node is unrunnable — which is exactly the live
-    // failure, kept as the negative control.
     assert.throws(() => createTaskProvenanceCollector({
       descriptor: separationsIdentityCheckDescriptor,
       execution: gatedExecution,
