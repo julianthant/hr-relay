@@ -5,6 +5,7 @@ import { describe, it } from "vitest";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { rulings } from "./helpers/exception-entries.js";
 import { auditGrowth, auditInventory, auditShapeChanges } from "./helpers/exception-growth.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
@@ -60,6 +61,19 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
   });
 
+  it("rejects long code even when a string appears on the same line", () => {
+    const source = 'const value = "a" + ' + "other + ".repeat(30) + "last;";
+    assert.equal(auditShapeChanges("src/example.ts", "", source).length, 1);
+  });
+
+  it("reads the current split SQL pins without executing fixture code", () => {
+    const source = read(sql);
+    const grown = source.replace("export const EXTRA_SQL = {", 'export const EXTRA_SQL = { "added.ts": { tables: { extra: 1 } },');
+    assert.deepEqual(auditGrowth(sql, source, grown, []), [
+      sql + ': ["EXTRA_SQL","added.ts","tables","extra"] 0 -> 1 requires a ruling',
+    ]);
+  });
+
   it("registers itself and executable CI guards but excludes ordinary helpers", () => {
     const files = new Map([
       ["tests/architecture/tooling/exception-growth.test.ts", ""],
@@ -92,7 +106,7 @@ describe("exception growth", () => {
   it("reconciles architecture and CI entry points with the guard inventory", () => {
     const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
     const entries = [...inventory.guards, ...inventory.repositoryChecks];
-    const registered = entries.flatMap(entry => "ciFile" in entry ? [entry.ciFile] : []);
+    const registered = entries.flatMap(entry => "ciFile" in entry && entry.ciFile ? [entry.ciFile] : []);
     const commands = ["package.json", ...gitVisibleFiles([".github/workflows"])].map(read).join("\n");
     const sources = new Map(files.map(path => [path, path.startsWith("scripts/ci/") ? read(path) : ""]));
     assert.deepEqual(auditInventory(sources, [...inventory.guards.map(row => row.file), ...registered], commands), []);
@@ -104,7 +118,8 @@ describe("exception growth", () => {
     const violations: string[] = [];
     const before = (path: string) => git(["show", `${base}:${path}`]).toString();
     const ledger = helpers + "exception-rulings.json";
-    const permits: unknown = JSON.parse(read(ledger));
+    const prior = git(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
+    const permits = rulings.parse(JSON.parse(read(ledger))).filter(row => !prior.some(old => old.ruling === row.ruling));
     for (const { path, status } of changes) {
       const old = status === "A" ? "" : before(path);
       const source = read(path);
@@ -116,6 +131,10 @@ describe("exception growth", () => {
     for (const path of json) {
       const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
       violations.push(...auditGrowth(path, old, read(path), permits));
+    }
+    const audited = new Set([...changes.map(change => change.path), ...json]);
+    for (const row of permits) {
+      if (!audited.has(row.path) || !row.path.startsWith("tests/architecture/")) violations.push("Unused ruling " + row.ruling);
     }
     assert.deepEqual(violations, []);
   });
