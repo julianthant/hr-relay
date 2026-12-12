@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { requireCaptures, type Capture } from "./dashboard-checkpoint-captures.js";
 import { comparisonTable, hostLoadLine } from "./dashboard-checkpoint-compare.js";
 import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput } from "./dashboard-checkpoint-launch.js";
@@ -61,11 +62,18 @@ function heapSection(profiled: CheckpointLaunch, output: string): string {
 
 type RunOptions = { shape: BackendShape; runs: number; warmReads: number; output: string; signal: AbortSignal };
 
-async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions) {
+async function collectCheckpoint<T>(output: string, run: (captures: Capture[]) => Promise<T>): Promise<T> {
+  const captures: Capture[] = [];
+  const result = await run(captures);
+  requireCaptures(captures, output);
+  return result;
+}
+
+async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions, captures: Capture[]) {
   const serve = await checkpointServe(options.shape, mode.kind === "copy" ? mode.profile : "private");
   const stopLoad = trackLoad();
   try {
-    const launches = await withCheckpointStore(mode, async store => launchAll({ serve, ...store, warmReads: options.warmReads, output: options.output,
+    const launches = await withCheckpointStore(mode, async store => launchAll({ captures, serve, ...store, warmReads: options.warmReads, output: options.output,
       signal: options.signal, lockPort: await freeLockPort() }, options.runs));
     const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS, measureOptions(mode, options.shape)).map(summarizeMeasure);
     const [firstUse, relaunch, profiled] = (["first-use", "relaunch", "profiled"] as const).map(kind => launches.find(launch => launch.kind === kind));
@@ -79,7 +87,7 @@ const writePrivate = (path: string, text: string) => { writeFileSync(path, text,
 
 async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions): Promise<void> {
   const { shape, runs, warmReads, output } = options;
-  const result = await runCheckpoint(mode, options);
+  const result = await collectCheckpoint(output, captures => runCheckpoint(mode, options, captures));
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint on ${commit}, ${dataMode}, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
     hostLoadLine(result.load), runDetailLine(mode),
@@ -97,7 +105,9 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
 
 async function reportComparison(mode: Extract<CheckpointMode, { kind: "compare" }>, options: RunOptions): Promise<void> {
   const { shape, runs, warmReads, output } = options;
-  const result = await runCheckpointPairs({ ...mode, shape, pairs: runs, warmReads, output, signal: options.signal });
+  const result = await collectCheckpoint(output, captures => runCheckpointPairs({
+    captures, ...mode, shape, pairs: runs, warmReads, output, signal: options.signal,
+  }));
   const summarize = (launches: readonly CheckpointLaunch[]) => checkpointMeasures(launches, CHECKPOINT_SCREENS, measureOptions(mode, shape)).map(summarizeMeasure);
   const base = summarize(result.base), head = summarize(result.head), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint comparison, base ${mode.base} and head ${mode.head}, ${dataMode} for each, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} interleaved pairs of timed launches, ${String(warmReads)} warm passes each.`,

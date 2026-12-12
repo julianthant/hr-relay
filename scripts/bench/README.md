@@ -126,9 +126,10 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
 thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
-The checkpoint excludes workers that exit before sampling. Once requested, a worker allocation profile must be
-written before publication, even if the worker detaches. A failed or unfinished heap read for a running worker
-stops the report so its memory cannot count as RSS outside V8.
+The checkpoint records each requested heap reading, allocation profile, CPU profile and trace in a run ledger.
+Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
+sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
+Comparison runs use the same check across both checkouts, including their first launches.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 measure has no sample.

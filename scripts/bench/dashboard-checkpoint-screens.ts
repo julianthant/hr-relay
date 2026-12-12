@@ -1,8 +1,9 @@
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { requestCapture, type Capture } from "./dashboard-checkpoint-captures.js";
 import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
@@ -68,9 +69,14 @@ export function saveCheckpointTrace(path: string, events: readonly unknown[], co
   writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
 }
 
-async function traced(cdp: CDPSession, path: string, run: () => Promise<void>): Promise<void> {
+async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, captures: Capture[]): Promise<void> {
+  const entry = requestCapture(captures, basename(path));
+  const chunks: Capture[] = [];
   const events: unknown[] = [];
-  const collect = (chunk: { value: unknown[] }) => { events.push(...chunk.value); };
+  const collect = (chunk: { value: unknown[] }) => {
+    chunks.push(requestCapture(captures, `${entry.name} chunk ${String(chunks.length + 1)}`, "trace chunk"));
+    events.push(...chunk.value);
+  };
   cdp.on("Tracing.dataCollected", collect);
   await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } });
   try { return await run(); } finally {
@@ -79,6 +85,8 @@ async function traced(cdp: CDPSession, path: string, run: () => Promise<void>): 
     const completion = await complete;
     cdp.off("Tracing.dataCollected", collect);
     saveCheckpointTrace(path, events, completion);
+    for (const chunk of chunks) chunk.state = "measured";
+    entry.state = "measured";
   }
 }
 
@@ -121,7 +129,7 @@ async function closeAssistant(page: Page): Promise<void> {
 }
 
 export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
-  warmReads: number; traceDirectory?: string;
+  warmReads: number; traceDirectory?: string; captures: Capture[];
 }) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);
@@ -149,7 +157,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
       reads.push({ screen, read, ms, startEpochMs, endEpochMs });
     };
     if (cdp !== undefined && options.traceDirectory !== undefined && read === "first") {
-      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure);
+      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure, options.captures);
     } else await measure();
   };
   const steps = checkpointSteps(targets);

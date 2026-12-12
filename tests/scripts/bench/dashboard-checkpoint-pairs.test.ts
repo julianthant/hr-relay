@@ -12,7 +12,7 @@ const calls = vi.hoisted(() => ({
 }));
 
 const base = "a".repeat(40), head = "b".repeat(40), legacy = "b4751af42556ff067c688a08b41443a0ba9d2256";
-const comparison = { base, head, size: { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 },
+const comparison = { captures: [], base, head, size: { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 },
   pairs: 1, warmReads: 1, output: "/tmp", signal: new AbortController().signal };
 const buildEntry = "scripts/bench/dashboard-checkpoint-build.ts";
 

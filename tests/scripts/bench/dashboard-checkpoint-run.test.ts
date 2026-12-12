@@ -78,13 +78,18 @@ async function sample(directory: string, scenario: string, captures: Capture[]) 
   const profiled = directory.includes("relay-checkpoint-profiled-");
   const sessions = profiled ? inspector(scenario) : [];
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
-  const probe = createHeapProbe({ directory, profiled, captures, read: () => read(profiled ? scenario : "ok", captures) });
+  let reading = scenario === "exited" ? "exited" : "ok";
+  const probe = createHeapProbe({ directory, profiled, captures, read: () => read(reading, captures) });
   if (profiled) {
     if (scenario !== "no lane") attach(sessions[0], "1");
     if (scenario === "lane") attach(sessions[0], "2");
     if (scenario === "worker") attach(sessions[1], "3");
   }
   await probe.ready(1);
+  if (profiled && scenario === "statistics") {
+    reading = "statistics";
+    await expect(probe.rss(20_000_000)).rejects.toThrow("checkpoint-heap-worker-read-failed");
+  }
   if (scenario.endsWith("peak")) await probe.rss(100_000_000);
   profile?.stopLanes();
   probe.quit();
@@ -124,6 +129,7 @@ it.each([
   ["unanswered quit", "heap-quit-main.heapprofile"],
 ])("blocks both checkpoint reports for incomplete %s capture", async (scenario, missing) => {
   const { output, result } = run(scenario);
+  await expect(result).rejects.toThrow("checkpoint-captures-incomplete");
   await expect(result).rejects.toThrow(missing);
   expect(existsSync(join(output, "report.json"))).toBe(false);
   expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
