@@ -89,6 +89,7 @@ function current(store: Store, paths: Files): StoreWitness {
   if (!pin || !image) throw new StoreWitnessRefused("missing");
   if (pin.pending || !same(pin.current, image)) throw new StoreWitnessRefused("stale");
   assertOwner(store, image);
+  assertEnrollment(paths, image.profileId);
   return image;
 }
 
@@ -124,11 +125,22 @@ function assertUnenrolled(paths: Files) {
   }
 }
 
-function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null) {
-  if (!readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 })) {
-    writePrivateStage(paths.enrolled, Buffer.from(image.profileId));
+function assertEnrollment(paths: Files, profileId: string, initial = false) {
+  const identity = Buffer.from(profileId);
+  try {
+    const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: identity.length });
+    if (marker?.bytes.equals(identity)) return;
+    if (marker || !initial) throw new StoreWitnessRefused("enrollment");
+    writePrivateStage(paths.enrolled, identity);
     fsyncPath(dirname(paths.enrolled));
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error) || error instanceof StoreWitnessRefused) throw error;
+    throw new StoreWitnessRefused("enrollment", error);
   }
+}
+
+function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null) {
+  assertEnrollment(paths, image.profileId, prior === null);
   publish(paths, "witness", image);
   publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image });
 }
@@ -160,7 +172,7 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
     assertUnenrolled(paths);
   }
   publish(paths, "pin", { current: pin?.current ?? null, pending: observed });
-  settle(paths, observed, pin?.current);
+  settle(paths, observed, pin?.current ?? null);
 }
 
 export function inspectStartupStore(machine: RuntimeAdmission, profileId: string, schema: number) {
@@ -185,13 +197,14 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
     publish(paths, "pin", { current: prior, pending: next });
     commit();
     held.assertHeld();
-    settle(paths, next);
+    settle(paths, next, prior);
   });
 }
 
 export function assertReplayWitness(store: Store, expected: StoreWitness, operationId: string, settling: boolean) {
   const paths = files(store), pin = read(paths, "pin", Pin);
   assertOwner(store, expected);
+  assertEnrollment(paths, expected.profileId);
   if (settling && pin?.pending?.epoch === operationId && same(pin.current, expected)) return;
   const image = current(store, paths);
   if (!same(image, expected) && !(settling && image.epoch === operationId && image.fences === expected.fences && same(pin?.replaced ?? null, expected))) {
