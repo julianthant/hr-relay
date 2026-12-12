@@ -184,6 +184,42 @@ async function archiveRun(fixture: Awaited<ReturnType<typeof createBoundProfileF
   } finally { await source.close(); }
 }
 
+function commitPeerRun(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, profileId: string) {
+  const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
+  using _machine = { [Symbol.dispose]() { machine.release(); } };
+  const profile = machine.profiles.admitProfile(profileId);
+  using _profile = { [Symbol.dispose]() { profile.release(); } };
+  using peer = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+    createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+  peer.authority.runs.enqueue(runRecordOf({ seed: 897, enqueuedAt: NOW }));
+}
+
+it.each([["digest", "confined"], ["overflow", "corrupt"]] as const)("classifies %s as %s before and after a peer commit", async (damage, kind) => {
+  const { inspectNativeAuthority } = await import("../../../../src/backend/storage/sqlite/authority-inspection.js");
+  const { inspectRunDamage } = await import("../../../../src/backend/storage/sqlite/authority-run-damage.js");
+  const fixture = await createBoundProfileFixture();
+  try {
+    const { profileId } = fixture.admission.profileBinding;
+    const { damaged } = await seedDamagedCheckpoint(fixture, true, damage);
+    using reader = new DatabaseSync(fixture.path, { readOnly: true, enableForeignKeyConstraints: true });
+    const expected = damage === "digest" ? { kind, runId: damaged.envelope.runId } : { kind };
+    const check = (stage: string) => {
+      reader.exec("BEGIN");
+      try { expect(inspectRunDamage(reader, () => inspectNativeAuthority(reader)), stage).toMatchObject(expected); }
+      finally { reader.exec("ROLLBACK"); }
+    };
+    check("before peer commit");
+    const version = reader.prepare("PRAGMA data_version").get()?.data_version;
+    if (damage === "digest") commitPeerRun(fixture, profileId);
+    else {
+      using peer = new DatabaseSync(fixture.path);
+      peer.exec(`PRAGMA user_version=${String(reader.prepare("PRAGMA user_version").get()?.user_version)}`);
+    }
+    expect(reader.prepare("PRAGMA data_version").get()?.data_version).not.toBe(version);
+    check("after peer commit");
+  } finally { await fixture.close(); }
+});
+
 it("reads live and archived runs after a peer commit while refusing the damaged run", async () => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
