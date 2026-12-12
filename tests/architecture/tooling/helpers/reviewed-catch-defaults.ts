@@ -161,7 +161,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/dashboard/surfaces/settings/providers/settings-protected-model.ts",
+    "path": "src/dashboard/surfaces/settings/providers/settings-protected-save.ts",
     "reason": "Only a before-effect refusal clears the attempt; unknown writes retain the exact attempt and draft and publish unconfirmed.",
     "statements": [
       {
