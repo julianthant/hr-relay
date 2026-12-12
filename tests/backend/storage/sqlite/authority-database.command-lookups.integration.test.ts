@@ -129,6 +129,7 @@ function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
+  let projectionDatabase: DatabaseSync | undefined;
   const projectedStatements = new Map<string, StatementSync>();
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
@@ -142,6 +143,7 @@ function observeLookups(passes = 1) {
       }
     }
     if (/\bAS lookup_json\b/u.test(sql)) {
+      projectionDatabase = this;
       statements.push(sql);
       const all = statement.all.bind(statement);
       statement.all = (...args) => {
@@ -172,7 +174,12 @@ function observeLookups(passes = 1) {
     }
     return statement;
   });
-  return { reads, statements, scans, projections, projectedStatements, checkBudget() {
+  return { reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
+    assert.ok(projectionDatabase);
+    const rows = prepare.call(projectionDatabase, "EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
+    const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
+    assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
+  }, checkBudget() {
     hydration.check(reads);
     assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
     const projected = new Set(projections);
@@ -325,6 +332,7 @@ it("reads archived and current lifecycle commands through the attached history i
     history.withAuthorityReadSnapshot(() => {
       history.dashboard.summaryWorkflows();
       assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
+      observed.checkArchiveScan();
     });
     assert.ok(observed.statements.length > 0 && observed.statements.every(sql => sql.trim().startsWith("WITH candidates")));
     const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(entry => entry.manifestId)];
