@@ -3,7 +3,7 @@ import type { WorkflowExplorerWire } from "../../models/dashboard/explorer.js";
 import type { ExplorerReviewSpec } from "../../models/dashboard/explorer-review-spec.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, type ErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { ExplorerQueries } from "../client/queries/explorer-queries.js";
-import { useDashboardCommandBinding } from "./client-context.js";
+import { useDashboardCommandBinding } from "./client-context-model.js";
 import { useSettingsRead } from "./settings-read-model.js";
 
 export type ExplorerWiringState =
@@ -14,7 +14,6 @@ export type ExplorerWiringState =
 
 const unavailableExplorerClient = {};
 
-/** The served review spec of one workflow, at the version the bootstrap catalog registers. `retry` reads it again. */
 export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplorer"> | undefined, workflowId: string | undefined, version?: number): Readonly<{ state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined }> {
   const descriptorHash = useDashboardCommandBinding()?.authority.epoch.bootstrap.descriptorHash;
   const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer");

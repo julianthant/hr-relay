@@ -3,7 +3,7 @@ import { DASHBOARD_BUILD_STAMP_META, DashboardBuildStampSchema, environmentLabel
 import { DashboardClientError } from "../client/errors.js";
 import { FailureNotice } from "../ds/ui.js";
 import { failed, loaded, LOADING, type AsyncResource } from "../state/async-resource.js";
-import { useDashboardClient } from "../state/client-context.js";
+import { useDashboardClient } from "../state/client-context-model.js";
 
 function readBuildStamp(root: ParentNode): DashboardBuildStamp {
   const content = root.querySelector(`meta[name="${DASHBOARD_BUILD_STAMP_META}"]`)?.getAttribute("content");

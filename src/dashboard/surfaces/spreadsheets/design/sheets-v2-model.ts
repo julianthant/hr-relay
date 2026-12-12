@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type SetStateAction } from 'react';
-import { useDashboardCommandBinding } from '../../../state/client-context.js';
+import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';

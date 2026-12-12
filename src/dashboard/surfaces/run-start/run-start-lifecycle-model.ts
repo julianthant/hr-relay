@@ -3,7 +3,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../m
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/ui.js";
-import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context.js";
+import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { heldFingerprint, useRunDialogMachine, visibleRunDialog, type AuthorityCheck, type LaunchRecovery } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";

@@ -10,7 +10,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../m
 import type { DashboardClient } from "../../client/index.js";
 import type { CommandExecutor, CommandOutcome, CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import { serverLocalDay } from "../shell/date-navigation-model.js";
-import { useDashboardCommandBinding } from "../../state/client-context.js";
+import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;

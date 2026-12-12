@@ -17,7 +17,8 @@ import { composeSettings } from "../../../../src/backend/app/composition/dashboa
 import { buildSettingsEditor } from "../../../../src/backend/runs/queries/settings-editor.js";
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
-import { DashboardClientProvider, useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";

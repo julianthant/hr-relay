@@ -5,7 +5,8 @@ import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
 import { RankedList,type DsRankedItem } from "../../../../src/dashboard/ds/primitives/primitives-data.js";
 import { Checkbox,RadioGroup,SecretField } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
-import { Disclosure,DsBodyScope } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { DsBodyScope } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { Disclosure } from "../../../../src/dashboard/ds/primitives/primitives-surface.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;

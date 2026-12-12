@@ -24,7 +24,7 @@ import {useCallback,useContext,useEffect,useMemo,useRef,useState } from "react";
 
 
 import { Button,FailureNotice,EmptyState,ToastProvider,TooltipProvider,useDemoTheme } from "../ds/ui.js";
-import { useDashboardClient } from "../state/client-context.js";
+import { useDashboardClient } from "../state/client-context-model.js";
 import { useBootstrap } from "../state/use-bootstrap.js";
 
 

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it,vi } from "vitest";
-import { ToastProvider,useToasts } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/primitives/primitives-toast.js";
+import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }

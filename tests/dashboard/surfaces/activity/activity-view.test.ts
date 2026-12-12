@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/primitives-status.js';
+import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/status-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

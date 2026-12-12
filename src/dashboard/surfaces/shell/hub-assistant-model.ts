@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react';
-import { useDashboardClient } from '../../state/client-context.js';
+import { useDashboardClient } from '../../state/client-context-model.js';
 import { useSpreadsheetWiringAdapter } from '../../state/spreadsheet-wiring-adapter.js';
 import { spreadsheetChatRegistrationPort, type SpreadsheetFileReference } from '../spreadsheets/spreadsheet-chat-registration-model.js';
 import { spreadsheetSaveMatches } from '../spreadsheets/spreadsheet-editor-model.js';
