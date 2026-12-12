@@ -114,10 +114,9 @@ function projectionOptions(deps: QueueDependencies, { database, admission }: Que
   const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
     summaries: { ...composeQueueSummaries(history), activity: () => { throw new Error("queue-day-bench-activity-unserved"); } } };
   const appVersion = z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))).version;
-  const options = { database: history, stateRoot: admission.stateRoot, clock: systemClock, appVersion,
+  return { database: history, stateRoot: admission.stateRoot, clock: systemClock, appVersion,
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)), ledger: createTransactionHistory(history.authority),
     descriptors, reader: servedReader, listNotifications: composeNotificationReads(database, history).list, workerMembers: () => [] };
-  return options;
 }
 
 function laneReadPath(deps: QueueDependencies, { admission, database }: QueueStore, readDay: string): z.infer<typeof BuildPhasesSchema> {
@@ -148,7 +147,6 @@ async function compareReads(deps: QueueDependencies, store: QueueStore, requeste
   const { createOperatorProjection, createDashboardReadHost } = deps;
   const { admission, database } = store;
   const options = projectionOptions(deps, store);
-  const history = options.database;
   const folding = performance.now();
   const local = createOperatorProjection(options);
   local.ingestAuthority();
@@ -161,7 +159,7 @@ async function compareReads(deps: QueueDependencies, store: QueueStore, requeste
   const serializing = performance.now();
   JSON.stringify(today);
   const requestThread = { foldMs: coldFoldMs, buildMs: requestThreadBuildMs, serializeMs: performance.now() - serializing };
-  const timelineHighWater = history.authority.timelineEvents.highWaterMark();
+  const timelineHighWater = options.database.authority.timelineEvents.highWaterMark();
   const laneReadPathHere = laneReadPath(deps, store, day);
   await delay(SETTLE_MS);
   const booting = performance.now();
@@ -185,14 +183,16 @@ async function compareReads(deps: QueueDependencies, store: QueueStore, requeste
       main.stampDay(day, first, first.dispatchCursor);
       stampMs.push(performance.now() - stamping);
     }
-    const served = await sampleRoutes(deps, main, day);
-    const laneWorkerAndTransferMs = laneBuildMs - laneReadPathHere.buildMs - laneReadPathHere.serializeMs;
-    return RunSchema.parse({ day, dayRuns: today.queueSurfaces.length, timelineHighWater, laneReadyMs, coldFoldMs, foldBeforeReady, laneDayBuilt,
-      laneBuildMs, requestThreadBuildMs, stampMs, ...served, phases: { requestThread, laneReadPathHere, laneWorkerAndTransferMs } });
+    return await sampleRoutes(deps, main, day, served => {
+      const laneWorkerAndTransferMs = laneBuildMs - laneReadPathHere.buildMs - laneReadPathHere.serializeMs;
+      return RunSchema.parse({ day, dayRuns: today.queueSurfaces.length, timelineHighWater, laneReadyMs, coldFoldMs, foldBeforeReady, laneDayBuilt,
+        laneBuildMs, requestThreadBuildMs, stampMs, ...served, phases: { requestThread, laneReadPathHere, laneWorkerAndTransferMs } });
+    });
   } finally { await lanes.close(); }
 }
 
-async function sampleRoutes(deps: QueueDependencies, main: ReturnType<QueueDependencies["createOperatorProjection"]>, day: string) {
+async function sampleRoutes(deps: QueueDependencies, main: ReturnType<QueueDependencies["createOperatorProjection"]>, day: string,
+  validate: (served: Pick<Run, "failedResponses" | "get" | "sse" | "bodyBytes">) => Run) {
   const { createDashboardStreamHub, Hono, registerQueueRoutes, registerShellRoutes, getRequestListener } = deps;
   const hub = createDashboardStreamHub({ projection: main, backfillGaps: { detected: () => Promise.reject(new Error("queue-day-bench-gap")) } });
   const app: DashboardApp = new Hono();
@@ -212,7 +212,7 @@ async function sampleRoutes(deps: QueueDependencies, main: ReturnType<QueueDepen
       if (streamed.result) sse.push({ wallMs: streamed.wallMs, stallMs: streamed.stallMs });
       else failedResponses += 1;
     }
-    return { failedResponses, sse, get, bodyBytes };
+    return validate({ failedResponses, sse, get, bodyBytes });
   } finally { hub.close(); await new Promise(resolve => server.close(resolve)); }
 }
 
