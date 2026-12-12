@@ -243,7 +243,7 @@ function unwrapRunReply(body: string, receipt = false) {
 }
 
 export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
-  signal?: AbortSignal, tab?: string): string | Promise<string> {
+  { signal, tab }: { signal?: AbortSignal; tab?: string } = {}): string | Promise<string> {
   if (hasRunDetailReadLane(deps)) {
     return requestRunRead(deps, { kind: "attempt-history", runId: RunIdSchema.parse(runId), request }, signal, tab)
       .then(body => body ?? JSON.stringify(attemptHistoryOf(deps).read(runId, request)));
