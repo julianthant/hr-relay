@@ -1,4 +1,3 @@
-/** Kuali Build — the Action List, read as a DOCUMENT → ACTION resolver: strictly read-only, with the action id on the page as the row's own link href. */
 import { z } from "zod";
 import { IsoInstantSchema, PageStateIdSchema, ScreenIdSchema } from "../../rules/identity/ids.js";
 import { ElementIdSchema, ObservationIdSchema } from "../../rules/identity/ids.js";
@@ -22,51 +21,37 @@ export const KUALI_ACTION_LIST_MATCHED_NUMBER = ObservationIdSchema.parse(
   "kuali.action-list.matched-document-number",
 );
 
-/** The Kuali Build space id, 24 hex — the same shape the deep link carries. */
 export const KualiSpaceIdSchema = z.string().regex(
   /^[0-9a-f]{24}$/u,
   "Kuali space id must be 24 hex characters",
 );
 
-/** ONE Action-List link, verbatim; `href` is nullable because an anchor without one is a REAL rendering. */
 export const KualiActionListLinkSchema = z.strictObject({
-  /** The link's accessible name, trimmed. */
   name: z.string(),
-  /** The `href` attribute exactly as the page carried it, or `null` when absent. */
   href: z.string().nullable(),
 });
 export type KualiActionListLink = z.infer<typeof KualiActionListLinkSchema>;
 
-/** What the driver saw after filtering the Action List to one document number; it states what is on the page and decides nothing. */
 export const KualiActionListObservationSchema = z.strictObject({
   pageStateId: z.literal(KUALI_ACTION_LIST_READY),
-  /** The space whose Action List was read — the path prefix every href must carry. */
   space: KualiSpaceIdSchema,
-  /** The number the run asked for, echoed so a stored observation explains itself. */
   requestedDocumentNumber: KualiDocumentNumberSchema,
-  /** Every link whose accessible name is EXACTLY the requested number (anchored). */
   matchedLinks: z.array(KualiActionListLinkSchema),
-    /* Every bare-number link the filtered list rendered, in page order and with duplicates kept; on a miss it is what the refusal shows the operator, because the Action List search returns neighbours. */
   listedDocumentNumbers: z.array(z.string()),
   observedAt: IsoInstantSchema,
 });
 export type KualiActionListObservation = z.infer<typeof KualiActionListObservationSchema>;
 
-/** The resolved address, and the evidence it was read from. */
 export const KualiActionResolutionSchema = z.strictObject({
   pageStateId: z.literal(KUALI_ACTION_LIST_READY),
-  /** The number proved by the link's OWN accessible name, anchored. */
   documentNumber: KualiDocumentNumberSchema,
   actionId: KualiActionIdSchema,
-  /** The `href` the id was parsed out of, verbatim, so the parse is auditable. */
   actionHref: z.string().min(1),
-  /** How many links carried this number. TWO is the ordinary Action-List row. */
   matchedLinkCount: z.number().int().min(1),
   observedAt: IsoInstantSchema,
 });
 export type KualiActionResolution = z.infer<typeof KualiActionResolutionSchema>;
 
-/** The verdict; every negative names itself, and there is no arm that answers with an action id the page did not show. */
 export const KualiActionResolutionVerdictSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), resolution: KualiActionResolutionSchema }),
   z.strictObject({
@@ -90,7 +75,6 @@ export const KualiActionResolutionVerdictSchema = z.discriminatedUnion("state", 
 ]);
 export type KualiActionResolutionVerdict = z.infer<typeof KualiActionResolutionVerdictSchema>;
 
-/** Parse an Action-List href into its action id; the whole path is required to match the documented action-link shape. */
 export function parseKualiActionHref(
   href: string,
   space: string,
@@ -100,7 +84,6 @@ export function parseKualiActionHref(
   const expected = `/build/space/${space}/actions/`;
   if (!path.startsWith(expected)) return undefined;
   const rest = path.slice(expected.length);
-  // Accept the same action's /view redirect; no other route suffix is valid.
   const segments = rest.split("/");
   const candidate = segments[0];
   if (candidate === undefined) return undefined;
@@ -110,12 +93,10 @@ export function parseKualiActionHref(
   return parsed.success ? parsed.data : undefined;
 }
 
-/** An href that is neither an absolute path nor an absolute URL is an address this module cannot read; the check ASKS the question rather than throwing it. */
 function safePathname(href: string): string | undefined {
   return URL.canParse(href) ? new URL(href).pathname : undefined;
 }
 
-/** Decide what the observation means: pure, exhaustive, and refusal-first; two links for one document is the ORDINARY row, and two DISTINCT action ids is the refusal. */
 export function classifyKualiActionResolution(
   observation: KualiActionListObservation,
 ): KualiActionResolutionVerdict {
@@ -144,6 +125,11 @@ export function classifyKualiActionResolution(
         + "there is nothing else to read it from",
     });
   }
+  return resolveLinkedActions(observation, hrefs);
+}
+
+function resolveLinkedActions(observation: KualiActionListObservation, hrefs: string[]): KualiActionResolutionVerdict {
+  const requested = observation.requestedDocumentNumber;
   const parsed = observation.matchedLinks.map(({ href }) => ({
     href: href ?? "",
     actionId: parseKualiActionHref(href ?? "", observation.space),
@@ -193,7 +179,6 @@ export function classifyKualiActionResolution(
   });
 }
 
-/** The driver operation the resolve task calls. */
 export const ReadActionListForDocumentOperationSchema = z.custom<(
   input: Readonly<{ documentNumber: string }>,
 ) => Promise<KualiActionListObservation>>((value) => typeof value === "function");

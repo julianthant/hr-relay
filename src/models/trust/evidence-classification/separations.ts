@@ -2,476 +2,181 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { gateResult, open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
-const KRONOS_TIMECARD_INPUT = workflowInput("separations-kronos-timecard");
-const KRONOS_TIMECARD_RESULT = workflowResult("separations-kronos-timecard");
-const KRONOS_SEARCH = taskOutput("new-kronos/search-employee");
-const KRONOS_TIMECARD = taskOutput("new-kronos/read-separation-timecard");
-const KUALI_READ_INPUT = workflowInput("separations-kuali-read");
-const KUALI_READ_RESULT = workflowResult("separations-kuali-read");
-const KUALI_SEPARATION = taskOutput("kuali/read-separation-document");
-const KUALI_ACTION_SEARCH = taskOutput("kuali/search-separation-action");
-const TERMINATION_TYPE = taskOutput("workflow:separations/match-termination-type");
-const IDENTITY_CHECK_INPUT = workflowInput("separations-identity-check");
-const IDENTITY_CHECK_RESULT = workflowResult("separations-identity-check");
-const JOB_SUMMARY = taskOutput("ucpath/read-job-summary");
-const MATCH_IDENTITY = taskOutput("workflow:separations/match-identity");
-const VERIFY_IDENTITY_APPROVAL = taskOutput("workflow:separations/verify-identity-approval");
-const IDENTITY_APPROVAL_GATE = gateResult("separations-identity-check", "identity-approval");
-const UCPATH_TERMINATION_INPUT = workflowInput("separations-ucpath-termination");
-const UCPATH_TERMINATION_RESULT = workflowResult("separations-ucpath-termination");
-const UCPATH_TERMINATION_GATE = gateResult("separations-ucpath-termination", "identity-approval");
-const UCPATH_MATCH_TERMINATION = taskOutput("ucpath/match-existing-termination");
-const UCPATH_MATCH_SWEEP = taskOutput("ucpath/match-pending-terminations");
-const UCPATH_STAGE_TERMINATION = taskOutput("ucpath/stage-termination");
-const UCPATH_CREATE_TERMINATION = taskOutput("ucpath/create-termination");
-const UCPATH_STAGE_SWEEP = taskOutput("ucpath/stage-pending-termination-sweep");
-const UCPATH_DELETE_PENDING = taskOutput("ucpath/delete-pending-terminations");
-const UCPATH_VERIFY_TERMINATION = taskOutput("ucpath/verify-termination");
-const UCPATH_VERIFY_SWEEP = taskOutput("ucpath/verify-pending-terminations-cleared");
-const UCPATH_PENDING_SET = taskOutput("ucpath/read-pending-termination-set");
-const UCPATH_FINDINGS = taskOutput("ucpath/read-transaction-findings");
-const UCPATH_FILING_PRESENCE = taskOutput("ucpath/verify-termination-filing-present");
-const KUALI_FINALIZATION_INPUT = workflowInput("separations-kuali-finalization");
-const KUALI_FINALIZATION_RESULT = workflowResult("separations-kuali-finalization");
-const KUALI_FINALIZATION_GATE = gateResult("separations-kuali-finalization", "identity-approval");
-const DEPARTMENT_OPTION = taskOutput("workflow:separations/match-department-option");
-const KUALI_STAGE_FINALIZATION = taskOutput("kuali/stage-separation-finalization");
-const KUALI_SAVE_FINALIZATION = taskOutput("kuali/save-separation-finalization");
-const KUALI_MATCH_FINALIZATION = taskOutput("kuali/match-separation-finalization");
-const KUALI_VERIFY_FINALIZATION = taskOutput("kuali/verify-separation-finalization");
-const SEPARATIONS_INPUT = workflowInput("separations");
-const SEPARATIONS_RESULT = workflowResult("separations");
-const SEPARATIONS_GATE = gateResult("separations", "identity-approval");
-const SEPARATION_PLAN = taskOutput("workflow:separations/read-separation-plan");
-const SEPARATION_SUBJECT = taskOutput("workflow:separations/match-separation-subject");
-const ACTIVE_EMPLOYMENT = taskOutput("workflow:separations/match-active-employment");
-const SEPARATION_DATES = taskOutput("workflow:separations/read-separation-dates");
-const TERMINATION_RECEIPT = taskOutput("workflow:separations/verify-termination-receipt");
+type Group = [classify: typeof open, ...paths: string[]];
 
-/** The twelve values one finalization save writes, relative to a prefix, declared once in one place so the prepare, the proof and the verifier agree. */
-function finalizationFieldLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => `${prefix}.${path}`;
-  return [
-    ...person(scope, at("timekeeperName")),
-    ...open(scope, at("department"), at("payrollTitleCode"), at("payrollTitle"),
-      at("requestAcknowledged"), at("lastDayWorked"), at("separationDate"),
-      at("terminationEffectiveDate"),
-      at("submittedTerminationTemplate"), at("transactionNumber"), at("finalPay"),
-      at("timekeeperComments")),
-  ];
+function section(...groups: Group[]) {
+  return (scope: EvidenceValueScope, prefix = ""): unknown[] => groups.flatMap(([classify, ...paths]) =>
+    classify(scope, ...paths.map(path => prefix === "" ? path : `${prefix}.${path}`)));
 }
 
-/** The reload read-back's proof: the document, the person it displayed, the twelve fields. */
-function savedFinalizationLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...person(scope, at("observedEid")),
-    ...open(scope, at("kind"), at("actionId"), at("documentNumber"), at("source")),
-    ...finalizationFieldLeaves(scope, at("fields")),
-  ];
+function rows(scope: EvidenceValueScope, ...groups: Group[]): unknown[] {
+  return groups.flatMap(([classify, ...paths]) => classify(scope, ...paths));
 }
 
-/** The termination receipt PAIR — the person, plus the transaction it names. */
-function terminationProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...person(scope, at("emplId"), at("displayedName")),
-    ...open(scope, at("kind"), at("effectiveDate"), at("transactionId"),
-      at("approvalStatus"), at("source")),
-  ];
-}
+const finalizationFieldLeaves = section([person, "timekeeperName"], [open, "department", "payrollTitleCode", "payrollTitle",
+  "requestAcknowledged", "lastDayWorked", "separationDate", "terminationEffectiveDate", "submittedTerminationTemplate",
+  "transactionNumber", "finalPay", "timekeeperComments"]);
+const savedFinalizationLeaves = section([person, "observedEid"], [open, "kind", "actionId", "documentNumber", "source"],
+  [finalizationFieldLeaves, "fields"]);
+const terminationProofLeaves = section([person, "emplId", "displayedName"], [open, "kind", "effectiveDate", "transactionId",
+  "approvalStatus", "source"]);
+const sweepProofLeaves = section([person, "emplId"], [open, "kind", "version", "selectedTransactionIds",
+  "protectedTransactionIds", "setDigest", "scannedRowCount", "observedAt", "source"]);
+const filingPresenceLeaves = section([person, "emplId", "displayedName"], [open, "kind", "transactionId", "effectiveDate",
+  "approvalStatus", "observedAt", "source", "receiptDisposition", "authority"]);
 
-function sweepProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
+function separationDocumentLeaves(scope: EvidenceValueScope, prefix = ""): unknown[] {
+  const at = (path: string) => prefix === "" ? path : `${prefix}.${path}`;
+  const arms = (path: string, ...extra: string[]) => ["state", "reason", ...extra].map(leaf => at(`${path}.${leaf}`));
+  const text = (path: string) => arms(path, "value");
+  const date = (path: string) => arms(path, "value", "raw");
+  const names = ["employee.name", "employee.eid", "timekeeper.name"];
   return [
-    ...person(scope, at("emplId")),
-    ...open(
-      scope,
-      at("kind"),
-      at("version"),
-      at("selectedTransactionIds"),
-      at("protectedTransactionIds"),
-      at("setDigest"),
-      at("scannedRowCount"),
-      at("observedAt"),
-      at("source"),
-    ),
-  ];
-}
-
-function filingPresenceLeaves(scope: EvidenceValueScope, prefix = ""): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...person(scope, at("emplId"), at("displayedName")),
-    ...open(scope, at("kind"), at("transactionId"), at("effectiveDate"),
-      at("approvalStatus"), at("observedAt"), at("source"), at("receiptDisposition"),
-      at("authority")),
-  ];
-}
-
-/** Every leaf of the Kuali separation-document read, relative to a prefix; the read is a WIDE fixed schema whose fields carry `present`/`absent` arms. */
-function separationDocumentLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  const arms = (path: string, extra: readonly string[]): string[] =>
-    ["state", "reason", ...extra].map((leaf) => at(`${path}.${leaf}`));
-  const text = (path: string): string[] => arms(path, ["value"]);
-  const date = (path: string): string[] => arms(path, ["value", "raw"]);
-    /* A person field's ARM DISCRIMINATOR is not the person; the discriminator only says which arm the row took. */
-  const personText = (path: string): { open: string[]; identifying: string[] } => ({
-    open: [at(`${path}.state`), at(`${path}.reason`)],
-    identifying: [at(`${path}.value`)],
-  });
-  const employeeName = personText("employee.name");
-  const employeeEid = personText("employee.eid");
-  const timekeeperName = personText("timekeeper.name");
-  return [
-    // Transaction facts: the document's identity, the page state, the instant,
-    // and the form-type proof. None of them describes a person.
     ...open(scope, at("pageStateId"), at("actionId"), at("documentNumber"), at("observedAt"),
       at("formType.observed"), at("formType.matches")),
-    // The PERSON: the `value` leaf only (see `personText` above).
-    ...person(scope, ...employeeName.identifying, ...employeeEid.identifying,
-      ...timekeeperName.identifying),
-    ...open(scope, ...employeeName.open, ...employeeEid.open, ...timekeeperName.open),
-    // Job codes, divisions, locations and departments describe the transaction, not the person.
-    ...open(scope,
-      ...text("employee.employeeType"), ...text("employee.studentTitleCode"),
-      ...text("employee.division"), ...text("employee.location"),
-      ...text("separation.terminationType"),
-      ...date("separation.lastDayWorked"), ...date("separation.separationDate"),
-      ...text("separation.additionalComments"),
-      at("timekeeper.requestAcknowledged"),
-      ...text("timekeeper.comments"),
-      ...date("finalTransactions.terminationEffectiveDate"),
-      ...text("finalTransactions.department"),
-      ...text("finalTransactions.payrollTitleCode"), ...text("finalTransactions.payrollTitle"),
-      at("finalTransactions.submittedTerminationTemplate"),
-      ...arms("finalTransactions.transactionNumber", ["value", "raw"]),
-      ...text("finalTransactions.finalPay"),
-      // Option lists are ARRAYS, hence single leaves each.
-      at("options.terminationType"), at("options.division"), at("options.employeeType"),
+    ...person(scope, ...names.map(path => at(`${path}.value`))),
+    ...open(scope, ...names.flatMap(path => arms(path))),
+    ...open(scope, ...text("employee.employeeType"), ...text("employee.studentTitleCode"),
+      ...text("employee.division"), ...text("employee.location"), ...text("separation.terminationType"),
+      ...date("separation.lastDayWorked"), ...date("separation.separationDate"), ...text("separation.additionalComments"),
+      at("timekeeper.requestAcknowledged"), ...text("timekeeper.comments"), ...date("finalTransactions.terminationEffectiveDate"),
+      ...text("finalTransactions.department"), ...text("finalTransactions.payrollTitleCode"), ...text("finalTransactions.payrollTitle"),
+      at("finalTransactions.submittedTerminationTemplate"), ...arms("finalTransactions.transactionNumber", "value", "raw"),
+      ...text("finalTransactions.finalPay"), at("options.terminationType"), at("options.division"), at("options.employeeType"),
       at("options.studentTitleCode"), at("options.department"), at("options.finalPay")),
   ];
 }
 
-/** The job-summary CLASSIFICATION fold's leaves, relative to a prefix; `rows` is an array and therefore one leaf. */
-function jobClassificationLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...open(scope, at("disposition"), at("rowCount"), at("activeRowCount"),
-      at("inactiveRowCount"), at("unknownRowCount"), at("unreadableCells")),
-    ...population(scope, at("rows")),
-  ];
-}
+const jobClassificationLeaves = section([open, "disposition", "rowCount", "activeRowCount", "inactiveRowCount",
+  "unknownRowCount", "unreadableCells"], [population, "rows"]);
+const writePlanLeaves = section([person, "document.timekeeperName"], [open, "document.timekeeperName.kind",
+  "document.timekeeperName.name", "document.timekeeperName.inputPath", "document.timekeeperName.valueId",
+  "document.timekeeperName.profileId", "document.timekeeperName.sessionEpoch"], [open, "state", "reason",
+  "termination.terminationType", "termination.classification", "termination.template", "termination.reasonCode",
+  "termination.emplRecord", "termination.effectiveDate", "termination.lastDateWorked", "termination.initiatorComments",
+  "document.documentNumber", "document.department", "document.departmentCode", "document.ucpathDepartment",
+  "document.payrollTitleCode", "document.payrollTitle", "document.terminationEffectiveDate", "dates.kualiLastDayWorked",
+  "dates.lastDayWorked", "dates.lastDayWorkedChanged", "dates.kualiSeparationDate", "dates.separationDate",
+  "dates.separationDateChanged", "dates.separationDeterminingLeave", "dates.unclassifiedPayCodes", "dates.source"]);
+const reconciledDateLeaves = section([open, "lastDayWorked", "separationDate", "terminationEffectiveDate",
+  "kualiLastDayWorked", "kualiSeparationDate", "lastDayWorkedChanged", "separationDateChanged", "latestSickDate",
+  "firstHolidayDate", "latestHolidayDate", "separationDeterminingLeave", "unclassifiedPayCodes", "terminationComments",
+  "dateChangeComments", "source"]);
+const terminationReceiptLeaves = section([person, "emplId", "displayedName"], [open, "transactionNumber", "approvalStatus",
+  "effectiveDate", "disposition"]);
+const identityPacketLeaves = section([writePlanLeaves, "plan"], [person, "emplId", "documentEidText", "documentName",
+  "ucpathName", "nameSearch.candidate.eid", "nameSearch.candidate.name"], [population, "comparisons", "approvableEids",
+  "nameSearch.candidateEids"], [open, "protectedBindings", "documentNumber", "emplIdSource", "nameTier", "approvalShape",
+  "observedAt", "nameSearch.status", "nameSearch.candidate.department", "nameSearch.candidate.jobTitle",
+  "nameSearch.candidate.employeeStatus"], [jobClassificationLeaves, "jobs"]);
+const approvedSubjectLeaves = section([person, "emplId", "ucpathName"], [open, "authority", "chosenFrom", "evidenceDigest",
+  "nameTier", "approvalShape", "source"]);
 
-/** The identity decision packet's leaves; names and EIDs are the person, and the tiers, the shape and the disposition describe the DECISION. */
-/** The gate packet's WRITE PLAN block — both arms, because which one a run takes is decided by the descriptor and a receipt may not depend on that choice to be classifiable. */
-function writePlanLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => `${prefix}.${path}`;
-  return [
-    ...person(scope, at("document.timekeeperName")),
-    ...open(scope, at("document.timekeeperName.kind"), at("document.timekeeperName.name"),
-      at("document.timekeeperName.inputPath"), at("document.timekeeperName.valueId"),
-      at("document.timekeeperName.profileId"), at("document.timekeeperName.sessionEpoch")),
-    ...open(scope,
-      at("state"), at("reason"),
-      at("termination.terminationType"), at("termination.classification"),
-      at("termination.template"), at("termination.reasonCode"),
-      at("termination.emplRecord"), at("termination.effectiveDate"),
-      at("termination.lastDateWorked"), at("termination.initiatorComments"),
-      at("document.documentNumber"), at("document.department"),
-      at("document.departmentCode"), at("document.ucpathDepartment"),
-      at("document.payrollTitleCode"), at("document.payrollTitle"),
-      at("document.terminationEffectiveDate"),
-      at("dates.kualiLastDayWorked"), at("dates.lastDayWorked"),
-      at("dates.lastDayWorkedChanged"), at("dates.kualiSeparationDate"),
-      at("dates.separationDate"), at("dates.separationDateChanged"),
-      at("dates.separationDeterminingLeave"), at("dates.unclassifiedPayCodes"), at("dates.source")),
-  ];
-}
-
-/** The reconciled dates, relative to a prefix; dates, flags and pay-code names describe the TRANSACTION being filed, and the comment texts are what will be typed into UCPath and Kuali. */
-function reconciledDateLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return open(scope,
-    at("lastDayWorked"), at("separationDate"), at("terminationEffectiveDate"),
-    at("kualiLastDayWorked"), at("kualiSeparationDate"), at("lastDayWorkedChanged"),
-    at("separationDateChanged"), at("latestSickDate"), at("firstHolidayDate"),
-    at("latestHolidayDate"), at("separationDeterminingLeave"), at("unclassifiedPayCodes"),
-    at("terminationComments"), at("dateChangeComments"), at("source"));
-}
-
-/** §4c's receipt PAIR — the transaction it names, and the person it is about. */
-function terminationReceiptLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...person(scope, at("emplId"), at("displayedName")),
-    ...open(scope, at("transactionNumber"), at("approvalStatus"), at("effectiveDate"),
-      at("disposition")),
-  ];
-}
-
-function identityPacketLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...writePlanLeaves(scope, at("plan")),
-    ...person(scope, at("emplId"), at("documentEidText"), at("documentName"), at("ucpathName"),
-      at("nameSearch.candidate.eid"), at("nameSearch.candidate.name")),
-    ...population(scope, at("comparisons"), at("approvableEids"), at("nameSearch.candidateEids")),
-    ...open(scope, at("protectedBindings"), at("documentNumber"), at("emplIdSource"), at("nameTier"), at("approvalShape"),
-      at("observedAt"), at("nameSearch.status"), at("nameSearch.candidate.department"),
-      at("nameSearch.candidate.jobTitle"), at("nameSearch.candidate.employeeStatus")),
-    ...jobClassificationLeaves(scope, at("jobs")),
-  ];
-}
-
-/** The approved subject: one EID, one displayed name, and three decision facts. */
-function approvedSubjectLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  const at = (path: string): string => (prefix.length === 0 ? path : `${prefix}.${path}`);
-  return [
-    ...person(scope, at("emplId"), at("ucpathName")),
-    ...open(scope, at("authority"), at("chosenFrom"), at("evidenceDigest"), at("nameTier"), at("approvalShape"), at("source")),
-  ];
-}
+const identityGate = section([person, "eid"], [open, "decision", "chosenFrom", "evidenceDigest", "reason"]);
 
 export const separationsRows: readonly unknown[] = deepFreeze([
-        /* These describe the READ, not about the person, so they are open. */
-  ...person(KRONOS_TIMECARD_INPUT, "emplId", "expectedName"),
-  ...open(KRONOS_TIMECARD_INPUT, "rangeStart", "rangeEnd", "searchTimeoutMs"),
-
-        /* Whether the search was matched decides whether it was unambiguous, and it is answerable without naming anyone who was not selected. */
-  ...person(KRONOS_SEARCH, "query", "matched.displayName", "matched.employeeId"),
-  ...population(KRONOS_SEARCH, "candidates"),
-  ...open(KRONOS_SEARCH, "totalCount", "selectedCount", "panelContext"),
-
-        /* The rest describes the TRANSACTION; the date arrays are arrays, hence single leaves. */
-  ...person(KRONOS_TIMECARD, "subject.expectedEid", "subject.observedEmployeeId",
-    "subject.observedDisplayName"),
-  ...open(KRONOS_TIMECARD, "subject.observationId", "subject.matches",
-    "range.requestedStart", "range.requestedEnd", "range.observedLabel",
-    "range.observedStart", "range.observedEnd", "range.applied",
-    "grid.columnHeaders", "grid.scrollSteps", "grid.daysCovered", "grid.populatedRows",
-    "grid.lastPunchDate", "grid.punchDates", "grid.sickDates", "grid.holidayDates",
-    "grid.payCodeDays", "grid.unclassifiedPayCodes"),
-
-  /* separations-kronos-timecard terminal result */
-  ...person(KRONOS_TIMECARD_RESULT, "subject.expectedEid", "subject.observedEmployeeId",
-    "subject.expectedName", "subject.observedDisplayName"),
-  ...population(KRONOS_TIMECARD_RESULT, "search.candidates"),
-  ...open(KRONOS_TIMECARD_RESULT, "subject.nameSimilarity",
-    "window.requestedStart", "window.requestedEnd", "window.observedStart",
-    "window.observedEnd", "window.observedLabel", "window.daysCovered",
-    "timecard.lastPunchDate", "timecard.punchDates", "timecard.sickDates",
-    "timecard.holidayDates", "timecard.payCodeDays", "timecard.unclassifiedPayCodes",
-    "derived.lastPunchDate", "derived.latestLeaveDate", "derived.separationDateCandidate",
-    "derived.hasPunches", "search.totalCount", "search.panelContext"),
-
-  /* separations-kuali-read ingress. A document number and an action id name a
-     DOCUMENT, not a person, so both are open. */
-  ...open(KUALI_READ_INPUT, "actionId", "documentNumber"),
-
-        /* This describes the ADDRESS of a document, never a person: a document number, a workflow-step id, the link it was read from, and how many links carried it. */
-  ...open(KUALI_ACTION_SEARCH, "pageStateId", "documentNumber", "actionId", "actionHref",
+  ...rows(workflowInput("separations-kronos-timecard"), [person, "emplId", "expectedName"], [open, "rangeStart", "rangeEnd",
+    "searchTimeoutMs"]),
+  ...rows(taskOutput("new-kronos/search-employee"), [person, "query", "matched.displayName", "matched.employeeId"],
+    [population, "candidates"], [open, "totalCount", "selectedCount", "panelContext"]),
+  ...rows(taskOutput("new-kronos/read-separation-timecard"), [person, "subject.expectedEid", "subject.observedEmployeeId",
+    "subject.observedDisplayName"], [open, "subject.observationId", "subject.matches", "range.requestedStart",
+    "range.requestedEnd", "range.observedLabel", "range.observedStart", "range.observedEnd", "range.applied",
+    "grid.columnHeaders", "grid.scrollSteps", "grid.daysCovered", "grid.populatedRows", "grid.lastPunchDate",
+    "grid.punchDates", "grid.sickDates", "grid.holidayDates", "grid.payCodeDays", "grid.unclassifiedPayCodes"]),
+  ...rows(workflowResult("separations-kronos-timecard"), [person, "subject.expectedEid", "subject.observedEmployeeId",
+    "subject.expectedName", "subject.observedDisplayName"], [population, "search.candidates"], [open,
+    "subject.nameSimilarity", "window.requestedStart", "window.requestedEnd", "window.observedStart", "window.observedEnd",
+    "window.observedLabel", "window.daysCovered", "timecard.lastPunchDate", "timecard.punchDates", "timecard.sickDates",
+    "timecard.holidayDates", "timecard.payCodeDays", "timecard.unclassifiedPayCodes", "derived.lastPunchDate",
+    "derived.latestLeaveDate", "derived.separationDateCandidate", "derived.hasPunches", "search.totalCount",
+    "search.panelContext"]),
+  ...open(workflowInput("separations-kuali-read"), "actionId", "documentNumber"),
+  ...open(taskOutput("kuali/search-separation-action"), "pageStateId", "documentNumber", "actionId", "actionHref",
     "matchedLinkCount", "observedAt"),
-
-  /* kuali/read-separation-document — the whole form, one declaration. */
-  ...separationDocumentLeaves(KUALI_SEPARATION, ""),
-
-  /* workflow:separations/match-termination-type. A template and a reason code
-     describe the TRANSACTION being filed, not the person it is filed about. */
-  ...open(TERMINATION_TYPE, "terminationType", "classification", "template", "reasonCode",
-    "observedOptionCount"),
-
-  /* separations-kuali-read terminal result: the same form under `document.`,
-     plus the resolution under `termination.`. */
-  ...separationDocumentLeaves(KUALI_READ_RESULT, "document"),
-  ...open(KUALI_READ_RESULT, "termination.terminationType", "termination.classification",
-    "termination.template", "termination.reasonCode", "termination.observedOptionCount"),
-
-        /* EIDs are the PERSON; the document number, the source fork and the absent arm's own reason describe the READ, and an arm DISCRIMINATOR is not the person. */
-  ...person(IDENTITY_CHECK_INPUT, "employeeName", "emplId", "documentEid.value"),
-  ...open(IDENTITY_CHECK_INPUT, "documentNumber", "emplIdSource", "documentEid.state",
-    "documentEid.reason"),
-
-        /* The employment history is therefore one leaf, carried as a count with a sensitivity class rather than a redacted dump. */
-  ...person(JOB_SUMMARY, "emplId", "displayedName"),
-  ...population(JOB_SUMMARY, "jobRows"),
-  ...open(JOB_SUMMARY, "pageStateId", "rowCount", "observedAt",
-    "renderContext.entry", "renderContext.searchResultRows",
-    "renderContext.employmentInstances"),
-
-  /* workflow:separations/match-identity — the gate's decision packet. */
-  ...identityPacketLeaves(MATCH_IDENTITY, "packet"),
-  ...open(MATCH_IDENTITY, "evidenceDigest", "approvalRequired"),
-
-        /* These are carried forward past the gate so the terminal result has no pre-gate ancestry. */
-  ...open(VERIFY_IDENTITY_APPROVAL, "documentNumber"),
-  ...approvedSubjectLeaves(VERIFY_IDENTITY_APPROVAL, "approved"),
-  ...jobClassificationLeaves(VERIFY_IDENTITY_APPROVAL, "jobs"),
-
-        /* The operator decision; both arms are declared, because which arm a run took is decided at the gate and a receipt may not depend on that choice. */
-  ...person(IDENTITY_APPROVAL_GATE, "eid"),
-  ...open(IDENTITY_APPROVAL_GATE, "decision", "chosenFrom", "evidenceDigest", "reason"),
-
-  /* separations-identity-check terminal result */
-  ...open(IDENTITY_CHECK_RESULT, "documentNumber"),
-  ...approvedSubjectLeaves(IDENTITY_CHECK_RESULT, "approved"),
-  ...jobClassificationLeaves(IDENTITY_CHECK_RESULT, "jobs"),
-
-        /* An arm DISCRIMINATOR is not the person, and the termination half is all transaction facts: the dates, the empl record and the comment text describe WHAT is being filed. */
-  ...person(UCPATH_TERMINATION_INPUT, "employeeName", "emplId", "documentEid.value"),
-  ...open(UCPATH_TERMINATION_INPUT, "documentNumber", "emplIdSource", "documentEid.state",
-    "documentEid.reason", "terminationType.state", "terminationType.value",
-    "terminationType.reason", "observedTerminationTypeOptions", "emplRecord",
-    "effectiveDate", "lastDateWorked", "initiatorComments"),
-
-        /* Scoped by `(workflow, gate)`, so one workflow's declaration does not cover another's gate even with an identical payload schema: a second workflow must state its own answer. */
-  ...person(UCPATH_TERMINATION_GATE, "eid"),
-  ...open(UCPATH_TERMINATION_GATE, "decision", "chosenFrom", "evidenceDigest", "reason"),
-
-        /* The answer to the typed EID is therefore the PERSON; the reason-option list is a control capture and one leaf. */
-  ...person(UCPATH_STAGE_TERMINATION, "emplId", "observedName"),
-  ...population(UCPATH_STAGE_TERMINATION, "observedReasonOptions"),
-  ...open(UCPATH_STAGE_TERMINATION, "stagedPageState", "observedEmplRecord", "template",
-    "transactionDate", "effectiveDate", "resolvedReasonOption", "lastDateWorked",
-    "lastDateWorkedOverridden", "transactionIdDisplay", "observedAt"),
-
-  /* Transaction-lane beat ① probes. These points are the probe task's own
-     compact page report, not a copy of the eventual completion proof. */
-  ...person(UCPATH_MATCH_TERMINATION, "emplId"),
-  ...open(UCPATH_MATCH_TERMINATION, "state", "effectiveDate"),
-  ...person(UCPATH_MATCH_SWEEP, "emplId"),
-  ...open(UCPATH_MATCH_SWEEP, "state", "diagnostic.state", "diagnostic.banner",
-    "diagnostic.oldRowCount", "diagnostic.route", "diagnostic.iframeCount",
-    "diagnostic.errorRegionCount", "diagnostic.searchVisible", "diagnostic.searchEnabled",
-    "diagnostic.cause"),
-
-  /* ucpath/create-termination — the commit's own post-click read. */
-  ...terminationProofLeaves(UCPATH_CREATE_TERMINATION, "receipt"),
-
-  /* ucpath/stage-pending-termination-sweep — the ticked rows, before any click. */
-  ...person(UCPATH_STAGE_SWEEP, "emplId", "observedName"),
-  ...population(UCPATH_STAGE_SWEEP, "selected"),
-  ...open(UCPATH_STAGE_SWEEP, "stagedPageState", "observedAt"),
-
-  /* ucpath/delete-pending-terminations — the sweep commit's own post-click read. */
-  ...sweepProofLeaves(UCPATH_DELETE_PENDING, "cleared"),
-
-  /* Transaction-lane beat ⑥ read-backs. Separate task scopes are deliberate:
-     a verifier is the landing authority and cannot borrow its probe's table. */
-  ...person(UCPATH_VERIFY_TERMINATION, "emplId"),
-  ...open(UCPATH_VERIFY_TERMINATION, "state", "effectiveDate"),
-  ...person(UCPATH_VERIFY_SWEEP, "emplId"),
-  ...open(UCPATH_VERIFY_SWEEP, "state"),
-
-  /* Exact pending-set admission plus the fresh filing-presence precondition. */
-  ...person(UCPATH_PENDING_SET, "emplId"),
-  ...population(UCPATH_PENDING_SET, "eligible", "protected"),
-  ...open(UCPATH_PENDING_SET, "kind", "observedAt", "source"),
-  ...person(UCPATH_FINDINGS, "emplId"),
-  ...population(UCPATH_FINDINGS, "rows"),
-  ...open(UCPATH_FINDINGS, "state", "scannedRowCount", "completeness.state", "completeness.reason",
-    "completeness.reportedRowCount", "observedAt", "source"),
-  ...filingPresenceLeaves(UCPATH_FILING_PRESENCE),
-
-  /* separations-ucpath-termination terminal result */
-  ...open(UCPATH_TERMINATION_RESULT, "documentNumber", "pendingSweep.disposition",
-    "termination.disposition"),
-  ...approvedSubjectLeaves(UCPATH_TERMINATION_RESULT, "approved"),
-  ...sweepProofLeaves(UCPATH_TERMINATION_RESULT, "pendingSweep.proof"),
-  ...terminationProofLeaves(UCPATH_TERMINATION_RESULT, "termination.proof"),
-
-        /* The same split applies: the timekeeper is a person like every other name, and the dept id and description are UNIT facts, not person facts. */
-  ...person(KUALI_FINALIZATION_INPUT, "employeeName", "emplId", "documentEid.value",
-    "timekeeperName"),
-  ...open(KUALI_FINALIZATION_INPUT, "actionId", "documentNumber", "emplIdSource",
-    "documentEid.state", "documentEid.reason", "ucpathDeptId.state", "ucpathDeptId.value",
-    "ucpathDeptId.reason", "ucpathDepartment.state", "ucpathDepartment.value",
-    "ucpathDepartment.reason", "observedDepartmentOptions", "payrollTitleCode", "payrollTitle",
-    "lastDayWorked", "separationDate", "terminationEffectiveDate", "transactionNumber",
-    "transactionApprovalStatus",
-    "timekeeperComments", "observedExistingComments"),
-
-    /* The conditional name-only gate on this workflow's own scope. */
-  ...person(KUALI_FINALIZATION_GATE, "eid"),
-  ...open(KUALI_FINALIZATION_GATE, "decision", "chosenFrom", "evidenceDigest", "reason"),
-
-        /* Both spellings of the department are carried because the operator compares them; nothing here is a person. */
-  ...open(DEPARTMENT_OPTION, "option", "departmentCode", "optionDescription", "ucpathDepartment",
-    "observedOptionCount"),
-
-  /* kuali/stage-separation-finalization — the one staging pass, plus the
-     operator's undo record and §3.2's option capture. */
-  ...person(KUALI_STAGE_FINALIZATION, "observedEid"),
-  ...open(KUALI_STAGE_FINALIZATION, "stagedPageState", "actionId", "documentNumber",
-    "observedDepartmentOptions", "observedAt"),
-  ...finalizationFieldLeaves(KUALI_STAGE_FINALIZATION, "previousFields"),
-  ...finalizationFieldLeaves(KUALI_STAGE_FINALIZATION, "stagedFields"),
-
-  /* Kuali's beat-① probe and beat-⑥ reload read-back. */
-  ...open(KUALI_MATCH_FINALIZATION, "state", "documentNumber", "transactionNumber"),
-  ...open(KUALI_VERIFY_FINALIZATION, "state", "documentNumber", "transactionNumber"),
-
-  /* kuali/save-separation-finalization — the commit's CLAIM about what it
-     targeted. Beat ⑥ replaces it with the reload read-back's proof. */
-  ...savedFinalizationLeaves(KUALI_SAVE_FINALIZATION, "savedState"),
-
-  /* separations-kuali-finalization terminal result */
-  ...open(KUALI_FINALIZATION_RESULT, "documentNumber", "department.option",
-    "department.departmentCode", "finalization.disposition"),
-  ...approvedSubjectLeaves(KUALI_FINALIZATION_RESULT, "approved"),
-  ...savedFinalizationLeaves(KUALI_FINALIZATION_RESULT, "finalization.proof"),
-
-        /* This names one action id, the timekeeper who files it, the search bound, and how the document was reached — the READ, never the person. */
-  ...person(SEPARATIONS_INPUT, "timekeeperName", "timekeeperInitials", "operatorEmployeeId"),
-  ...open(SEPARATIONS_INPUT, "documentNumber", "searchTimeoutMs",
-    "reRead.ordinal", "reRead.reason"),
-
-    /* The conditional name-only gate on the composition's own scope — and here it
-     dominates three real writes across two systems. */
-  ...person(SEPARATIONS_GATE, "eid"),
-  ...open(SEPARATIONS_GATE, "decision", "chosenFrom", "evidenceDigest", "reason"),
-
-    /* Employee names identify people; dates and windows describe the read. */
-  ...person(SEPARATION_PLAN, "employeeName"),
-  ...open(SEPARATION_PLAN, "documentNumber", "kualiLastDayWorked", "kualiSeparationDate",
-    "asOfDate", "timecardWindow.start", "timecardWindow.end"),
-
-    /* EIDs and searched names identify people; source and candidate count describe the decision. */
-  ...person(SEPARATION_SUBJECT, "emplId", "searchedEmployeeId", "searchedName"),
-  ...open(SEPARATION_SUBJECT, "emplIdSource", "candidateCount"),
-
-    /* Employment records and job fields describe the appointment, not the person. */
-  ...open(ACTIVE_EMPLOYMENT, "rowIndex", "emplRecord", "hrStatus", "businessUnit",
-    "deptId.state", "deptId.value", "deptId.reason",
-    "department.state", "department.value", "department.reason",
-    "payrollTitleCode", "payrollTitle",
-    "effectiveDate.state", "effectiveDate.value", "effectiveDate.reason", "rowCount"),
-
-  /* workflow:separations/read-separation-dates — the write's payload. */
-  ...reconciledDateLeaves(SEPARATION_DATES, ""),
-
-    /* workflow:separations/verify-termination-receipt — the receipt pair, checked. */
-  ...terminationReceiptLeaves(TERMINATION_RECEIPT, ""),
-
-  /* separations terminal result — the whole composition's product. */
-  ...open(SEPARATIONS_RESULT, "documentNumber", "employment.emplRecord",
-    "employment.payrollTitleCode", "employment.payrollTitle",
-    "department.option", "department.departmentCode",
-    "dates.kualiLastDayWorked", "dates.lastDayWorked", "dates.kualiSeparationDate",
-    "dates.separationDate", "dates.terminationEffectiveDate",
-    "dates.lastDayWorkedChanged", "dates.separationDateChanged",
-    "pendingSweep.disposition", "finalization.disposition",
-      // The omitted arm of a write step: a closed state and the step key.
-    "pendingSweep.state", "pendingSweep.step", "finalization.state", "finalization.step"),
-  ...approvedSubjectLeaves(SEPARATIONS_RESULT, "approved"),
-  ...sweepProofLeaves(SEPARATIONS_RESULT, "pendingSweep.proof"),
-  ...terminationReceiptLeaves(SEPARATIONS_RESULT, "termination"),
-  ...savedFinalizationLeaves(SEPARATIONS_RESULT, "finalization.proof"),
-
-    /* Completion proofs, per commit contract, on the same `write-proof` scope the
-     task-output and terminal-result tables already use; the shape helpers are shared. */
-  ...terminationProofLeaves(writeProof("ucpath/create-termination"), ""),
-  ...sweepProofLeaves(writeProof("ucpath/delete-pending-terminations"), ""),
-  ...savedFinalizationLeaves(writeProof("kuali/save-separation-finalization"), ""),
+  ...separationDocumentLeaves(taskOutput("kuali/read-separation-document")),
+  ...open(taskOutput("workflow:separations/match-termination-type"), "terminationType", "classification", "template",
+    "reasonCode", "observedOptionCount"),
+  ...rows(workflowResult("separations-kuali-read"), [separationDocumentLeaves, "document"], [open,
+    "termination.terminationType", "termination.classification", "termination.template", "termination.reasonCode",
+    "termination.observedOptionCount"]),
+  ...rows(workflowInput("separations-identity-check"), [person, "employeeName", "emplId", "documentEid.value"], [open,
+    "documentNumber", "emplIdSource", "documentEid.state", "documentEid.reason"]),
+  ...rows(taskOutput("ucpath/read-job-summary"), [person, "emplId", "displayedName"], [population, "jobRows"], [open,
+    "pageStateId", "rowCount", "observedAt", "renderContext.entry", "renderContext.searchResultRows",
+    "renderContext.employmentInstances"]),
+  ...rows(taskOutput("workflow:separations/match-identity"), [identityPacketLeaves, "packet"], [open, "evidenceDigest",
+    "approvalRequired"]),
+  ...rows(taskOutput("workflow:separations/verify-identity-approval"), [open, "documentNumber"], [approvedSubjectLeaves,
+    "approved"], [jobClassificationLeaves, "jobs"]),
+  ...identityGate(gateResult("separations-identity-check", "identity-approval")),
+  ...rows(workflowResult("separations-identity-check"), [open, "documentNumber"], [approvedSubjectLeaves, "approved"],
+    [jobClassificationLeaves, "jobs"]),
+  ...rows(workflowInput("separations-ucpath-termination"), [person, "employeeName", "emplId", "documentEid.value"], [open,
+    "documentNumber", "emplIdSource", "documentEid.state", "documentEid.reason", "terminationType.state",
+    "terminationType.value", "terminationType.reason", "observedTerminationTypeOptions", "emplRecord", "effectiveDate",
+    "lastDateWorked", "initiatorComments"]),
+  ...identityGate(gateResult("separations-ucpath-termination", "identity-approval")),
+  ...rows(taskOutput("ucpath/stage-termination"), [person, "emplId", "observedName"], [population, "observedReasonOptions"],
+    [open, "stagedPageState", "observedEmplRecord", "template", "transactionDate", "effectiveDate", "resolvedReasonOption",
+    "lastDateWorked", "lastDateWorkedOverridden", "transactionIdDisplay", "observedAt"]),
+  ...rows(taskOutput("ucpath/match-existing-termination"), [person, "emplId"], [open, "state", "effectiveDate"]),
+  ...rows(taskOutput("ucpath/match-pending-terminations"), [person, "emplId"], [open, "state", "diagnostic.state",
+    "diagnostic.banner", "diagnostic.oldRowCount", "diagnostic.route", "diagnostic.iframeCount",
+    "diagnostic.errorRegionCount", "diagnostic.searchVisible", "diagnostic.searchEnabled", "diagnostic.cause"]),
+  ...terminationProofLeaves(taskOutput("ucpath/create-termination"), "receipt"),
+  ...rows(taskOutput("ucpath/stage-pending-termination-sweep"), [person, "emplId", "observedName"], [population, "selected"],
+    [open, "stagedPageState", "observedAt"]),
+  ...sweepProofLeaves(taskOutput("ucpath/delete-pending-terminations"), "cleared"),
+  ...rows(taskOutput("ucpath/verify-termination"), [person, "emplId"], [open, "state", "effectiveDate"]),
+  ...rows(taskOutput("ucpath/verify-pending-terminations-cleared"), [person, "emplId"], [open, "state"]),
+  ...rows(taskOutput("ucpath/read-pending-termination-set"), [person, "emplId"], [population, "eligible", "protected"],
+    [open, "kind", "observedAt", "source"]),
+  ...rows(taskOutput("ucpath/read-transaction-findings"), [person, "emplId"], [population, "rows"], [open, "state",
+    "scannedRowCount", "completeness.state", "completeness.reason", "completeness.reportedRowCount", "observedAt",
+    "source"]),
+  ...filingPresenceLeaves(taskOutput("ucpath/verify-termination-filing-present")),
+  ...rows(workflowResult("separations-ucpath-termination"), [open, "documentNumber", "pendingSweep.disposition",
+    "termination.disposition"], [approvedSubjectLeaves, "approved"], [sweepProofLeaves, "pendingSweep.proof"],
+    [terminationProofLeaves, "termination.proof"]),
+  ...rows(workflowInput("separations-kuali-finalization"), [person, "employeeName", "emplId", "documentEid.value",
+    "timekeeperName"], [open, "actionId", "documentNumber", "emplIdSource", "documentEid.state", "documentEid.reason",
+    "ucpathDeptId.state", "ucpathDeptId.value", "ucpathDeptId.reason", "ucpathDepartment.state", "ucpathDepartment.value",
+    "ucpathDepartment.reason", "observedDepartmentOptions", "payrollTitleCode", "payrollTitle", "lastDayWorked",
+    "separationDate", "terminationEffectiveDate", "transactionNumber", "transactionApprovalStatus", "timekeeperComments",
+    "observedExistingComments"]),
+  ...identityGate(gateResult("separations-kuali-finalization", "identity-approval")),
+  ...open(taskOutput("workflow:separations/match-department-option"), "option", "departmentCode", "optionDescription",
+    "ucpathDepartment", "observedOptionCount"),
+  ...rows(taskOutput("kuali/stage-separation-finalization"), [person, "observedEid"], [open, "stagedPageState", "actionId",
+    "documentNumber", "observedDepartmentOptions", "observedAt"], [finalizationFieldLeaves, "previousFields"],
+    [finalizationFieldLeaves, "stagedFields"]),
+  ...open(taskOutput("kuali/match-separation-finalization"), "state", "documentNumber", "transactionNumber"),
+  ...open(taskOutput("kuali/verify-separation-finalization"), "state", "documentNumber", "transactionNumber"),
+  ...savedFinalizationLeaves(taskOutput("kuali/save-separation-finalization"), "savedState"),
+  ...rows(workflowResult("separations-kuali-finalization"), [open, "documentNumber", "department.option",
+    "department.departmentCode", "finalization.disposition"], [approvedSubjectLeaves, "approved"], [savedFinalizationLeaves,
+    "finalization.proof"]),
+  ...rows(workflowInput("separations"), [person, "timekeeperName", "timekeeperInitials", "operatorEmployeeId"], [open,
+    "documentNumber", "searchTimeoutMs", "reRead.ordinal", "reRead.reason"]),
+  ...identityGate(gateResult("separations", "identity-approval")),
+  ...rows(taskOutput("workflow:separations/read-separation-plan"), [person, "employeeName"], [open, "documentNumber",
+    "kualiLastDayWorked", "kualiSeparationDate", "asOfDate", "timecardWindow.start", "timecardWindow.end"]),
+  ...rows(taskOutput("workflow:separations/match-separation-subject"), [person, "emplId", "searchedEmployeeId",
+    "searchedName"], [open, "emplIdSource", "candidateCount"]),
+  ...open(taskOutput("workflow:separations/match-active-employment"), "rowIndex", "emplRecord", "hrStatus", "businessUnit",
+    "deptId.state", "deptId.value", "deptId.reason", "department.state", "department.value", "department.reason",
+    "payrollTitleCode", "payrollTitle", "effectiveDate.state", "effectiveDate.value", "effectiveDate.reason", "rowCount"),
+  ...reconciledDateLeaves(taskOutput("workflow:separations/read-separation-dates")),
+  ...terminationReceiptLeaves(taskOutput("workflow:separations/verify-termination-receipt")),
+  ...rows(workflowResult("separations"), [open, "documentNumber", "employment.emplRecord", "employment.payrollTitleCode",
+    "employment.payrollTitle", "department.option", "department.departmentCode", "dates.kualiLastDayWorked",
+    "dates.lastDayWorked", "dates.kualiSeparationDate", "dates.separationDate", "dates.terminationEffectiveDate",
+    "dates.lastDayWorkedChanged", "dates.separationDateChanged", "pendingSweep.disposition", "finalization.disposition",
+    "pendingSweep.state", "pendingSweep.step", "finalization.state", "finalization.step"], [approvedSubjectLeaves,
+    "approved"], [sweepProofLeaves, "pendingSweep.proof"], [terminationReceiptLeaves, "termination"],
+    [savedFinalizationLeaves, "finalization.proof"]),
+  ...terminationProofLeaves(writeProof("ucpath/create-termination")),
+  ...sweepProofLeaves(writeProof("ucpath/delete-pending-terminations")),
+  ...savedFinalizationLeaves(writeProof("kuali/save-separation-finalization")),
 ]);

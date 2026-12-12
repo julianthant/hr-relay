@@ -1,4 +1,3 @@
-/** Delegation fan-out planning, replay verification, and joining; the fan-out is all-or-none — a plan is computed completely before anything is written. */
 import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
@@ -9,7 +8,6 @@ import { DelegationPolicySchema } from "./delegation-policy.js";
 import type { AnyWorkflowRef, ChildRunOutcome } from "./graph.js";
 import { parseAsSchemaOutput } from "../validation/schema-parse.js";
 
-/** One planned child: its stable item id and the exact input that produced it. */
 export interface PlannedChild<Target extends AnyWorkflowRef> {
   readonly childItemId: ItemId;
   readonly input: z.output<Target["input"]>;
@@ -23,7 +21,6 @@ export interface DelegationPlan<Target extends AnyWorkflowRef> {
   readonly join: "one" | "all" | "all-settled" | "none";
   readonly policy: DelegationPolicy;
   readonly children: readonly PlannedChild<Target>[];
-  /** Covers the edge, cardinality, join, policy, and every child id + input. */
   readonly planFingerprint: Fingerprint;
 }
 
@@ -44,17 +41,12 @@ export interface DelegationFanOutRequest<Target extends AnyWorkflowRef> {
   readonly cardinality: "one" | "many";
   readonly join: "one" | "all" | "all-settled" | "none";
   readonly policy: DelegationPolicy;
-  /** Raw bound value: one input for `cardinality:"one"`, an array for `"many"`. */
   readonly bound: unknown;
   readonly sourceRecordIds?: readonly (readonly StableRecordId[])[];
   readonly deriveChildItemId: (input: z.output<Target["input"]>) => ItemId;
 }
 
-/** Plan a fan-out completely, or throw; nothing here writes, and the caller performs the whole enqueue in one transaction. */
-export function planDelegationFanOut<Target extends AnyWorkflowRef>(
-  request: DelegationFanOutRequest<Target>,
-): DelegationPlan<Target> {
-  const policy = DelegationPolicySchema.parse(request.policy);
+function delegationInputs<Target extends AnyWorkflowRef>(request: DelegationFanOutRequest<Target>): readonly unknown[] {
   if (request.cardinality === "one" && Array.isArray(request.bound)) {
     throw new Error(`delegation edge ${request.edgeId} is cardinality "one" but bound an array`);
   }
@@ -67,11 +59,17 @@ export function planDelegationFanOut<Target extends AnyWorkflowRef>(
   }
 
   if (request.sourceRecordIds !== undefined && request.sourceRecordIds.length !== rawInputs.length) throw new Error("delegation-source-membership-count-mismatch");
+  return rawInputs;
+}
+
+export function planDelegationFanOut<Target extends AnyWorkflowRef>(
+  request: DelegationFanOutRequest<Target>,
+): DelegationPlan<Target> {
+  const policy = DelegationPolicySchema.parse(request.policy);
+  const rawInputs = delegationInputs(request);
   const children: PlannedChild<Target>[] = [];
   const seen = new Set<string>();
   for (const [index, raw] of rawInputs.entries()) {
-    // Parse BEFORE deriving identity: a child id derived from unvalidated input
-    // could key the dependency table off a value the child would later reject.
     const parsed = parseAsSchemaOutput<Target["input"]>(request.target.input, raw);
     const childItemId = ItemIdSchema.parse(request.deriveChildItemId(parsed));
     if (seen.has(childItemId)) {
@@ -92,7 +90,6 @@ export function planDelegationFanOut<Target extends AnyWorkflowRef>(
     });
   }
 
-  // Record empty fan-outs explicitly so joins receive an empty array.
   return {
     edgeId: request.edgeId,
     cardinality: request.cardinality,
@@ -116,7 +113,6 @@ export function delegationPlanFingerprint(identity: Readonly<{
   });
 }
 
-/** Replaying a `child-run` node re-plans and must land on exactly the stored manifest; attaching new children silently would orphan the old ones. */
 export function assertDelegationReplayMatches<Target extends AnyWorkflowRef>(
   stored: Readonly<{ edgeId: DelegationEdgeId; planFingerprint: Fingerprint }>,
   replanned: DelegationPlan<Target>,
@@ -140,7 +136,6 @@ export type DelegationJoin<Target extends AnyWorkflowRef> =
   | Readonly<{ state: "failed"; reason: string; outcomes: readonly ChildRunOutcome<Target>[] }>
   | Readonly<{ state: "blocked"; reason: string; outcomes: readonly ChildRunOutcome<Target>[] }>;
 
-/** Apply a join and its failure policy to the complete set of child outcomes; the caller must supply one outcome per planned child, in plan order. */
 export function joinDelegationOutcomes<Target extends AnyWorkflowRef>(
   plan: DelegationPlan<Target>,
   outcomes: readonly ChildRunOutcome<Target>[],
@@ -165,8 +160,6 @@ export function joinDelegationOutcomes<Target extends AnyWorkflowRef>(
   const notDone = outcomes.filter((outcome) => outcome.state !== "done");
   if (notDone.length === 0) return { state: "satisfied", outcomes };
 
-  // `all-settled` hands the parent the complete typed array and requires it to
-  // branch explicitly; the failure policy does not pre-empt that.
   if (plan.join === "all-settled") return { state: "satisfied", outcomes };
 
   const summary = notDone
@@ -182,7 +175,6 @@ export function joinDelegationOutcomes<Target extends AnyWorkflowRef>(
   }
 }
 
-/** The parent's own run id is never a legal child id — a run cannot delegate to itself. */
 export function assertChildRunIdentity(parentRunId: RunId, childRunId: RunId): void {
   if (parentRunId === childRunId) {
     throw new Error(`delegation cannot target the parent run ${parentRunId} as its own child`);
