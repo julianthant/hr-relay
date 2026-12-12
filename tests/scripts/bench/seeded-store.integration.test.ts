@@ -32,16 +32,16 @@ beforeEach(() => {
   };
 });
 
-it("counts owned stores without including concurrent workers' stores", () => {
+it("removes the seeded log probe store while preserving a concurrent peer", async () => {
   const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
-  const owned = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    expect(seededStores()).toEqual([basename(owned)]);
+    await withSeededStore(SIZE, async owned => {
+      expect(seededStores()).toEqual([basename(owned)]);
+      expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE state='terminal' AND dry_run=1")).toBe(1);
+    }, { signin: true, logPush: true });
+    expect(seededStores()).toEqual([]);
     expect(existsSync(peer)).toBe(true);
-  } finally {
-    rmSync(owned, { recursive: true, force: true });
-    rmSync(peer, { recursive: true, force: true });
-  }
+  } finally { rmSync(peer, { recursive: true, force: true }); }
 });
 
 function bench(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
