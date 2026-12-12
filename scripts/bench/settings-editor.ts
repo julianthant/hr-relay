@@ -15,7 +15,7 @@ const percentile = (values: readonly number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] ?? Number.NaN;
 };
 
-async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+export async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
   const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),

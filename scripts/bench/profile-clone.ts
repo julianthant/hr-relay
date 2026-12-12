@@ -219,7 +219,7 @@ export async function refuseBenchKeychainWrites(): Promise<void> {
   Entry.prototype.deletePassword = refuse;
 }
 
-export async function prepareBenchProfile(workspace: string) {
+export async function prepareBenchProfile(workspace: string, upgraded?: () => void) {
   const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
     { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }] = await Promise.all([
     import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
@@ -230,6 +230,7 @@ export async function prepareBenchProfile(workspace: string) {
   try {
     const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
     await upgradeRegisteredPersonStores(workspace, lock, host);
+    upgraded?.();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try { return await inspectBenchProfile(machine, workspace, host); }
     finally { machine.release(); }

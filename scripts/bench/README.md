@@ -62,11 +62,68 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 
 `dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
 
-Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
-the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
-carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
-evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes. `--seeded` and an installed
-copy use the same per-lane first-read gate, described with the G2 command below.
+A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
+evidence. Both data modes use the same per-lane first-read gate.
+
+## Operator speed profile
+
+Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
+profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
+
+On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command checks the
+holder against the calling Fleet session before the build and again before measuring. Missing
+or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
+The operator manages take and release separately. A standalone shell without Fleet session
+credentials cannot measure. For real data use the stopped, signed-in Development copy or the
+private snapshot described above. The command builds the dashboard itself.
+
+```sh
+npm run speed:profile
+npm run speed:profile -- --seeded --only restart --only quit
+npm run speed:profile -- --packaged --seeded
+```
+
+The default uses the backend bundle with Chromium. `--packaged` builds the native Mac app for
+this architecture and instruments a private copy of its Electron shell and Node sidecar. It disables
+updates, refuses workflow starts and measures in the app window. Both modes use private stores.
+`--seeded` accepts the checkpoint size options. Repeat `--only` to select rows. Startup, screen
+and shutdown probes share the checkpoint walk. The idle window and log push run only when selected.
+
+The command prints the head SHA, host load at start and peak, and one table. A private
+`report.json` contains the data mode, sources, observations, percentiles, counts, verdicts and
+upgrade stages. The command prints its path. A missed target or missing required sample fails
+the run. A current store reports upgrade admission as **unmeasured (no pending upgrade)**.
+Five timed launches follow first use. Each timed launch opens each screen and makes three
+warm passes. The limits come from `speed-profile-report.ts`.
+
+| Metric | Measurement | Target |
+| --- | --- | --- |
+| `app-ready` | Packaged launch until the Log in button is visible, with `--packaged` only | Under 3 s |
+| `backend-ready` | Launcher start to backend ready | p95 ≤ 1,000 ms |
+| `warm-start` | Launcher start to dashboard BFF listening after upgrade preparation | Under 3 s |
+| `restart` | Previous SIGTERM through backup completion and the next launch to backend ready | Under 3 s |
+| `upgrade-admission` | Real pending upgrade on the private clone, from admission to backup closure. Each startup upgrade stage runs to the next marker or end of preparation | Under 5 s for admission |
+| `click` | Warm Assistant launcher click to painted conversation | p95 ≤ 100 ms |
+| `first-read` | First visible read per checkpoint screen, including Queue | p95 ≤ 1,000 ms |
+| `warm-read` | Later visible reads per screen | p95 ≤ 150 ms |
+| `day-snapshot` | First day request to serialized snapshot, with deferred month counts confirmed afterward | p95 ≤ 300 ms |
+| `entry-evaluation` | Start to end of the built dashboard entry module body in the browser | Under 50 ms |
+| `authority-open` | Selected authority open on the backend main thread, counting thread CPU across the asynchronous open | Under 50 ms |
+| `list-turn` | Synchronous canonical run-list page reads after ready | Under 50 ms |
+| `settings-build` | G6 editor build CPU across 20 reads, each must build | Maximum ≤ 5 ms |
+| `backend-stall` | Longest checkpoint timer delay from ready to SIGTERM | None over 50 ms |
+| `browser-stall` | Longest browser long task in the checkpoint walk | None over 50 ms |
+| `idle-stall` | Backend timer lateness in ten minutes without a client | None over 20 ms |
+| `idle-cpu` | Whole backend process CPU over that window as a percentage of one core | Mean under 2% |
+| `rss-ready` | Backend resident memory at ready | p95 ≤ 700 MiB |
+| `rss-added` | Peak resident memory above ready through quit | p95 ≤ 600 MiB |
+| `log-delivery` | One-window G4 batch start to receipt of all ordered notes | Maximum ≤ 500 ms |
+| `log-publication` | Longest synchronous publication for that batch | Maximum ≤ 20 ms |
+| `quit` | SIGTERM to backend exit | p95 ≤ 10,000 ms |
+
+The log probe requires a terminal native dry run on the clone. The seeded profile adds a
+synthetic one for this probe. Run Detail ends at the first log row on a seeded store and the
+first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.
 
 ## Dashboard checkpoint
 
@@ -131,12 +188,11 @@ is kept when a finisher does not finish.
 
 ### Seeded checkpoint and comparison
 
-Per-ticket speed timings run the checkpoint on a seeded store. It builds a disposable Development store at the current
+The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
-The timing window on the Mac still applies; Development-copy custody does not. The real-data checkpoint on a copy stays
-for final acceptance (#2531).
+The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3

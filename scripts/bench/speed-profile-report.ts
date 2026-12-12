@@ -35,10 +35,7 @@ export const speedTargets = {
 };
 
 export type Metric = keyof typeof speedTargets;
-const MetricSchema = z.enum(speedTargetsKeys());
-function speedTargetsKeys() {
-  return Object.keys(speedTargets).filter((key): key is Metric => Object.hasOwn(speedTargets, key));
-}
+const MetricSchema = z.enum(Object.keys(speedTargets).filter((key): key is Metric => Object.hasOwn(speedTargets, key)));
 
 export function speedOptions(args: string[]) {
   const { values } = parseArgs({ args, options: { ...SEEDED_OPTIONS, packaged: { type: "boolean" }, only: { type: "string", multiple: true } } });
@@ -53,9 +50,14 @@ export function speedOptions(args: string[]) {
 
 export type SpeedOptions = ReturnType<typeof speedOptions>;
 
+function speedUnit(metric: Metric) {
+  if (metric.startsWith("rss-")) return "MiB";
+  return metric === "idle-cpu" ? "%" : "ms";
+}
+
 export function speedRow(metric: Metric, values: readonly number[], screen?: string) {
   const { source, limit, statistic, strict } = speedTargets[metric];
-  const unit = metric.startsWith("rss-") ? "MiB" : metric === "idle-cpu" ? "%" : "ms";
+  const unit = speedUnit(metric);
   const { p50, p95, range } = percentiles(values);
   const observed = statistic === "p95" ? p95 : statistic === "max" ? range[1] : values.reduce((sum, value) => sum + value, 0) / values.length;
   const valid = values.every(value => Number.isFinite(value) && value >= 0 && (metric !== "settings-build" || value > 0));

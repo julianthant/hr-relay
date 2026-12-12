@@ -162,7 +162,7 @@ function isReadyMessage(message: unknown): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === "hrauto-dashboard-ready";
 }
 
-function startCheckpointProbe(directory: string): void {
+function startCheckpointProbe(directory: string, onReady?: () => void): void {
   const profiled = checkpointProbeMode(directory) === "profiled";
   const profile = profiled ? startBackendProfile(directory) : undefined;
   const heap = createHeapProbe({ directory, profiled });
@@ -175,6 +175,7 @@ function startCheckpointProbe(directory: string): void {
     if (ready !== undefined) return;
     sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS, systemClock.monotonicMs());
     ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
+    onReady?.();
     peak = ready.rss;
     void heap.ready(ready.rss);
     timer = setInterval(() => {
@@ -214,7 +215,8 @@ const entryPath = process.argv[1];
 if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHECKPOINT_SERVE_ENTRY}.js` : pathToFileURL(entryPath).href === import.meta.url)) {
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
-    startCheckpointProbe(directory);
+    const speed = existsSync(join(directory, "speed-mode")) ? await import("./speed-profile-backend.js") : undefined;
+    startCheckpointProbe(directory, speed?.startSpeedProbe(directory));
     if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }, { currentBuildId, PARENT_BUILD_ID_ENV }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js"), import("../../src/backend/runtime/build-id.js")]);

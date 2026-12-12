@@ -15,6 +15,7 @@ export interface BenchBrowserSession {
   readonly page: Page;
   readonly origin: string;
   readonly signal: AbortSignal;
+  readonly sessionToken?: string;
 }
 
 export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: string) => Promise<T>): Promise<T> {
@@ -34,16 +35,18 @@ export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: stri
   } finally { rmdirSync(directory); }
 }
 
-async function openBenchmarkBrowser({ workspace, origin, profileId, signal, seeded }: {
+export async function openBenchmarkBrowser({ workspace, origin, profileId, signal, seeded, existing }: {
+  existing?: BrowserContext;
   workspace: string; origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
 }, acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
   const [{ createDashboardClient }, { operatorCredentials, resumeKey }, { DEFAULT_BROWSER_LAUNCHER }] = await Promise.all([
     import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
     import("../../src/backend/runtime/browser/native-browser.js"),
   ]);
-  let proof: string | undefined;
+  let proof: string | undefined, sessionToken: string | undefined;
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
+    if (response.ok) sessionToken = response.headers.get("x-relay-session") ?? sessionToken;
     if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
     return response;
   } });
@@ -54,7 +57,7 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal, seed
     throw new Error("bench-browser-sign-in-refused");
   }
   const directory = join(workspace, "dashboard-browser");
-  const context = await DEFAULT_BROWSER_LAUNCHER.launch({ headless: true, nativeOnly: true, timeoutMs: 60_000,
+  const context = existing ?? await DEFAULT_BROWSER_LAUNCHER.launch({ headless: true, nativeOnly: true, timeoutMs: 60_000,
     profileDirectory: directory, downloadsPath: directory, acceptDownloads: false, extensionDirectory: "",
     viewport: { width: 1280, height: 800 }, ownedProcess: acceptBrowser });
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -65,7 +68,7 @@ async function openBenchmarkBrowser({ workspace, origin, profileId, signal, seed
   await context.addInitScript(({ owner, key, value }) => {
     if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
   }, { owner: origin, key: resumeKey, value: proof });
-  return { context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
+  return { sessionToken, context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
 }
 
 function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: string; RELAY_PASSWORD: string }): SeededSignin {
@@ -83,6 +86,7 @@ export function benchServeEnvironment(workspace: string, seeded: boolean): NodeJ
 
 export async function withBenchBrowser<T>(input: {
   workspace: string; checkout: string; profileId: string; signal: AbortSignal; retainClone: () => void; probeSocket?: string;
+  speed?: import("./speed-profile-session.js").SpeedSession;
   serveEntry?: string; serveExecArgv?: readonly string[]; seeded?: SeededSignin;
 }, use: (session: BenchBrowserSession) => Promise<T>): Promise<T> {
   const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts", serveExecArgv = ["--import", "tsx"], seeded } = input;
@@ -111,6 +115,7 @@ export async function withBenchBrowser<T>(input: {
   let browser: OwnedBrowserProcess | undefined;
   try {
     const port = await ready.promise;
+    await input.speed?.connected(child, active);
     const origin = `http://127.0.0.1:${String(port)}`;
     return await use(await openBenchmarkBrowser({ workspace, origin, profileId, signal: active, seeded }, owned => { browser = owned; }));
   } finally {

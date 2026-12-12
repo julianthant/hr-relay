@@ -24,7 +24,7 @@ import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authori
 import { isDirectExecution } from "../test/scope-files.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 import { runReadBenchOnClone } from "./profile-clone.js";
-import { bindSeededWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
+import { bindSeededWorkspace, isSeededStoreWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 import { SeededStoreSizeSchema, seededSizeFromOptions, type SeededStoreSize, type SeededValues } from "./seeded-store-options.js";
 import { setSeededSignin } from "./seeded-store-signin.js";
 
@@ -141,9 +141,23 @@ function rebuildNativeSearch(database: DatabaseSync, now: string): void {
   while (result.state === "building") result = search.rebuild({ limit: 500 }, generation, now);
 }
 
+export function seedLogTarget(directory: string): void {
+  if (!isSeededStoreWorkspace(directory)) throw new Error("speed-profile-seeded-target-required");
+  const statePath = nativeStatePath(directory), now = systemClock.now();
+  const { runs } = seededRunRows(SeededStoreSizeSchema.parse({ runs: 1, pausedRuns: 0, timelineEntries: 2 }),
+    { now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+      profileId: basename(join(statePath, "..")), buildId: COPY_HISTORY_SEED_BUILD }, "succeeded");
+  const row = runs.find(candidate => candidate.run.envelope.dryRun);
+  if (row === undefined) throw new Error("speed-profile-log-template-missing");
+  insertRows(statePath, [row], now, "log");
+}
+
 function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date): void {
   const profileId = basename(join(statePath, ".."));
-  const templates = nativeTemplates(now, profileId, size);
+  insertRows(statePath, nativeTemplates(now, profileId, size), now, profileId);
+}
+
+function insertRows(statePath: string, templates: readonly Row[], now: Date, profileId: string): void {
   const database = new DatabaseSync(statePath);
   try {
     database.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");

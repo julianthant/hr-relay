@@ -1,0 +1,84 @@
+import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput, type ServeEntry } from "./dashboard-checkpoint-launch.js";
+import { checkpointMeasures, type CheckpointLaunch } from "./dashboard-checkpoint-report.js";
+import { CHECKPOINT_SCREENS } from "./dashboard-checkpoint-screens.js";
+import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
+import { speedPatch } from "./speed-profile-probes.js";
+import { speedRow, type Metric, type SpeedOptions } from "./speed-profile-report.js";
+import { SpeedSession, type Samples } from "./speed-profile-session.js";
+import { logTarget, observeUpgrade, settingsSamples, type Stage } from "./speed-profile-store.js";
+
+const checkpointNames = {
+  "backend-ready": "Launch to backend ready", "backend-stall": "Longest backend stall, ready to quit",
+  "browser-stall": "Longest browser long task", "rss-ready": "Backend RSS at ready",
+  "rss-added": "Backend RSS added, ready to quit (peak)", quit: "Quit time",
+} as const;
+
+function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Samples) {
+  const measures = new Map(checkpointMeasures(launches, CHECKPOINT_SCREENS).map(row => [row.name, row.samples]));
+  const values = (name: string) => {
+    const result = measures.get(name);
+    if (result === undefined) throw new Error(`speed-profile-checkpoint-measure-missing: ${name}`);
+    return result;
+  };
+  for (const [metric, name] of Object.entries(checkpointNames)) Reflect.set(samples, metric, values(name));
+  if (samples["day-snapshot"]?.length !== launches.length) samples["day-snapshot"] = [];
+  samples.click = launches.flatMap(launch => launch.reads.filter(read => read.screen === "Assistant" && read.read === "warm").map(read => read.ms));
+  return metrics.flatMap(metric => {
+    if (metric === "first-read" || metric === "warm-read") return CHECKPOINT_SCREENS.map(screen =>
+      speedRow(metric, values(`${screen} ${metric.replace("-", " ")}`), screen));
+    return [speedRow(metric, samples[metric] ?? [])];
+  });
+}
+
+type Plan = { options: SpeedOptions; runs: number; signal: AbortSignal; samples: Samples };
+
+async function launchesFor(store: CheckpointStore, plan: Plan) {
+  const { options } = plan;
+  const wants = (key: Metric) => options.metrics.includes(key);
+  const run = wants("log-delivery") || wants("log-publication") ? await logTarget(store) : undefined;
+  if (options.packaged) {
+    const { withSpeedPackage } = await import("./speed-profile-package.js");
+    return withSpeedPackage((entry, retain) => runSeries({ ...store, retainClone() { retain(); store.retainClone(); } },
+      plan, { entry, execArgv: [], packaged: true }, run));
+  }
+  return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch), run);
+}
+
+async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry, run?: Awaited<ReturnType<typeof logTarget>>) {
+  const { options, runs, signal, samples } = plan;
+  const wants = (key: Metric) => options.metrics.includes(key);
+  const base = { ...store, serve, signal, lockPort: await freeLockPort(), warmReads: 3, output: store.workspace };
+  const launch = async (input: LaunchInput) => (await walkLaunch(input)).finish();
+  const idle = wants("idle-cpu") || wants("idle-stall");
+  const first: Samples = {};
+  const warmup = new SpeedSession(first, { idle, entry: false });
+  let previous = await launch({ ...base, kind: "first-use", speed: warmup });
+  if (idle) {
+    samples["idle-cpu"] = first["idle-cpu"];
+    samples["idle-stall"] = first["idle-stall"];
+  }
+  const launches: CheckpointLaunch[] = [];
+  for (let index = 0; index < runs; index++) {
+    const speed = new SpeedSession(samples, { idle: false, entry: wants("entry-evaluation"), run });
+    const next = await launch({ ...base, kind: "timed", speed });
+    (samples.restart ??= []).push(next.probe.readyEpochMs - previous.probe.quitEpochMs);
+    launches.push(next);
+    previous = next;
+  }
+  return launches;
+}
+
+export async function measureSpeed(options: SpeedOptions, signal: AbortSignal, runs = 5) {
+  const samples: Samples = {}, stages: Stage[] = [];
+  const stop = trackLoad();
+  try {
+    const launches = await withCheckpointStore(options.mode, async store => {
+      signal.throwIfAborted();
+      if (options.metrics.includes("settings-build")) samples["settings-build"] = settingsSamples(store);
+      if (options.metrics.every(key => key === "upgrade-admission" || key === "settings-build")) return [];
+      return launchesFor(store, { options, runs, signal, samples });
+    }, workspace => observeUpgrade(workspace, stages));
+    samples["upgrade-admission"] = stages.filter(stage => stage.name === "admission").map(stage => stage.ms);
+    return { rows: reportRows(options.metrics, launches, samples), stages, load: stop() };
+  } catch (error) { stop(); throw error; }
+}

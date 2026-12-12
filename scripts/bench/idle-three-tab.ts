@@ -62,7 +62,7 @@ export function assertHeadlessCopySettings(settings: EditableSettingsOverride | 
   }
 }
 
-export function serveBackendProbe(path: string) {
+export function serveBackendProbe(path: string, threshold = stallMs, usage = process.threadCpuUsage) {
   let start: { iso: string; monotonicMs: number; cpu: ReturnType<typeof process.threadCpuUsage>; rss: number } | undefined;
   let timer: NodeJS.Timeout | undefined, last = 0;
   let probeCpuMicros = 0;
@@ -70,7 +70,7 @@ export function serveBackendProbe(path: string) {
   const sample = (now: number) => {
     const late = now - last - sampleMs;
     last = now;
-    if (late <= stallMs) return;
+    if (late <= threshold) return;
     stalls.count++;
     stalls.longestMs = Math.max(stalls.longestMs, late);
     stalls.totalMs += late;
@@ -85,7 +85,7 @@ export function serveBackendProbe(path: string) {
     connection.on("error", () => { connection.destroy(); });
     connection.on("end", () => {
       if (command === "start" && start === undefined) {
-        start = { iso: systemClock.now().toISOString(), monotonicMs: systemClock.monotonicMs(), cpu: process.threadCpuUsage(), rss: process.memoryUsage.rss() };
+        start = { iso: systemClock.now().toISOString(), monotonicMs: systemClock.monotonicMs(), cpu: usage(), rss: process.memoryUsage.rss() };
         last = start.monotonicMs;
         timer = setInterval(() => {
           const beforeSample = process.threadCpuUsage();
@@ -100,7 +100,7 @@ export function serveBackendProbe(path: string) {
         timer = undefined;
         const now = systemClock.monotonicMs(), elapsedMs = now - start.monotonicMs;
         sample(now);
-        const cpu = process.threadCpuUsage(start.cpu);
+        const cpu = usage(start.cpu);
         const threadCpuMicros = cpu.user + cpu.system;
         connection.end(JSON.stringify({ pid: process.pid, start: start.iso, end: systemClock.now().toISOString(), elapsedMs, stalls,
           threadCpuMicros, probeCpuMicros, busyPercent: (threadCpuMicros - probeCpuMicros) / (elapsedMs * 10),
