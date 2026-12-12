@@ -239,8 +239,9 @@ function changedPassages(page: string, input: ReturnType<typeof passages>, tree:
   return input.map(({ text, folder, line }) => {
     const row = page === MAP && text.startsWith("|") ? rowMentions(text, folder, tree) : [];
     const paths = [...row.flatMap((mention) => mention.resolved ?? []), ...passagePaths(page, text, folder)];
-    const path = paths.map((name) => tree.has(name) ? name : tree.unique(name))
-      .find((name) => name !== undefined && changed.has(name));
+    const matches = paths.map((name) => tree.has(name) ? name : tree.unique(name))
+      .filter((name): name is string => name !== undefined && changed.has(name));
+    const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
     return { text, line, path };
   });
 }
