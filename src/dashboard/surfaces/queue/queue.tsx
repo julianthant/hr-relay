@@ -35,8 +35,6 @@ export interface QueueHandlers {
   onRenameTitle?: (runId: string, name: string) => void;
 }
 
-export type { QueueActionsOf, QueueSortKey };
-
 export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: string };
 
 interface QueueListing {
