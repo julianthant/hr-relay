@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  compose, corrected, dashboardMap, explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, stale, upgrade,
+  compose, corrected, dashboardMap, diagnosticsMap, discovery, discoveryMap, discoveryText,
+  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, stale, upgrade,
 } from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
@@ -87,13 +88,13 @@ describe("names:check", () => {
 });
 
 describe("names:check draft documentation impact", () => {
-  function prepare(root: string, page: string, withLink = false, source = upgrade): void {
+  function prepare(root: string, page: string, extraPage = "", source = upgrade): void {
     initRepo(root);
     mkdirSync(join(root, dirname(source)), { recursive: true });
     mkdirSync(join(root, "docs/reference"), { recursive: true });
     writeFileSync(join(root, source), "store(59)\n");
     writeFileSync(join(root, MAP_PAGE), page);
-    if (withLink) writeFileSync(join(root, linked), linkedText);
+    if (extraPage) writeFileSync(join(root, linked), extraPage);
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "base"]);
     git(root, ["branch", "origin/development"]);
@@ -108,7 +109,7 @@ describe("names:check draft documentation impact", () => {
   it.each(["edit", "rename", "delete"])("resolves a dashboard row member on %s", (change) => {
     const root = mkdtempSync(join(tmpdir(), "docs-row-"));
     try {
-      prepare(root, dashboardMap, false, compose);
+      prepare(root, dashboardMap, "", compose);
       if (change === "edit") writeFileSync(join(root, compose), "export {};");
       else git(root, change === "rename" ? ["mv", compose, "src/new.ts"] : ["rm", compose]);
       git(root, ["commit", "-qam", change]);
@@ -116,6 +117,45 @@ describe("names:check draft documentation impact", () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`${MAP_PAGE}:7: ${compose} changed`);
       expect(checkDraft(root, explanation).status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["edit", "delete", "add"])("checks every shortened discovery passage on %s", (change) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-short-"));
+    try {
+      prepare(root, discoveryMap, discoveryText, change === "add" ? upgrade : discovery);
+      if (change === "delete") git(root, ["rm", discovery]);
+      else {
+        mkdirSync(join(root, dirname(discovery)), { recursive: true });
+        writeFileSync(join(root, discovery), "export {};");
+        git(root, ["add", discovery]);
+      }
+      git(root, ["commit", "-qm", change]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:1: ${discovery} changed`);
+      expect(result.stderr).toContain(`${MAP_PAGE}:3: ${discovery} changed`);
+      expect(result.stderr).toContain(`${linked}:1: ${discovery} changed`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["move", "delete"])("checks a directory on %s but ignores child edits", (change) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-dir-"));
+    const folder = "src/backend/logs/diagnostics";
+    try {
+      prepare(root, diagnosticsMap, "", `${folder}/capture.ts`);
+      writeFileSync(join(root, folder, "capture.ts"), "export {};");
+      git(root, ["commit", "-qam", "edit capture"]);
+      expect(checkDraft(root, "").status).toBe(0);
+      git(root, change === "move" ? ["mv", folder, "src/moved"] : ["rm", "-r", folder]);
+      git(root, ["commit", "-qm", change]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:7: ${folder}/ changed`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -178,7 +218,7 @@ describe("names:check draft documentation impact", () => {
   it.each(["rename", "delete"])("checks both pages for a %s against the common ancestor", (change) => {
     const root = mkdtempSync(join(tmpdir(), "docs-links-"));
     try {
-      prepare(root, stale, true);
+      prepare(root, stale, linkedText);
       git(root, ["switch", "-q", "main"]);
       git(root, ["rm", upgrade]);
       git(root, ["commit", "-qm", "remove on development too"]);

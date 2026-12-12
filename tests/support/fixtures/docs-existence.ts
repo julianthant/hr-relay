@@ -87,7 +87,20 @@ export const compose = "src/backend/app/composition/dashboard/compose.ts";
 export const dashboardMap = backendRow("`app/composition/dashboard/`", "`compose.ts` retains the public exports.");
 const declaration = `Docs unaffected: ${MAP_PAGE} — `;
 export const explanation = `${declaration}The dashboard exports stay unchanged.`;
+export const discovery = "tests/architecture/tooling/helpers/runner-source-discovery.ts";
+export const discoveryText = "`runner-source-discovery.ts` walks imports.";
+export const discoveryMap = [
+  "| `tests/architecture/tooling/helpers/` | `runner-source-discovery.ts` walks imports. |",
+  "",
+  "`helpers/runner-source-discovery.ts` checks the closure.",
+].join("\n");
+export const diagnosticsMap = backendRow("`logs/diagnostics/`", "Diagnostic capture and retention.");
 export const invalidDrafts = [
+  { label: "a TODO", body: `${declaration}TODO add reason.` },
+  { label: "an instruction", body: `${declaration}Insert your explanation here.` },
+  { label: "preformatted HTML", body: ["<PRE class='example'>", explanation, "</PRE>"].join("\n") },
+  { label: "an indented fence marker", body: ["```", "    ```", explanation, "```"].join("\n") },
+  { label: "indented code", body: `    ${explanation}` },
   { label: "the diagnostic placeholder", body: `${declaration}<specific reason of at least three words>` },
   { label: "numbers alone", body: `${declaration}1 2 3` },
   { label: "a fenced example", body: ["```text", explanation, "```"].join("\n") },
