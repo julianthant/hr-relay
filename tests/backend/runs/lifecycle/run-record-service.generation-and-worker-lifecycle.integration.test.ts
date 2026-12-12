@@ -27,6 +27,15 @@ import { plan1Parent, Plan1Input } from "../../../support/fixtures/plan1-operati
 
 const {fixture, created, runningRun, raceConnection, closeRaceConnections, failureTerminalRequest, cleanup } = createRunRecordServiceTestWorld();
 
+const lifecycleClasses = [
+  ["run-record-service.ts", "RunRecordService"],
+  ["run-delegation.ts", "RunDelegation"],
+  ["run-admission.ts", "RunAdmission"],
+  ["run-interrupts.ts", "RunInterrupts"],
+  ["run-history.ts", "RunHistory"],
+  ["run-journal.ts", "RunJournal"],
+] as const;
+
 afterEach(cleanup);
 
 describe("canonical run-record service", () => {
@@ -259,19 +268,23 @@ describe("canonical run-record service", () => {
     }, lifetime)), { state: "refused", refusal: { reason: "lost" } });
     assert.equal(database.authority.lifecycleJournal.getCommand(recoveryCommandId), undefined);
 
-    const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle/run-record-service.ts"), "utf8");
-    const sourceFile = ts.createSourceFile("run-record-service.ts", sourceText, ts.ScriptTarget.Latest, true);
-    const serviceClass = sourceFile.statements.find((statement): statement is ts.ClassDeclaration =>
-      ts.isClassDeclaration(statement) && statement.name?.text === "RunRecordService");
-    assert.ok(serviceClass !== undefined);
-    const publicMethods = serviceClass.members
-      .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member)
-        && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword))
-      .map((method) => {
-        assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
-        return method.name.text;
-      })
-      .sort();
+    const publicMethods = lifecycleClasses.flatMap(([file, name], index) => {
+      const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle", file), "utf8");
+      const sourceFile = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);
+      const serviceClass = sourceFile.statements.find((statement): statement is ts.ClassDeclaration =>
+        ts.isClassDeclaration(statement) && statement.name?.text === name);
+      assert.ok(serviceClass !== undefined);
+      const base = serviceClass.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
+      assert.equal(base?.types[0].expression.getText(sourceFile), lifecycleClasses[index + 1]?.[1]);
+      return serviceClass.members
+        .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member)
+          && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword
+            || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword))
+        .map((method) => {
+          assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
+          return method.name.text;
+        });
+    }).sort();
     assert.deepEqual([...covered].sort(), publicMethods);
   });
 
