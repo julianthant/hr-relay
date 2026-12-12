@@ -14,7 +14,7 @@ export function abortIfCancelled(
 ): void {
   context.assertCurrent();
   if (!context.signal.aborted) return;
-  throw new BrowserLoginError(system, step, "the session was cancelled", context.page.url());
+  throw new BrowserLoginError(system, step, "the session was cancelled", { observedUrl: context.page.url() });
 }
 
 export async function raceCancellation<Result>(
@@ -31,7 +31,7 @@ export async function raceCancellation<Result>(
         reject(error instanceof Error ? error : new Error("Browser session authority refused", { cause: error }));
         return;
       }
-      reject(new BrowserLoginError(system, step, "the session was cancelled", context.page.url()));
+      reject(new BrowserLoginError(system, step, "the session was cancelled", { observedUrl: context.page.url() }));
     };
     context.signal.addEventListener("abort", listener, { once: true });
     removeListener = (): void => context.signal.removeEventListener("abort", listener);

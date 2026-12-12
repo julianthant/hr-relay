@@ -72,10 +72,14 @@ async function applyPinnedSsoAction(user: SVGElement | HTMLElement, input: FormA
   return proof.perform(destination);
 }
 
-type Submission = [
-  page: Page, acquire: () => Promise<Readonly<{ userId: string; password: string }>>,
-  assertCurrent: () => void, timeout: number, path: UcsdSsoPath, onAction?: (kind: "typed" | "clicked", targetId: string) => void,
-];
+type Submission = {
+  page: Page;
+  acquire: () => Promise<Readonly<{ userId: string; password: string }>>;
+  assertCurrent: () => void;
+  timeout: number;
+  path: UcsdSsoPath;
+  onAction?: ((kind: "typed" | "clicked", targetId: string) => void) | undefined;
+};
 
 function formScope(page: Page, path: UcsdSsoPath, assertCurrent: () => void) {
   assertCurrent();
@@ -92,7 +96,7 @@ function formScope(page: Page, path: UcsdSsoPath, assertCurrent: () => void) {
 
 async function submitCredentials(args: Submission, check: () => void,
   evaluateAction: (action: SsoFormAction, destination: string | undefined) => Promise<string | boolean>) {
-  const [page, acquire, assertCurrent, timeout, , onAction] = args;
+  const { page, acquire, assertCurrent, timeout, onAction } = args;
   const keys = nativeSsoGuardKeys(page.context());
   const destination = await evaluateAction({ kind: "prove" }, undefined);
   if (typeof destination !== "string") throw new Error("UCSD_SSO_FIELDS");
@@ -127,8 +131,8 @@ function requireUniqueControls(users: number, passwords: number, buttons: number
   if (users !== 1 || passwords !== 1 || buttons !== 1) throw new Error("UCSD_SSO_FIELDS");
 }
 
-export async function submitPinnedUcsdSsoCredentials(...args: Submission): Promise<void> {
-  const [page, , assertCurrent, timeout, path] = args;
+export async function submitPinnedUcsdSsoCredentials(page: Page, acquire: Submission["acquire"], assertCurrent: () => void,
+  { timeout, path, onAction }: Pick<Submission, "timeout" | "path" | "onAction">): Promise<void> {
   const { url, check } = formScope(page, path, assertCurrent);
   const username = page.locator(SSO_USERNAME_SELECTOR), password = page.locator(SSO_PASSWORD_SELECTOR), submit = page.locator(SSO_SUBMIT_SELECTOR);
   const users = await username.count(); check();
@@ -158,7 +162,7 @@ export async function submitPinnedUcsdSsoCredentials(...args: Submission): Promi
       if (!valid) throw new Error("UCSD_SSO_FIELDS");
       return valid;
     };
-    await submitCredentials(args, check, evaluateAction);
+    await submitCredentials({ page, acquire, assertCurrent, timeout, path, onAction }, check, evaluateAction);
   } catch (error) { failure = { error }; }
   finally {
     for (const handle of [user, secret, button, formHandle]) {

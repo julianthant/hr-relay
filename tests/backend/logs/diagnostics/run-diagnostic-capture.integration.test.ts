@@ -677,7 +677,7 @@ describe("refused sign-in bundle", () => {
     const capture = createRunDiagnosticCapture({ service });
     const taskId = TaskIdSchema.parse("ucpath/search-person-org");
     for (const row of SIGN_IN_REFUSAL_PROBES) {
-      const login = new BrowserLoginError("ucpath", "verify-landing", row.detail, row.observedUrl, undefined, undefined, "application-route");
+      const login = new BrowserLoginError("ucpath", "verify-landing", row.detail, { observedUrl: row.observedUrl, check: "application-route" });
       const failure = buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
         failureId: "10000000-0000-4000-8000-000000000007", nodeId: NodeIdSchema.parse("searching"), taskId,
         error: new TaskError(taskId, login.code, login.message, { cause: login }), occurredAt: "2026-08-29T08:00:00.000Z" });

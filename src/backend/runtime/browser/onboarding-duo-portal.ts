@@ -162,7 +162,7 @@ function copyControls(runtime: DuoRuntime, { session, page, copy }: Enrollment, 
 async function submitCopyCredentials(runtime: DuoRuntime, { page, copy, session }: Enrollment) {
   try {
     await submitPinnedUcsdSsoCredentials(page, async () => copy.credentials(), () => browserCurrent(runtime, session),
-      runtime.options.closeProofMs, "/tritON/profile/SAML2/Redirect/SSO");
+      { timeout: runtime.options.closeProofMs, path: "/tritON/profile/SAML2/Redirect/SSO" });
   } catch { throw new Error("UCSD_SSO_FIELDS"); }
 }
 

@@ -97,10 +97,10 @@ function throwUcpathLoginFailure(step: BrowserLoginStep, detail: string, observe
   const options = cause === undefined ? undefined : { cause };
   if (maintenance !== undefined) {
     throw new BrowserLoginError(
-      SYSTEM, step, "UCPath redirected to its maintenance page", observedUrl, options, maintenance,
+      SYSTEM, step, "UCPath redirected to its maintenance page", { observedUrl, options, code: maintenance },
     );
   }
-  throw new BrowserLoginError(SYSTEM, step, detail, observedUrl, options);
+  throw new BrowserLoginError(SYSTEM, step, detail, { observedUrl, options });
 }
 
 function campusLink(page: SystemLoginContext["page"]): ReturnType<SystemLoginContext["page"]["getByRole"]> {
@@ -331,8 +331,10 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
       SYSTEM,
       context,
       token,
-      (url) => isUcpathPostSsoLanding(url) || url.toLowerCase().includes(CAMPUS_DISCOVERY_MARKER),
-      config.timeouts.duoApprovalSeconds * 1_000,
+      {
+        landed: (url) => isUcpathPostSsoLanding(url) || url.toLowerCase().includes(CAMPUS_DISCOVERY_MARKER),
+        timeoutMs: config.timeouts.duoApprovalSeconds * 1_000,
+      },
     );
     context.assertCurrent();
   }
@@ -347,8 +349,10 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
       SYSTEM,
       context,
       token,
-      isUcpathPostSsoLanding,
-      config.timeouts.navigationMs,
+      {
+        landed: isUcpathPostSsoLanding,
+        timeoutMs: config.timeouts.navigationMs,
+      },
     );
     context.assertCurrent();
   }

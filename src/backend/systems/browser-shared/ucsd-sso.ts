@@ -45,8 +45,7 @@ export async function waitForSsoForm(
       system,
       "sso-form",
       "the UCSD SSO form never rendered",
-      context.page.url(),
-      { cause: error },
+      { observedUrl: context.page.url(), options: { cause: error } },
     );
   });
   context.assertCurrent();
@@ -70,10 +69,10 @@ export async function submitSsoForm(
     const path = requireSsoPath(new URL(page.url()).pathname);
     if (path === NEW_KRONOS_SSO_PATH && system !== "new-kronos") throw new Error("UCSD_SSO_SCOPE");
     await submitPinnedUcsdSsoCredentials(page, async () => context.credentials, assertCurrent,
-      context.config.timeouts.navigationMs, path, (kind, targetId) => {
+      { timeout: context.config.timeouts.navigationMs, path, onAction: (kind, targetId) => {
         if (targetId === "ucsd.sso.password") step = "sso-submit";
         recordBrowserAction(kind, targetId);
-      });
+      } });
   } catch (error) {
     if (error instanceof AggregateError) throw error;
     assertCurrent();
@@ -82,7 +81,7 @@ export async function submitSsoForm(
       : error instanceof Error && error.message === "UCSD_SSO_PASSWORD_MISSING"
         ? "the SSO password field matched no element"
         : "the pinned UCSD SSO form could not be proved or submitted";
-    throw new BrowserLoginError(system, step, detail, page.url(), { cause: error });
+    throw new BrowserLoginError(system, step, detail, { observedUrl: page.url(), options: { cause: error } });
   }
 }
 
@@ -155,7 +154,7 @@ async function clickReminder(system: BrowserSystemId, context: SystemLoginContex
     }
   } catch (error) {
     throw new BrowserLoginError(system, "duo-clearance",
-      "the UCSD training reminder Continue Log In control could not be clicked", "", { cause: error });
+      "the UCSD training reminder Continue Log In control could not be clicked", { observedUrl: "", options: { cause: error } });
   }
 }
 
@@ -227,10 +226,10 @@ function failLandingClick(system: BrowserSystemId, context: SystemLoginContext,
   result: { error: unknown } | { outcome: unknown }, clickError: unknown): never {
   if (context.signal.aborted || ("error" in result && result.error !== clickError)) {
     throw new BrowserLoginError(system, "duo-clearance", context.signal.aborted
-      ? "the session was cancelled" : "the landing wait and training reminder click both failed", "", {
+      ? "the session was cancelled" : "the landing wait and training reminder click both failed", { observedUrl: "", options: {
       cause: "error" in result && result.error !== clickError
         ? new AggregateError([result.error, clickError]) : clickError,
-    });
+    } });
   }
   throw clickError;
 }
@@ -272,7 +271,7 @@ export async function waitForAuthenticatedLanding(
   system: BrowserSystemId,
   context: SystemLoginContext,
   token: DuoCeremonyLeaseToken,
-  ...[landed, timeoutMs]: [landed: (url: string) => boolean, timeoutMs: number]
+  { landed, timeoutMs }: { landed: (url: string) => boolean; timeoutMs: number },
 ): Promise<void> {
   context.assertCurrent();
   assertDuoCeremonyLeaseToken(token, { system });

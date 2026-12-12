@@ -41,9 +41,9 @@ export class BrowserLoginError extends Error {
     readonly system: BrowserSystemId,
     readonly step: BrowserLoginStep,
     readonly detail: string,
-    ...[observedUrl, options, code = SIGN_IN_CODES[system], check]: [
-      observedUrl: string, options?: ErrorOptions, code?: BrowserLoginFailureCode, check?: SignInCheck,
-    ]
+    { observedUrl, options, code = SIGN_IN_CODES[system], check }: {
+      observedUrl: string; options?: ErrorOptions | undefined; code?: BrowserLoginFailureCode; check?: SignInCheck | undefined;
+    },
   ) {
     super(ERROR_CATALOG[code].text, options);
     this.observedUrl = observedUrl;
@@ -72,8 +72,8 @@ export class DuoTerminalRefusalError extends BrowserLoginError {
   readonly title: string;
 
   constructor(system: BrowserSystemId, detail: string, observedUrl: string,
-    ...[options, title = ""]: [options?: ErrorOptions, title?: string]) {
-    super(system, "duo-clearance", detail, observedUrl, options, "DUO_TERMINAL_REFUSAL");
+    { options, title = "" }: { options?: ErrorOptions; title?: string } = {}) {
+    super(system, "duo-clearance", detail, { observedUrl, options, code: "DUO_TERMINAL_REFUSAL" });
     this.name = "DuoTerminalRefusalError";
     const url = URL.parse(observedUrl);
     this.host = url?.hostname ?? "unknown";
@@ -92,7 +92,7 @@ export class BrowserLandingStallError extends BrowserLoginError {
     page: Readonly<{ host: string; path: string; title: string }>, options?: ErrorOptions) {
     const url = URL.parse(`https://${page.host}${page.path}`);
     const observedUrl = url === null || url.origin === "null" ? "" : `${url.origin}${url.pathname}`;
-    super(system, "duo-clearance", ERROR_CATALOG[code].text, observedUrl, options, code);
+    super(system, "duo-clearance", ERROR_CATALOG[code].text, { observedUrl, options, code });
     this.name = "BrowserLandingStallError";
     this.code = code;
     this.host = url?.hostname ?? "unknown";
