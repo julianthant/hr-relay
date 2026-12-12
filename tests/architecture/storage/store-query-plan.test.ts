@@ -181,6 +181,14 @@ describe("list index plans", () => {
 });
 
 function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
+  using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
+  const store = tagged.createTagStore();
+  const batchControl = reopenForAudit(fixture);
+  try {
+    assert.throws(() => auditBatchReads(batchControl, pages, false, () => {
+      store.get`SELECT id FROM run_receipts WHERE run_id = ${"missing"}`;
+    }), /run_receipts page budget/u);
+  } finally { batchControl.close(); }
   for (const table of ["run_failures", "run_receipts"]) {
     for (const sql of [`SELECT id FROM main.${table}`, `SELECT f.id FROM runs AS r JOIN ${table} AS f ON f.run_id=r.id`]) {
       const batch = reopenForAudit(fixture);
@@ -206,6 +214,9 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
       if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
     }
     auditStartupReads(fixture.profile.path, ids.length);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
+      raw.createTagStore().all`SELECT id FROM runs`;
+    }), /runs scan budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
       sql: "SELECT r.id FROM runs AS r ORDER BY r.id",
     }), /runs scan budget/u);

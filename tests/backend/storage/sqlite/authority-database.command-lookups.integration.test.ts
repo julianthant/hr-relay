@@ -199,6 +199,16 @@ it("loads no candidates for a missing run and one origin per requested run acros
     observed.checkBudget();
   } finally { observed.restore(); }
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+  for (const scan of [
+    () => raw.prepare("SELECT run_id FROM run_references").all(),
+    () => raw.createTagStore().all`SELECT run_id FROM run_references`,
+  ]) {
+    const control = observeLookups();
+    try {
+      assert.ok(scan().length > 1);
+      assert.throws(() => control.checkBudget(), /unprojected journal read/u);
+    } finally { control.restore(); }
+  }
   for (const sql of ["SELECT request_json FROM commands AS journal ORDER BY journal.id",
     "SELECT request_json FROM (commands)",
     "SELECT c.request_json FROM database_states AS s, commands AS c"]) {
@@ -230,6 +240,9 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
   try {
     assert.deepEqual(batch(), receipt);
     receiptQuery = observed.check(runId, version);
+    using raw = new DatabaseSync(f.path, { readOnly: true });
+    raw.createTagStore().get`SELECT terminal_run_json FROM run_results WHERE run_id = ${runId}`;
+    assert.throws(() => observed.check(runId, version), /tagged settlement read/u);
   } finally { observed.restore(); }
   const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
   const all = receiptQuery.all.bind(receiptQuery);
