@@ -381,7 +381,6 @@
     "tests/support/helpers/dashboard/served-fixtures/seeded-lifecycle.ts": 629,
     "tests/support/helpers/dashboard/served-fixtures/seeded-scripted-executor.ts": 517,
     "tests/support/helpers/dashboard/smoke/stories/rule-probe-stories.tsx": 332,
-    "tests/support/processes/startup-upgrade-retention-cases.ts": 316,
     "tests/types/flow-graph.typecheck.ts": 597,
     "tests/workflow-kit/workflow-definition.test.ts": 575,
     "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412,
