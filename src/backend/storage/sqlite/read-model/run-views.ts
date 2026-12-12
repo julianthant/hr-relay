@@ -38,7 +38,35 @@ function ancestors(id: string, model: ModelEntities, affected: Set<string>) {
   }
 }
 
-export function affectedRuns(model: ModelEntities, changes: ReturnType<typeof readModelChanges>) {
+type Changes = ReturnType<typeof readModelChanges>;
+
+function panelDependencies(model: ModelEntities, changes: Changes) {
+  const items = new Set<string>(), fingerprints = new Set<string>();
+  const attemptsChanged = changes.tables.has("runs") || changes.tables.has("deleted_runs");
+  const failuresChanged = changes.tables.has("run_failures");
+  for (const [id, next] of changes.changed) {
+    for (const row of [model.runs.get(id), next]) {
+      if (row === undefined) continue;
+      const { workflow, itemId } = row.run.envelope;
+      if (attemptsChanged) items.add(JSON.stringify([workflow, itemId]));
+      if (failuresChanged) row.failures.forEach(failure => fingerprints.add(failure.fingerprint));
+    }
+  }
+  return (id: string) => {
+    const row = model.runs.get(id);
+    if (row === undefined) {
+      const archived = model.archived.get(id);
+      return archived !== undefined && (changes.workbook || failuresChanged || items.has(archived.item));
+    }
+    if (changes.workbook && row.run.input.workbookReferences !== undefined) return true;
+    if (row.failures.length === 0) return false;
+    const { workflow, itemId } = row.run.envelope;
+    return items.has(JSON.stringify([workflow, itemId])) || row.failures.some(failure => fingerprints.has(failure.fingerprint));
+  };
+}
+
+export function affectedRuns(model: ModelEntities, changes: Changes) {
+  const panelAffected = panelDependencies(model, changes);
   const affected = new Set<string>();
   for (const [id, next] of changes.changed) {
     ancestors(id, model, affected);
@@ -47,7 +75,8 @@ export function affectedRuns(model: ModelEntities, changes: ReturnType<typeof re
   if (changes.items.size > 0) {
     for (const [id, row] of model.archived) if (changes.items.has(row.item)) ancestors(id, model, affected);
   }
-  return (id: string) => {
+  return (id: string, panel: boolean) => {
+    if (panel && panelAffected(id)) return true;
     const seen = new Set<string>();
     let current: string | undefined = id;
     while (current !== undefined && !seen.has(current)) {

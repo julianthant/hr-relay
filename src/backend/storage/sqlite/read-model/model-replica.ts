@@ -74,13 +74,13 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   ...[...entities.archived].filter(([, run]) => matches(run.enqueuedAt)).map(([runId, run]) => ({ runId, revision: run.version }))];
 }
 
-function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities, affected: (id: string) => boolean): boolean {
+function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities, affected: ReturnType<typeof affectedRuns>): boolean {
   const { tables } = changed;
   if (key === "notifications") return tables.has("notifications") || tables.has("notification_states");
   if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
-  if (id !== undefined) return affected(id);
+  if (id !== undefined) return affected(id, key.startsWith("run-panel:"));
   const day = key.slice("queue-day:".length);
   for (const [runId, next] of changed.changed) {
     const previous = entities.runs.get(runId);
