@@ -118,13 +118,7 @@ function receiptReaders(store: EvidenceReceiptStore, existing: RunEvidenceReceip
   };
 }
 
-export function ensureReceiptFromStore(
-  store: EvidenceReceiptStore,
-  descriptor: AnyWorkflowDescriptor,
-  runId: string,
-  deriveReceipt: (input: ReceiptBuildInput, composition: ReceiptComposition, retained?: RunEvidenceReceipt) =>
-    Readonly<{ receipt: RunEvidenceReceipt }>,
-): EnsureReceiptOutcome {
+function receiptSource(store: EvidenceReceiptStore, runId: string) {
   const run = RunRecordSchema.parse(store.getRun(runId));
   const { lifecycle } = run;
   if (lifecycle.state !== "terminal") {
@@ -138,6 +132,17 @@ export function ensureReceiptFromStore(
   const result = store.getResult(runId);
   const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
   const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
+  return { run, lifecycle, existing, result, citeDelegations, composition } as const;
+}
+
+export function ensureReceiptFromStore(
+  store: EvidenceReceiptStore,
+  descriptor: AnyWorkflowDescriptor,
+  runId: string,
+  deriveReceipt: (input: ReceiptBuildInput, composition: ReceiptComposition, retained?: RunEvidenceReceipt) =>
+    Readonly<{ receipt: RunEvidenceReceipt }>,
+): EnsureReceiptOutcome {
+  const { run, lifecycle, existing, result, citeDelegations, composition } = receiptSource(store, runId);
   const { receipt: derived } = deriveReceipt({
     ...receiptReaders(store, existing),
     descriptor,
