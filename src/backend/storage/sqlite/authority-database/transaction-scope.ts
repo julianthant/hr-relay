@@ -249,7 +249,13 @@ export function bindLogPublisher(
   if (state.logPublisher !== undefined) throw new Error("log-publisher-already-bound");
   state.logPublisher = publish;
   state.debugAppendsOwnedByLogWriter = debugAppends === "writer-thread";
-  return () => { if (state.logPublisher === publish) state.logPublisher = undefined; };
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    state.logPublisher = undefined;
+    state.debugAppendsOwnedByLogWriter = false;
+  };
 }
 
 export function publishLogAfterCommit(state: TransactionState, mutation: LogMutation, required = false): void {
