@@ -40,6 +40,12 @@ afterEach(cleanup);
 
 describe("canonical run-record service", () => {
 
+  it("keeps raw lifecycle and history writes off the service instance", async () => {
+    const { service } = await fixture();
+    assert.equal("operationPort" in service, false);
+    assert.equal("historyWrites" in service, false);
+  });
+
   it("refuses a new claim without an admitted slot before journal or publication", async () => {
     const { service, request, runtimeConfig, database, published } = await fixture();
     const run = created(service, { ...request, descriptorVersion: personLookupDescriptor.version,
