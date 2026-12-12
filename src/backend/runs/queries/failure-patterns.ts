@@ -23,7 +23,7 @@ type PatternPageReader = Pick<AuthorityDatabase["dashboard"], "readFailurePatter
 type FailureRow = ReturnType<PatternPageReader["readFailurePatternPage"]>["rows"][number];
 type Groups = Map<string, { group: Group; examples: { run: Group["runs"][number]; at: number }[] }>;
 
-function recordFailure(groups: Groups, row: FailureRow, view: ReturnType<typeof storedWorkflowView>, at: number) {
+function recordFailure(groups: Groups, row: FailureRow, view: ReturnType<typeof storedWorkflowView<AnyWorkflowDescriptor>>, at: number) {
   const { runId, day, number, version, dry: mode, node } = row, dryRun = mode === 1;
   const category = view.state !== "registered" || node === null ? undefined : view.descriptor.timeline.find(step => step.nodes.some(candidate => candidate.id === node));
   const registered = ErrorCatalogCodeSchema.safeParse(row.code);

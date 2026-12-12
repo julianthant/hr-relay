@@ -78,7 +78,7 @@ export interface ActivitySelectionService {
 }
 
 function verifySelection(selected: z.infer<typeof ActivitySnapshotIdentitySchema>,
-  { from, to, sourceIdentity, authorityGeneration }: Pick<typeof selected, "from" | "to" | "sourceIdentity" | "authorityGeneration">) {
+  { from, to, sourceIdentity, authorityGeneration }: Pick<z.input<typeof ActivitySnapshotIdentitySchema>, "from" | "to" | "sourceIdentity" | "authorityGeneration">) {
   if (selected.from !== from || selected.to !== to || selected.sourceIdentity !== sourceIdentity || selected.authorityGeneration !== authorityGeneration) {
     throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
   }
