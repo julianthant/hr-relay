@@ -273,85 +273,96 @@ type WithWhen<Identity> = Identity extends { readonly when: NodeConditionSpec }
   ? { readonly when: NodeConditionSpec }
   : Record<never, never>;
 
-function taskFor(owner: WorkflowTimelineGroup) {
-  return function task<
-    const Id extends string,
-    Contract extends AnyReadTaskContract,
-    const Identity extends Readonly<{ label?: string; replay: "checkpoint" | "always-rerun"; when?: NodeConditionSpec; dryRun?: "stop-before-publish" }>,
-  >(
-    id: Id,
-    contract: Contract,
-    identity: Identity,
-  ): Omit<TaskEntryIdentity<Id, Contract>, "when"> & WithWhen<Identity> {
-    const value = {
-      step: owner,
-      id,
-      contract,
-      ...(identity.label === undefined ? {} : { label: identity.label }),
-      replay: identity.replay,
-      ...(identity.when === undefined ? {} : { when: identity.when }),
-      ...(identity.dryRun === undefined ? {} : { dryRun: identity.dryRun }),
-    };
-    return Object.freeze(value) as Omit<TaskEntryIdentity<Id, Contract>, "when"> & WithWhen<Identity>;
+type TaskOptions = Readonly<{
+  label?: string;
+  replay: "checkpoint" | "always-rerun";
+  when?: NodeConditionSpec;
+  dryRun?: "stop-before-publish";
+}>;
+type GateOptions = Readonly<{ label: string; statusKey?: string; result: z.ZodType; when?: NodeConditionSpec }>;
+type TransactionOptions<Prepare extends AnyPrepareTaskContract, Commit extends AnyCommitTaskContract> = Readonly<{
+  label: string;
+  prepare: Prepare;
+  commit: Commit;
+  dryRun: "stop-after-prepare" | "unsupported";
+  probePolicy: "always" | "retries-and-recovery-only";
+  probeToFenceMaxMs: number;
+  retryBeforeFence?: RetryPolicy;
+}>;
+
+function taskIdentity<
+  const Id extends string,
+  Contract extends AnyReadTaskContract,
+  const Identity extends TaskOptions,
+>(
+  owner: WorkflowTimelineGroup,
+  id: Id,
+  contract: Contract,
+  identity: Identity,
+): Omit<TaskEntryIdentity<Id, Contract>, "when"> & WithWhen<Identity> {
+  const value = {
+    step: owner,
+    id,
+    contract,
+    ...(identity.label === undefined ? {} : { label: identity.label }),
+    replay: identity.replay,
+    ...(identity.when === undefined ? {} : { when: identity.when }),
+    ...(identity.dryRun === undefined ? {} : { dryRun: identity.dryRun }),
   };
+  return Object.freeze(value) as Omit<TaskEntryIdentity<Id, Contract>, "when"> & WithWhen<Identity>;
 }
 
-function transactionFor(owner: WorkflowTimelineGroup) {
-  return function transaction<
-    const Id extends string,
-    Prepare extends AnyPrepareTaskContract,
-    Commit extends AnyCommitTaskContract,
-  >(
-    id: Id,
-    identity: Readonly<{
-      label: string;
-      prepare: Prepare;
-      commit: Commit;
-      dryRun: "stop-after-prepare" | "unsupported";
-      probePolicy: "always" | "retries-and-recovery-only";
-      probeToFenceMaxMs: number;
-      retryBeforeFence?: RetryPolicy;
-    }>,
-  ): TransactionEntryIdentity<Id, Prepare, Commit> {
-    return Object.freeze({
-      step: owner,
-      id,
-      label: identity.label,
-      prepare: identity.prepare,
-      commit: identity.commit,
-      dryRun: identity.dryRun,
-      probePolicy: identity.probePolicy,
-      probeToFenceMaxMs: identity.probeToFenceMaxMs,
-      ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
-    });
-  };
+function transactionIdentity<
+  const Id extends string,
+  Prepare extends AnyPrepareTaskContract,
+  Commit extends AnyCommitTaskContract,
+>(
+  owner: WorkflowTimelineGroup,
+  id: Id,
+  identity: TransactionOptions<Prepare, Commit>,
+): TransactionEntryIdentity<Id, Prepare, Commit> {
+  return Object.freeze({
+    step: owner,
+    id,
+    label: identity.label,
+    prepare: identity.prepare,
+    commit: identity.commit,
+    dryRun: identity.dryRun,
+    probePolicy: identity.probePolicy,
+    probeToFenceMaxMs: identity.probeToFenceMaxMs,
+    ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
+  });
 }
 
-function operatorGateFor(owner: WorkflowTimelineGroup) {
-  return function operatorGate<
-    const Id extends string,
-    const Identity extends Readonly<{ label: string; statusKey?: string; result: z.ZodType; when?: NodeConditionSpec }>,
-  >(
-    id: Id,
-    identity: Identity,
-  ): Omit<GateEntryIdentity<Id, Identity["result"]>, "when"> & WithWhen<Identity> {
-    const value = {
-      step: owner,
-      id,
-      label: identity.label,
-      ...(identity.statusKey === undefined ? {} : { statusKey: identity.statusKey }),
-      result: identity.result,
-      ...(identity.when === undefined ? {} : { when: identity.when }),
-    };
-    return Object.freeze(value) as Omit<GateEntryIdentity<Id, Identity["result"]>, "when"> & WithWhen<Identity>;
+function operatorGateIdentity<
+  const Id extends string,
+  const Identity extends GateOptions,
+>(
+  owner: WorkflowTimelineGroup,
+  id: Id,
+  identity: Identity,
+): Omit<GateEntryIdentity<Id, Identity["result"]>, "when"> & WithWhen<Identity> {
+  const value = {
+    step: owner,
+    id,
+    label: identity.label,
+    ...(identity.statusKey === undefined ? {} : { statusKey: identity.statusKey }),
+    result: identity.result,
+    ...(identity.when === undefined ? {} : { when: identity.when }),
   };
+  return Object.freeze(value) as Omit<GateEntryIdentity<Id, Identity["result"]>, "when"> & WithWhen<Identity>;
 }
 
 export function defineStepEntries<const Key extends string>(step: Readonly<{ key: Key; label: string }>) {
   const owner: WorkflowTimelineGroup = step;
   return Object.freeze({
-    task: taskFor(owner),
-    transaction: transactionFor(owner),
-    operatorGate: operatorGateFor(owner),
+    task: <const Id extends string, Contract extends AnyReadTaskContract, const Identity extends TaskOptions>(
+      id: Id, contract: Contract, identity: Identity,
+    ) => taskIdentity(owner, id, contract, identity),
+    transaction: <const Id extends string, Prepare extends AnyPrepareTaskContract, Commit extends AnyCommitTaskContract>(
+      id: Id, identity: TransactionOptions<Prepare, Commit>,
+    ) => transactionIdentity(owner, id, identity),
+    operatorGate: <const Id extends string, const Identity extends GateOptions>(id: Id, identity: Identity) =>
+      operatorGateIdentity(owner, id, identity),
   });
 }

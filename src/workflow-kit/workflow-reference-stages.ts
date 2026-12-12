@@ -120,43 +120,52 @@ function referenceLookup<Input extends z.ZodType>(author: WorkflowAuthor<Input>,
   });
 }
 
-function comparisonBinding(definition: ReferenceCheck, stageIds: string[], compatible: Compatible) {
+function fieldsForSource(definition: ReferenceCheck, id: string, value: unknown) {
+  return id === lookupId
+    ? referenceFieldsAt({ eid: "0.output.activeStatus.details.eid", fullName: "0.output.activeStatus.details.name" }, value)
+    : referenceFieldsAt(definition.outputs[id] ?? {}, value);
+}
+
+function comparisonContext(definition: ReferenceCheck, stageIds: string[], compatible: Compatible) {
   const lookupName = definition.lookupName;
   const columns = [...new Set([definition.key, ...Object.keys(definition.input ?? {}), ...Object.values(definition.outputs).flatMap(Object.keys)])];
   const keySchema = definition.key === "eid" ? EidSchema : z.email();
-  const fieldsFor = (id: string, value: unknown) => id === lookupId
-    ? referenceFieldsAt({ eid: "0.output.activeStatus.details.eid", fullName: "0.output.activeStatus.details.name" }, value)
-    : referenceFieldsAt(definition.outputs[id] ?? {}, value);
-  return (suffix: string, index: number, previous: Stage[], resolved: AnyWorkflowEntry[]) =>
-    ({ input, outputs }: { input: unknown; outputs: Readonly<Record<string, unknown>> }): z.input<typeof CompareReferenceFields.input> => {
-      const prior = previous.flatMap(stage => {
-        const output = outputs[stage.check.id];
-        return output === undefined ? [] : [{ source: stage.source, output: CompareReferenceFields.output.parse(output), continued: outputs[stage.gate.id] !== undefined }];
-      });
-      const sheets = prior.find(stage => stage.output.captured !== null)?.output.captured ?? null;
-      const initial = referenceFieldsAt(definition.input ?? {}, input);
-      const current = suffix === "start" ? initial : fieldsFor(suffix, outputs[suffix]);
-      const fields = sheets !== null ? newReferenceFields(current, [
-        ...initial, ...prior.flatMap(stage => fieldsFor(stage.source, outputs[stage.source])),
-      ]) : [
-        ...initial,
-        ...resolved.flatMap(node => fieldsFor(node.id, outputs[node.id])),
-      ];
-      const key = (lookupName === undefined || suffix === "start" || suffix === lookupId ? fields : [])
-        .find(field => field.field === definition.key && keySchema.safeParse(field.value).success)?.value;
-      return {
-        read: sheets !== null || key === undefined ? null : { typeId: definition.selection.id, key, keyField: definition.key, columns },
-        keyField: definition.key, sheets, fields,
-        ...(definition.reviewMissing === undefined ? {} : { reviewMissing: definition.reviewMissing }),
-        approved: prior.filter(stage => stage.continued).flatMap(stage => stage.output.mismatches.map(({ source, field }) => ({ source, field }))),
-        last: !stageIds.slice(index + 1).some(later => compatible(later, suffix)),
-      };
-    };
+  return { definition, stageIds, compatible, lookupName, columns, keySchema, fieldsFor: fieldsForSource.bind(undefined, definition) };
 }
 
-function branchCompatibility(order: ReturnType<typeof topologicalEntries>): Compatible {
-  const branches = order.flatMap(entry => entry.kind === "branch" ? [Object.values(entry.cases)] : []);
-  return (current: string, earlier: string) => branches.every(cases => {
+function comparisonInput(
+  context: ReturnType<typeof comparisonContext>,
+  currentStage: { suffix: string; index: number; previous: Stage[]; resolved: AnyWorkflowEntry[] },
+  { input, outputs }: { input: unknown; outputs: Readonly<Record<string, unknown>> },
+): z.input<typeof CompareReferenceFields.input> {
+  const { definition, stageIds, compatible, lookupName, columns, keySchema, fieldsFor } = context;
+  const { suffix, index, previous, resolved } = currentStage;
+  const prior = previous.flatMap(stage => {
+    const output = outputs[stage.check.id];
+    return output === undefined ? [] : [{ source: stage.source, output: CompareReferenceFields.output.parse(output), continued: outputs[stage.gate.id] !== undefined }];
+  });
+  const sheets = prior.find(stage => stage.output.captured !== null)?.output.captured ?? null;
+  const initial = referenceFieldsAt(definition.input ?? {}, input);
+  const current = suffix === "start" ? initial : fieldsFor(suffix, outputs[suffix]);
+  const fields = sheets !== null ? newReferenceFields(current, [
+    ...initial, ...prior.flatMap(stage => fieldsFor(stage.source, outputs[stage.source])),
+  ]) : [
+    ...initial,
+    ...resolved.flatMap(node => fieldsFor(node.id, outputs[node.id])),
+  ];
+  const key = (lookupName === undefined || suffix === "start" || suffix === lookupId ? fields : [])
+    .find(field => field.field === definition.key && keySchema.safeParse(field.value).success)?.value;
+  return {
+    read: sheets !== null || key === undefined ? null : { typeId: definition.selection.id, key, keyField: definition.key, columns },
+    keyField: definition.key, sheets, fields,
+    ...(definition.reviewMissing === undefined ? {} : { reviewMissing: definition.reviewMissing }),
+    approved: prior.filter(stage => stage.continued).flatMap(stage => stage.output.mismatches.map(({ source, field }) => ({ source, field }))),
+    last: !stageIds.slice(index + 1).some(later => compatible(later, suffix)),
+  };
+}
+
+function compatibleBranches(branches: (readonly (readonly string[])[])[], current: string, earlier: string): boolean {
+  return branches.every(cases => {
     const targets = cases.find(members => members.includes(current));
     return targets === undefined || targets.includes(earlier) || !cases.some(members => members.includes(earlier));
   });
@@ -167,18 +176,18 @@ export function referenceStages<Input extends z.ZodType>(
 ) {
   const order = topologicalEntries(steps, parallelMembership(steps));
   const mapped = order.filter(node => Object.hasOwn(definition.outputs, node.id));
-  const compatible = branchCompatibility(order);
+  const branches = order.flatMap(entry => entry.kind === "branch" ? [Object.values(entry.cases)] : []);
+  const compatible = compatibleBranches.bind(undefined, branches);
   const lookupName = definition.lookupName;
   const stageIds = ["start", ...(lookupName === undefined ? [] : [lookupId]), ...mapped.map(node => node.id)];
   const finalStage = stageIds.at(-1) ?? "start";
-  const finalCheck = checkId(finalStage);
-  const finalGate = referenceReviewId(finalStage);
+  const finalCheck = checkId(finalStage), finalGate = referenceReviewId(finalStage);
   const group = referenceGroup(definition, stageIds, finalCheck, finalGate);
   const entries = defineStepEntries(group);
   const earlier: Stage[] = [];
   const producers: AnyWorkflowEntry[] = [];
   const referenceEntries: AnyWorkflowEntry[] = [];
-  const bind = comparisonBinding(definition, stageIds, compatible);
+  const context = comparisonContext(definition, stageIds, compatible);
   for (const [index, suffix] of stageIds.entries()) {
     if (lookupName !== undefined && suffix === lookupId) {
       const lookup = referenceLookup(author, lookupName, earlier[0].check);
@@ -190,9 +199,10 @@ export function referenceStages<Input extends z.ZodType>(
     }
     const previous = earlier.filter(stage => compatible(suffix, stage.source));
     const resolved = producers.filter(node => compatible(suffix, node.id));
+    const bind = comparisonInput.bind(undefined, context, { suffix, index, previous, resolved });
     const check = author.task(entries.task(checkId(suffix), CompareReferenceFields, {
       replay: "checkpoint", when: { kind: "is-present", of: { from: "reference", typeId: definition.selection.id } },
-    }), [...resolved, ...previous.flatMap(stage => [stage.check, stage.gate])], bind(suffix, index, previous, resolved));
+    }), [...resolved, ...previous.flatMap(stage => [stage.check, stage.gate])], bind);
     const gate = author.gate(entries.operatorGate(referenceReviewId(suffix), {
       label: "Review reference spreadsheet differences", result: ReferenceReviewSchema,
       when: { kind: "is-present", of: { from: "node", nodeId: check.id, path: "review" } },

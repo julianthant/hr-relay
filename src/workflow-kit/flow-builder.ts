@@ -99,211 +99,205 @@ function assertControlFlowTargets(nodes: readonly GraphNodeBase[]): void {
 
 type Push = (node: GraphNodeBase) => unknown;
 
-function stepMethod(push: Push) {
-  return function step(id: string, contract: AnyReadTaskContract, opts: {
-    label?: string;
-    dependsOn: readonly string[];
-    bind: (scope: never) => unknown;
-    when?: NodeConditionSpec;
-    replay: "checkpoint" | "always-rerun";
-    dryRun?: "stop-before-publish";
-    }): unknown {
-    return push({
-      kind: "task",
-      id: nodeId(id),
-      dependsOn: nodeIds(opts.dependsOn),
-      ...(opts.label === undefined ? {} : { label: opts.label }),
-      uses: contract,
-      bind: opts.bind,
-      ...(opts.when === undefined ? {} : { when: parseNodeCondition(opts.when) }),
-      replay: opts.replay,
-      ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
-    } as GraphNodeBase);
-  };
+function step(push: Push, id: string, contract: AnyReadTaskContract, opts: {
+  label?: string;
+  dependsOn: readonly string[];
+  bind: (scope: never) => unknown;
+  when?: NodeConditionSpec;
+  replay: "checkpoint" | "always-rerun";
+  dryRun?: "stop-before-publish";
+}): unknown {
+  return push({
+    kind: "task",
+    id: nodeId(id),
+    dependsOn: nodeIds(opts.dependsOn),
+    ...(opts.label === undefined ? {} : { label: opts.label }),
+    uses: contract,
+    bind: opts.bind,
+    ...(opts.when === undefined ? {} : { when: parseNodeCondition(opts.when) }),
+    replay: opts.replay,
+    ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
+  } as GraphNodeBase);
 }
 
-function transactionMethod(push: Push) {
-  return function transaction(id: string, pair: {
-    label?: string;
-    dependsOn: readonly string[];
-    prepare: { uses: AnyPrepareTaskContract; bind: (scope: never) => unknown };
-    commit: { uses: AnyCommitTaskContract; bind: (scope: never) => unknown };
-    previewBind?: (scope: never) => DryRunBinding | undefined;
-    dryRun: "stop-after-prepare" | "unsupported";
-    probePolicy: "always" | "retries-and-recovery-only";
-    probeToFenceMaxMs: number;
-    retryBeforeFence?: RetryPolicy;
-    }): unknown {
-    if (!Number.isInteger(pair.probeToFenceMaxMs) || pair.probeToFenceMaxMs <= 0) {
-      throw new Error(`transaction ${id} requires a positive integer probeToFenceMaxMs budget`);
-    }
-    return push({
-      kind: "transaction",
-      id: nodeId(id),
-      dependsOn: nodeIds(pair.dependsOn),
-      ...(pair.label === undefined ? {} : { label: pair.label }),
-      prepare: Object.freeze({ uses: pair.prepare.uses, bind: pair.prepare.bind }),
-      commit: Object.freeze({ uses: pair.commit.uses, bind: pair.commit.bind }),
-      leaseScope: "transaction",
-      dryRun: pair.dryRun,
-      ...(pair.previewBind === undefined ? {} : { previewBind: pair.previewBind }),
-      probePolicy: pair.probePolicy,
-      probeToFenceMaxMs: pair.probeToFenceMaxMs,
-      ...(pair.retryBeforeFence === undefined ? {} : { retryBeforeFence: pair.retryBeforeFence }),
-    } as GraphNodeBase);
-  };
+function transaction(push: Push, id: string, pair: {
+  label?: string;
+  dependsOn: readonly string[];
+  prepare: { uses: AnyPrepareTaskContract; bind: (scope: never) => unknown };
+  commit: { uses: AnyCommitTaskContract; bind: (scope: never) => unknown };
+  previewBind?: (scope: never) => DryRunBinding | undefined;
+  dryRun: "stop-after-prepare" | "unsupported";
+  probePolicy: "always" | "retries-and-recovery-only";
+  probeToFenceMaxMs: number;
+  retryBeforeFence?: RetryPolicy;
+}): unknown {
+  if (!Number.isInteger(pair.probeToFenceMaxMs) || pair.probeToFenceMaxMs <= 0) {
+    throw new Error(`transaction ${id} requires a positive integer probeToFenceMaxMs budget`);
+  }
+  return push({
+    kind: "transaction",
+    id: nodeId(id),
+    dependsOn: nodeIds(pair.dependsOn),
+    ...(pair.label === undefined ? {} : { label: pair.label }),
+    prepare: Object.freeze({ uses: pair.prepare.uses, bind: pair.prepare.bind }),
+    commit: Object.freeze({ uses: pair.commit.uses, bind: pair.commit.bind }),
+    leaseScope: "transaction",
+    dryRun: pair.dryRun,
+    ...(pair.previewBind === undefined ? {} : { previewBind: pair.previewBind }),
+    probePolicy: pair.probePolicy,
+    probeToFenceMaxMs: pair.probeToFenceMaxMs,
+    ...(pair.retryBeforeFence === undefined ? {} : { retryBeforeFence: pair.retryBeforeFence }),
+  } as GraphNodeBase);
 }
 
-function branchMethod(push: Push) {
-  return function branch(id: string, opts: {
-    label?: string;
-    dependsOn: readonly string[];
-    choose: (scope: never) => string;
-    cases: Readonly<Record<string, readonly string[]>>;
-    }): unknown {
-    const cases = Object.entries(opts.cases);
-    if (cases.length < 2) throw new Error(`branch ${id} requires at least two cases`);
-    return push({
-      kind: "branch",
-      id: nodeId(id),
-      dependsOn: nodeIds(opts.dependsOn),
-      ...(opts.label === undefined ? {} : { label: opts.label }),
-      choose: opts.choose,
-      cases: Object.freeze(Object.fromEntries(
-        cases.map(([name, targets]) => [name, nodeIds(targets)]),
-      )),
-    } as GraphNodeBase);
-  };
+function branch(push: Push, id: string, opts: {
+  label?: string;
+  dependsOn: readonly string[];
+  choose: (scope: never) => string;
+  cases: Readonly<Record<string, readonly string[]>>;
+}): unknown {
+  const cases = Object.entries(opts.cases);
+  if (cases.length < 2) throw new Error(`branch ${id} requires at least two cases`);
+  return push({
+    kind: "branch",
+    id: nodeId(id),
+    dependsOn: nodeIds(opts.dependsOn),
+    ...(opts.label === undefined ? {} : { label: opts.label }),
+    choose: opts.choose,
+    cases: Object.freeze(Object.fromEntries(
+      cases.map(([name, targets]) => [name, nodeIds(targets)]),
+    )),
+  } as GraphNodeBase);
 }
 
-function parallelMethod(push: Push) {
-  return function parallel(
-    id: string,
-    branches: readonly { id: string; nodes: readonly string[] }[],
-    opts: { join: "all" | "all-settled"; dependsOn?: readonly string[] },
-    ): unknown {
-    const branchIds = branches.map((branch) => branch.id);
-    if (new Set(branchIds).size !== branchIds.length) {
-      throw new Error(`parallel ${id} repeats a branch id`);
-    }
-    if (branches.length < 2) throw new Error(`parallel ${id} requires at least two branches`);
-    return push({
-      kind: "parallel",
-      id: nodeId(id),
-      dependsOn: nodeIds(opts.dependsOn ?? []),
-      branches: Object.freeze(branches.map((branch) =>
-        Object.freeze({ id: branch.id, nodes: nodeIds(branch.nodes) }))),
-      join: opts.join,
-    } as GraphNodeBase);
-  };
+function parallel(
+  push: Push,
+  id: string,
+  branches: readonly { id: string; nodes: readonly string[] }[],
+  opts: { join: "all" | "all-settled"; dependsOn?: readonly string[] },
+): unknown {
+  const branchIds = branches.map((branch) => branch.id);
+  if (new Set(branchIds).size !== branchIds.length) {
+    throw new Error(`parallel ${id} repeats a branch id`);
+  }
+  if (branches.length < 2) throw new Error(`parallel ${id} requires at least two branches`);
+  return push({
+    kind: "parallel",
+    id: nodeId(id),
+    dependsOn: nodeIds(opts.dependsOn ?? []),
+    branches: Object.freeze(branches.map((branch) =>
+      Object.freeze({ id: branch.id, nodes: nodeIds(branch.nodes) }))),
+    join: opts.join,
+  } as GraphNodeBase);
 }
 
-function childRunMethod(push: Push) {
-  return function childRun(id: string, target: AnyWorkflowRef, opts: {
-    label?: string;
-    dependsOn: readonly string[];
-    sourceRecordIds?: (scope: never) => readonly (readonly StableRecordId[])[];
-    edgeId: DelegationEdgeId;
-    cardinality: "one" | "many";
-    bind: (scope: never) => unknown;
-    deriveChildItemId: (input: never, context: ChildRunIdentityContext) => ItemId;
-    await: "none" | "terminal";
-    join: "one" | "all" | "all-settled" | "none";
-    policy: DelegationPolicy;
-    }): unknown {
-    return push({
-      kind: "child-run",
-      id: nodeId(id),
-      dependsOn: nodeIds(opts.dependsOn),
-      ...(opts.label === undefined ? {} : { label: opts.label }),
-      edgeId: opts.edgeId,
-      target,
-      cardinality: opts.cardinality,
-      bind: opts.bind,
-      ...(opts.sourceRecordIds === undefined ? {} : { sourceRecordIds: opts.sourceRecordIds }),
-      deriveChildItemId: opts.deriveChildItemId,
-      await: opts.await,
-      join: opts.join,
-      policy: opts.policy,
-    } as GraphNodeBase);
-  };
+function childRun(push: Push, id: string, target: AnyWorkflowRef, opts: {
+  label?: string;
+  dependsOn: readonly string[];
+  sourceRecordIds?: (scope: never) => readonly (readonly StableRecordId[])[];
+  edgeId: DelegationEdgeId;
+  cardinality: "one" | "many";
+  bind: (scope: never) => unknown;
+  deriveChildItemId: (input: never, context: ChildRunIdentityContext) => ItemId;
+  await: "none" | "terminal";
+  join: "one" | "all" | "all-settled" | "none";
+  policy: DelegationPolicy;
+}): unknown {
+  return push({
+    kind: "child-run",
+    id: nodeId(id),
+    dependsOn: nodeIds(opts.dependsOn),
+    ...(opts.label === undefined ? {} : { label: opts.label }),
+    edgeId: opts.edgeId,
+    target,
+    cardinality: opts.cardinality,
+    bind: opts.bind,
+    ...(opts.sourceRecordIds === undefined ? {} : { sourceRecordIds: opts.sourceRecordIds }),
+    deriveChildItemId: opts.deriveChildItemId,
+    await: opts.await,
+    join: opts.join,
+    policy: opts.policy,
+  } as GraphNodeBase);
 }
 
-function gateMethod(push: Push) {
-  return function gate(id: string, decl: {
-    dependsOn: readonly string[];
-    label: string;
-    statusKey?: string;
-    resolvedBy: "operator" | "children-terminal" | "external";
-    when?: NodeConditionSpec;
-    subscribes?: unknown;
-    result: z.ZodType;
-    resolve?: (event: never) => unknown;
-    }): unknown {
-    if (decl.resolvedBy !== "operator" && decl.subscribes === undefined) {
-      throw new Error(`gate ${id} resolved by ${decl.resolvedBy} requires a subscribes source`);
-    }
-    if (decl.resolvedBy === "operator" && decl.subscribes !== undefined) {
-      throw new Error(`gate ${id} resolved by the operator cannot subscribe to a source`);
-    }
-    return push({
-      kind: "gate",
-      id: nodeId(id),
-      dependsOn: nodeIds(decl.dependsOn),
-      label: decl.label,
-      ...(decl.statusKey === undefined ? {} : { statusKey: decl.statusKey }),
-      resolvedBy: decl.resolvedBy,
-      ...(decl.when === undefined ? {} : { when: parseNodeCondition(decl.when) }),
-      ...(decl.subscribes === undefined ? {} : { subscribes: decl.subscribes }),
-      result: decl.result,
-      ...(decl.resolve === undefined ? {} : { resolve: decl.resolve }),
-    } as GraphNodeBase);
-  };
+function gate(push: Push, id: string, decl: {
+  dependsOn: readonly string[];
+  label: string;
+  statusKey?: string;
+  resolvedBy: "operator" | "children-terminal" | "external";
+  when?: NodeConditionSpec;
+  subscribes?: unknown;
+  result: z.ZodType;
+  resolve?: (event: never) => unknown;
+}): unknown {
+  if (decl.resolvedBy !== "operator" && decl.subscribes === undefined) {
+    throw new Error(`gate ${id} resolved by ${decl.resolvedBy} requires a subscribes source`);
+  }
+  if (decl.resolvedBy === "operator" && decl.subscribes !== undefined) {
+    throw new Error(`gate ${id} resolved by the operator cannot subscribe to a source`);
+  }
+  return push({
+    kind: "gate",
+    id: nodeId(id),
+    dependsOn: nodeIds(decl.dependsOn),
+    label: decl.label,
+    ...(decl.statusKey === undefined ? {} : { statusKey: decl.statusKey }),
+    resolvedBy: decl.resolvedBy,
+    ...(decl.when === undefined ? {} : { when: parseNodeCondition(decl.when) }),
+    ...(decl.subscribes === undefined ? {} : { subscribes: decl.subscribes }),
+    result: decl.result,
+    ...(decl.resolve === undefined ? {} : { resolve: decl.resolve }),
+  } as GraphNodeBase);
+}
+
+function pushNode(state: MutableFlowState, builder: unknown, node: GraphNodeBase): unknown {
+  assertUniqueNodeId(state, node.id);
+  assertDeclaredDependencies(state, node.id, node.dependsOn);
+  state.nodes.push(Object.freeze(node));
+  return builder;
+}
+
+type DecorationArgs = [id: string, contractId: AnyTaskContract["id"], hooks: TaskHooks<AnyTaskContract>, label: string];
+
+function decorate(state: MutableFlowState, builder: unknown, [id, contractId, hooks, label]: DecorationArgs): unknown {
+  const target = nodeId(id);
+  if (!state.nodes.some((node) => node.id === target)) {
+    throw new Error(`cannot decorate ${target}: no such node is declared`);
+  }
+  state.decorations.push(Object.freeze({ nodeId: target, contractId, hooks, label }));
+  return builder;
+}
+
+function instrument(state: MutableFlowState, builder: unknown, hooks: TaskHooks<AnyTaskContract>, label: string): unknown {
+  state.instrumentation.push(Object.freeze({ hooks, label }));
+  return builder;
+}
+
+function build(state: MutableFlowState, result: { dependsOn: readonly string[] }): unknown {
+  assertDeclaredDependencies(state, nodeId("workflow-result"), nodeIds(result.dependsOn));
+  if (state.nodes.length === 0) throw new Error("a workflow graph requires at least one node");
+  assertControlFlowTargets(state.nodes);
+  return Object.freeze({
+    input: state.input,
+    nodes: Object.freeze([...state.nodes]),
+    result,
+    decorations: Object.freeze([...state.decorations]),
+    instrumentation: Object.freeze([...state.instrumentation]),
+  });
 }
 
 export function makeBuilder(state: MutableFlowState): unknown {
-  const push = (node: GraphNodeBase): unknown => {
-    assertUniqueNodeId(state, node.id);
-    assertDeclaredDependencies(state, node.id, node.dependsOn);
-    state.nodes.push(Object.freeze(node));
-    return builder;
-  };
+  const push: Push = node => pushNode(state, builder, node);
   const builder = {
-    step: stepMethod(push),
-    transaction: transactionMethod(push),
-    branch: branchMethod(push),
-    parallel: parallelMethod(push),
-    childRun: childRunMethod(push),
-    gate: gateMethod(push),
-    decorate(
-      id: string,
-      contractId: AnyTaskContract["id"],
-      hooks: TaskHooks<AnyTaskContract>,
-      label: string,
-    ): unknown {
-      const target = nodeId(id);
-      if (!state.nodes.some((node) => node.id === target)) {
-        throw new Error(`cannot decorate ${target}: no such node is declared`);
-      }
-      state.decorations.push(Object.freeze({ nodeId: target, contractId, hooks, label }));
-      return builder;
-    },
-    instrument(hooks: TaskHooks<AnyTaskContract>, label: string): unknown {
-      state.instrumentation.push(Object.freeze({ hooks, label }));
-      return builder;
-    },
-    build(result: { dependsOn: readonly string[] }): unknown {
-      assertDeclaredDependencies(state, nodeId("workflow-result"), nodeIds(result.dependsOn));
-      if (state.nodes.length === 0) throw new Error("a workflow graph requires at least one node");
-      assertControlFlowTargets(state.nodes);
-      return Object.freeze({
-        input: state.input,
-        nodes: Object.freeze([...state.nodes]),
-        result,
-        decorations: Object.freeze([...state.decorations]),
-        instrumentation: Object.freeze([...state.instrumentation]),
-      });
-    },
+    step: step.bind(undefined, push),
+    transaction: transaction.bind(undefined, push),
+    branch: branch.bind(undefined, push),
+    parallel: parallel.bind(undefined, push),
+    childRun: childRun.bind(undefined, push),
+    gate: gate.bind(undefined, push),
+    decorate: (...args: DecorationArgs): unknown => decorate(state, builder, args),
+    instrument: (hooks: TaskHooks<AnyTaskContract>, label: string): unknown => instrument(state, builder, hooks, label),
+    build: build.bind(undefined, state),
   };
   return builder;
 }

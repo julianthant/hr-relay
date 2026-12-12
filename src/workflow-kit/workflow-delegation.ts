@@ -69,45 +69,50 @@ function childSupport(support: WorkflowDryRunSupport, child: WorkflowDryRunSuppo
   return support;
 }
 
-function supportResolver(bindings: Bindings, projectionStateOf: DescriptorState["projectionStateOf"]) {
-  const qualified = new Map<AnyWorkflowDescriptor, Readonly<{ support: WorkflowDryRunSupport; depth: number }>>();
-  const visiting = new Set<AnyWorkflowDescriptor>();
-  const visit = (descriptor: AnyWorkflowDescriptor): Readonly<{ support: WorkflowDryRunSupport; depth: number }> => {
-    if (visiting.has(descriptor)) throw new Error(`workflow delegation cycle at ${descriptor.id}`);
-    const retained = qualified.get(descriptor);
-    if (retained !== undefined) return retained;
-    visiting.add(descriptor);
-    const own = projectionStateOf(descriptor).ownDryRun;
-    let support: WorkflowDryRunSupport = own, depth = 1;
-    const targets = bindings.get(descriptor);
-    if (targets === undefined) throw new Error("delegation-target-registration-unavailable");
-    for (const [nodeId, target] of targets) {
-      const { support: child, depth: childDepth } = visit(target);
-      depth = Math.max(depth, 1 + childDepth);
-      support = childSupport(support, child, target, nodeId);
-    }
-    if (depth > 16) throw new Error(`workflow delegation depth exceeds 16 at ${descriptor.id}`);
-    if (own.state === "unsupported" && own.reason === "node-declares-unsupported") support = own;
-    visiting.delete(descriptor);
-    const result = Object.freeze({ support, depth }); qualified.set(descriptor, result);
-    return result;
-  };
-  return visit;
+type Qualification = Readonly<{ support: WorkflowDryRunSupport; depth: number }>;
+type SupportTraversal = {
+  bindings: Bindings;
+  projectionStateOf: DescriptorState["projectionStateOf"];
+  qualified: Map<AnyWorkflowDescriptor, Qualification>;
+  visiting: Set<AnyWorkflowDescriptor>;
+};
+
+function visitSupport(traversal: SupportTraversal, descriptor: AnyWorkflowDescriptor): Qualification {
+  const { bindings, projectionStateOf, qualified, visiting } = traversal;
+  if (visiting.has(descriptor)) throw new Error(`workflow delegation cycle at ${descriptor.id}`);
+  const retained = qualified.get(descriptor);
+  if (retained !== undefined) return retained;
+  visiting.add(descriptor);
+  const own = projectionStateOf(descriptor).ownDryRun;
+  let support: WorkflowDryRunSupport = own, depth = 1;
+  const targets = bindings.get(descriptor);
+  if (targets === undefined) throw new Error("delegation-target-registration-unavailable");
+  for (const [nodeId, target] of targets) {
+    const { support: child, depth: childDepth } = visitSupport(traversal, target);
+    depth = Math.max(depth, 1 + childDepth);
+    support = childSupport(support, child, target, nodeId);
+  }
+  if (depth > 16) throw new Error(`workflow delegation depth exceeds 16 at ${descriptor.id}`);
+  if (own.state === "unsupported" && own.reason === "node-declares-unsupported") support = own;
+  visiting.delete(descriptor);
+  const result = Object.freeze({ support, depth });
+  qualified.set(descriptor, result);
+  return result;
 }
 
 function bindWorkflowDelegationTargets(context: DescriptorState, descriptors: readonly AnyWorkflowDescriptor[]): void {
   const { projectionStateOf } = context;
   const bindings = resolveBindings(descriptors, context);
-  const visit = supportResolver(bindings, projectionStateOf);
+  const traversal: SupportTraversal = { bindings, projectionStateOf, qualified: new Map(), visiting: new Set() };
   for (const descriptor of descriptors) {
-    visit(descriptor);
+    visitSupport(traversal, descriptor);
     const existing = projectionStateOf(descriptor).targets, targets = bindings.get(descriptor);
     if (targets === undefined || existing !== undefined && (existing.size !== targets.size
       || [...existing].some(([id, target]) => targets.get(id) !== target))) throw new Error("delegation-target-registration-changed");
   }
   for (const [descriptor, targets] of bindings) {
     const state = projectionStateOf(descriptor);
-    state.targets = targets; state.support = visit(descriptor).support;
+    state.targets = targets; state.support = visitSupport(traversal, descriptor).support;
   }
 }
 
