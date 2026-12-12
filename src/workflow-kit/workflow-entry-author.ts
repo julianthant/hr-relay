@@ -78,6 +78,11 @@ function invokeEntryBinding<Output>(bind: (scope: never) => Output, scope: unkno
   return bind(scope as never);
 }
 
+const invokeBranchChoice = invokeEntryBinding<string>;
+const invokeScopeBinding = invokeEntryBinding<unknown>;
+const invokePreviewBinding = invokeEntryBinding<DryRunBinding | undefined>;
+const invokeSourceRecordIds = invokeEntryBinding<readonly (readonly StableRecordId[])[]>;
+
 function branch(
   identity: BranchEntryIdentity,
   references: readonly AnyWorkflowEntry[],
@@ -87,7 +92,7 @@ function branch(
     entryKind: "workflow-entry", kind: "branch", id: identity.id, ...withStep(identity),
     references, contracts: Object.freeze([]), cases: identity.cases,
     ...(identity.label === undefined ? {} : { label: identity.label }),
-    choose: invokeEntryBinding<string>.bind(undefined, choose),
+    choose: invokeBranchChoice.bind(undefined, choose),
   };
   return Object.freeze(entry);
 }
@@ -109,7 +114,7 @@ function task(
     replay: identity.replay,
     ...(identity.when === undefined ? {} : { when: identity.when }),
     ...(identity.dryRun === undefined ? {} : { dryRun: identity.dryRun }),
-    bind: invokeEntryBinding<unknown>.bind(undefined, bind),
+    bind: invokeScopeBinding.bind(undefined, bind),
   };
   return Object.freeze(entry);
 }
@@ -168,7 +173,7 @@ function transaction(
     probePolicy: identity.probePolicy,
     probeToFenceMaxMs: identity.probeToFenceMaxMs,
     ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
-    ...(previewBind === undefined ? {} : { previewBind: invokeEntryBinding<DryRunBinding | undefined>.bind(undefined, previewBind) }),
+    ...(previewBind === undefined ? {} : { previewBind: invokePreviewBinding.bind(undefined, previewBind) }),
     prepareBind: bindPrepare.bind(undefined, binds),
     commitBind: bindCommit.bind(undefined, binds),
   };
@@ -265,7 +270,7 @@ function delegate<const Identity extends DelegateEntryIdentity>(
     join: identity.join,
     policy,
     bind: bindDelegate.bind(undefined, binds),
-    ...(sourceRecordIds === undefined ? {} : { sourceRecordIds: invokeEntryBinding<readonly (readonly StableRecordId[])[]>.bind(undefined, sourceRecordIds) }),
+    ...(sourceRecordIds === undefined ? {} : { sourceRecordIds: invokeSourceRecordIds.bind(undefined, sourceRecordIds) }),
     deriveChildItemId: deriveDelegateChildItemId.bind(undefined, binds),
   };
   return Object.freeze(entry);
@@ -279,7 +284,7 @@ function result(
   return Object.freeze({
     schema,
     references,
-    derive: invokeEntryBinding<unknown>.bind(undefined, derive),
+    derive: invokeScopeBinding.bind(undefined, derive),
   });
 }
 
