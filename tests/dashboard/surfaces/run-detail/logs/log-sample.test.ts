@@ -29,6 +29,39 @@ vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () 
 type Arrival = Parameters<Parameters<InboxWiring['onPublication']>[0]>[0];
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
 
+type PreviewState = 'none' | 'pending' | 'available' | 'unavailable';
+
+function previewOf(previewState: PreviewState) {
+  if (previewState === 'none') return undefined;
+  if (previewState === 'available') {
+    return DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
+  }
+  return DryRunPreviewWireSchema.parse(previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
+}
+
+function assertFoundTransactions(container: HTMLElement): void {
+  const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
+  assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
+  assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
+  assert.match(table.textContent ?? '', /authority unverified/);
+  for (const label of ['Submitted', 'Not submitted']) {
+    const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
+    assert.ok(button?.disabled);
+  }
+  const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
+  assert.ok(check); assert.equal(check.disabled, false);
+}
+
+function assertPreviewPlacement({ container, markup, previewState, trailingStep }: { container: HTMLElement; markup: string; previewState: PreviewState; trailingStep: boolean }): void {
+  assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
+  if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
+  assert.doesNotMatch(markup, /Dry-run preview unavailable/);
+  if (!trailingStep) return;
+  const tail = markup.indexOf('Additional retained step'); assert.ok(tail > 0);
+  assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
+  if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
+}
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -235,9 +268,7 @@ describe('compact run headers', () => {
   ] as const)('keeps UCPath findings and $previewState dry-run output at their own steps (trailing: $trailingStep)', ({ previewState, trailingStep }) => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const dryRunPreview = previewState === 'none' ? undefined : DryRunPreviewWireSchema.parse(previewState === 'available'
-      ? { state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] }
-      : previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
+    const dryRunPreview = previewOf(previewState);
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
       logs: { ...(dryRunPreview === undefined ? {} : { dryRunPreview }) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn() });
     projectRunLogs.mockReturnValue({ steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
@@ -249,24 +280,8 @@ describe('compact run headers', () => {
           effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const container = document.createElement('div'); container.innerHTML = markup;
-    const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
-    assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
-    assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
-    assert.match(table.textContent ?? '', /authority unverified/);
-    for (const label of ['Submitted', 'Not submitted']) {
-      const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
-      assert.ok(button?.disabled);
-    }
-    const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
-    assert.ok(check); assert.equal(check.disabled, false);
-    assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
-    if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
-    assert.doesNotMatch(markup, /Dry-run preview unavailable/);
-    if (trailingStep) {
-      const tail = markup.indexOf('Additional retained step'); assert.ok(tail > 0);
-      assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
-      if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
-    }
+    assertFoundTransactions(container);
+    assertPreviewPlacement({ container, markup, previewState, trailingStep });
   });
 
   for (const status of ['failed', 'cancelled'] as const) it(`keeps the toast count when a ${status} dry run is closed and reopened`, async () => {

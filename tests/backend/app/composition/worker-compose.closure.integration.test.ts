@@ -64,12 +64,12 @@ for (const { mode: failure, name } of [
   const runtimeFailure = new WorkerSessionClosureUnprovedError("closure-worker", [new Error("injected-session-failure")]);
   let failedWorkerId: string | undefined, injectedLoggingFailures = 0;
   const createWriter = debugEvents.createDebugEventWriter;
-  const emitted: Record<string, unknown>[] = [];
+  const emitted: { event: Record<string, unknown>; scope: unknown }[] = [];
   if (failure === "close" || failure === "close-log" || failure === "runtime-log") vi.spyOn(debugEvents, "createDebugEventWriter").mockImplementation(options => {
     const writer = createWriter(options);
     return { emit(...args: Parameters<typeof writer.emit>) {
       const input = args[0];
-      if (typeof input === "object" && input !== null) emitted.push({ ...input });
+      if (typeof input === "object" && input !== null) emitted.push({ event: { ...input }, scope: args[1] });
       const code = failure === "close-log" ? "WORKER_SESSION_CLOSURE_UNPROVED" : "WORKER_RUNTIME_FAILED";
       if (failure !== "close" && typeof input === "object" && input !== null && "code" in input && input.code === code && injectedLoggingFailures === 0) {
         injectedLoggingFailures++;
@@ -81,7 +81,8 @@ for (const { mode: failure, name } of [
   const store = credentialStores.createCredentialStore;
   let workerCredentials: ReturnType<typeof store> | undefined;
   vi.spyOn(workerLoop, "runWorkerLoop").mockImplementation(async input => {
-    if (failure === "runtime-log") { failedWorkerId = input.workerId; throw runtimeFailure; }
+    failedWorkerId = input.workerId;
+    if (failure === "runtime-log") throw runtimeFailure;
     report = await run(input); return report;
   });
   vi.spyOn(credentialStores, "createCredentialStore").mockImplementation(input => {
@@ -147,12 +148,18 @@ for (const { mode: failure, name } of [
     if (failure === "close" || failure === "close-log") {
       assert.ok(report); assert.equal(report.closure, "unproved"); assert.deepEqual(report.outcomes, []);
       if (failure === "close") {
-        // The unproved closure's nested causes reach the debug log as value-free cause rows under the fault's correlation.
-        const fault = emitted.find(event => event.code === "WORKER_SESSION_CLOSURE_UNPROVED" && event.area === "browser-session");
+        assert.ok(failedWorkerId);
+        const expectedScope = { kind: "worker", workerId: failedWorkerId };
+        const fault = emitted.find(({ event }) => event.code === "WORKER_SESSION_CLOSURE_UNPROVED" && event.area === "browser-session");
         assert.ok(fault);
-        const causes = emitted.filter(event => event !== fault && event.correlationId === fault.correlationId);
+        assert.deepEqual(fault.scope, expectedScope);
+        assert.equal("scope" in fault.event, false);
+        assert.equal(typeof fault.event.correlationId, "string");
+        const causes = emitted.filter(row => row !== fault && row.event.correlationId === fault.event.correlationId);
         assert.ok(causes.length >= 2, JSON.stringify(causes));
-        for (const cause of causes) {
+        for (const { event: cause, scope } of causes) {
+          assert.deepEqual(scope, expectedScope);
+          assert.equal("scope" in cause, false);
           assert.equal(cause.area, "browser-session"); assert.equal(typeof cause.message, "string");
           assert.doesNotMatch(JSON.stringify(cause), /fixture cleanup failed/u);
         }
@@ -284,7 +291,6 @@ it("retains database, child and process custody when its actual OCR account cann
     for (const path of [f.path, `${f.path}-wal`, `${f.path}-shm`, `${f.path}-journal`]) {
       assert.equal(names.has(path), false); assert.equal(names.has(`${path} (deleted)`), false);
     }
-    // The empty loop and zero transport calls precede this test-owned custody release.
     assert.ok(issued); issued.release(); await f.close();
   }
 });

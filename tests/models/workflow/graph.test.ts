@@ -266,6 +266,27 @@ describe("workflow flow builder", () => {
     assert.equal(node.target.id, "verify");
   });
 
+  it("rejects a parallel arm targeting a node declared before the fork at build time", () => {
+    const builder = base()
+      .parallel("fan", [
+        { id: "contact", nodes: ["lookup"] },
+        { id: "org", nodes: ["search"] },
+      ], { join: "all" })
+      .step("lookup", readTwo, {
+        dependsOn: ["search"],
+        bind: ({ outputs }) => ({ eid: outputs.search.eid }),
+        replay: "checkpoint",
+      });
+    assert.throws(
+      () => builder.build({
+        schema: z.object({ join: z.string() }),
+        dependsOn: ["fan"],
+        derive: ({ outputs }) => ({ join: outputs.fan.join }),
+      }),
+      /parallel fan branch "org" targets search, which is not downstream/,
+    );
+  });
+
   it("keeps a parallel node's branch node lists branded and frozen", () => {
     const built = base()
       .step("contact", readTwo, {
