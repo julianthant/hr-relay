@@ -868,7 +868,6 @@
     "tests/backend/transports/http/routes/shell.integration.test.ts": 3,
     "tests/dashboard/surfaces/run-start/run-dialog-model.test.ts": 2,
     "tests/dashboard/surfaces/shell/onboarding.test.ts": 1,
-    "tests/models/events/timeline.integration.test.ts": 1,
     "tests/perf/check-closure-plan-audit.ts": 4,
     "tests/rules/runs/run-interrupt.test.ts": 2,
     "tests/scripts/profiles/copy-signin.integration.test.ts": 1,
@@ -2012,9 +2011,7 @@
     "src/dashboard/lib/utils.ts": 1,
     "src/models/dashboard/assistant/shared.ts": 1,
     "src/models/events/types.ts": 1,
-    "tests/dashboard/lib/utils.test.ts": 1,
-    "tests/models/events/types.integration.test.ts": 1,
-    "tests/models/events/types.test.ts": 1
+    "tests/dashboard/lib/utils.test.ts": 1
   },
   "shape/timer-calls": {
     "src/dashboard/app/commands/command-readback.ts": 1,

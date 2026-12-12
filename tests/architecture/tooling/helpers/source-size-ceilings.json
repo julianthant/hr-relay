@@ -342,8 +342,6 @@
     "tests/dashboard/surfaces/settings/settings.editor-surface.test.ts": 560,
     "tests/dashboard/surfaces/shell/onboarding-model.test.ts": 583,
     "tests/dashboard/surfaces/shell/onboarding.test.ts": 634,
-    "tests/models/task/task-contract.test.ts": 444,
-    "tests/models/trust/dry-run-scenario.evidence.test.ts": 589,
     "tests/models/workflow/ingress.test.ts": 404,
     "tests/perf/dashboard-benchmark.ts": 538,
     "tests/perf/dashboard-fixture.ts": 742,

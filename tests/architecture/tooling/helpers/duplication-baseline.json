@@ -40,7 +40,6 @@
     "tests/dashboard/surfaces/run-detail/identity/identity-ceremony.test.ts": 26,
     "tests/models/dashboard/artifacts.test.ts": 41,
     "tests/models/dashboard/run-detail.test.ts": 45,
-    "tests/models/events/types.integration.test.ts": 44,
     "tests/models/run/note-scope.integration.test.ts": 32,
     "tests/models/run/result.integration.test.ts": 36,
     "tests/models/trust/evidence-classification.test.ts": 30,

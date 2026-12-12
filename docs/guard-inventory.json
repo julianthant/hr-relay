@@ -152,7 +152,7 @@
     },
     {
       "name": "span-task-namespace-parity",
-      "command": "npx vitest run --project unit tests/models/events/types.test.ts",
+      "command": "npx vitest run --project unit tests/models/events/timeline.span-wire.test.ts",
       "owner": "docs/reference/task-contract.md",
       "invariant": "Reason: the persisted span task grammar omitted the existing workbooks namespace and rejected native workbook task observations. Require identical canonical and span task grammars, exercise every browser/service namespace, and refuse invalid namespaces and operations in both."
     },

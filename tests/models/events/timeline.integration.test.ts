@@ -116,6 +116,15 @@ async function fresh() {
   const input = { stateRoot: profile.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false };
   return { admission: profile.admission, root: profile.stateRoot, path: profile.path, input, run: (plan = false) => upgradeStorage(profileBrowserClosure, { ...input, plan }, clock) };
 }
+function deleteSelectedSnapshot(raw: DatabaseSync, snapshotId: string) {
+  raw.exec("PRAGMA foreign_keys=OFF");
+  const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='settings_snapshots'").all();
+  assert.ok(triggers.length > 0);
+  for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name)}"`);
+  try { assert.equal(raw.prepare("DELETE FROM settings_snapshots WHERE id=?").run(snapshotId).changes, 1); }
+  finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
+}
+
 function rows(path: string) {
   const raw = new DatabaseSync(path, { readOnly: true });
   try {
@@ -174,12 +183,7 @@ afterEach(_afterEachFixture0);
       const snapshotId = f.snapshot.configSnapshotId; detachBoundFixtureWorkers(f.db); f.db.close();
       const raw = new DatabaseSync(f.path);
       try {
-        raw.exec("PRAGMA foreign_keys=OFF");
-        const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='settings_snapshots'").all();
-        assert.ok(triggers.length > 0);
-        for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name)}"`);
-        try { assert.equal(raw.prepare("DELETE FROM settings_snapshots WHERE id=?").run(snapshotId).changes, 1); }
-        finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
+        deleteSelectedSnapshot(raw, snapshotId);
       } finally { raw.close(); }
       const before = storageTree(f.root);
       assert.throws(() => AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "missing-snapshot-boot" }, clock));
