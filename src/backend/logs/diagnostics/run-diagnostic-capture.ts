@@ -22,7 +22,6 @@ export function diagnosticTriggerOfFailure(failure: FailureRecord): "task-failur
   return "task-failure";
 }
 
-/** Classified evidence, keyed to survive `ClassifiedDiagnosticValueSchema`. */
 export function classifiedFailureFields(failure: FailureRecord): readonly unknown[] {
   return Object.freeze([
     { key: "failureCode", classification: "safe-diagnostic", transform: "allow", value: failure.code },
@@ -45,11 +44,15 @@ export function classifiedFailureFields(failure: FailureRecord): readonly unknow
     ...(failure.page?.state === undefined
       ? []
       : [{ key: "pageState", classification: "safe-diagnostic", transform: "allow", value: failure.page.state }]),
-    // The producer's contract is that these are already redacted (the field
-    // names say so); the digest keeps them joinable without republishing text.
     ...(failure.page?.urlRedacted === undefined
       ? []
       : [{ key: "pageUrl", classification: "sensitive-hr", transform: "digest", value: failure.page.urlRedacted }]),
+    ...actionFields(failure),
+  ]);
+}
+
+function actionFields(failure: FailureRecord) {
+  return [
     ...(failure.action?.elementId === undefined
       ? []
       : [{ key: "elementId", classification: "safe-diagnostic", transform: "allow", value: failure.action.elementId }]),
@@ -62,6 +65,12 @@ export function classifiedFailureFields(failure: FailureRecord): readonly unknow
     ...(failure.subject?.observed === undefined
       ? []
       : [{ key: "subjectObservedDigest", classification: "safe-diagnostic", transform: "allow", value: failure.subject.observed.digest }]),
+    ...signInFields(failure),
+  ];
+}
+
+function signInFields(failure: FailureRecord) {
+  return [
     ...(failure.debug?.signInRefusal === undefined
       ? []
       : [
@@ -75,7 +84,7 @@ export function classifiedFailureFields(failure: FailureRecord): readonly unknow
           { key: "signInPagePath", classification: "safe-diagnostic", transform: "allow", value: failure.debug.signInRefusal.pagePath },
         ]),
       ]),
-  ]);
+  ];
 }
 
 export interface RunDiagnosticCaptureOptions {
@@ -126,7 +135,22 @@ export function operatorRequestedCapture(input: Readonly<{
   });
 }
 
-/** Persist a selected lease screenshot through the existing restricted diagnostic authority. */
+function screenshotFields(context: Parameters<RunBrowserScreenshotCapture["capture"]>[0]) {
+  return [
+    { key: "browserSystem", classification: "safe-diagnostic", transform: "allow", value: context.system },
+    { key: "browserSessionId", classification: "safe-diagnostic", transform: "allow", value: context.screenshot.sessionId },
+    ...(context.trigger.kind === "task-point" ? [
+      { key: "captureBoundary", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.boundary ?? "step" },
+      { key: "nodeId", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.nodeId },
+      { key: "runAttempt", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.attempt },
+    ] : []),
+    ...(context.sampleLabels === undefined ? [] : [{ key: "dryRunSamples", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.sampleLabels }]),
+    { key: "captureStage", classification: "safe-diagnostic", transform: "allow", value: context.trigger.kind },
+    ...(context.trigger.kind === "lease-end" ? [{ key: "leaseOutcome", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.outcome }] : []),
+    ...(context.screenshot.state === "unavailable" ? [{ key: "captureUnavailable", classification: "safe-diagnostic", transform: "allow", value: context.screenshot.reason }] : []),
+  ];
+}
+
 export function createRunBrowserScreenshotCapture(input: Readonly<{
   service: DiagnosticCaptureService;
 }>): RunBrowserScreenshotCapture {
@@ -140,19 +164,7 @@ export function createRunBrowserScreenshotCapture(input: Readonly<{
         runId: context.runId,
         configFingerprint: context.configFingerprint,
         descriptorFingerprint: context.descriptorFingerprint,
-        fields: [
-          { key: "browserSystem", classification: "safe-diagnostic", transform: "allow", value: context.system },
-          { key: "browserSessionId", classification: "safe-diagnostic", transform: "allow", value: context.screenshot.sessionId },
-          ...(context.trigger.kind === "task-point" ? [
-            { key: "captureBoundary", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.boundary ?? "step" },
-            { key: "nodeId", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.nodeId },
-            { key: "runAttempt", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.attempt },
-          ] : []),
-          ...(context.sampleLabels === undefined ? [] : [{ key: "dryRunSamples", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.sampleLabels }]),
-          { key: "captureStage", classification: "safe-diagnostic", transform: "allow", value: context.trigger.kind },
-          ...(context.trigger.kind === "lease-end" ? [{ key: "leaseOutcome", classification: "safe-diagnostic" as const, transform: "allow" as const, value: context.trigger.outcome }] : []),
-          ...(context.screenshot.state === "unavailable" ? [{ key: "captureUnavailable", classification: "safe-diagnostic", transform: "allow", value: context.screenshot.reason }] : []),
-        ],
+        fields: screenshotFields(context),
         attachments: context.screenshot.state === "unavailable" ? [...(context.screenshot.diagnosticAttachments ?? [])] : [...(context.screenshot.diagnosticAttachments ?? []), {
           kind: "screenshot",
           mediaType: "image/png",

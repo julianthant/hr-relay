@@ -249,20 +249,22 @@ export function executeStartRun(
     repositories,
     dependencies.lifecycle,
     (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
-    descriptor,
-    startOptions(dependencies, request, plan),
-    plan.planned.map((planned) => ({
-      itemId: planned.itemId,
-      title: planned.title, subtitle: planned.subtitle,
-      ...(plan.rerun === undefined || repositories.runs.get(plan.rerun.source.runId)?.envelope.itemId !== planned.itemId
-        ? {} : { retryOf: plan.rerun.source.runId }),
-      matchKey: planned.matchKey,
-      rawInput: planned.rawInput,
-      parsedInput: planned.input,
-      ...(planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences }),
-    })),
-    now,
-    `plan ${plan.startPlanId}`,
+    {
+      descriptor,
+      envelope: startOptions(dependencies, request, plan),
+      planned: plan.planned.map((planned) => ({
+        itemId: planned.itemId,
+        title: planned.title, subtitle: planned.subtitle,
+        ...(plan.rerun === undefined || repositories.runs.get(plan.rerun.source.runId)?.envelope.itemId !== planned.itemId
+          ? {} : { retryOf: plan.rerun.source.runId }),
+        matchKey: planned.matchKey,
+        rawInput: planned.rawInput,
+        parsedInput: planned.input,
+        ...(planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences }),
+      })),
+      now,
+      origin: `plan ${plan.startPlanId}`,
+    },
   );
 
   if (fanOut.runs.length > 0 && selectedSources !== undefined && selectedSources.length > 0) {

@@ -51,7 +51,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     requiresDaySnapshot: queueDaySnapshotRun,
-    recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers(database.authority, input.reader,
+    recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: database.authority, reader: input.reader },
       run, children, id => descriptors.resolve(id))),
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
       const current = input.reader.read(runId);

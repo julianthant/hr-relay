@@ -1,14 +1,8 @@
-// Values a run was started with in place of a step's reading: each typed step's group, its marks, and the steps that read them.
 import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { StepOmissionEntry, StepOmissionField } from "../../../../models/workflow/step-omission.js";
-import {
-  usesTypedLine,
-  type TimelineTypedValuesWire,
-  type TimelineUsesTypedWire,
-  type TypedValueMark,
-} from "../../../../models/dashboard/run-detail.js";
+import { usesTypedLine, type TimelineTypedValuesWire, type TimelineUsesTypedWire, type TypedValueMark } from "../../../../models/dashboard/run-detail.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import { runCanaryValueTest } from "../../projections/served-run-projection.js";
@@ -29,14 +23,12 @@ function currentFields(descriptor: AnyWorkflowDescriptor, step: string): readonl
   return descriptor.stepOmissions.find((spec) => spec.step === step)?.form.fields ?? [];
 }
 
-/** Stored keys in the current form's order, then any key the form no longer declares. */
 function orderedKeys(entry: TypedEntry, fields: readonly StepOmissionField[]): readonly string[] {
   const declared = fields.map((field) => field.key).filter((key) => Object.hasOwn(entry.facts, key));
   const rest = Object.keys(entry.facts).filter((key) => !declared.includes(key)).sort();
   return [...declared, ...rest];
 }
 
-/** The label the field was shown with when typed; a run from before stored labels reads the workflow's current one. */
 function labelOf(entry: TypedEntry, fields: readonly StepOmissionField[], key: string): string {
   const label = entry.labels?.[key] ?? fields.find((field) => field.key === key)?.label;
   if (label === undefined) {
@@ -59,7 +51,6 @@ function displayTypedValue(entry: TypedEntry, key: string, value: JsonValue | un
   );
 }
 
-/** The run's retained protected input values; a binding whose value is not a non-empty string is corrupt. */
 function protectedValuesOf(run: RunRecord): readonly string[] {
   return retainedRunProtectedBindings(run).filter(binding => binding.name !== "onboardingCanaryI9Name").map(({ inputPath }) => {
     let current: unknown = run.input.parsed.value;
@@ -89,7 +80,6 @@ function markOf(copied: ReadonlySet<string>, key: string): TypedValueMark {
   return copied.has(key) ? "From the earlier run" : "Typed by hand";
 }
 
-/** Each timeline step's typed group and "uses" line, keyed by step; empty for a run with nothing typed. */
 export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): ReadonlyMap<string, TypedStepView> {
   const entries = ownTypedEntries(run);
   const views = new Map<string, { typedValues?: TimelineTypedValuesWire; usesTyped?: TimelineUsesTypedWire }>();
@@ -123,37 +113,52 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
     });
   }
 
+  addUsage(descriptor, entries, nodes, views);
+  return views;
+}
+
+type Nodes = ReadonlyMap<string, ReturnType<typeof descriptorRuntimeNodes>[number]>;
+
+function addUsage(descriptor: AnyWorkflowDescriptor, entries: readonly TypedEntry[], nodes: Nodes, views: Map<string, TypedStepView>) {
   for (const category of descriptor.timeline) {
     const reads = new Set(category.nodes.flatMap((member) => (nodes.get(String(member.id))?.dependsOn ?? []).map(String)));
     const labels: string[] = [];
     for (const entry of entries) {
       if (entry.step === category.key) continue;
-      const spec = descriptor.stepOmissions.find((candidate) => candidate.step === entry.step);
-      if (spec === undefined) continue;
-      const typedCategory = descriptor.timeline.find(candidate => candidate.key === entry.step);
-      // A retained node in the typed step can pass the asserted values to a later step.
-      const sources = new Set(reads);
-      for (const nodeId of sources) {
-        if (Object.hasOwn(spec.produces, nodeId) || spec.skips?.includes(nodeId)
-          || !typedCategory?.nodes.some(node => node.id === nodeId)) continue;
-        for (const dependency of nodes.get(nodeId)?.dependsOn ?? []) sources.add(String(dependency));
-      }
-      if (!Object.keys(spec.produces).some((nodeId) => sources.has(nodeId))) continue;
-      for (const field of spec.form.fields) {
-        if (!Object.hasOwn(entry.facts, field.key)) continue;
-        if (field.replaces !== undefined && !sources.has(field.replaces.nodeId)) continue;
-        const label = labelOf(entry, spec.form.fields, field.key);
-        if (!labels.includes(label)) labels.push(label);
-      }
+      collectLabels({ descriptor, nodes, reads }, entry, labels);
     }
     if (labels.length === 0) continue;
     views.set(category.key, { ...views.get(category.key), usesTyped: { line: usesTypedLine(labels), labels } });
   }
-  return views;
 }
 
-/** The mark of one produced leaf of an asserted checkpoint: copied when the field that replaces it was copied unedited. */
-export function typedMarkOf(run: RunRecord, descriptor: AnyWorkflowDescriptor, step: string, nodeId: string, fieldPath: string): TypedValueMark {
+function collectLabels({ descriptor, nodes, reads }: { descriptor: AnyWorkflowDescriptor; nodes: Nodes; reads: Set<string> },
+  entry: TypedEntry, labels: string[]) {
+  const spec = descriptor.stepOmissions.find((candidate) => candidate.step === entry.step);
+  if (spec === undefined) return;
+  const sources = typedSources(descriptor, spec, reads, nodes);
+  if (!Object.keys(spec.produces).some((nodeId) => sources.has(nodeId))) return;
+  for (const field of spec.form.fields) {
+    if (!Object.hasOwn(entry.facts, field.key)) continue;
+    if (field.replaces !== undefined && !sources.has(field.replaces.nodeId)) continue;
+    const label = labelOf(entry, spec.form.fields, field.key);
+    if (!labels.includes(label)) labels.push(label);
+  }
+}
+
+function typedSources(descriptor: AnyWorkflowDescriptor, spec: AnyWorkflowDescriptor["stepOmissions"][number], reads: Set<string>, nodes: Nodes) {
+  const typedCategory = descriptor.timeline.find(candidate => candidate.key === spec.step);
+
+  const sources = new Set(reads);
+  for (const nodeId of sources) {
+    if (Object.hasOwn(spec.produces, nodeId) || spec.skips?.includes(nodeId)
+      || !typedCategory?.nodes.some(node => node.id === nodeId)) continue;
+    for (const dependency of nodes.get(nodeId)?.dependsOn ?? []) sources.add(String(dependency));
+  }
+  return sources;
+}
+
+export function typedMarkOf(run: RunRecord, descriptor: AnyWorkflowDescriptor, step: string, { nodeId, fieldPath }: { nodeId: string; fieldPath: string }): TypedValueMark {
   const field = currentFields(descriptor, step).find((candidate) =>
     candidate.replaces?.nodeId === nodeId && candidate.replaces.path === fieldPath);
   return field === undefined ? "Typed by hand" : markOf(copiedKeys(run, step), field.key);

@@ -185,34 +185,36 @@ function enqueueRuns(context: Enqueue, review: Review) {
     repositories,
     dependencies.lifecycle,
     (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
-    descriptor,
     {
-      commandId: request.commandId, actorId: request.requestedBy,
-      workflow: current.workflow,
-      descriptorVersion: descriptor.version,
-      contractFingerprint: descriptor.contractFingerprint,
-      resolvedInstance: resolveInstances(descriptor, undefined),
-      configFingerprint,
-      configSnapshotId,
+      descriptor,
+      envelope: {
+        commandId: request.commandId, actorId: request.requestedBy,
+        workflow: current.workflow,
+        descriptorVersion: descriptor.version,
+        contractFingerprint: descriptor.contractFingerprint,
+        resolvedInstance: resolveInstances(descriptor, undefined),
+        configFingerprint,
+        configSnapshotId,
 
-      shape: "single",
-      priority: "bulk",
-      dryRun: request.payload.dryRun,
-      ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
-      appVersion: dependencies.appVersion,
+        shape: "single",
+        priority: "bulk",
+        dryRun: request.payload.dryRun,
+        ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
+        appVersion: dependencies.appVersion,
 
-      session: {
-        sessionId: dependencies.ids.uuid(),
-        origin: {
-          kind: "intake-manifest",
-          intakeManifestId: plan.manifest.manifestId,
-          actorId: request.requestedBy,
+        session: {
+          sessionId: dependencies.ids.uuid(),
+          origin: {
+            kind: "intake-manifest",
+            intakeManifestId: plan.manifest.manifestId,
+            actorId: request.requestedBy,
+          },
         },
       },
+      planned: fanOutRows(context, review),
+      now,
+      origin: `intake manifest ${plan.manifest.manifestId}`,
     },
-    fanOutRows(context, review),
-    now,
-    `intake manifest ${plan.manifest.manifestId}`,
   );
 }
 
