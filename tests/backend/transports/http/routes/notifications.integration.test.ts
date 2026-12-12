@@ -198,7 +198,7 @@ it("holds live publications for the model and replays folded occurrences in comm
   try {
     const connection = await hub.connect({ day: DAY });
     const cursor = projection.cursor();
-    const list = vi.spyOn(database.authority.notifications, "listByActor");
+    const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot");
     const sources: string[] = [];
     const unsubscribe = inbox.onPublication(event => sources.push(event.sourceId));
     const event = { kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) };
@@ -208,7 +208,7 @@ it("holds live publications for the model and replays folded occurrences in comm
     unsubscribe();
     assert.equal(connection.pending, 0);
     assert.equal(projection.cursor(), cursor);
-    const get = vi.spyOn(database.authority.notifications, "get");
+    assert.equal(snapshot.mock.calls.length, 0);
     release.resolve();
     const arrivals = [await connection.next(), await connection.next()];
     for (const [index, arrival] of arrivals.entries()) {
@@ -218,8 +218,8 @@ it("holds live publications for the model and replays folded occurrences in comm
       assert.equal(arrival.listed.count, 2);
       assert.deepEqual(arrival.target, { kind: "storage" });
     }
-    assert.equal(list.mock.calls.length, 0);
-    assert.equal(get.mock.calls.length, 0);
+    assert.equal(snapshot.mock.calls.length, 0);
+    snapshot.mockRestore();
     connection.close();
     const resume = await hub.connect({ day: DAY, lastEventId: cursor, lastProjectionGeneration: projection.generation() });
     assert.deepEqual(resume.initial.filter(row => row.type === "notification-publication"), arrivals);
