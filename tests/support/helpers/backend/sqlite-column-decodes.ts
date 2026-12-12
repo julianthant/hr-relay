@@ -4,10 +4,40 @@ import { vi } from "vitest";
 import * as commands from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { withoutNativeRecordReadMemo } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { addCount, emptyCounts, jsonColumns } from "./sqlite-read-counts.js";
+import type { RowValidations } from "./sqlite-row-validations.js";
+import type { observeHydration } from "./sqlite-read-audit.js";
+import { statementKeys as sql } from "./sqlite-statement-keys.js";
+import { addCount, emptyCounts, expectStatement, jsonColumns } from "./sqlite-read-counts.js";
 
 type Parses = Parameters<typeof jsonColumns>[0];
-type Selection = { commands: string[]; audits: string[] };
+type Selection = {
+  commands: string[]; audits: string[]; runs: number; candidates: number;
+  manifests?: number; pauses?: number; archive?: boolean; resumes?: number;
+};
+
+function journalBudget(selection: Selection) {
+  const { commands, audits, candidates, runs, archive, manifests = 0, pauses = 0, resumes = 0 } = selection;
+  const b = emptyCounts();
+  if (archive) {
+    expectStatement(b, sql.archiveRun, { commands: 118, run_references: 18, history_command_order: 4 }, runs);
+    expectStatement(b, sql.archiveManifest, { commands: 162, run_references: 18, history_command_order: 4 }, manifests);
+  } else {
+    expectStatement(b, sql.nativeRun, { commands: 36, run_references: 3 }, runs);
+    expectStatement(b, sql.nativeManifest, { commands: 36, run_references: 3 }, manifests);
+  }
+  expectStatement(b, "SELECT * FROM command_audits WHERE command_id = ? ORDER BY id", { command_audits: archive ? 16 : 6 }, audits.length);
+  expectStatement(b, "SELECT * FROM commands WHERE id = ?", { commands: archive ? 34 : 12 }, pauses);
+  addCount(b.json, "lookup_json", candidates);
+  addCount(b.json, "request_json", commands.length);
+  addCount(b.json, "outcome_json", commands.length);
+  addCount(b.json, "payload_json", audits.length);
+  addCount(b.parse, "lookup_json", candidates);
+  addCount(b.parse, "commandId,operation,targetId,requestRunId,resultRunId,resultKind,version,continuationKind,sourceCommandId,continuationOwnerRunId,manifestId,cancellationKind,lifecycleState,gateId,currentNodeKind,claimGeneration,expectedVersion", candidates);
+  addCount(b.parse, "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at", commands.length);
+  addCount(b.parse, "native", audits.length);
+  addCount(b.parse, "outcome_json", resumes);
+  return b;
+}
 
 function field(row: unknown, column: string) {
   assert.ok(row && typeof row === "object");
@@ -45,12 +75,16 @@ export function observeProjectionValidations(schemas: ReadonlyMap<string, Pick<Z
   };
 }
 
-export function measureJournal(calls: Parses, candidates: readonly Record<string, unknown>[], auditIds: string[], fault?: "request_json" | "unlisted_json") {
+export function measureJournal(calls: Parses, candidates: readonly Record<string, unknown>[], hydration: ReturnType<typeof observeHydration>,
+  options: { validations: RowValidations; fault: "request_json" | "unlisted_json" | undefined }) {
+  const { validations, fault } = options;
   return function read<T>(lookup: () => T, expected: Selection) {
-    auditIds.push(...expected.audits);
+    hydration.auditIds.push(...expected.audits);
     const start = calls.length, first = candidates.length;
     const columns = jsonColumns(calls);
     const { command, native } = observeJournalRows(columns);
+    const meter = hydration.mark();
+    validations.start(meter.counts);
     try {
       const result = withoutNativeRecordReadMemo(lookup);
       const rows = candidates.slice(first);
@@ -66,13 +100,12 @@ export function measureJournal(calls: Parses, candidates: readonly Record<string
       assert.deepEqual(selected.map(row => field(row, "id")).sort(), [...expected.commands].sort(), "selected command decoders");
       assert.deepEqual(audits.map(row => field(row, "command_id")).sort(), [...expected.audits].sort(), "selected audit decoders");
       for (const row of rows) columns.register(row);
-      const budget = emptyCounts();
-      addCount(budget.json, "lookup_json", rows.length);
-      addCount(budget.json, "request_json", expected.commands.length);
-      addCount(budget.json, "outcome_json", expected.commands.length);
-      addCount(budget.json, "payload_json", expected.audits.length);
-      assert.deepEqual(columns.counts(start), budget.json);
+      const actual = meter.finish();
+      actual.json = columns.counts(start);
+      const budget = journalBudget(expected);
+      assert.deepEqual(actual.json, budget.json);
+      assert.deepEqual(actual, budget, "journal counters");
       return result;
-    } finally { native.mockRestore(); command.mockRestore(); }
+    } finally { validations.stop(); native.mockRestore(); command.mockRestore(); }
   };
 }

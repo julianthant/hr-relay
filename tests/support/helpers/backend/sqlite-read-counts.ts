@@ -1,6 +1,7 @@
+import { hash } from "node:crypto";
 import assert from "node:assert/strict";
 
-export type Counts = Record<string, number>;
+type Counts = Record<string, number>;
 export type ReadCounts = {
   reads: Counts;
   prepares: Counts;
@@ -18,8 +19,20 @@ export function addCount(counts: Counts, name: string, amount = 1) {
   if (amount !== 0) counts[name] = (counts[name] ?? 0) + amount;
 }
 
+export function statementKey(sql: string) {
+  const text = sql.trim().replace(/\s+/gu, " ");
+  return text.length > 110 ? "sha256:" + hash("sha256", text) : text;
+}
+
+export function expectStatement(counts: ReadCounts, key: string, reads: Counts, times: number | readonly [number, number] = 1) {
+  const [prepares, executions] = typeof times === "number" ? [times, times] : times;
+  addCount(counts.prepares, key, prepares);
+  addCount(counts.executions, key, executions);
+  for (const [table, n] of Object.entries(reads)) addCount(counts.reads, table, n * prepares);
+}
+
 export function countStatement(counts: ReadCounts, sql: string, tables: ReadonlyMap<string, number>, executions: number) {
-  const key = sql.trim().replace(/\s+/gu, " ");
+  const key = statementKey(sql);
   addCount(counts.prepares, key);
   addCount(counts.executions, key, executions);
   for (const [table, events] of tables) addCount(counts.reads, table, events);

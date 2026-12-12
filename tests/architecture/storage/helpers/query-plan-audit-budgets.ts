@@ -5,7 +5,11 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as storedRows from "../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import * as runRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import type { RowValidations } from "../../../support/helpers/backend/sqlite-row-validations.js";
+import { pageBudget } from "../../../support/helpers/backend/sqlite-page-budget.js";
+import { startupBudget, startupValidations } from "./query-plan-audit-startup.js";
 import { addCount, countStatement, emptyCounts, jsonColumns } from "../../../support/helpers/backend/sqlite-read-counts.js";
+import * as commands from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { createReadPreparer, observeIndirectReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
@@ -50,6 +54,9 @@ function observeRowDecodes(decodeRunRow = false) {
   const decoded = vi.spyOn(JSON, "parse");
   const columns = jsonColumns(decoded.mock.calls);
   const run = runRows.runRecordFromRow, ordinary = records.nativeOrdinaryRecordFromRow;
+  const commandRow = commands.commandFromRow;
+  const command = vi.spyOn(commands, "commandFromRow").mockImplementation((row, validate) =>
+    columns.decode(row, () => commandRow(row, validate)));
   const runs = vi.spyOn(runRows, "runRecordFromRow").mockImplementation(row => {
     if (decodeRunRow) {
       const copy: unknown = JSON.parse(JSON.stringify(row));
@@ -63,12 +70,17 @@ function observeRowDecodes(decodeRunRow = false) {
   });
   return {
     decoded, decode, columns,
-    restore() { decode.mockRestore(); runs.mockRestore(); decoded.mockRestore(); },
+    restore() { command.mockRestore(); decode.mockRestore(); runs.mockRestore(); decoded.mockRestore(); },
   };
 }
 
-function startupChecks(reads: readonly Read[]) {
+function startupChecks(reads: readonly Read[], decode: ReturnType<typeof observeRowDecodes>["decode"]) {
   return {
+    count(name: string, include: (tables: ReadonlyMap<string, number>) => boolean = () => true) {
+      const matches = reads.filter(read => !read.invariant && read.tables.has(name) && include(read.tables));
+      return { prepares: matches.filter(read => read.prepared).length, queries: matches.reduce((sum, read) => sum + read.executions(), 0),
+        decoded: decode.mock.calls.filter(([table]) => table === name).length };
+    },
     checkScan(table: string, expected: number) {
       const scans = reads.filter(read => !read.invariant && read.tables.has(table)
         && !read.tables.has("ocr_review_revisions") && read.lookups() === 0);
@@ -83,10 +95,20 @@ function startupChecks(reads: readonly Read[]) {
   };
 }
 
-function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false) {
+function countReads(reads: readonly Read[], rows: ReturnType<typeof observeRowDecodes>, schemas: ReturnType<typeof emptyCounts>) {
+  const result = emptyCounts();
+  for (const read of reads) countStatement(result, read.sql, read.tables, read.executions());
+  result.json = rows.columns.counts();
+  result.parse = schemas.parse;
+  result.safeParse = schemas.safeParse;
+  return result;
+}
+
+function observeReads(validations: RowValidations, repeat = false, fault?: StartupFault, decodeRunRow = false) {
   const prepareRead = createReadPreparer({ DatabaseSync, constants });
   const reads: Read[] = [];
   const rows = observeRowDecodes(decodeRunRow);
+  const schemas = emptyCounts();
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
@@ -111,22 +133,13 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
     reads.push({ sql: injected, ...read, invariant, prepared: true });
     return read.statement;
   });
+  validations.start(schemas);
   return {
-    ...rows,
-    counts() {
-      const result = emptyCounts();
-      for (const read of reads) countStatement(result, read.sql, read.tables, read.executions());
-      result.json = rows.columns.counts();
-      return result;
-    },
-    ...startupChecks(reads),
-    count(name: string, include: (tables: ReadonlyMap<string, number>) => boolean = () => true) {
-      const matches = reads.filter(read => !read.invariant && read.tables.has(name) && include(read.tables));
-      return { prepares: matches.filter(read => read.prepared).length, queries: matches.reduce((sum, read) => sum + read.executions(), 0),
-        decoded: rows.decode.mock.calls.filter(([table]) => table === name).length };
-    },
+    ...rows, counts: () => countReads(reads, rows, schemas),
+    ...startupChecks(reads, rows.decode),
     restore() {
       spy.mockRestore();
+      validations.stop();
       validation.mockRestore();
       rows.restore();
       tags.restore();
@@ -135,22 +148,14 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
   };
 }
 
-function scanBudgets(raw: DatabaseSync) {
-  const prepare = createReadPreparer({ DatabaseSync, constants });
-  return ["runs", "run_failures", "run_receipts"].map(table => {
-    const { tables } = prepare(raw, `SELECT * FROM ${table} ORDER BY id`);
-    const count = tables.get(table);
-    assert.ok(count);
-    return { table, count };
-  });
-}
-
-function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: number, ready: boolean, scans: ReturnType<typeof scanBudgets>) {
+function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: number, ready: boolean) {
   const indexed = ready ? rows : 0;
   observed.checkInvariants("runs", [1, 10, 31, 15, 5, 2, 7, 13, 1, 3, 7]);
   observed.checkInvariants("run_failures", [7, 2, 4, 4]);
   observed.checkInvariants("run_receipts", []);
-  for (const { table, count } of scans) observed.checkScan(table, count);
+  observed.checkScan("runs", 28);
+  observed.checkScan("run_failures", 8);
+  observed.checkScan("run_receipts", 10);
   assert.equal(observed.count("run_failures", tables => tables.get("run_failures") === 2).queries, indexed, "search failure");
   const coverage = observed.count("runs", tables => tables.has("run_search")).queries;
   const ocr = observed.count("runs", tables => tables.has("ocr_review_revisions")).queries;
@@ -189,17 +194,33 @@ function startupColumns(raw: DatabaseSync, ready: boolean) {
   ];
 }
 
-export function auditStartupReads(path: string, rows: number, extra?: StartupFault | "decode-run-row" | ((raw: DatabaseSync) => void)) {
+function fixtureBudget(raw: DatabaseSync, rows: number, ready: boolean) {
+  const count = (table: string) => raw.prepare(`SELECT 1 FROM ${table}`).all().length;
+  const audits = count("command_audits"), notifications = count("notifications"), health = count("notification_states");
+  const native = audits + notifications + health + count("database_upgrades") + count("settings_snapshots") + count("worker_pools");
+  const expected = startupBudget(rows, ready, audits);
+  const schemas = startupValidations({ rows, indexed: ready ? rows : 0, commands: count("commands"), audits, native,
+    objects: count("sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"),
+    tables: count("sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"),
+    slots: count("worker_slots"), facts: count("run_state_facts"), notifications, health, evidence: count("run_evidence") });
+  return { ...expected, ...schemas };
+}
+
+function plantExtra(raw: DatabaseSync, extra: StartupFault | "decode-run-row" | ((raw: DatabaseSync) => void) | undefined) {
+  if (typeof extra === "function") extra(raw);
+  else if (typeof extra === "object" && !extra.name && !extra.replace && !extra.scan && !extra.coverage) raw.prepare(extra.sql).all();
+}
+
+export function auditStartupReads(validations: RowValidations, path: string, rows: number, extra?: StartupFault | "decode-run-row" | ((raw: DatabaseSync) => void)) {
   using raw = new DatabaseSync(path, { readOnly: true });
   raw.exec("BEGIN");
   const ready = raw.prepare("SELECT search_state FROM database_states WHERE id=1").get()?.search_state === "ready";
   const stored = raw.prepare(`SELECT runs.envelope_json, runs.lifecycle_json, f.payload_json, f.resolution_json, r.payload_json AS receipt_json
     FROM runs JOIN run_failures f ON runs.id=f.run_id JOIN run_receipts r ON runs.id=r.run_id`).all();
   assert.equal(stored.length, rows);
-  const columns = startupColumns(raw, ready), scans = scanBudgets(raw);
-  const observed = observeReads(false, typeof extra === "object" ? extra : undefined, extra === "decode-run-row");
+  const columns = startupColumns(raw, ready), expected = fixtureBudget(raw, rows, ready);
+  const observed = observeReads(validations, false, typeof extra === "object" ? extra : undefined, extra === "decode-run-row");
   const { decoded } = observed;
-  const expected = emptyCounts();
   for (const { row, counts } of columns) {
     observed.columns.register(row);
     for (const [column, count] of Object.entries(counts)) addCount(expected.json, column, count);
@@ -210,10 +231,9 @@ export function auditStartupReads(path: string, rows: number, extra?: StartupFau
   addCount(expected.json, "resolution_json", rows * 2);
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
-    if (typeof extra === "function") extra(raw);
-    else if (typeof extra === "object" && !extra.name && !extra.replace && !extra.scan && !extra.coverage) raw.prepare(extra.sql).all();
-    checkStartupBudget(observed, rows, ready, scans);
-    assert.deepEqual(observed.counts().json, expected.json);
+    plantExtra(raw, extra);
+    checkStartupBudget(observed, rows, ready);
+    assert.deepEqual(observed.counts(), expected, "startup counters");
     for (const row of stored) {
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.lifecycle_json).length, ready ? 4 : 3, "run and owner decodes");
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.payload_json).length, ready ? 3 : 2, "failure and owner decodes");
@@ -223,13 +243,14 @@ export function auditStartupReads(path: string, rows: number, extra?: StartupFau
   } finally { observed.restore(); }
 }
 
-export function auditBatchReads(database: AuthorityDatabase, pages: readonly string[][], repeat = false, extra?: () => void) {
+export function auditBatchReads(validations: RowValidations, database: AuthorityDatabase, pages: readonly string[][], options: { repeat?: boolean; extra?: () => void } = {}) {
   const { failures, evidenceReceipts } = database.authority;
   const expected = pages.map(ids => ({
     failures: new Map(ids.map(id => [id, failures.listByRun(id)])),
     receipts: new Map(ids.map(id => [id, evidenceReceipts.findByRun(id)])),
   }));
-  const observed = observeReads(repeat);
+  const { repeat, extra } = options;
+  const observed = observeReads(validations, repeat);
   let queries = 0, decoded = 0;
   try {
     for (const [index, ids] of pages.entries()) {
@@ -244,16 +265,13 @@ export function auditBatchReads(database: AuthorityDatabase, pages: readonly str
       assert.deepEqual(observed.count("run_results", tables => !tables.has("run_receipts")), { prepares: decoded, queries: decoded, decoded: 0 });
       assert.equal(observed.count("runs").queries, queries);
       assert.equal(observed.count("run_results").queries, queries + decoded);
-      const budget = emptyCounts();
-      addCount(budget.json, "payload_json", 2 * decoded);
-      addCount(budget.json, "resolution_json", decoded);
-      assert.deepEqual(observed.counts().json, budget.json);
       for (const [table] of observed.decode.mock.calls) {
         assert.ok(table === "run_failures" || table === "run_receipts", "unexpected batch row decoder");
       }
       const prepares = Math.min(queries, 1);
       assert.ok(outcomes.prepares === prepares && receipts.prepares === prepares,
         `expected one prepare per connection, got failures=${String(outcomes.prepares)} receipts=${String(receipts.prepares)}`);
+      assert.deepEqual(observed.counts(), pageBudget(queries, decoded), "page counters");
     }
   } finally { observed.restore(); }
 }

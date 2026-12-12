@@ -717,7 +717,9 @@ executes one failure query and one receipt query, reusing both statements on the
 Each returned receipt still requires a settlement check. Lifecycle snapshots load each requested
 run or manifest once and exclude commands that mention it only in unrelated nested fields.
 The guard counts one projection decode per candidate. Only selected commands and their required
-pause and audit rows may incur full payload decodes. An unrecognized parse fails the lookup.
+pause and audit rows may incur full payload decodes. The fixture pins SQLite reads per table, prepares and
+executions per normalized statement, JSON parses per column and Zod validations per row schema.
+An unexpected statement, schema or unattributed JSON parse fails the comparison.
 
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import type { constants, DatabaseSync, StatementSync, SQLTagStore } from "node:sqlite";
 import { vi } from "vitest";
-import { jsonColumns } from "./sqlite-read-counts.js";
+import type { RowValidations } from "./sqlite-row-validations.js";
+import { pageBudget } from "./sqlite-page-budget.js";
+import { addCount, countStatement, emptyCounts, jsonColumns, statementKey } from "./sqlite-read-counts.js";
 
 type SQLite = { constants: typeof constants; DatabaseSync: typeof DatabaseSync; StatementSync: typeof StatementSync };
 
@@ -26,10 +28,12 @@ function observeReceiptStatements(sqlite: SQLite) {
   const prepareRead = createReadPreparer(sqlite);
   const tags = observeIndirectReads(sqlite, prepareRead);
   const decoded = vi.spyOn(JSON, "parse");
+  const counts = emptyCounts();
   const results = new Set<unknown>();
   const receipts = new Set<unknown>();
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = prepareRead(this, sql);
+    countStatement(counts, sql, tables, 0);
     if (tables.has("run_receipts")) receipts.add(statement);
     if (tables.has("run_results")) results.add(statement);
     return statement;
@@ -38,12 +42,13 @@ function observeReceiptStatements(sqlite: SQLite) {
   const get = vi.spyOn(StatementSync.prototype, "get");
   const iterate = vi.spyOn(StatementSync.prototype, "iterate");
   const run = vi.spyOn(StatementSync.prototype, "run");
-  return { tags, decoded, results, receipts, spy, all, get, iterate, run };
+  return { counts, tags, decoded, results, receipts, spy, all, get, iterate, run };
 }
 
-export function observeReceiptReads(sqlite: SQLite) {
+export function observeReceiptReads(sqlite: SQLite, validations: RowValidations) {
   const { StatementSync } = sqlite;
-  const { tags, decoded, results, receipts, spy, all, get, iterate, run } = observeReceiptStatements(sqlite);
+  const { counts, tags, decoded, results, receipts, spy, all, get, iterate, run } = observeReceiptStatements(sqlite);
+  validations.start(counts);
   return {
     check(runId: string, version: number) {
       for (const { tables } of tags.reads) {
@@ -73,10 +78,14 @@ export function observeReceiptReads(sqlite: SQLite) {
       const columns = jsonColumns(decoded.mock.calls);
       columns.register(batch.value[0]);
       columns.register(result.value[0]);
-      assert.deepEqual(columns.counts(), { unattributed: 0, payload_json: 1, terminal_run_json: 1 });
+      const actual = { ...counts, json: columns.counts(), executions: {} };
+      countExecutions(actual.executions, [all, get, iterate, run], StatementSync);
+      for (const tag of tags.reads) countStatement(actual, tag.sql, tag.tables, 1);
+      assert.deepEqual(actual, pageBudget(1, 1, true), "refreshed receipt counters");
       return receiptQuery;
     },
     restore() {
+      validations.stop();
       tags.restore();
       for (const mock of [spy, all, get, iterate, run, decoded]) mock.mockRestore();
     },
@@ -103,7 +112,7 @@ export function observeIndirectReads({ DatabaseSync: Database, constants }: Pick
   const exec = Database.prototype.exec;
   const direct = vi.spyOn(Database.prototype, "exec").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { tables } = withReadTables(this, constants, () => exec.call(this, sql));
-    if (tables.size > 0) capture({ sql, tables, key: undefined });
+    capture({ sql, tables, key: undefined });
   });
   function trace<Result>(execute: (this: SQLTagStore, ...args: Parameters<SQLTagStore["get"]>) => Result) {
     return function(this: SQLTagStore, ...args: Parameters<SQLTagStore["get"]>) {
@@ -140,6 +149,30 @@ function checkCommands(reads: readonly IndirectRead[], pauseIds: ReadonlySet<str
   }
 }
 
+type Sources = Map<StatementSync, ReadonlyMap<string, number>>;
+type Readers = readonly { mock: { contexts: readonly unknown[] } }[];
+
+function countExecutions(counts: Record<string, number>, readers: Readers, Statement: SQLite["StatementSync"], offsets: number[] = []) {
+  for (const [index, reader] of readers.entries()) {
+    for (const statement of reader.mock.contexts.slice(offsets[index])) {
+      assert.ok(statement instanceof Statement);
+      addCount(counts, statementKey(statement.sourceSQL));
+    }
+  }
+}
+
+function markReads(sources: Sources, tags: readonly IndirectRead[], readers: Readers, Statement: SQLite["StatementSync"]) {
+  const prepared = sources.size, tagged = tags.length;
+  const offsets = readers.map(reader => reader.mock.contexts.length);
+  const counts = emptyCounts();
+  return { counts, finish() {
+    for (const [statement, tables] of [...sources].slice(prepared)) countStatement(counts, statement.sourceSQL, tables, 0);
+    for (const tag of tags.slice(tagged)) countStatement(counts, tag.sql, tag.tables, 1);
+    countExecutions(counts.executions, readers, Statement, offsets);
+    return counts;
+  } };
+}
+
 export function observeHydration(sqlite: SQLite, passes: number) {
   const { StatementSync } = sqlite;
   const prepareRead = createReadPreparer(sqlite);
@@ -152,7 +185,7 @@ export function observeHydration(sqlite: SQLite, passes: number) {
   const auditIds: string[] = [];
   const sources = new Map<StatementSync, ReadonlyMap<string, number>>();
   let connection: DatabaseSync | undefined;
-  return { auditIds, pauseIds, prepare(database: DatabaseSync, sql: string) {
+  return { auditIds, pauseIds, mark: () => markReads(sources, tags.reads, readers, StatementSync), prepare(database: DatabaseSync, sql: string) {
     connection = database;
     const { statement, tables } = prepareRead(database, sql);
     sources.set(statement, tables);

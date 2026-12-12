@@ -5,6 +5,7 @@ import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.j
 import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { vi } from "vitest";
 import { measureJournal, observeProjectionValidations } from "./sqlite-column-decodes.js";
+import type { RowValidations } from "./sqlite-row-validations.js";
 import { observeHydration } from "./sqlite-read-audit.js";
 
 function unseekedTableReads(plan: readonly string[]): string[] {
@@ -64,6 +65,22 @@ export function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJou
   };
 }
 
+function fixtureCandidates(database: DatabaseSync, runs: readonly LookupRun[], manifests: readonly { manifestId: string }[]) {
+  const rows = database.prepare(`SELECT target_id, json_extract(request_json,'$.request.runId') AS requested,
+    json_extract(outcome_json,'$.result.runId') AS result, json_extract(request_json,'$.request.continuationOwner.runId') AS owner,
+    json_extract(request_json,'$.request.manifestId') AS manifest, json_extract(request_json,'$.operation') AS operation
+    FROM commands WHERE family='run-lifecycle'`).all();
+  let count = 0;
+  for (const row of rows) {
+    if (!["create", "retry", "recover", "resume", "delegation-retry", "worker-transition", "transition", "terminalize",
+      "delegation-refresh", "delegation-invocation", "delegation-admission"].includes(String(row.operation))) continue;
+    const keys = new Set([row.target_id, row.requested, row.result, row.owner]);
+    count += runs.filter(run => keys.has(run.envelope.runId)).length;
+    count += manifests.filter(entry => entry.manifestId === row.manifest).length;
+  }
+  return count;
+}
+
 export function fixtureCommands(database: DatabaseSync, runs: readonly LookupRun[], retryIds: readonly string[],
   manifests: readonly { manifestId: string }[]) {
   const invocation = database.prepare(`SELECT id FROM commands WHERE family='run-lifecycle'
@@ -85,10 +102,10 @@ export function fixtureCommands(database: DatabaseSync, runs: readonly LookupRun
   });
   const pause = database.prepare("SELECT id FROM commands WHERE id=?");
   const pauses = commands.map(id => lifecycleCommandId("delegation-manual-pause", id)).filter(id => pause.get(id) !== undefined);
-  return { commands, pauses, invocations };
+  return { commands, pauses, invocations, candidates: fixtureCandidates(database, runs, manifests) };
 }
 
-export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: ReturnType<typeof fixtureCommands>) {
+export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: ReturnType<typeof fixtureCommands>, archive = false) {
   const repeated = [...fixture.commands];
   const cached = [...fixture.pauses, ...fixture.invocations];
   const audits = new Set<string>(fixture.pauses);
@@ -104,7 +121,12 @@ export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: R
     for (const command of run.invocations) cached.push(command.commandId);
   }
   assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
-  return { first: { commands: [...repeated, ...cached], audits: [...audits] }, second: { commands: repeated, audits: [] } };
+  const resumes = expected.runs.filter(run => run.resume !== undefined).length;
+  return {
+    first: { commands: [...repeated, ...cached], audits: [...audits], archive, resumes, runs: expected.runs.length,
+      manifests: fixture.invocations.length, candidates: fixture.candidates + Number(archive), pauses: fixture.commands.length },
+    second: { commands: repeated, audits: [], runs: 0, candidates: 0, resumes, pauses: fixture.commands.length - fixture.pauses.length },
+  };
 }
 
 function checkArchiveScan(prepareProjection: DatabaseSync["prepare"] | undefined) {
@@ -114,11 +136,31 @@ function checkArchiveScan(prepareProjection: DatabaseSync["prepare"] | undefined
   assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
 }
 
-export function observeJournalLookups(sqlite: Parameters<typeof observeHydration>[0], schemas: Parameters<typeof observeProjectionValidations>[0],
+function candidateCommand(candidates: readonly Record<string, unknown>[]) {
+  const { lookup_json, ...command } = candidates[0];
+  assert.ok(lookup_json);
+  return command;
+}
+
+function planInspector(sqlite: Parameters<typeof observeHydration>[0]) {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const prepare = sqlite.DatabaseSync.prototype.prepare;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const explain: (this: StatementSync) => ReturnType<StatementSync["all"]> = sqlite.StatementSync.prototype.all;
+  const scans: string[] = [];
+  function inspect(database: DatabaseSync, sql: string) {
+    const plan = explain.call(prepare.call(database, `EXPLAIN QUERY PLAN ${sql}`)).map(row => typeof row.detail === "string" ? row.detail : "");
+    if (unseekedTableReads(plan).length > 0) scans.push(`${sql}\n${plan.join("\n")}`);
+  }
+  return { scans, inspect, prepare };
+}
+
+export function observeJournalLookups(sqlite: Parameters<typeof observeHydration>[0], options: {
+  projectionSchemas: Parameters<typeof observeProjectionValidations>[0]; validations: RowValidations;
+},
   passes: number, fault?: "request_json" | "unlisted_json") {
   const { DatabaseSync } = sqlite;
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-  const prepare = DatabaseSync.prototype.prepare;
+  const { scans, inspect, prepare } = planInspector(sqlite);
   const hydration = observeHydration(sqlite, passes);
   let prepareProjection: typeof prepare | undefined;
   const projectedStatements = new Map<string, StatementSync>();
@@ -126,22 +168,13 @@ export function observeJournalLookups(sqlite: Parameters<typeof observeHydration
   const decoded = vi.spyOn(JSON, "parse");
   const candidates: Record<string, unknown>[] = [];
   let decodeCache = false;
-  const commandRow = () => {
-    const { lookup_json, ...command } = candidates[0];
-    assert.ok(lookup_json);
-    return command;
-  };
-  const validations = observeProjectionValidations(schemas);
-  const read = measureJournal(decoded.mock.calls, candidates, hydration.auditIds, fault);
-  const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
+  const commandRow = () => candidateCommand(candidates);
+  const validations = observeProjectionValidations(options.projectionSchemas);
+  const read = measureJournal(decoded.mock.calls, candidates, hydration, { validations: options.validations, fault });
+  const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = hydration.prepare(this, sql);
-    if (tables.has("commands") || tables.has("run_references")) {
-      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
-      if (unseekedTableReads(plan).length > 0) {
-        scans.push(`${sql}\n${plan.join("\n")}`);
-      }
-    }
+    if (tables.has("commands") || tables.has("run_references")) inspect(this, sql);
     if (/\bAS lookup_json\b/u.test(sql)) {
       prepareProjection = prepare.bind(this);
       statements.push(sql);
