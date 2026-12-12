@@ -19,7 +19,7 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../sr
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-day.js";
 import { FIXTURE_START_PICKER_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-start.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
-import { browseResult, changeRunData, clientOf, selection } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { browseResult, changeRunData, clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => vi.unstubAllGlobals());

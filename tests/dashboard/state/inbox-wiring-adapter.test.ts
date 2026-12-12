@@ -11,7 +11,7 @@ import { FailureIdSchema, RunIdSchema } from "../../../src/rules/identity/ids.js
 import { NotificationCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
-import { commandId, ERROR, failureId, firstItem, harness, id, now, publication, row, runId, targetOf, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { ERROR, failureId, firstItem, harness, id, now, publication, row, runId, targetOf, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(unmountInboxHarness);

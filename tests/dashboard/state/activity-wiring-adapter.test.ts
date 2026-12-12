@@ -12,7 +12,7 @@ import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { ActivityReport } from "../../../src/dashboard/surfaces/activity/activity.js";
-import { browseResult, clientOf, selection } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { browseResult, clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => vi.unstubAllGlobals());

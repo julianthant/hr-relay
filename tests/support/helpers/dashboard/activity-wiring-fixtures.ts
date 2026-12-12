@@ -9,6 +9,7 @@ import { noteRunData } from "../../../../src/dashboard/state/run-data-changes.js
 import { type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
 import { createActivityReportFixtures } from "./activity-report-fixtures.js";
 
+export const sources = Object.freeze({ fixture: "hidden" as const });
 export function selection(rowsInput: readonly Partial<ActivityPopulationRun>[] = [{ status: "done", durationMs: 0 }, { status: "failed", durationMs: 42000 }, { status: "queued" }], from?: string): ActivityPopulationSelection {
   const fixture = createActivityReportFixtures().EMPTY;
   const empty = from === undefined ? fixture : { ...fixture, from,
