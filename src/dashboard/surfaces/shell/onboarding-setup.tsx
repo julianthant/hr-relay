@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, KeyRound } from "lucide-react";
 import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoSummary, reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
-import { useServedDuoSetup, useWaitStage } from "./onboarding-duo-model.js";
+import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { BusyButton } from "./onboarding-steps.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
@@ -52,10 +52,10 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     finally { setReopening(false); }
   };
   const preparing = browser?.state === "opening" || browser?.state === "reopening" || browser?.state === "checking";
-  const preparingStage = useWaitStage(preparing && browser !== undefined ? `${draft?.operationId}:${browser.state}:${browser.generation}` : undefined);
+  const stillPreparing = useStillWaiting(preparing && browser !== undefined ? `${draft?.operationId}:${browser.state}:${browser.generation}` : undefined);
   const browserNotice = browser?.state === "failed" ? operatorFailureSentence(browser.code)
     : browser?.state === "closed" ? "The setup browser was closed. Select Reopen to continue."
-    : preparing ? preparingStage === "still" ? "Still preparing the setup browser…" : "Relay is preparing the setup browser." : undefined;
+    : preparing ? stillPreparing ? "Still preparing the setup browser…" : "Relay is preparing the setup browser." : undefined;
   const canReopen = browser?.state === "failed" || browser?.state === "closed";
   const statusReadFailed = port.unavailable === true && !failedMethod;
   const added = setup.methods.key;
@@ -65,11 +65,11 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     : setup.listening ? "In Duo, add the matching device. Relay moves on once it sees it."
     : "In Duo, approve with your current method, then choose Other options and Manage devices.";
   const waitingAttempt = methodState === "pending" ? draft?.methods[setup.method].attemptId ?? setup.method : setup.listening ? setup.method : undefined;
-  const waitStage = useWaitStage(waitingAttempt === undefined ? undefined : `${draft?.operationId}:${waitingAttempt}`);
+  const stillWaiting = useStillWaiting(waitingAttempt === undefined ? undefined : `${draft?.operationId}:${waitingAttempt}`);
   const status = statusReadFailed ? "Relay could not read the setup status. It keeps trying."
     : !setup.connected ? "Open this window from Relay to continue."
     : setup.unavailable && !failedMethod ? "The Duo tab is closed. Reopen it to continue."
-    : waitStage === "still" ? "Still waiting for Duo." : undefined;
+    : stillWaiting ? "Still waiting for Duo." : undefined;
   const switching = closing === "complete" || reenrolSwitch?.switching === true;
   const closingSetup = closing !== undefined || switching;
   const feedback = reenrolSwitch?.feedback ?? closeFailure;

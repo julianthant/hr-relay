@@ -39,14 +39,11 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   if (port.refusal !== undefined) return <RefusedOnboarding refusal={port.refusal} />;
   const page = { port, onStep, onDashboard, messages, submission };
   const { navigate, finish } = sessionActions(page, cancellation);
-  const { trigger, target, dismiss } = cancellation;
   const ucpathStep = step === "signup" && form.ucpath;
-  const onFinish = () => void finish();
   const stepView = () => {
     if (step === "login" || step === "signup") return <CredentialsStep page={page} form={form} actions={credentialActions(page, form, focus)} formRef={focus.form} problem={problem} onSwitch={navigate} />;
-    if (step === "duo") return <DuoStep duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={onFinish} />;
-    const { submitting, completionUnknown } = submission;
-    return <ReadyStep error={messages.error} finishing={submitting && !cancellation.inFlight.current} disabled={submitting || completionUnknown || port.unavailable} onFinish={onFinish} />;
+    const StepView = step === "duo" ? DuoStep : ReadyStep;
+    return <StepView duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={() => void finish()} />;
   };
   const description = () => {
     if (step === "login") return resuming ? "Opening your workspace…" : "Open your workspace";
@@ -57,9 +54,6 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
     <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, ucpathStep, keyAdded)}</h1><p>{description()}</p></header>
       {stepView()}
     </div></div>
-    <CancelSignupDialog open={cancellation.open} onDismiss={dismiss} onConfirm={() => {
-      if (!cancellation.open || target === undefined) return;
-      dismiss(); void navigate(target.next, true);
-    }} restoreFocus={() => { (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : focus.heading.current)?.focus(); }} />
+    <CancelSignupDialog cancellation={cancellation} heading={focus.heading} onConfirm={next => void navigate(next, true)} />
   </OnboardingFrame>;
 }

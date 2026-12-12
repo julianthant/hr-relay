@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import type { ProfileOnboardingBrowser } from "../../../models/profiles/public-profile.js";
-import type { OnboardingDetails, OnboardingErrors, OnboardingStep, ServedOnboardingPort } from "./onboarding-model.js";
-import { useDuoBrowser, useWaitStage } from "./onboarding-duo-model.js";
+import { authorityUnavailable, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { useDuoBrowser, useStillWaiting } from "./onboarding-duo-model.js";
 
 export type FormStep = "login" | "signup";
 type CredentialForms = Record<FormStep, OnboardingDetails>;
@@ -70,7 +69,7 @@ export function useResume(resumable: boolean, port: ServedOnboardingPort, onStep
     if (!resumable || resumeStarted.current) return;
     resumeStarted.current = true;
     void port.resume().then(result => { if (result.state !== "active") onStep("login"); },
-      () => { setLoginError(operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE")); onStep("login"); }).finally(() => setResuming(false));
+      () => { setLoginError(authorityUnavailable()); onStep("login"); }).finally(() => setResuming(false));
   }, [resumable, port, onStep, setLoginError]);
   return resuming;
 }
@@ -115,7 +114,7 @@ export function useDuoWindow(step: OnboardingStep, port: ServedOnboardingPort) {
   const setupWindow = currentWindow(port), state = setupWindow?.state;
   const opening = browser.status === "launching" || state === "opening" || state === "reopening";
   const attempt = methods?.key.state === "pending" ? methods.key.attemptId : undefined;
-  const openingStage = useWaitStage(step === "duo" && opening ? `${operationId}:${state}:${setupWindow?.generation}` : undefined);
-  const stage = useWaitStage(step === "duo" && !opening && attempt !== undefined ? `${operationId}:${attempt}` : undefined);
-  return { browser, setupWindow, opening, openingStage, stage, waiting: attempt !== undefined };
+  const stillOpening = useStillWaiting(step === "duo" && opening ? `${operationId}:${state}:${setupWindow?.generation}` : undefined);
+  const stillWaiting = useStillWaiting(step === "duo" && !opening && attempt !== undefined ? `${operationId}:${attempt}` : undefined);
+  return { browser, setupWindow, opening, stillOpening, stillWaiting, waiting: attempt !== undefined };
 }

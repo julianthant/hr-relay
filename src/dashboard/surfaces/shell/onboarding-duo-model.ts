@@ -2,17 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DuoConfirmationScope, ServedOnboardingPort } from "./onboarding-model.js";
+import { sameDraft } from "./onboarding-profile-state.js";
 
 const DUO_STILL_WAITING_MS = 10_000;
 
-export function useWaitStage(key: string | undefined): "waiting" | "still" {
+export function useStillWaiting(key: string | undefined): boolean {
   const [still, setStill] = useState<string>();
   useEffect(() => {
     if (key === undefined) return;
     const timer = setTimeout(() => setStill(key), DUO_STILL_WAITING_MS);
     return () => clearTimeout(timer);
   }, [key]);
-  return key !== undefined && still === key ? "still" : "waiting";
+  return key !== undefined && still === key;
 }
 
 type DuoBrowserStatus = "launching" | "waiting" | "error";
@@ -29,7 +30,7 @@ export function useDuoBrowser(operationId: string | undefined, served: ServedOnb
 function confirmationMatches(port: ServedOnboardingPort | undefined, method: ProfileOnboardingMethod, generation: number, scope: DuoConfirmationScope): boolean {
   const active = port?.onboarding, attempt = active?.methods[scope.method];
   return !port?.unavailable && port?.authorityScope === scope.authorityScope && generation === scope.generation && method === scope.method
-    && active?.operationId === scope.operationId && active.profileId === scope.profileId && attempt?.state === "pending" && attempt.attemptId === scope.attemptId;
+    && sameDraft(active, scope) && attempt?.state === "pending" && attempt.attemptId === scope.attemptId;
 }
 
 function useSetupRequests(port: ServedOnboardingPort | undefined) {
@@ -72,7 +73,7 @@ export function useServedDuoSetup(port?: ServedOnboardingPort) {
       if (!latest || !active || latest.unavailable) return;
       const { operationId, profileId } = active;
       const result = active.methods[selected].state === "idle" ? await run(() => latest.start(selected)) : active;
-      if (result?.state !== PROFILE_ONBOARDING_STATE || result.operationId !== operationId || result.profileId !== profileId) return;
+      if (!sameDraft(result, active)) return;
       const { state: started, attemptId } = result.methods[selected];
       if (started !== "pending" || !attemptId) return;
       return { operationId, profileId, method: selected, attemptId, generation: ++generation.current, authorityScope: latest.authorityScope };

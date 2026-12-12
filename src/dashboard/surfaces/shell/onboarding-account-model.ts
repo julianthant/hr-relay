@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
-import { failedState } from "./onboarding-model.js";
+import { failedState } from "./onboarding-profile-state.js";
 import type { SessionCore } from "./onboarding-session-model.js";
 
 type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain" }

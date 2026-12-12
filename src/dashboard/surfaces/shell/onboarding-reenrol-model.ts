@@ -3,7 +3,8 @@ import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from
 import type { DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
-import { confirmRequest, draftRequired, failedState, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
+import { confirmRequest, draftRequired, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
+import { errorCode, failedState } from "./onboarding-profile-state.js";
 import { everySecond } from "./onboarding-session-model.js";
 
 type ReenrolScope = { client: DashboardClient; operationId: string | undefined; profileId: string | undefined; enabled: boolean; pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; closed: boolean; revision: number; counts: ProfileBusyCounts | undefined };
@@ -12,7 +13,7 @@ type Finish = (action: "complete" | "cancel", automatic?: boolean) => Promise<Pu
 type ReenrolView = Readonly<{ setDraft: (draft: DuoReenrolState | undefined) => void; setUnavailable: (value: boolean) => void; setSwitchState: Dispatch<SetStateAction<SwitchState | undefined>> }>;
 
 const asDraft = (state: DuoReenrolState): ProfileOnboardingState => ({ ...state, state: PROFILE_ONBOARDING_STATE });
-const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
+const waitError = (error: unknown): boolean => PROFILE_WAIT_CODES.has(errorCode(error) ?? "");
 const settled = (scope: ReenrolScope, feedback: string): SwitchState => ({ scope, switching: false, waiting: scope.pending !== undefined, feedback });
 
 function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {

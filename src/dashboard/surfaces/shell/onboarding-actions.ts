@@ -3,7 +3,8 @@ import { DashboardClientError } from "../../client/errors.js";
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { failedState, profileFailureSentence, signInSentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { authorityUnavailable, profileFailureSentence, signInSentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { failedState, heldLogout } from "./onboarding-profile-state.js";
 import { clearedPasswords, type Cancellation, type CredentialForm, type FormStep, type OnboardingFocus, type SignInMessages, type Submission } from "./onboarding-page-model.js";
 
 export type PageScope = Readonly<{ port: ServedOnboardingPort; onStep: (step: OnboardingStep) => void; onDashboard: () => void; messages: SignInMessages; submission: Submission }>;
@@ -59,7 +60,7 @@ export function credentialActions({ port, onStep, onDashboard, messages, submiss
   const apply = (result: PublicProfileState) => {
     if (result.state === PROFILE_ONBOARDING_STATE) { clear(true); onStep(result.step); return; }
     if (result.state === "signed-out") { clear(false); onStep("login"); return; }
-    if (result.state === "cancelling" || result.state === "refused" && result.code === "PROFILE_LOGOUT_BLOCKED") return;
+    if (heldLogout(result)) return;
     if (signup || result.state !== "active") {
       messages.setLoginError(failedState(result) ? profileFailureSentence(result) : operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
       if (!signup) { clear(true); focus.focusPassword.current = true; }
@@ -88,7 +89,7 @@ export function credentialActions({ port, onStep, onDashboard, messages, submiss
       await submission.run(async current => {
         try { const result = await port.submit(formStep, details); if (current()) apply(result); }
         finally { if (current()) messages.setDismissed(undefined); }
-      }, error => messages.setLoginError(operatorFailureSentence(error instanceof DashboardClientError && error.kind === "network" ? "PROFILE_CONNECTION_FAILED" : "PROFILE_AUTHORITY_UNAVAILABLE")));
+      }, error => messages.setLoginError(error instanceof DashboardClientError && error.kind === "network" ? operatorFailureSentence("PROFILE_CONNECTION_FAILED") : authorityUnavailable()));
     },
   };
 }

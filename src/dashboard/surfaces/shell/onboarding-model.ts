@@ -2,6 +2,7 @@ import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profil
 import type { DashboardClient } from "../../client/index.js";
 import type { ConfirmProfileOnboardingDuoRequest, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
+import { closureUncertain, errorCode, failedState, heldLogout, sameDraft, type FailedProfileState } from "./onboarding-profile-state.js";
 
 export type OnboardingStep = "login" | "signup" | "duo" | "ready";
 export type OnboardingDetails = { firstName: string; lastName: string; email: string; password: string; ucpathUsername?: string; ucpathPassword?: string };
@@ -32,8 +33,7 @@ export interface ServedOnboardingPort {
   submit(step: "login" | "signup", details: OnboardingDetails): Promise<PublicProfileState>;
 }
 
-type FailedProfileState = Extract<PublicProfileState, { state: "refused" | "error" }>;
-export const failedState = (state: PublicProfileState): state is FailedProfileState => state.state === "refused" || state.state === "error";
+export const authorityUnavailable = (): string => operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");
 export const scopeReplaced = (): Error => new Error("ONBOARDING_SCOPE_REPLACED");
 export const draftRequired = (): Error => new Error("ONBOARDING_DRAFT_REQUIRED");
 
@@ -55,7 +55,7 @@ export function validateOnboarding(step: "login" | "signup", details: Onboarding
 export function createServedOnboardingPort(client: DashboardClient, settled: (state: PublicProfileState) => void, onboarding?: ProfileOnboardingState): ServedOnboardingPort {
   const accept = (result: PublicProfileState, allowActive = false) => {
     if (result.state === "active" && !allowActive) throw draftRequired();
-    if (onboarding && (result.state === PROFILE_ONBOARDING_STATE && (result.operationId !== onboarding.operationId || result.profileId !== onboarding.profileId)
+    if (onboarding && (result.state === PROFILE_ONBOARDING_STATE && !sameDraft(result, onboarding)
       || result.state === "active" && (result.profileId !== onboarding.profileId || result.duoState !== "ready"))) throw scopeReplaced();
     settled(result); return result;
   };
@@ -72,7 +72,7 @@ export function createServedOnboardingPort(client: DashboardClient, settled: (st
     openPortal: () => drafted(request => client.openProfileOnboardingPortal(request)),
     start: method => drafted(request => client.startProfileOnboardingDuo({ ...request, method })),
     async confirmDuo(scope) {
-      if (!onboarding || scope.operationId !== onboarding.operationId || scope.profileId !== onboarding.profileId) throw scopeReplaced();
+      if (!sameDraft(onboarding, scope)) throw scopeReplaced();
       return accept(await client.confirmProfileOnboardingDuo(confirmRequest(scope)));
     },
     async resume() { return accept(await client.resumeProfile(), true); },
@@ -128,17 +128,17 @@ export const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: Prof
   withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
 export const confirmRequest = ({ operationId, method, attemptId }: DuoConfirmationScope): ConfirmProfileOnboardingDuoRequest => ({ operationId, method, attemptId, operatorConfirmed: true });
 export const reenrolFailure = (error: unknown): string =>
-  operatorFailureSentence(error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN");
-export const closureUncertain = (state: PublicProfileState | undefined): boolean => state !== undefined && failedState(state) && state.code === "BROWSER_CLOSURE_UNPROVED";
+  operatorFailureSentence(errorCode(error) ?? "PROFILE_DUO_REENROL_UNCERTAIN");
 
 const NO_PROBLEMS = Object.freeze({ problem: undefined, signInProblem: undefined });
 
 export function signInProblems(state: PublicProfileState | undefined, authorityUnavailable: boolean,
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }>): { problem: string | undefined; signInProblem: string | undefined } {
-  if (authorityUnavailable) return { problem: operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE"), signInProblem: undefined };
+  if (authorityUnavailable) return { problem: authorityUnavailable(), signInProblem: undefined };
   if (state === undefined) return { ...NO_PROBLEMS };
-  if (state.state === "cancelling" || state.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED") {
-    return { problem: withBusyCounts(operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"), state.busyCounts),
+  const pending = heldLogout(state);
+  if (pending) {
+    return { problem: withBusyCounts(operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"), pending.busyCounts),
       signInProblem: signInRefusal === undefined ? undefined : profileFailureSentence(signInRefusal) };
   }
   const failed = failedState(state);
