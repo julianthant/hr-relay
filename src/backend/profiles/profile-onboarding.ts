@@ -185,7 +185,19 @@ async function drain(ctx: OnboardingContext, operationId: string): Promise<void>
   const pending = draft.attempts.filter(entry => entry.generation === draft.generation && entry.providerClosedAt === undefined);
   if (pending.length > 0 && provider === undefined) return unavailable();
 
-  const { attemptFailures, attemptsUnproved } = await drainAttempts(ctx, draft, pending, provider);
+  const attemptFailures: unknown[] = [];
+  let attemptsUnproved = false;
+  for (const receipt of pending) {
+    const lease = ctx.leases.get(receipt.attemptId); if (lease === undefined) return unavailable();
+    lease.revoked = true;
+    try {
+      if (!lease.closed && (await provider!.cancel(lease.attempt)).state !== "closed") {
+        attemptsUnproved = true;
+        continue;
+      }
+      recordAttemptClosure(ctx, draft, receipt, lease);
+    } catch (error) { attemptFailures.push(error); }
+  }
   const browser = ctx.browsers.get(operationId);
   if (browser !== undefined) {
     if (provider === undefined) return unavailable();
@@ -200,11 +212,26 @@ async function drain(ctx: OnboardingContext, operationId: string): Promise<void>
     settleCustody(recovered);
     ctx.browsers.delete(operationId);
   }
+  assertAttemptsClosed(attemptFailures, attemptsUnproved);
+  assertCustody(ctx);
+  evictSettled(ctx, operationId);
+}
+
+function recordAttemptClosure(ctx: OnboardingContext, draft: DuoDraft, receipt: SignUpDuoAttempt, lease: Lease): void {
+  lease.closed = true;
+  lease.receiptPending = true;
+  ctx.input.update(draft.operationId, current => {
+    if (current.generation !== draft.generation) return unavailable();
+    return { attempts: current.attempts.map(entry => entry.attemptId === receipt.attemptId
+      ? { ...entry, providerClosedAt: IsoInstantSchema.parse(ctx.input.clock.now().toISOString()) } : entry), result: undefined };
+  });
+  delete lease.receiptPending;
+}
+
+function assertAttemptsClosed(attemptFailures: unknown[], attemptsUnproved: boolean): void {
   if (attemptFailures.length === 1) throw attemptFailures[0];
   if (attemptFailures.length > 1) throw new AggregateError(attemptFailures, "profile-onboarding-attempt-closure-failed");
   if (attemptsUnproved) return unavailable();
-  assertCustody(ctx);
-  evictSettled(ctx, operationId);
 }
 
 function recoverClosed(ctx: OnboardingContext, operationId: string): void {
@@ -307,31 +334,6 @@ export function createProfileOnboarding(input: Parameters<typeof createOnboardin
     close: close.bind(null, ctx),
     assertClosed: assertClosed.bind(null, ctx),
   };
-}
-
-async function drainAttempts(ctx: OnboardingContext, draft: DuoDraft, pending: readonly SignUpDuoAttempt[], provider: ProfileOnboardingDuoProvider | undefined) {
-  const { operationId } = draft;
-  const attemptFailures: unknown[] = [];
-  let attemptsUnproved = false;
-  for (const receipt of pending) {
-    const lease = ctx.leases.get(receipt.attemptId); if (lease === undefined) return unavailable();
-    lease.revoked = true;
-    try {
-      if (!lease.closed && (await provider!.cancel(lease.attempt)).state !== "closed") {
-        attemptsUnproved = true;
-        continue;
-      }
-      lease.closed = true;
-      lease.receiptPending = true;
-      ctx.input.update(operationId, current => {
-        if (current.generation !== draft.generation) return unavailable();
-        return { attempts: current.attempts.map(entry => entry.attemptId === receipt.attemptId
-          ? { ...entry, providerClosedAt: IsoInstantSchema.parse(ctx.input.clock.now().toISOString()) } : entry), result: undefined };
-      });
-      delete lease.receiptPending;
-    } catch (error) { attemptFailures.push(error); }
-  }
-  return { attemptFailures, attemptsUnproved };
 }
 
 function bindOpeningGeneration(ctx: OnboardingContext, operationId: string, generation: number): void {
