@@ -67,6 +67,6 @@ function reviewReload(memory: ReviewMemory, conflict: boolean): (() => void) | u
 export function reviewControls(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>) {
   const { fresh, dirty, held, conflict, blocked } = facts, { draft } = memory;
   return { drafts: draft?.fields ?? {}, includes: draft?.includes ?? {},
-    readOnly: page?.ocr?.editing.state !== "available" || memory.confirmed?.approved === true, disabled: !fresh || conflict || held,
+    readOnly: page?.ocr?.editing?.state !== "available" || memory.confirmed?.approved === true, disabled: !fresh || conflict || held,
     actionsDisabled: !fresh || dirty || blocked, feedback: reviewFeedback(memory, facts), reload: reviewReload(memory, conflict) };
 }

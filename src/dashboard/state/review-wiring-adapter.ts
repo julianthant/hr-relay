@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { CommandRequest, DashboardCommandRequest } from "../../rules/commands/commands.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
