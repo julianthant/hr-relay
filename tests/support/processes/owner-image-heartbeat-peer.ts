@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { bindFixtureLogQueue } from "../helpers/storage/captured-logs.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -32,7 +33,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const machine = acquireSharedRuntimeAdmission(request.workspace, lifetime);
     const admission = machine.profiles.admitProfile(request.profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-    const database = AuthorityDatabase.open(admission, { path: request.path, busyTimeoutMs: 5000, migrationOwner: "owner-image-heartbeat-peer" },
+    const database = AuthorityDatabase.open(admission, { path: request.path, busyTimeoutMs: 5000, migrationOwner: basename(import.meta.filename, ".ts") },
       clock, undefined, undefined, undefined, credentials);
     bindFixtureLogQueue(database);
     const lifecycle = testRunLifecycle(database, clock);
@@ -53,7 +54,6 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const timeline = envelope === undefined ? undefined : createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
     send({ type: "ready" });
     while (!stopped) {
-      // A frozen clock would make repeated renewals no-op writes.
       clock.advanceWall(1);
       if (envelope !== undefined && timeline !== undefined) {
         requireLifecycleApplied(lifecycle.renewClaim({ commandId: randomUUID(), runId: request.runId, claim }));
@@ -65,7 +65,6 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
         requireLifecycleApplied(lifecycle.renewClaim({ commandId: randomUUID(), runId: request.runId, claim }));
       }
       count += 1;
-      // A short gap keeps the claimer's write lock reachable; back-to-back commits starve it with SQLITE_BUSY.
       await new Promise<void>(resolve => { setTimeout(resolve, 2); });
     }
     try { database.close(); admission.release(); machine.release(); }

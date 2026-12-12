@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -39,7 +40,7 @@ try {
   child = machine.profiles.admitProfile(selected.profileId);
   const credentials = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
     });
-  database = AuthorityDatabase.open(child, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "worker-composition-child" },
+  database = AuthorityDatabase.open(child, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: basename(import.meta.filename, ".ts") },
     clock, undefined, undefined, undefined, credentials);
   const active = database.authority.runtimeConfig.get(); assert.ok(active);
   const settingsRevision = readSettings(database.authority).revision, identity = statSync(selected.authorityPath);
@@ -77,7 +78,7 @@ try {
     } }) });
 } catch (error) {
   const failureHash = createHash("sha256").update(error instanceof Error ? `${error.name}:${error.message}` : typeof error).digest("hex");
-  process.send?.({ state: "failed", detail: JSON.stringify({ code: "worker-composition-child-failed", failureHash }) });
+  process.send?.({ state: "failed", detail: JSON.stringify({ code: `${basename(import.meta.filename, ".ts")}-failed`, failureHash }) });
   process.exitCode = 1;
 } finally {
   moduleObserver.deregister();

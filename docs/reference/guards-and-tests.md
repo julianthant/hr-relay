@@ -288,7 +288,8 @@ dispatches bypass the draft limit.
 Select the union for mixed changes. For a task push, the planner reads the repository's open
 GitHub issues and requires one trusted issue with an exact `Branch:` match. It resolves explicit
 test filenames in the body against the pushed tree. Missing or ambiguous matches fail planning.
-Markdown emphasis can enclose filenames, line references or lists. Glob patterns do not name individual tests.
+On a `Checks:` line that names tests, list plain paths separated by commas or spaces.
+Planning reports the offending line for emphasis, links, backticks, mixed globs or a split list.
 The same selection rules apply to transitive test consumers of changed child fixtures.
 Named unit and architecture tests enable their suites. Named portable integrations outside the
 usual eight shards get additional duration-packed shards. Named native or serial tests require
@@ -299,9 +300,12 @@ The task gate checks the selected job results.
 
 Child-process callers import the URL from the matching module in
 `tests/support/helpers/process-urls/`. Each module exports one URL relative to its own
-`import.meta.url`. The planner follows runtime imports and literal paths to the fixture.
-The guard scans `tests/`, `scripts/` and `src/` for hidden fixture paths, including sibling launches and aliased calls. The graph also follows
-direct, segmented and sibling paths in older trees and reports unresolved fixture paths.
+`import.meta.url`. Only that module names the executable. The planner follows its URL
+and the runtime imports of its consumers. Older trees without URL modules retain direct,
+segmented and sibling path resolution. Unresolved fixture paths fail planning.
+The guard scans string and template literals in `tests/`, `scripts/` and `src/` for each
+entrypoint basename, with or without its extension. It permits the owning URL declaration
+and imports of that export. Reviewers check for names assembled at runtime.
 
 Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
 
@@ -125,7 +125,7 @@ describe("affected integration tests", () => {
     const fixturePath = relative(process.cwd(), signalChild.prefixArgs[0] ?? "");
     const test = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
     const { root, write, commit } = fixture();
-    const owner = "tests/support/helpers/process-urls/dashboard-signal-child.ts";
+    const owner = join("tests/support/helpers/process-urls", basename(fixturePath));
     write(owner, readFileSync(owner, "utf8"));
     write(fixturePath, "export const value = 1;");
     write(test, readFileSync(join(process.cwd(), test), "utf8"));

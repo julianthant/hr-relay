@@ -1,25 +1,28 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import census from "./fixtures/process-entrypoints.json" with { type: "json" };
 import { hiddenFixturePath } from "./helpers/process-fixture-urls.js";
 
 it("requires imported URL exports for child process fixtures", () => {
   const files = gitVisibleFiles(["tests", "scripts", "src"]).filter(file => /\.[cm]?[jt]sx?$/u.test(file));
   for (const root of ["tests", "scripts", "src"]) expect(files.some(file => file.startsWith(`${root}/`))).toBe(true);
-  const names = files.filter(file => file.startsWith("tests/support/helpers/process-urls/")).map(file => file.split("/").at(-1)?.slice(0, -3) ?? "");
+  const names = census.entrypoints.map(entry => basename(entry.file, ".ts"));
+  expect(files.filter(file => file.startsWith("tests/support/helpers/process-urls/")).toSorted())
+    .toEqual(names.map(name => `tests/support/helpers/process-urls/${name}.ts`).toSorted());
   expect(names.length).toBeGreaterThan(0);
   expect(files.filter(file => hiddenFixturePath(file, readFileSync(join(REPO_ROOT, file), "utf8"), names))).toEqual([]);
 });
 
-const hidden = (path: string, text: string) => hiddenFixturePath(path, text, ["sample-child", "child", "cases"]);
+const hidden = (path: string, text: string) => hiddenFixturePath(path, text, ["sample-child", "stub", "cases"]);
 const parentPath = ["tests/support", "processes/parent.ts"].join("/");
 
 it.each([
-  'join(process.cwd(), "tests", "support", "processes", "child.ts")',
-  'path.resolve(root, "tests/support/processes/child.ts")',
-  'new URL("../processes/child.ts", import.meta.url)',
-  'new URL("./child.ts", import.meta.url)',
+  'join(process.cwd(), "tests", "support", "processes", "stub.ts")',
+  'path.resolve(root, "tests/support/processes/stub.ts")',
+  'new URL("../processes/stub.ts", import.meta.url)',
+  'new URL("./stub.ts", import.meta.url)',
   'fork(join(import.meta.dirname, "sample-child.ts"))',
   'fork(resolve(import.meta.dirname, "sample-child.ts"))',
   'new URL("sample-child.ts", import.meta.url)',
@@ -35,12 +38,12 @@ it.each([
 });
 
 it("accepts the URL owner and its consumer but refuses a different target", () => {
-  const file = "tests/support/helpers/process-urls/child.ts";
-  const owner = 'export const childUrl = new URL("../../processes/child.ts", import.meta.url);';
+  const file = "tests/support/helpers/process-urls/stub.ts";
+  const owner = 'export const stubUrl = new URL("../../processes/stub.ts", import.meta.url);';
   expect(hidden(file, owner)).toBe(false);
-  expect(hidden(file, owner.replace("child.ts", "other.ts"))).toBe(true);
-  expect(hidden("tests/support/helpers/parent.ts", 'import { childUrl as url } from "./process-urls/child.js"; runInheritedRuntimeChild(lock, url, args);')).toBe(false);
-  expect(hidden("tests/support/helpers/parent.ts", 'import { childUrl } from "./process-urls/child.js"; fork(childUrl);')).toBe(false);
+  expect(hidden(file, owner.replace("stub.ts", "other.ts"))).toBe(true);
+  expect(hidden("tests/support/helpers/parent.ts", 'import { stubUrl as url } from "./process-urls/stub.js"; runInheritedRuntimeChild(lock, url, args);')).toBe(false);
+  expect(hidden("tests/support/helpers/parent.ts", 'import { stubUrl } from "./process-urls/stub.js"; fork(stubUrl);')).toBe(false);
 });
 
 it("distinguishes a graph-visible sibling import from a child launch", () => {

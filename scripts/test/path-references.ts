@@ -45,6 +45,12 @@ function resolveLiteral(file: string, literal: string): string {
   return literal.startsWith("tests/") ? literal : `tests/${literal}`;
 }
 
+function requireFixtureOwner(files: ReadonlyMap<string, string>, file: string, target: string): void {
+  if (!target.startsWith(fixtureFolder)) return;
+  const owner = `tests/support/helpers/process-urls/${posix.basename(target)}`;
+  if (files.has(owner) && file !== owner) throw new Error(`Import the fixture URL from ${owner} in ${file}`);
+}
+
 export function addPathReferences(
   importers: Map<string, string[]>,
   files: ReadonlyMap<string, string>,
@@ -57,6 +63,7 @@ export function addPathReferences(
       if (!target.startsWith("tests/") && !files.has(target)) continue;
       if (literal.startsWith(".") && !strictFolders.some(folder => file.startsWith(folder) || target.startsWith(fixtureFolder))) continue;
       if (!files.has(target)) throw new Error(`Unresolved fixture path "${literal}" in ${file}`);
+      requireFixtureOwner(files, file, target);
       const current = importers.get(target);
       if (current) current.push(file);
       else importers.set(target, [file]);

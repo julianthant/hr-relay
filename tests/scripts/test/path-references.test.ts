@@ -1,3 +1,4 @@
+import census from "../../architecture/tooling/fixtures/process-entrypoints.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -15,10 +16,20 @@ it("resolves every fixture path reference in the tracked files, including relati
   const literalsOf = (file: string) => pathReferenceLiterals(readFileSync(join(process.cwd(), file), "utf8"));
   addPathReferences(importers, files, literalsOf);
 
-  for (const [consumer, stem] of [["tests/scripts/dev/relay.windows-native.integration.test.ts", "relay-launcher-parent"], [helper, "credential-source-retention-worker"], [`${folder}/relay-launcher-parent.ts`, "relay-drain-child"]] as const) {
+  const launcher = "tests/scripts/dev/relay.windows-native.integration.test.ts";
+  const parentFixture = census.entrypoints.find(entry => entry.consumers.includes(launcher));
+  expect(parentFixture).toBeDefined();
+  const consumers = [
+    [launcher, "relayLauncherParentUrl"], [helper, "credentialSourceRetentionWorkerUrl"],
+    [`${folder}/${parentFixture?.file}`, "relayDrainChildUrl"],
+  ] as const;
+  for (const [consumer, symbol] of consumers) {
+    const matches = census.entrypoints.filter(entry => entry.consumers.includes(consumer));
+    expect(matches).toHaveLength(1);
+    const stem = posix.basename(matches[0]?.file ?? "", ".ts");
     const owner = `tests/support/helpers/process-urls/${stem}.ts`;
     const specifier = posix.relative(posix.dirname(consumer), owner).replace(/\.ts$/u, ".js");
-    expect(readFileSync(consumer, "utf8")).toContain(`from "${specifier.startsWith(".") ? "" : "./"}${specifier}"`);
+    expect(readFileSync(consumer, "utf8")).toContain(`import { ${symbol} } from "${specifier.startsWith(".") ? "" : "./"}${specifier}"`);
     expect(importers.get(`${folder}/${stem}.ts`)).toContain(owner);
   }
   const planted = new Map([

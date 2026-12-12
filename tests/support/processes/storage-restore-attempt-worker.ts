@@ -13,7 +13,7 @@ import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { realpathSync } from "node:fs";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
@@ -48,7 +48,7 @@ if (process.argv[2] === "worker") {
   const profile = await createBoundProfileFixture({ lifetime: lifetimeLock, sharedMachine: true });
   const authorityPath = realpathSync(profile.path);
   const processLockRoot = join(profile.workspace, rebuildRuntimeIsolation.processLockRoot);
-  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 250, migrationOwner: "storage-restore-attempt-worker" }, clock);
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 250, migrationOwner: basename(import.meta.filename, ".ts") }, clock);
   const closePhysicalDatabase = database.close.bind(database);
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
     { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });

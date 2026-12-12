@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, watch, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
@@ -15,11 +15,9 @@ import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
 
-// A pool worker on the production worker runtime and IPC with fixture browser sessions. With a barrier directory it marks
-// `entered-<pid>`, `stop-<reason>-<pid>` and `exit-<code>-<pid>`, and holds each UCPath search until `release` exists.
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
-  throw new Error(`fixture-pool-worker refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
+  throw new Error(`${basename(import.meta.filename, ".ts")} refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
 }
 const mark = (name: string): void => { if (barrier !== "-") writeFileSync(join(barrier, `${name}-${String(process.pid)}`), ""); };
 const held = async (): Promise<void> => {
@@ -41,7 +39,7 @@ const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Num
 try {
   const machine = acquireSharedRuntimeAdmission(lock.workspace, lock);
   const selected = captureSelectedProfileStorage(machine), profile = machine.profiles.admitProfile(selected.profileId);
-  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" }, systemClock,
+  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: basename(import.meta.filename, ".ts") }, systemClock,
     undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
   try {
     const ucpath = () => {

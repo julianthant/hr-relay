@@ -1,20 +1,20 @@
+import { basename } from "node:path";
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { WorkerParentMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 
-// A real worker process that speaks the pool's IPC protocol and claims nothing; `ignore-stop` models a child that never honours Stop or SIGTERM.
 const [runtimePortRaw, mode, subcommand, , poolIndexFlag, , ...launchArgs] = process.argv.slice(2);
 if (runtimePortRaw === undefined || !["obey", "ignore-stop"].includes(mode ?? "") || subcommand !== "worker" || poolIndexFlag !== "--pool-index") {
-  throw new Error(`worker-stub-cli refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <obey|ignore-stop> worker <workflow-id> --pool-index <n> ...`);
+  throw new Error(`${basename(import.meta.filename, ".ts")} refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <obey|ignore-stop> worker <workflow-id> --pool-index <n> ...`);
 }
 const flag = (name: string): string => {
   const value = launchArgs[launchArgs.indexOf(name) + 1];
-  if (!launchArgs.includes(name) || value === undefined) throw new Error(`worker-stub-cli launch is missing ${name}`);
+  if (!launchArgs.includes(name) || value === undefined) throw new Error(`${basename(import.meta.filename, ".ts")} launch is missing ${name}`);
   return value;
 };
 const workerId = flag("--worker-id"), profileId = flag("--profile-id"), sessionGeneration = Number(flag("--session-generation"));
 const send = (message: unknown): void => {
-  if (process.send === undefined) throw new Error("worker-stub-cli has no parent channel");
+  if (process.send === undefined) throw new Error(`${basename(import.meta.filename, ".ts")} has no parent channel`);
   process.send(message);
 };
 

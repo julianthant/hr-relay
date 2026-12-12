@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -38,7 +38,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const machine = acquireSharedRuntimeAdmission(workspace, lifetime);
     const admission = machine.profiles.admitProfile(profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-    const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-close-retention" },
+    const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: basename(import.meta.filename, ".ts") },
       systemClock, undefined, undefined, undefined, credentials);
     const cleanup = new Error("owner-image-reader-close-refused");
     const closeValue: unknown = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).close?.value;
@@ -85,7 +85,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     assert.equal(carries(releaseFailure, cleanup), true, "release refused for another reason");
     send({ type: "proved", directory }, () => { setInterval(() => {}, 1000); });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "owner-image-close-retention-failed";
+    const message = error instanceof Error ? error.message : `${basename(import.meta.filename, ".ts")}-failed`;
     send({ type: "failed", message }, () => { process.exit(1); });
   }
 }

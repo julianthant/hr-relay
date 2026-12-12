@@ -32,10 +32,22 @@ export async function resolveTaskTicket(branch: string, read = readPage): Promis
   return match;
 }
 
+function validateChecks(line: string, number: number, next: string): void {
+  const list = line.match(/^\s*Checks:\s*(.*)$/u)?.[1];
+  if (!list) return;
+  const testSuffix = /\.test\.[cm]?[jt]sx?\b/u;
+  if (!testSuffix.test(list) && !(/[*_`]/u.test(list) && testSuffix.test(list + next))) return;
+  const path = /^(?:\.\/)?(?:[\w.-]+\/)*[a-zA-Z0-9][\w.-]*\.test\.[cm]?[jt]sx?(?::\d+(?::\d+)?)?$/u;
+  if (!list.trim().split(/\s*,\s*|\s+/u).every(item => path.test(item) && !item.startsWith("_"))) {
+    throw new Error(`Invalid Checks list at line ${number}: ${line}`);
+  }
+}
+
 export function requiredTests(body: string, files: readonly string[]): string[] {
   const paths = new Set<string>();
-  const plain = body.replace(/(?<![\w*/])([*]{1,3}|_{1,3})(?![\s*/])([^*\r\n]+?)(?<!\s)\1(?![\w*/])/gu, "$2");
-  for (const [name] of plain.matchAll(/(?<![\w.*?/-])(?:[\w.-]+\/)*[\w.-]+\.test\.[cm]?[jt]sx?\b/gu)) {
+  const lines = body.split(/\r?\n/u);
+  for (const [index, line] of lines.entries()) validateChecks(line, index + 1, lines[index + 1] ?? "");
+  for (const [name] of body.matchAll(/(?<![\w.*?/-])(?:[\w.-]+\/)*[\w.-]+\.test\.[cm]?[jt]sx?\b/gu)) {
     const path = name.replace(/^\.\//u, "");
     const matches = files.filter(file => file.startsWith("tests/") && (file === path || !path.startsWith("tests/") && file.endsWith(`/${path}`)));
     const [file] = matches;

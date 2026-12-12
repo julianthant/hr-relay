@@ -1,3 +1,4 @@
+import census from "./fixtures/process-entrypoints.json" with { type: "json" };
 import { importedUrls, ownerFor } from "./helpers/process-fixture-urls.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -91,38 +92,8 @@ const DEFERRED_CAPABILITIES = [
   { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
   { importer: "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
 ] as const;
-const RETENTION_CASE_IMPORTS = [["credential-source-retention-worker", "startup-upgrade-retention-cases"], ["credential-source-retention-worker", "browser-root-retention"], ["credential-source-retention-worker", "logout-retention-cases"], ["credential-source-retention-worker", "setup-protected-close-retention"], ["credential-source-retention-worker", "source-retention-assertions"], ["logout-retention-cases", "logout-retention-seed"], ["logout-retention-cases", "logout-retention-resume"], ["logout-retention-cases", "logout-retention-faults"], ["logout-retention-seed", "logout-retention-cases"], ["logout-retention-resume", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-fault-hooks"], ["logout-retention-fault-hooks", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-cases"], ["logout-retention-faults", "source-retention-assertions"], ["setup-protected-close-retention", "source-retention-assertions"]].map(([owner, module]) => ({ owner: `tests/support/processes/${owner}.ts`, module: `tests/support/processes/${module}.js` }));
+const RETENTION_CASE_IMPORTS = census.retentionImports.map(([owner, module]) => ({ owner: `tests/support/processes/${owner}.ts`, module: `tests/support/processes/${module}.js` }));
 const RETENTION_CASE_FILES = [...new Set(RETENTION_CASE_IMPORTS.map(({ module }) => module))].map(path => path.split("/").at(-1)?.replace(/\.js$/u, ".ts"));
-const PROCESS_ENTRYPOINTS = [
-  { file: "ec-member-retry-controller.ts", consumers: ["tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts"] },
-  { file: "relay-launcher-parent.ts", consumers: ["tests/scripts/dev/relay.windows-native.integration.test.ts"] },
-  { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts", "tests/support/processes/relay-launcher-parent.ts"] },
-  { file: "relay-acquiring-launcher.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
-  { file: "output-lock-holder.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
-  { file: "relay-build.ts", consumers: ["tests/scripts/build/backend.integration.test.ts"] },
-  { file: "debug-event-child.ts", consumers: ["tests/backend/logs/debug-events.integration.test.ts"] },
-  { file: "command-custody-worker.ts", consumers: ["tests/backend/runtime/browser/command-browser.integration.test.ts"] },
-  { file: "credential-source-retention-worker.ts", consumers: ["tests/support/helpers/credential-source-retention.ts"] },
-  { file: "duo-credential-worker.ts", consumers: ["tests/backend/storage/configuration/canonical-credential-store.recovery.integration.test.ts"] },
-  { file: "chatgpt-credential-worker.ts", consumers: ["tests/backend/storage/configuration/chatgpt-credential-repository.integration.test.ts"] },
-  { file: "failure-resolution-peer.ts", consumers: ["tests/support/helpers/failure-resolution/fixtures.ts"] },
-  { file: 'child-execution-crash-worker.ts', consumers: ['tests/backend/app/composition/worker-compose.child-crash.integration.test.ts'] },
-  { file: 'duo-credential-store-worker.ts', consumers: ['tests/backend/storage/configuration/duo-signing.integration.test.ts'] },
-  { file: 'storage-restore-attempt-worker.ts', consumers: ['tests/support/helpers/backend/storage-restore-world.ts'] },
-  { file: "worker-composition-child.ts", consumers: ["tests/support/helpers/backend/worker-composition-world.ts"] },
-  { file: "onboarding-native-orphan-owner.ts", consumers: ["tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"] },
-  { file: "owner-image-close-retention.ts", consumers: ["tests/backend/storage/sqlite/readonly-authority-snapshot.snapshot-behaviour.integration.test.ts"] },
-  { file: "owner-image-heartbeat-peer.ts", consumers: ["tests/backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts"] },
-  { file: "onboarding-closure-hold-worker.ts", consumers: ["tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"] },
-  { file: "profile-onboarding-abort-worker.ts", consumers: ["tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"] },
-  { file: "worker-stub-cli.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
-  { file: "fixture-pool-worker.ts", consumers: ["tests/support/helpers/backend/dashboard-child-world.ts"] },
-  { file: "dashboard-signal-child.ts", consumers: ["tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts", "tests/scripts/test/affected-tests.test.ts"] },
-  { file: "write-fence-owner.ts", consumers: ["tests/support/helpers/backend/worker-lifetime-world.ts"] },
-  { file: "run-record-race-worker.ts", consumers: ["tests/support/helpers/backend/run-record-service-world.ts"] },
-  { file: "workbook-queue-peer.ts", consumers: ["tests/backend/workbooks/workbook-library-service.master.integration.test.ts"] },
-] as const;
-
 function parseSource(path: string, text: string) {
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 }
@@ -398,7 +369,7 @@ describe("test-data ownership", () => {
   it("process fixtures are exactly recorded child entrypoints and cannot be imported", () => {
     const files = sourceFiles(["tests", "scripts", "src"]);
     assert.deepEqual(sourceFiles(["tests/support/processes"]).map((path) => path.split("/").at(-1)).toSorted(),
-      [...PROCESS_ENTRYPOINTS.map((entry) => entry.file), ...RETENTION_CASE_FILES].toSorted());
+      [...census.entrypoints.map((entry) => entry.file), ...RETENTION_CASE_FILES].toSorted());
     for (const { owner, module } of RETENTION_CASE_IMPORTS) {
       assert.equal(importsOf(owner).filter(({ resolved }) => resolved === module).length, 1);
       assert.equal(processImportViolations("tests/support/helpers/violation.ts", `import "../processes/${module.split("/").at(-1) ?? ""}";`).length, 1);
@@ -406,14 +377,14 @@ describe("test-data ownership", () => {
     assert.equal(processImportViolations("tests/support/helpers/violation.ts", 'import "../processes/startup-upgrade-retention-cases.js";').length, 1);
     assert.deepEqual(files.filter((path) => path !== "tests/architecture/tooling/test-data-ownership.test.ts").flatMap((path) => processImportViolations(path, readFileSync(join(REPO_ROOT, path), "utf8"))), []);
     const importsByPath = new Map(files.map(path => [path, new Set(importsOf(path).map(item => item.resolved))]));
-    for (const entry of PROCESS_ENTRYPOINTS) {
+    for (const entry of census.entrypoints) {
       const consumers = files.filter(path => importsByPath.get(path)?.has(ownerFor(entry.file)));
       assert.deepEqual(consumers.toSorted(), [...entry.consumers].toSorted(), entry.file);
       for (const path of consumers) assert.ok(childEntrypointBound(path, readFileSync(join(REPO_ROOT, path), "utf8"), entry.file), `${path}: ${entry.file} must bind a canonical child entrypoint`);
     }
-    assert.equal(processImportViolations("tests/support/helpers/violation.ts", 'import "../processes/worker-stub-cli.js";').length, 1);
+    assert.equal(processImportViolations("tests/support/helpers/violation.ts", 'import "../processes/planted-stub-cli.js";').length, 1);
     const importer = 'tests/backend/app/composition/worker-compose.child-crash.integration.test.ts';
-    const file = 'child-execution-crash-worker.ts';
+    const file = 'planted-crash-worker.ts';
     const canonical = `new URL('../../../support/processes/${file}', import.meta.url)`;
     const prefix = `import { fileURLToPath as fromUrl } from 'node:url'; import { spawn } from 'node:child_process';`;
     assert.equal(childEntrypointBound(importer, `${prefix} spawn(process.execPath, [fromUrl(${canonical})]);`, file), true);
@@ -435,30 +406,30 @@ describe("test-data ownership", () => {
   });
 
   it("child-entrypoint controls require canonical executable launch binding", () => {
-    const path = "tests/scripts/test/child-proof.integration.test.ts", file = "worker-stub-cli.ts";
-    const literal = 'join(process.cwd(), "tests", "support", "processes", "worker-stub-cli.ts")';
+    const path = "tests/scripts/test/child-proof.integration.test.ts", file = "planted-stub-cli.ts";
+    const literal = 'join(process.cwd(), "tests", "support", "processes", "planted-stub-cli.ts")';
     assert.equal(childEntrypointBound(path, `const child = ${literal}; spawn(process.execPath, ["--import", "tsx", child]);`, file), true);
     assert.equal(childEntrypointBound(path, `import { join as join_m1 } from "node:path"; const child = ${literal.replace("join(", "join_m1(")}; spawn(process.execPath, ["--import", "tsx", child]);`, file), true);
     assert.equal(childEntrypointBound(path, `const child = ${literal.replace("join(", "join_m1(")}; spawn(process.execPath, ["--import", "tsx", child]);`, file), false);
     const imported = 'import { runInheritedRuntimeChild as runFile } from "../../support/helpers/backend/runtime-lifetime.js";';
-    const fileUrl = 'new URL("../../support/processes/worker-stub-cli.ts", import.meta.url)';
+    const fileUrl = 'new URL("../../support/processes/planted-stub-cli.ts", import.meta.url)';
     assert.equal(childEntrypointBound(path, `${imported} runFile(lock, ${fileUrl}, []);`, file), true);
     for (const text of [
       `runFile(lock, ${fileUrl}, []);`,
       `${imported} const runFile = () => {}; runFile(lock, ${fileUrl}, []);`,
       `${imported.replace("import {", "import type {")} runFile(lock, ${fileUrl}, []);`,
       `${imported} const URL = class {}; runFile(lock, ${fileUrl}, []);`,
-      `${imported} runFile(lock, new URL("../../support/process-fixtures/worker-stub-cli.ts", import.meta.url), []);`,
+      `${imported} runFile(lock, new URL("../../support/process-fixtures/planted-stub-cli.ts", import.meta.url), []);`,
     ]) assert.equal(childEntrypointBound(path, text, file), false, text);
-    for (const text of [`// spawn(process.execPath, [${literal}]);`, `const unused = ${literal};`, `spawn(process.execPath, [${literal.replace('"support", "processes"', '"process-fixtures"')}]);`, 'import "../../support/processes/worker-stub-cli.ts";']) {
+    for (const text of [`// spawn(process.execPath, [${literal}]);`, `const unused = ${literal};`, `spawn(process.execPath, [${literal.replace('"support", "processes"', '"process-fixtures"')}]);`, 'import "../../support/processes/planted-stub-cli.ts";']) {
       assert.equal(childEntrypointBound(path, text, file), false, text);
     }
   });
 
   it("binds launcher fixture arguments only through the real imported launcher", () => {
-    const path = "tests/scripts/dev/relay.integration.test.ts", file = "relay-drain-child.ts";
+    const path = "tests/scripts/dev/relay.integration.test.ts", file = "planted-drain-child.ts";
     const imported = 'import { startRelay as launch } from "../../../scripts/dev/relay.js"; import { fileURLToPath } from "node:url";';
-    const target = 'fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url))';
+    const target = 'fileURLToPath(new URL("../../support/processes/planted-drain-child.ts", import.meta.url))';
     const options = `{ backendArguments: ["--import", "tsx", ${target}] }`;
     assert.equal(childEntrypointBound(path, `${imported} launch(${options});`, file), true);
     for (const source of [

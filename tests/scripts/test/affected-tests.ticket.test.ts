@@ -149,6 +149,7 @@ it.each([
   "*tests/a.integration.test.ts, tests/b.integration.test.ts*",
   "**tests/a.integration.test.ts:42 and tests/b.integration.test.ts:8**",
   "**tests/a.integration.test.ts,\ntests/b.integration.test.ts**",
+  "**\ntests/a.integration.test.ts**", "**tests/a.integration.\ntest.ts**",
   "**tests/a.integration.test.ts and tests/**/*.test.ts**",
   "tests/a.integration.test.ts, tests/**/*.test.ts",
   "[tests/a.integration.test.ts](link)", "`tests/a.integration.test.ts`",

@@ -21,7 +21,7 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { seedAtomicWriteOwner } from "../timeline-write-fixture.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { composeStorageCommand as composeNativeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
 import { initializeRegisteredPersonStores, restoreNewestPersonBackup } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -134,7 +134,7 @@ export function createStorageRestoreTestWorld() {
     let workspace: string | undefined;
     try {
       const awaitingReceipt = Promise.race([once(child, 'message'), ending.then(() => {
-        throw new Error('storage-restore-attempt-worker-exited-before-checkpoint');
+        throw new Error(`${basename(fileURLToPath(storageRestoreAttemptWorkerUrl), ".ts")}-exited-before-checkpoint`);
       })]);
       const message: unknown = (await awaitingReceipt)[0];
       const receipt = z.strictObject({ state: z.literal('attempting'), workspace: z.string().min(1),
@@ -160,7 +160,7 @@ export function createStorageRestoreTestWorld() {
       assert.equal(receipt.keychain[0]?.[0], `Relay:${receipt.installationId}:${receipt.profileId}`);
       FakeKeyringEntry.import(receipt.keychain);
       const nextMessage = () => Promise.race([once(child, 'message'), ending.then(() => {
-        throw new Error('storage-restore-attempt-worker-exited-before-release');
+        throw new Error(`${basename(fileURLToPath(storageRestoreAttemptWorkerUrl), ".ts")}-exited-before-release`);
       })]);
       if (heldRoot !== undefined) {
         await heldRoot.inspect({ repoRoot: receipt.workspace, authorityPath: receipt.authorityPath, stateRoot: receipt.stateRoot,

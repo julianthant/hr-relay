@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Server } from "node:http";
 import { mock } from "node:test";
@@ -19,7 +20,7 @@ import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
-if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (workspace === undefined || barrier === undefined) throw new Error(`${basename(import.meta.filename, ".ts")} requires <workspace> <barrier>`);
 const queueDayGet = new AsyncLocalStorage<true>();
 let replayWorkerActivity: (() => void) | undefined;
 if (fault === "queue-day-get-overtaken") {
