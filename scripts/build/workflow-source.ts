@@ -35,9 +35,34 @@ function requireArgument(node: ts.Node) {
   return undefined;
 }
 
+function binaryTargets(node: ts.BinaryExpression) {
+  const operator = node.operatorToken.kind;
+  if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
+    return [node.left, node.right];
+  }
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.CommaToken
+    || operator === ts.SyntaxKind.EqualsToken || operator === ts.SyntaxKind.BarBarEqualsToken
+    || operator === ts.SyntaxKind.QuestionQuestionEqualsToken || operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) {
+    return [node.right];
+  }
+  return [];
+}
+
 function outsideTargets(node: ts.Node, typeOnly: boolean, references: Reference[]): void {
   if (ts.isStringLiteralLike(node)) references.push({ specifier: node.text, typeOnly });
-  else ts.forEachChild(node, child => outsideTargets(child, typeOnly, references));
+  else if (ts.isParenthesizedExpression(node) || ts.isAssertionExpression(node)
+    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node)) {
+    outsideTargets(node.expression, typeOnly, references);
+  } else if (ts.isConditionalExpression(node)) {
+    outsideTargets(node.whenTrue, typeOnly, references);
+    outsideTargets(node.whenFalse, typeOnly, references);
+  } else if (ts.isParenthesizedTypeNode(node)) {
+    outsideTargets(node.type, typeOnly, references);
+  } else if (ts.isLiteralTypeNode(node)) {
+    outsideTargets(node.literal, typeOnly, references);
+  } else if (ts.isBinaryExpression(node)) {
+    for (const target of binaryTargets(node)) outsideTargets(target, typeOnly, references);
+  }
 }
 
 export function moduleReferences(path: string, content: string): ModuleScan {
