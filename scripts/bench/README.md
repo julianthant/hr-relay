@@ -126,6 +126,8 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
 thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
+Worker allocation filenames include the Inspector worker ID so workers with the same title retain separate
+profiles. The ready breakdown comes from the read requested at readiness, even if a later read finishes first.
 The checkpoint records each requested heap reading, allocation profile, CPU profile and trace in a run ledger.
 Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.

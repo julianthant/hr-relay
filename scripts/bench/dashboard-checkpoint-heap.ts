@@ -72,7 +72,9 @@ function startHeapSampling(directory: string, captures: Capture[]) {
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id: sent, method, params }) });
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
-    workers.set(params.sessionId, heapThreadSlug(params.workerInfo.title));
+    const { workerId, title } = params.workerInfo;
+    const name = title.replace(/^\[worker \d+\]\s*/u, "");
+    workers.set(params.sessionId, heapThreadSlug(`worker-${workerId}-${name}`));
     send(params.sessionId, "HeapProfiler.startSampling", liveObjectsOnly);
     send(params.sessionId, "Runtime.runIfWaitingForDebugger");
   });
@@ -101,12 +103,12 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
   const read = options.read ?? readHeapBreakdown.bind(undefined, trackWorkers(), captures);
   const capture = options.profiled ? startHeapSampling(options.directory, captures) : undefined;
   let ready: HeapBreakdown | undefined, peak: HeapBreakdown | undefined, readAt = 0, capturedAt = 0;
-  const readNow = (rssBytes: number) => {
+  const readNow = (rssBytes: number, moment: "ready" | "peak") => {
     readAt = rssBytes;
     const entry = requestCapture(captures, "checkpoint-heap-read-pending", "heap read");
     const reading = read().then(breakdown => {
       entry.state = "measured";
-      ready ??= breakdown;
+      if (moment === "ready") ready = breakdown;
       if (peak === undefined || breakdown.rssBytes > peak.rssBytes) peak = breakdown;
     });
     void reading.catch((cause: unknown) => {
@@ -119,14 +121,14 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
     ready(rssBytes: number) {
       capturedAt = rssBytes;
       capture?.("ready");
-      return readNow(rssBytes);
+      return readNow(rssBytes, "ready");
     },
     rss(rssBytes: number) {
       if (capture !== undefined && rssBytes - capturedAt >= captureStepBytes) {
         capturedAt = rssBytes;
         capture("peak");
       }
-      return rssBytes - readAt >= readStepBytes ? readNow(rssBytes) : undefined;
+      return rssBytes - readAt >= readStepBytes ? readNow(rssBytes, "peak") : undefined;
     },
     quit() { capture?.("quit"); },
     result() {
