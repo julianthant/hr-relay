@@ -423,6 +423,11 @@ tests live under `tests/backend/runtime/workers/`, and backup, doctor, and resto
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 
+In `tests/backend/runtime/`, `execution/run-executor.control-descriptors.ts` defines the control-node
+workflows and `writes/write-sequencer.stale-authority.ts` supplies stale settlement reads.
+`workers/worker-loop.parent-workflow.integration.test.ts` covers delegated work and session parking.
+`workers/worker-pool.exit-settlement.test.ts` covers pending and failed exit settlement.
+
 In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
 worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,

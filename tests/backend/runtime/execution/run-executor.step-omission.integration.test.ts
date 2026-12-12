@@ -176,6 +176,13 @@ function resolveApprovalGate(harness: Awaited<ReturnType<typeof harnessFor>>, pa
   assert.equal(resumed.state, "applied");
 }
 
+function reportFailure(database: AuthorityDatabase, outcome: Awaited<ReturnType<typeof executeClaimedRun>>, label: string) {
+  if (outcome.state === "failed") {
+    const failure = database.authority.failures.get(outcome.failureId);
+    assert.fail(`${label} failed at ${failure?.nodeId ?? "?"}: ${failure?.summary ?? "?"}`);
+  }
+}
+
 function markedRowsFor(database: AuthorityDatabase, run: RunRecord) {
   return database.authority.runCheckpoints.listByAttempt(
     gateOmissionDescriptor.id, run.envelope.itemId, "read", run.envelope.attempt,
@@ -257,10 +264,7 @@ describe("executor step omission", () => {
     const claimed = claim(database, honestDescriptor);
 
     const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
-    if (outcome.state === "failed") {
-      const failure = database.authority.failures.get(outcome.failureId);
-      assert.fail(`run failed at ${failure?.nodeId ?? "?"}: ${failure?.summary ?? "?"}`);
-    }
+    reportFailure(database, outcome, "run");
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
     assert.deepEqual(invocations, ["typed"]);
 
@@ -310,10 +314,7 @@ describe("executor step omission", () => {
     database.authority.runs.enqueue(queuedRunFor(honestDescriptor));
     const claimed = claim(database, honestDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
-    if (outcome.state === "failed") {
-      const failure = database.authority.failures.get(outcome.failureId);
-      assert.fail(`run failed at ${failure?.nodeId ?? "?"}: ${failure?.summary ?? "?"}`);
-    }
+    reportFailure(database, outcome, "run");
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
     assert.deepEqual(invocations, ["observed", "observed!"]);
     const result = database.authority.runResults.get(RUN_ID);
@@ -416,10 +417,7 @@ describe("executor step omission", () => {
     database.authority.runs.enqueue(secondRunFor(honestDescriptor));
     const second = claim(database, honestDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
-    if (outcome.state === "failed") {
-      const failure = database.authority.failures.get(outcome.failureId);
-      assert.fail(`second run failed at ${failure?.nodeId ?? "?"}: ${failure?.summary ?? "?"}`);
-    }
+    reportFailure(database, outcome, "second run");
     assert.deepEqual(outcome, { state: "done", runId: UUID_4 });
 
     assert.deepEqual(invocations, ["observed", "observed!"]);
@@ -448,10 +446,7 @@ describe("executor step omission", () => {
     const second = claim(database, gateOmissionDescriptor);
     assert.equal(second.claim.claimGeneration, 2, "the resume is a NEW claim of the same attempt");
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
-    if (outcome.state === "failed") {
-      const failure = database.authority.failures.get(outcome.failureId);
-      assert.fail(`resumed run failed at ${failure?.nodeId ?? "?"}: ${failure?.summary ?? "?"}`);
-    }
+    reportFailure(database, outcome, "resumed run");
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
 
     assert.deepEqual(invocations, ["typed"]);
