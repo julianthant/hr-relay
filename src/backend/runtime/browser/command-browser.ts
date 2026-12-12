@@ -67,7 +67,7 @@ function commandManager(options: Options) {
 }
 
 type Manager = ReturnType<typeof commandManager>;
-type Command = { manager: Manager; input: CommandBrowserInput; entry: Active; assertCurrent(): void };
+type Command = { manager: Manager; input: CommandBrowserInput; entry: Active; assertCurrent: () => void };
 
 function browserSession(command: Command) {
   const { input, entry: { controller }, assertCurrent, manager: { admission, profileId, options } } = command;
@@ -110,8 +110,18 @@ async function closeNative(session: Session, closeDeadline: number, nativeErrors
     nativeErrors.push(new Error('command-native-launch-unproved'));
 }
 
+function settleLaunch(session: Session, nativeErrors: unknown[]) {
+  const { directory } = session;
+  if (nativeErrors.length === 0) {
+    try { session.launch?.closed(); session.proven = true; if (session.reserved) { profileReservations.delete(directory); session.reserved = false; } } catch (error) { nativeErrors.push(error); }
+  }
+  if (nativeErrors.length > 0) {
+    try { session.launch?.uncertain(new CommandBrowserClosureError(nativeErrors)); } catch (error) { nativeErrors.push(error); }
+  }
+}
+
 async function closeSession(session: Session) {
-  const { manager: { options: { clock, scheduler } }, input: { config }, directory } = session;
+  const { manager: { options: { clock, scheduler } }, input: { config } } = session;
   const errors: unknown[] = [], nativeErrors: unknown[] = [];
   try { session.launch?.closing(); } catch (error) { nativeErrors.push(error); }
   const closeDeadline = clock.monotonicMs() + config.browser.closeProofMs;
@@ -124,12 +134,7 @@ async function closeSession(session: Session) {
   }
   await closeNative(session, closeDeadline, nativeErrors);
   try { session.gate?.dispose(); } catch (error) { errors.push(error); }
-  if (nativeErrors.length === 0) {
-    try { session.launch?.closed(); session.proven = true; if (session.reserved) { profileReservations.delete(directory); session.reserved = false; } } catch (error) { nativeErrors.push(error); }
-  }
-  if (nativeErrors.length > 0) {
-    try { session.launch?.uncertain(new CommandBrowserClosureError(nativeErrors)); } catch (error) { nativeErrors.push(error); }
-  }
+  settleLaunch(session, nativeErrors);
   if (errors.length || nativeErrors.length) retain(session, [...errors, ...nativeErrors]);
 }
 
@@ -209,6 +214,11 @@ async function useBrowser<Result>(session: Session, context: BrowserContext, use
     } });
 }
 
+function classifyBrowserFailure(session: Session, error: unknown) {
+  if (session.callbackStarted || error instanceof CommandBrowserError || error === session.entry.controller.signal.reason || hasUnprovedSourceClosure(error)) return error;
+  return new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE', { cause: error });
+}
+
 async function executeBrowser<Result>(command: Command, use: (browser: CommandBrowserContext) => Promise<Result>): Promise<Result> {
   command.assertCurrent();
   if (command.entry.acquired) throw new CommandBrowserError('COMMAND_BROWSER_BUSY');
@@ -223,8 +233,7 @@ async function executeBrowser<Result>(command: Command, use: (browser: CommandBr
     const context = await launchBrowser(session);
     result = { value: await useBrowser(session, context, use) };
     assertCurrent();
-  } catch (error) { primary = { error: session.callbackStarted || error instanceof CommandBrowserError || error === controller.signal.reason || hasUnprovedSourceClosure(error)
-    ? error : new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE', { cause: error }) }; }
+  } catch (error) { primary = { error: classifyBrowserFailure(session, error) }; }
   finally {
     timer.cancel(); controller.signal.removeEventListener('abort', interrupted);
     try { await close(); login.close(); }

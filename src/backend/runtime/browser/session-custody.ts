@@ -33,7 +33,7 @@ export type SessionPlan = {
   configFingerprint: Fingerprint; signInFingerprint: Fingerprint; browserMode: BrowserPresentationMode;
   profileDirectory: string; profileRevision: number; resetRequired: boolean;
   binding: BrowserSystemBinding; sessionId: WorkerBrowserResource["sessionId"]; exclusiveLease?: ExclusiveSessionLease;
-  assertCurrent(): void;
+  assertCurrent: () => void;
   state: { hosted?: Awaited<ReturnType<WorkflowBrowserClient["open"]>>; refusal?: { error: unknown }; signingToken?: DuoCeremonyLeaseToken };
 };
 

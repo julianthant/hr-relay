@@ -101,12 +101,7 @@ function assertChildBinding(parent: RunRecord, child: RunRecord, context: ChildR
   }
 }
 
-type Dependencies = Readonly<{
-  authority: DelegationAuthority;
-  admission: DelegationAdmission;
-  readonly diagnostics?: Readonly<{ flush: () => Promise<void>; log: Pick<TaskLogger, "warn"> }>;
-  resolveTarget(workflowId: string): AnyWorkflowDescriptor;
-}>;
+type Dependencies = Parameters<typeof createDurableChildRunExecutor>[0];
 
 type Admission = ReturnType<DelegationAdmission["admitAndRelease"]>;
 type Admitted = Extract<Admission["entries"][number], { state: "admitted" }>;
@@ -265,7 +260,12 @@ function resolveBatch(authority: DelegationAuthority, batch: ChildRunBatchContex
   return values;
 }
 
-export function createDurableChildRunExecutor(dependencies: Dependencies): ChildRunExecutor {
+export function createDurableChildRunExecutor(dependencies: Readonly<{
+  authority: DelegationAuthority;
+  admission: DelegationAdmission;
+  readonly diagnostics?: Readonly<{ flush: () => Promise<void>; log: Pick<TaskLogger, "warn"> }>;
+  resolveTarget(workflowId: string): AnyWorkflowDescriptor;
+}>): ChildRunExecutor {
   const { authority, admission } = dependencies;
   return {
     async executeChildRuns(batch) {

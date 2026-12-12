@@ -108,7 +108,7 @@ function brokerCalls(worker: Awaited<ReturnType<typeof workflowWorker>>) {
 
 async function pumpRequests(input: Parameters<typeof provisionWorkflowDuo>[0],
   { call, current, signingCurrent, halted, stopped }: {
-    call: ReturnType<typeof brokerCalls>["call"]; current(): void; signingCurrent(): void; halted: Promise<void>; stopped(): boolean;
+    call: ReturnType<typeof brokerCalls>["call"]; current: () => void; signingCurrent: () => void; halted: Promise<void>; stopped: () => boolean;
   }) {
   const { source } = input;
   await Promise.race([input.admitted, halted]);

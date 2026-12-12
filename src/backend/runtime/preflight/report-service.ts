@@ -55,7 +55,7 @@ function reportHistory(input: ReportOptions) {
     lastCompleted.set(key, report);
   };
   return { current, remember,
-    read(selection?: PreflightSelection): PreflightReadinessWire {
+    read: (selection?: PreflightSelection): PreflightReadinessWire => {
       const selected = selection === undefined ? undefined : PreflightSelectionSchema.parse(selection);
       let previous = selected === undefined ? undefined : lastCompleted.get(canonicalJsonStringify(selected));
       try {

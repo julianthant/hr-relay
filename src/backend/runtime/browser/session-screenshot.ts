@@ -85,8 +85,8 @@ function playwrightCall(error: unknown): string | undefined {
 
 type CaptureInput = {
   page: Page; binding: BrowserSystemBinding; options: BrowserSessionFactoryOptions;
-  sessionId: WorkerBrowserResource["sessionId"]; workerId: WorkerId; assertCurrent(): void;
-  recordEvidence(evidence: AuthenticatedApplicationEvidence): void;
+  sessionId: WorkerBrowserResource["sessionId"]; workerId: WorkerId; assertCurrent: () => void;
+  recordEvidence: (evidence: AuthenticatedApplicationEvidence) => void;
   events: { pageVersion: number; mainPageVersion: number; childNavigations: WeakMap<Frame, number> };
   diagnostics: ReturnType<typeof attachBrowserDiagnostics>;
 };

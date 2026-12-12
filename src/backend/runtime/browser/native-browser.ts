@@ -90,7 +90,7 @@ type OwnedLaunch = Parameters<PersistentContextLauncher["launch"]>[0];
 
 function registerProcess(input: OwnedLaunch,
   { exit, startup, child }: { exit: Promise<void>; startup: { connecting?: Promise<BrowserContext> }; child: ReturnType<typeof spawnOwnedChromium>["child"] },
-  state: { exited(): boolean; birthFailure(): Error | undefined; processFailure(): Error | undefined },
+  state: { exited: () => boolean; birthFailure: () => Error | undefined; processFailure: () => Error | undefined },
   prepareClose: (reject: (error: Error) => void) => ConnectOverCDPTransport) {
   input.ownedProcess?.(Object.freeze({ exited: state.exited,
     onExit(callback: () => void) { void exit.then(callback); },

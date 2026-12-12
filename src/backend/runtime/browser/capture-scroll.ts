@@ -5,13 +5,14 @@ type ScrollTarget = {
   mode: "window" | "element" | "iframe"; target: HTMLElement | null; targetWindow: Window;
   bestFrame: HTMLIFrameElement | null; all: HTMLElement[]; vh: number;
 };
+type ClipInput = Pick<ScrollTarget, "mode" | "target" | "targetWindow"> & { contentWidth: number; contentHeight: number; innerWidth: number; innerHeight: number };
 interface CaptureState {
   scroll: (left: number, top: number) => boolean;
   measure: () => BandGeometry;
   restore: () => void;
 }
 export type CaptureWindow = Window & { __relayCapture?: CaptureState; __relayCaptureSecrets?: { choose?: () => ScrollTarget; install?: (target: ScrollTarget) => { hide(elements: Iterable<HTMLElement>): void };
-  clip?: (input: Pick<ScrollTarget, "mode" | "target" | "targetWindow"> & { contentWidth: number; contentHeight: number; innerWidth: number; innerHeight: number }) => BandGeometry;
+  clip?: (input: ClipInput) => BandGeometry;
   measure?: (target: ScrollTarget) => BandGeometry; observer: MutationObserver; seen: boolean; restore: () => void } };
 
 export async function observeSecrets(frame: Frame, selector: string): Promise<void> {
@@ -43,7 +44,7 @@ export async function observeSecrets(frame: Frame, selector: string): Promise<vo
 }
 
 function selectTarget() {
-  (window as CaptureWindow).__relayCaptureSecrets!.choose = () => {
+  Object.assign((window as CaptureWindow).__relayCaptureSecrets!, { choose(): ScrollTarget {
     const vw = window.innerWidth, vh = window.innerHeight;
     const viewportScroller = document.scrollingElement ?? document.documentElement;
     const winOverflow = Math.max(0, viewportScroller.scrollHeight - vh);
@@ -84,12 +85,12 @@ function selectTarget() {
       return { mode, target, targetWindow };
     } };
     return { ...selection.pick(), bestFrame, all, vh };
-  };
+  } });
 }
 
 function installMeasurement() {
   const state = (window as CaptureWindow).__relayCaptureSecrets!;
-  state.measure = ({ mode, bestFrame, target, targetWindow }) => {
+  Object.assign(state, { measure({ mode, bestFrame, target, targetWindow }: ScrollTarget) {
     const { innerWidth, innerHeight } = window;
     const contentDocument = mode === "iframe" ? bestFrame!.contentDocument! : document;
     const scroller = contentDocument.scrollingElement ?? contentDocument.documentElement;
@@ -101,8 +102,7 @@ function installMeasurement() {
       contentHeight = Math.max(1, Math.min(innerHeight, Math.ceil(range.getBoundingClientRect().bottom + window.scrollY)));
     }
     return state.clip!({ mode, target, targetWindow, contentWidth, contentHeight, innerWidth, innerHeight });
-  };
-  state.clip = ({ mode, target, targetWindow, contentWidth, contentHeight, innerWidth, innerHeight }) => {
+  }, clip({ mode, target, targetWindow, contentWidth, contentHeight, innerWidth, innerHeight }: ClipInput) {
     const r = target?.getBoundingClientRect();
     const clientWidth = target?.clientWidth ?? innerWidth;
     const clientHeight = target?.clientHeight ?? Math.min(innerHeight, contentHeight);
@@ -118,14 +118,14 @@ function installMeasurement() {
     return { x, y, width, height, contentWidth, contentHeight,
       offset: (mode === "element" ? target!.scrollTop : targetWindow.scrollY) + (y - clientY),
       offsetX: (mode === "element" ? target!.scrollLeft : targetWindow.scrollX) + (x - clientX) };
-  };
+  } });
 }
 
 function installRestoration() {
   const state = (window as CaptureWindow).__relayCaptureSecrets!;
-  state.install = plan => {
+  Object.assign(state, { install(plan: ScrollTarget) {
     const { mode, target, targetWindow, all } = plan;
-    const measure = state.measure!;
+    const measureTarget = state.measure!;
     const scrolls = new Map<HTMLElement, { x: number; y: number }>();
     for (const el of all) if (el.scrollTop || el.scrollLeft) scrolls.set(el, { x: el.scrollLeft, y: el.scrollTop });
     if (mode === "element" && target) scrolls.set(target, { x: target.scrollLeft, y: target.scrollTop });
@@ -141,7 +141,7 @@ function installRestoration() {
       }
     } };
     (window as CaptureWindow).__relayCapture = {
-      measure: () => measure(plan),
+      measure() { return measureTarget(plan); },
       restore() {
         const errors: unknown[] = [];
         for (const { el, display, priority } of hidden) {
@@ -168,7 +168,7 @@ function installRestoration() {
       },
     };
     return overlays;
-  };
+  } });
 }
 
 function prepareTarget() {

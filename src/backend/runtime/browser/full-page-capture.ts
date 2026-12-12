@@ -254,7 +254,8 @@ async function captureBands(session: CaptureSession, sliceBudget: number, mayRes
       bands.push({ buffer, offsetCss: offset, offsetXCss: offsetX, clipHeightCss: clip.height });
     }
     if (row.coveredX < first.contentWidth) throw new FullPageCaptureFailedError("horizontal-overflow");
-    coveredTo = Math.max(coveredTo, (row.rowOffset ?? 0) + row.rowHeight);
+    const { rowOffset, rowHeight } = row;
+    coveredTo = Math.max(coveredTo, (rowOffset ?? 0) + rowHeight);
   }
   if (coveredTo < first.contentHeight) {
     throw new FullPageCaptureFailedError("content-bottom-unreached", `page-capture-covered-${String(Math.floor(coveredTo))}-of-${String(first.contentHeight)}px`);
