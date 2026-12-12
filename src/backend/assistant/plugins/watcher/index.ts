@@ -50,7 +50,7 @@ export function watcherPlugin(watcher: Pick<ReturnType<typeof createAssistantRun
       }
       return () => {
         context.assertRetainedCurrent();
-        return watcher.change(context.acceptedTurn.conversationId, runId, kind, add === undefined ? "remove" : "add", { selected, number });
+        return watcher.change(context.acceptedTurn.conversationId, runId, { kind, action: add === undefined ? "remove" : "add", selected, number });
       };
     },
   }] };

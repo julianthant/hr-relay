@@ -21,7 +21,7 @@ const RunRow = z.strictObject({
 export function runReferences(result: CrossDateSearchResult, context: AssistantToolContext, workflowLabel: (id: string) => string) {
   const subject = result.metadata.subject;
   return {
-    run: context.references.issue("R", result.runId, `${workflowLabel(result.workflowId)} run, ${result.partitionDay}`, result.runId),
+    run: context.references.issue("R", result.runId, `${workflowLabel(result.workflowId)} run, ${result.partitionDay}`, { expand: result.runId }),
     person: subject.state === "available" ? context.references.issue("P", subject.value, subject.value) : null,
   };
 }

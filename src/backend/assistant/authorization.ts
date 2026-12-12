@@ -42,9 +42,16 @@ export interface AssistantSessionPorts {
 }
 const sessionRefusal = () => new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
 
-type SessionStart = [acceptedTurn: AssistantAcceptedTurn, request: Readonly<{ workflowId: string; entries: readonly string[] }>,
-  approvalMode: AssistantApprovalMode, signal: AbortSignal, assertCurrent: () => void,
-  chainStep?: Readonly<{ id: string; claim(claim: AssistantSessionClaim, admit: () => boolean): boolean }> | undefined];
+type SessionOptions = Readonly<{
+  approvalMode: AssistantApprovalMode;
+  signal: AbortSignal;
+  assertCurrent: () => void;
+  chainStep?: Readonly<{ id: string; claim(claim: AssistantSessionClaim, admit: () => boolean): boolean }>;
+}>;
+type SessionStart = SessionOptions & {
+  acceptedTurn: AssistantAcceptedTurn;
+  request: Readonly<{ workflowId: string; entries: readonly string[] }>;
+};
 type Active = Map<string, () => void>;
 
 function sessionMode(descriptor: AnyWorkflowDescriptor, approvalMode: AssistantApprovalMode) {
@@ -55,7 +62,7 @@ function sessionMode(descriptor: AnyWorkflowDescriptor, approvalMode: AssistantA
   return dryRun;
 }
 
-function sessionWorkflow(ports: AssistantSessionPorts, [acceptedTurn, request, approvalMode]: SessionStart) {
+function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, approvalMode }: SessionStart) {
   const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
   if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
   if (request.entries.length === 0 || request.entries.length > ASSISTANT_START_ROWS_MAX) throw sessionRefusal();
@@ -67,7 +74,7 @@ function sessionWorkflow(ports: AssistantSessionPorts, [acceptedTurn, request, a
 }
 
 function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
-  const [, request, , , assertCurrent] = args;
+  const { request, assertCurrent } = args;
   const { turn, descriptor, dryRun } = sessionWorkflow(ports, args);
   const stillAllowed = () => { assertCurrent(); if (dryRun && !ports.fullAccessAllowed()) throw sessionRefusal(); };
   const parser = descriptor.surfaces.inputRun?.parser;
@@ -82,7 +89,7 @@ function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
 
 function claimSession(ports: AssistantSessionPorts, prepared: ReturnType<typeof sessionPlan>, args: SessionStart) {
   const { turn, descriptor, dryRun, stillAllowed, submissions, plan } = prepared;
-  const [, , approvalMode, , , chainStep] = args;
+  const { approvalMode, chainStep } = args;
   stillAllowed();
   const planned = ports.plans.plan(plan);
   if (planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== submissions.length || planned.refused.length > 0
@@ -101,7 +108,7 @@ function claimSession(ports: AssistantSessionPorts, prepared: ReturnType<typeof 
 async function startSession(ports: AssistantSessionPorts, active: Active, args: SessionStart): Promise<readonly RunRecord[]> {
   const prepared = sessionPlan(ports, args);
   const { plan, stillAllowed, submissions } = prepared;
-  const [, , , signal, , chainStep] = args;
+  const { signal, chainStep } = args;
   await ports.plans.prepare?.(plan, signal);
   const claim = claimSession(ports, prepared, args);
   const { commandId } = claim.command;
@@ -130,7 +137,8 @@ async function startSession(ports: AssistantSessionPorts, active: Active, args: 
 export function createAssistantSessionAuthorization(ports: AssistantSessionPorts) {
   const active = new Map<string, () => void>();
   return Object.freeze({
-    start: (...args: SessionStart) => startSession(ports, active, args),
+    start: (acceptedTurn: AssistantAcceptedTurn, request: SessionStart["request"], options: SessionOptions) =>
+      startSession(ports, active, { ...options, acceptedTurn, request }),
     assertEffect(commandId: string, command?: CommandRequest): void {
       const entry = ports.claims.byCommand(commandId);
       if (entry === undefined) return;

@@ -497,7 +497,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     tool("propose_run_action", "write-local", "Pause, resume, cancel: check=null. answer-save proposes a waiting UCPath save decision using a finished Check in UCPath reference, or null if unavailable." + ask,
       runActionParameters, async (value, context) => {
         const input = runActionParameters.parse(value), run = referencedRun(input.run, context);
-        return prepareRunAction(input, run, context, label(run.envelope.workflow), () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), ports.saveDecision);
+        return prepareRunAction(input, run, context, { workflow: label(run.envelope.workflow), display: () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), read: ports.saveDecision });
       }),
   ] };
 

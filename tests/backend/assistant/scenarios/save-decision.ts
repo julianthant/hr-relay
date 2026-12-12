@@ -81,8 +81,8 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
       description: "Read the synthetic waiting run and check run.", parameters: z.strictObject({ scope: z.literal("waiting") }),
       output: z.strictObject({ run: referenceSchema("R"), check: referenceSchema("R") }), privacy: [],
       async invoke(_input, { references }) {
-        return { run: references.issue("R", parked.envelope.runId, "Waiting separation", parked.envelope.runId, parked.version),
-          check: references.issue("R", checked.run.envelope.runId, "Check in UCPath", checked.run.envelope.runId) };
+        return { run: references.issue("R", parked.envelope.runId, "Waiting separation", { expand: parked.envelope.runId, version: parked.version }),
+          check: references.issue("R", checked.run.envelope.runId, "Check in UCPath", { expand: checked.run.envelope.runId }) };
       } };
     const plugins = [{ domain: "fixture", tools: [selected] }, fixture.owner.plugin, ...(scenario === "chain" ? [assistantChainPlugin()] : [])];
     let chains: ReturnType<typeof createAssistantChains> | undefined;

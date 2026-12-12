@@ -235,7 +235,7 @@ export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined,
       try {
         const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped,
           assertOwner: turn.assertOwner, progress: count => { completed = count; },
-          start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, "ask", signal, turn.assertCurrent) });
+          start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
         return renderSeparationsCrossCheck(result, rows.length);
       } finally { turn.progress(undefined); }
     },

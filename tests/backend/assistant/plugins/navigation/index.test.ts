@@ -60,10 +60,10 @@ it("takes a run's exact identity and day from search without exposing them to th
     assert.deepEqual(query, { q: runId, scope: "run", facets: {}, limit: 1 });
     return search;
   } });
-  const stale = context.references.issue("R", runId, "Lookup", runId, 1);
+  const stale = context.references.issue("R", runId, "Lookup", { expand: runId, version: 1 });
   await assert.rejects(invoke({ kind: "run", run: stale }), (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_STALE");
   assert.equal(assistantNavigation(context), undefined);
-  const current = context.references.issue("R", runId, "Lookup", runId, 2);
+  const current = context.references.issue("R", runId, "Lookup", { expand: runId, version: 2 });
   assert.deepEqual(await invoke({ kind: "run", run: current }), { status: "ready" });
   assert.deepEqual(assistantNavigation(context), { kind: "run", runId, day, section: "logs" });
 });

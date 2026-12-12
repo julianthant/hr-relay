@@ -60,8 +60,8 @@ it("watches the active members of the selected batch and removes the requested s
     store: { change: input => { changed.push(input); }, runIdByNumber: () => undefined,
       pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) },
   });
-  watch.change(conversationId, selected.envelope.runId, "batch", "add", { selected: selected.envelope.runId });
-  watch.change(conversationId, selected.envelope.runId, "batch", "remove", { selected: selected.envelope.runId });
+  watch.change(conversationId, selected.envelope.runId, { kind: "batch", action: "add", selected: selected.envelope.runId });
+  watch.change(conversationId, selected.envelope.runId, { kind: "batch", action: "remove", selected: selected.envelope.runId });
   assert.deepEqual(changed, [
     { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "add", at: clock.now().toISOString(),
       members: [selected, other].map(row => ({ runId: row.envelope.runId, version: row.version, park: null })) },

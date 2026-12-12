@@ -10,7 +10,7 @@ it("issues one idempotent token per record and substitutes only this generation'
   assert.equal(person, "[[P1.g4]]");
   assert.equal(table.issue("P", "Avery Synthetic", "Avery Synthetic"), person);
   assert.equal(table.issue("P", "Blake Synthetic", "Blake Synthetic"), "[[P2.g4]]");
-  assert.equal(table.issue("R", "run-a", "Person Lookup run, 2026-11-06", "run-a"), "[[R1.g4]]");
+  assert.equal(table.issue("R", "run-a", "Person Lookup run, 2026-11-06", { expand: "run-a" }), "[[R1.g4]]");
   assert.equal(table.display("[[P1.g4]] and [[P2.g4]] ran [[R1.g4]]; [[P1.g3]] [[P9.g4]] [[X1.g4]]"),
     "Avery Synthetic and Blake Synthetic ran Person Lookup run, 2026-11-06; [[P1.g3]] [[P9.g4]] [[X1.g4]]");
   assert.equal(table.expandArgument("[[R1.g4]]", ["R"]), "run-a");
@@ -81,11 +81,11 @@ it("expands tool arguments strictly: every token-shaped part must be a current i
 it("pins a version on a reference separately from the unpinned reference to the same record", () => {
   const table = createAssistantReferenceTable(7);
   const label = "Person Lookup · EID 10000001 · 2026-11-08T12:00:00Z · attempt 1";
-  const unpinned = table.issue("R", "run-a", "run", "run-a"), pinned = table.issue("R", "run-a", label, "run-a", 3);
+  const unpinned = table.issue("R", "run-a", "run", { expand: "run-a" }), pinned = table.issue("R", "run-a", label, { expand: "run-a", version: 3 });
   assert.notEqual(unpinned, pinned);
   assert.equal(table.resolve(unpinned, ["R"]).version, undefined);
   assert.equal(table.resolve(pinned, ["R"]).version, 3);
-  assert.equal(table.issue("R", "run-a", "the selected run", "run-a", 3), pinned);
+  assert.equal(table.issue("R", "run-a", "the selected run", { expand: "run-a", version: 3 }), pinned);
   assert.equal(table.display(pinned), label, "the useful first label is retained without mutable relabeling");
 });
 

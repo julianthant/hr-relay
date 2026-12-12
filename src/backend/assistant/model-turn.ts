@@ -115,12 +115,12 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
     if (reads.sessions === undefined) throw new AssistantToolRefusal("ASSISTANT_UNAVAILABLE");
     const request = tool.request(parameters, context);
     ctx.effectful = true;
-    const runs = await reads.sessions.start(acceptance.acceptedTurn, request, approvalMode, signal, assertAuthority);
+    const runs = await reads.sessions.start(acceptance.acceptedTurn, request, { approvalMode, signal, assertCurrent: assertAuthority });
     sessionParts.push(...runs.map(run => assistantSessionPart(run, workflowLabel(run.envelope.workflow))));
     return { runs: runs.map(run => {
       const { runId, enqueuedAt } = run.envelope;
       const value = options.startedRunLabel?.(run) ?? options.runReferenceLabel(runId, run.version);
-      const reference = table.issue("R", runId, value, runId, run.version);
+      const reference = table.issue("R", runId, value, { expand: runId, version: run.version });
       startedLinks.set(reference, { kind: "target", reference, entry: table.resolve(reference, ["R"]), value, run,
         target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } });
       return reference;

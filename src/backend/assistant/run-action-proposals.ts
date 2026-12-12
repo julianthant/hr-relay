@@ -29,7 +29,7 @@ const noProof = "I don’t have a finished check that proves this record saved i
 const conflict = "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
 
 export function prepareRunAction(input: z.output<typeof runActionParameters>, run: RunRecord, context: AssistantToolContext,
-  ...[workflow, display, read]: [workflow: string, display: () => AssistantProposalRow["display"], read: ReadSaveDecision | undefined]): AssistantProposalDraft {
+  { workflow, display, read }: { workflow: string; display: () => AssistantProposalRow["display"]; read: ReadSaveDecision | undefined }): AssistantProposalDraft {
   const runId = run.envelope.runId, expectedVersion = run.version;
   const base = { dryRun: false, options: null } as const;
   if (input.action !== "answer-save") {

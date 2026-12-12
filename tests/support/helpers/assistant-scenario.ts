@@ -151,7 +151,6 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
     const clock = manualClock(new Date(`${DAY}T12:00:00.000Z`)), at = clock.now().toISOString();
     const { admission, stateRoot } = profile;
     const credentials = createChatGptCredentialRepository({ admission, stateRoot });
-    // Seed the test account directly so the scenario never opens an OAuth callback socket.
     await credentials.withLock(async transaction => transaction.replace({
       schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_fixture",
       registration: { subject: "synthetic-subject", name: "Synthetic", email: "synthetic@example.com" },
@@ -227,7 +226,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           async invoke(input, context) {
             const { query } = personQuery.parse(input);
             if (context.references.expandArgument(query, ["E"]) !== SCENARIO_PERSON.eid) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-            const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
+            const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
             return { person };
           },
         };
@@ -237,11 +236,10 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             const { query } = personQuery.parse(input);
             chainLookups.push(query);
             if (query === failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-            const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
+            const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
             return { people: [{ person }], more: false, morePeople: false };
           },
         };
-        // The Full access scenarios join the assistant fixture to a real Settings command store.
         const authority = { assistantProposals: proposalStore, assistantHistory: store.history,
           startPlans: { get: (id: string) => { const planned = proposals.ports.plannedInputs(id); return planned === undefined ? undefined : { plannedAt: planned.capturedAt, planned: planned.runs }; } },
           settingsCurrent: settings?.database.authority.settingsCurrent, commands: settings?.database.authority.commands, commandAudits: settings?.database.authority.commandAudits,

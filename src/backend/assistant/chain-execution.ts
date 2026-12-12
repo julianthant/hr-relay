@@ -17,7 +17,7 @@ const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSche
 const unknown = "ASSISTANT_UNKNOWN_NOT_REPLAYABLE";
 type ChainText = z.infer<typeof AssistantChainTextSchema>;
 const reference = (entry: Exclude<ChainText[number], string>, table: AssistantReferenceTable) =>
-  table.issue(entry.kind, entry.target, entry.display, entry.expand, entry.version);
+  table.issue(entry.kind, entry.target, entry.display, { expand: entry.expand, version: entry.version });
 const expand = (source: ChainText, table: AssistantReferenceTable) => source.map(segment => typeof segment === "string" ? segment : reference(segment, table)).join("");
 const depends = (operation: AssistantChainOperation | undefined) => operation?.kind === "start" && !Array.isArray(operation.entries)
   || operation?.kind === "action" && operation.action === "answer-save";
@@ -194,7 +194,7 @@ function actionInput(flow: Flow, step: Step, operation: Extract<AssistantChainOp
       && source.operation.workflow === "ucpath-check" ? runIds(source) : [];
   if (operation.action === "answer-save" && checks.length !== 1) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "There’s no finished Check in UCPath run.");
   const checkRun = checks[0] === undefined ? undefined : run(checks[0]);
-  const check = checkRun === undefined ? null : local.references.issue("R", checkRun.envelope.runId, "Check in UCPath", checkRun.envelope.runId, checkRun.version);
+  const check = checkRun === undefined ? null : local.references.issue("R", checkRun.envelope.runId, "Check in UCPath", { expand: checkRun.envelope.runId, version: checkRun.version });
   return { run: target, action: operation.action, check };
 }
 
@@ -264,8 +264,7 @@ async function savingStep(flow: Flow, step: Step, index: number, operation: Assi
       draftParts.push(...(result.duplicateParts ?? []));
       throw new StepFailure(result.failure.code, result.failure.text);
     }
-    change("running", step, { next: "done", event: { phase: "done" } });
-    return undefined;
+    return "done" as const;
   }
   const candidates = depends(operation) ? [step] : chain.steps.slice(index).filter(candidate =>
     candidate.kind === "saving" && candidate.state !== "done" && !depends(candidate.operation) && notes(candidate, "done") === undefined
@@ -286,7 +285,7 @@ async function lookupStep(flow: Flow, step: Step, operation: Extract<AssistantCh
     return { ...entry, kind: "P" as const };
   });
   draftParts.push(plain(people.length === 0 ? "No people found." : `${String(people.length)} found.`));
-  change("running", step, { next: "done", event: { phase: "done", people } });
+  return people;
 }
 
 async function sessionStep(flow: Flow, step: Step, operation: Extract<AssistantChainOperation, { kind: "session" }>) {
@@ -301,14 +300,13 @@ async function sessionStep(flow: Flow, step: Step, operation: Extract<AssistantC
   const started = hasLiveOrDone || prior.length > operation.entries.length ? prior : (await ports.session.start(attempt.acceptedTurn, {
     workflowId: operation.workflow,
     entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E", "X"])),
-  }, "ask", signal, check, { id: step.id, claim: (claim, admit) => ports.atomic(() => {
+  }, { approvalMode: "ask", signal, assertCurrent: check, chainStep: { id: step.id, claim: (claim, admit) => ports.atomic(() => {
     if (!admit()) return false;
     change("running", step, { next: "running", event: { phase: "session", sessionClaimId: claim.actionId } });
     return true;
-  }) })).map(record => record.envelope.runId);
+  }) } })).map(record => record.envelope.runId);
   change("running", step, { next: "running", event: { phase: "runs", runIds: started } });
   for (const runId of started) await wait(runId);
-  change("running", step, { next: "done", event: { phase: "done" } });
 }
 
 function failureReason(error: unknown, step: Step) {
@@ -337,21 +335,27 @@ function chainFailure(flow: Flow, error: unknown) {
 async function runSteps(flow: Flow) {
   const { check, render, change, answer, get, id, progress } = flow;
   for (let index = 0; index < flow.chain.steps.length; index++) {
-    check();
     const step = flow.chain.steps[index];
     if (step === undefined || step.state === "done") continue;
     flow.current = step;
+    check();
     const operation = step.operation;
     if (operation === undefined) throw refused();
-    const last = step.events.at(-1);
-    if (last?.phase === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
+    const phase = step.events.at(-1)?.phase;
+    if (phase === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
       assistantFailurePart(unknown, "The step outcome is unknown.") ] };
-    if (last?.phase === "done") { change("running", step, { next: "done" }); continue; }
+    if (phase === "done") { change("running", step, { next: "done" }); continue; }
     if (step.kind === "saving") {
-      const pending = await savingStep(flow, step, index, operation);
-      if (pending !== undefined) return pending;
-    } else if (operation.kind === "lookup") await lookupStep(flow, step, operation);
-    else if (operation.kind === "session") await sessionStep(flow, step, operation);
+      const result = await savingStep(flow, step, index, operation);
+      if (result === undefined) continue;
+      if (result !== "done") return result;
+    } else if (operation.kind === "lookup") {
+      const people = await lookupStep(flow, step, operation);
+      change("running", step, { next: "done", event: { phase: "done", people } });
+      continue;
+    } else if (operation.kind === "session") await sessionStep(flow, step, operation);
+    else throw refused();
+    change("running", step, { next: "done", event: { phase: "done" } });
   }
   flow.chain = get(id);
   if (flow.chain.steps.some(step => step.state !== "done")) throw refused();

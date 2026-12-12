@@ -20,7 +20,7 @@ function referenceEntries(generation: number) {
   const entries = new Map<string, AssistantReferenceEntry>(), byTarget = new Map<string, string>();
   const counters = new Map<AssistantReferenceKind, number>();
   let journal: { token: string; key: string }[] | undefined;
-  function issue(kind: AssistantReferenceKind, target: string, display: string, ...[expand = display, version]: [expand?: string | undefined, version?: number | undefined]): string {
+  function issue(kind: AssistantReferenceKind, target: string, display: string, { expand = display, version }: { expand?: string | undefined; version?: number | undefined } = {}): string {
     const key = `${kind}:${target}:${String(version ?? "")}`, existing = byTarget.get(key);
     if (existing !== undefined) return existing;
     if (entries.size >= MAX_ENTRIES) throw new AssistantReferenceError("reference-limit");

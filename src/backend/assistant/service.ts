@@ -123,7 +123,7 @@ function assembleInput(ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: s
   const selectedRun = request.subjectRef === undefined ? undefined : selectedRunReference(request.subjectRef);
   const assembled = table.assemble(() => admitted([
     { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
-      options.runReferenceLabel(selectedRun.runId, selectedRun.revision), selectedRun.runId, selectedRun.revision), now().slice(0, 10), { chains: options.chains !== undefined,
+      options.runReferenceLabel(selectedRun.runId, selectedRun.revision), { expand: selectedRun.runId, version: selectedRun.revision }), now().slice(0, 10), { chains: options.chains !== undefined,
       requested: chosen === "ucpath-check" ? chosen : undefined }) + (prompt ?? "") },
     ...history.replay(conversationId, acceptance.ordinal, now()).map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
     userTurn(masked, files(messageId), table),
