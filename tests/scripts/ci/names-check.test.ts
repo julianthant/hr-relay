@@ -1,21 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { corrected, linked, linkedText, MAP_PAGE, stale, upgrade } from "../../support/fixtures/docs-existence.js";
+import { corrected, git, initRepo, linked, linkedText, MAP_PAGE, stale, upgrade } from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
-
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", [...args], { cwd, encoding: "utf8" });
-}
-
-function initRepo(root: string): void {
-  git(root, ["init", "-q", "-b", "main"]);
-  git(root, ["config", "user.email", "names-check@example.com"]);
-  git(root, ["config", "user.name", "names-check"]);
-  git(root, ["commit", "--allow-empty", "-q", "-m", "init"]);
-}
 
 function snapshot(root: string): { branches: string; worktrees: string; status: string } {
   return {

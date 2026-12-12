@@ -1,3 +1,28 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { onTestFinished } from "vitest";
+
+export function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], { cwd, encoding: "utf8" });
+}
+
+export function initRepo(root: string): void {
+  git(root, ["init", "-q", "-b", "main"]);
+  git(root, ["config", "user.email", "names-check@example.com"]);
+  git(root, ["config", "user.name", "names-check"]);
+  git(root, ["commit", "--allow-empty", "-q", "-m", "init"]);
+}
+
+export function metadataGitDir(): string {
+  const root = mkdtempSync(join(tmpdir(), "metadata-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  initRepo(root);
+  git(root, ["commit", "--allow-empty", "-qm", "task"]);
+  return join(root, ".git");
+}
+
 export const MAP_PAGE = "docs/reference/codebase-structure.md";
 
 const INDEX = [
