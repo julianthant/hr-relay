@@ -182,3 +182,19 @@ it.each(["rejected", "thrown"] as const)("surfaces a writer failure alongside a 
     assert.deepEqual(readLocalDebugLog(root), before);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it.runIf(process.platform === "win32")("allows ordinary reads while the Windows boot spool append lock is held", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-lock-"));
+  const sync = fs.fsyncSync;
+  let observed = false;
+  const spy = vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+    sync(fd);
+    assert.equal(readLocalDebugLog(root).state, "present");
+    observed = true;
+  });
+  syncBuiltinESMExports();
+  try {
+    appendLocalDebug({ stateRoot: root, build: "test", now: AT, event: { category: "boot", phase: "failed", pinned: false } });
+    assert.ok(observed);
+  } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
+});
