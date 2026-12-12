@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Capture } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
-import { createHeapProbe, readHeapBreakdown } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
+import { createHeapProbe, readHeapBreakdown, type HeapBreakdown } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoint-run.js";
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
@@ -20,6 +20,7 @@ vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
 }));
 vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
 
+const MiB = 1024 * 1024;
 const frame = { functionName: "(root)", url: "", lineNumber: 0, columnNumber: 0 };
 const cpu = { startTime: 1, endTime: 2, samples: [1], timeDeltas: [1], nodes: [{ id: 1, callFrame: frame }] };
 const heap = { head: { callFrame: frame, selfSize: 0, children: [] } };
@@ -34,8 +35,8 @@ afterEach(() => {
   for (const path of outputs.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-function attach(session: Session, sessionId: string) {
-  const workerInfo = { workerId: sessionId, type: "worker", title: "relay-dashboard-read-search", url: "" };
+function attach(session: Session, sessionId: string, workerId = sessionId) {
+  const workerInfo = { workerId, type: "worker", title: "relay-dashboard-read-search", url: "" };
   session.emit("NodeWorker.attachedToWorker", { method: "NodeWorker.attachedToWorker", params: { sessionId, workerInfo, waitingForDebugger: true } });
 }
 
@@ -65,7 +66,8 @@ function reply(session: Session, params: Record<string, unknown>, scenario: stri
   if (method !== "Profiler.stop" && method !== "HeapProfiler.getSamplingProfile") return;
   if (method === "Profiler.stop" && sessionId === "2" && scenario === "lane") return;
   if (method === "HeapProfiler.getSamplingProfile" && scenario === "worker") return;
-  const message = JSON.stringify({ id, result: { profile: method === "Profiler.stop" ? cpu : heap } });
+  const allocation = { head: { ...heap.head, selfSize: sessionId === "first" ? MiB : 2 * MiB } };
+  const message = JSON.stringify({ id, result: { profile: method === "Profiler.stop" ? cpu : allocation } });
   session.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker", params: { sessionId, message } });
 }
 
@@ -78,17 +80,45 @@ function read(scenario: string, captures: Capture[]) {
   return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures);
 }
 
+function attachWorkers(sessions: Session[], scenario: string) {
+  if (scenario !== "no lane") attach(sessions[0], "1");
+  if (scenario === "lane") attach(sessions[0], "2");
+  if (scenario === "worker") attach(sessions[1], "3");
+  if (scenario === "same title") {
+    attach(sessions[1], "first", "7");
+    attach(sessions[1], "second", "8");
+  }
+}
+
+async function reorderedReads(directory: string, profiled: boolean, captures: Capture[]) {
+  const breakdown = (rss: number, worker: number): HeapBreakdown => ({
+    rssBytes: rss * MiB, heapUsedBytes: MiB, heapTotalBytes: 10 * MiB, externalBytes: 0, arrayBuffersBytes: 0,
+    workers: [{ name: "test", heapUsedBytes: MiB, heapTotalBytes: worker * MiB, externalBytes: 0 }],
+  });
+  const ready = Promise.withResolvers<HeapBreakdown>();
+  const read = vi.fn(() => Promise.resolve(breakdown(120, 9))).mockReturnValueOnce(ready.promise);
+  const probe = createHeapProbe({ directory, profiled, captures, read });
+  const pending = probe.ready(100 * MiB);
+  await probe.rss(120 * MiB);
+  ready.resolve(breakdown(100, 3));
+  await pending;
+  probe.quit();
+  return probe.result();
+}
+
 async function sample(directory: string, scenario: string, captures: Capture[]) {
   const profiled = directory.includes("relay-checkpoint-profiled-");
   const sessions = profiled ? inspector(scenario) : [];
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
+  if (scenario === "ready last") {
+    const result = await reorderedReads(directory, profiled, captures);
+    profile?.stopLanes();
+    profile?.write();
+    return result;
+  }
   let reading = scenario === "exited" ? "exited" : "ok";
   const probe = createHeapProbe({ directory, profiled, captures, read: () => read(reading, captures) });
-  if (profiled) {
-    if (scenario !== "no lane") attach(sessions[0], "1");
-    if (scenario === "lane") attach(sessions[0], "2");
-    if (scenario === "worker") attach(sessions[1], "3");
-  }
+  if (profiled) attachWorkers(sessions, scenario);
   await probe.ready(1);
   if (profiled && scenario === "statistics") {
     reading = "statistics";
@@ -152,6 +182,26 @@ function run(scenario: string) {
   return { output, result, stop, ...trace };
 }
 
+it("reports both allocation profiles for workers with identical titles", async () => {
+  const { output, result } = run("same title");
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).toContain("Live heap at ready, worker-7-relay-dashboard-read-search: 1.0 MiB sampled");
+  expect(report).toContain("Live heap at ready, worker-8-relay-dashboard-read-search: 2.0 MiB sampled");
+});
+
+it("reports ready and peak heap figures when the ready read completes last", async () => {
+  const { output, result } = run("ready last");
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).toContain("Backend memory at ready, profiled launch: RSS 100.0 MiB");
+  expect(report).toContain("Backend memory at peak RSS, profiled launch: RSS 120.0 MiB");
+  expect(report).toContain("| Backend worker heaps committed at ready | MiB | 3.0 |");
+  expect(report).toContain("| Backend worker heaps committed at peak RSS | MiB | 9.0 |");
+  expect(report).toContain("| Backend RSS outside V8 heaps at ready | MiB | 87.0 |");
+  expect(report).toContain("| Backend RSS outside V8 heaps at peak RSS | MiB | 101 |");
+});
+
 it.each(["no lane", "exited"])("ignores valid leftover profiles for %s", async scenario => {
   const { output, result } = run(scenario);
   writeFileSync(join(output, "lane-search-99.cpuprofile"), JSON.stringify(cpu));
@@ -180,7 +230,7 @@ it.each(["abort", "timeout"])("cleans up a trace without completion on %s before
 });
 
 it.each([
-  ["lane", "lane-search-2.cpuprofile"], ["worker", "heap-ready-relay-dashboard-read-search.heapprofile"],
+  ["lane", "lane-search-2.cpuprofile"], ["worker", "heap-ready-worker-3-relay-dashboard-read-search.heapprofile"],
   ["statistics", "checkpoint-heap-worker-read-failed"], ["rejected peak", "heap-peak-main.heapprofile"],
   ["unanswered peak", "heap-peak-main.heapprofile"], ["rejected quit", "heap-quit-main.heapprofile"],
   ["unanswered quit", "heap-quit-main.heapprofile"],
