@@ -8,17 +8,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { planRedOnBase } from "../../../scripts/test/red-on-base.js";
 import { expression, job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 import { redOnBaseCases } from "../../support/fixtures/red-on-base-cases.js";
-
 const roots: string[] = [];
 const command = fileURLToPath(new URL("../../../scripts/test/red-on-base.ts", import.meta.url));
 const changedFile = "tests/cases.test.ts";
 const newFile = "tests/new.test.ts";
 const uncollectedFile = "tests/new.test.tsx";
-
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "red-on-base-"));
   roots.push(root);
@@ -28,9 +25,8 @@ function fixture() {
   git("config", "user.email", "fixture@example.test");
   git("config", "commit.gpgsign", "false");
   function write(file: string, source: string): void {
-    const path = join(root, file);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, source);
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), source);
   }
   function commit(trailer?: string): string {
     git("add", ".");
@@ -40,13 +36,11 @@ function fixture() {
   }
   return { root, git, write, commit };
 }
-
 function runCommand(root: string, base: string, head: string) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, base, head], {
     cwd: root, encoding: "utf8",
   });
 }
-
 describe("red-on-base plan", () => {
   it("lists new and changed declarations and preserves parameterized titles", () => {
     const { root, write, commit } = fixture();
@@ -93,7 +87,6 @@ describe("red-on-base plan", () => {
     const head = commit();
     expect(planRedOnBase(root, base, head)).toEqual({ run: [], excluded: [] });
   });
-
   it.each(["base", "head"])("reports the missing %s ref from the command", invalid => {
     const { root, commit } = fixture();
     const sha = commit();
@@ -131,13 +124,11 @@ describe("red-on-base plan", () => {
     expect(result.stderr).toContain(newFile);
   });
 });
-
 const withMissingResult = (cases: string) => `import { existsSync, writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
 ${cases}
 if (!existsSync(".collected")) it("covered", () => expect(1).toBe(2));
 writeFileSync(".collected", "yes");`;
-
 function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
@@ -152,7 +143,6 @@ function workflowFixture() {
   symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(repo.root, "node_modules"));
   return repo;
 }
-
 function runProof(root: string) {
   const workflow = job(workflowSources.checks, "red-on-base");
   const step = workflow.match(/^ {8}run: (node --import tsx scripts\/test\/red-on-base\.ts --prove "\$GITHUB_STEP_SUMMARY")$/mu)?.[1];
@@ -165,10 +155,8 @@ function runProof(root: string) {
     env: { ...process.env, PROOF_NODE: process.execPath, PROOF_TSX: import.meta.resolve("tsx"), PROOF_COMMAND: command,
       GITHUB_STEP_SUMMARY: summary },
   });
-  const annotations = result.stdout.split("\n").filter(line => line.startsWith("::error"));
-  return { annotations, status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
+  return { annotations: result.stdout.split("\n").filter(line => line.startsWith("::error")), status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
 }
-
 describe("red-on-base workflow proof", () => {
   it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
     const proof = job(workflowSources.checks, "red-on-base");
@@ -183,7 +171,6 @@ describe("red-on-base workflow proof", () => {
     expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);
     expect(expression(condition, {}, { ...taskPush, ref_name: "development" }, "fast")).toBe(false);
   });
-
   it.each([true, false])("grades the overlaid test against the base (passing=%s)", (pass) => {
     const repo = workflowFixture();
     repo.write("value.ts", "export const value = 2;\n");
@@ -276,7 +263,6 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain("already green");
     expect(result.summary).toContain("test-only move");
   });
-
   it.each([
     { hook: "beforeEach", callback: "expect(1).toBe(1)" },
     { hook: "afterEach", callback: "expect(1).toBe(1)" },
@@ -292,6 +278,21 @@ describe("red-on-base workflow proof", () => {
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain(`hook-failed (${hook})`);
+  });
+  it.each(["beforeEach", "afterAll", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", phase => {
+    const repo = workflowFixture();
+    const marker = JSON.stringify(join(repo.root, ".ran"));
+    repo.write(newFile, `import { describe, it, beforeEach, afterAll } from "vitest";
+      import { writeFileSync } from "node:fs";
+      describe("nested", () => {
+        ${phase === "callback" ? "" : phase + '(() => { throw new Error("broken hook"); });'}
+        it("proof", () => { writeFileSync(${marker}, "ran"); throw new Error("callback red"); });
+      });`);
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(existsSync(join(repo.root, ".ran"))).toBe(phase !== "beforeEach");
+    expect(result.status, result.stderr).toBe(phase === "callback" ? 0 : 1);
+    expect(result.summary).toContain(phase === "callback" ? '"proof": failed' : `hook-failed (${phase})`);
   });
   it("counts a file that cannot import on the base as red with collect-failed", () => {
     const repo = workflowFixture();
@@ -379,7 +380,6 @@ it("red", async () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain("No runnable cases");
   });
-
   it.each([
     { trailer: '{"all":true,"reason":123}', error: "Malformed" },
     { trailer: "", error: "Malformed" },
