@@ -1,3 +1,5 @@
+import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail, detailDescriptors } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
@@ -217,6 +219,55 @@ it.each([["digest", "confined"], ["overflow", "corrupt"]] as const)("classifies 
     }
     expect(reader.prepare("PRAGMA data_version").get()?.data_version).not.toBe(version);
     check("after peer commit");
+  } finally { await fixture.close(); }
+});
+
+function summaryDay(database: AuthorityDatabase, stateRoot: string) {
+  const reader = createRunReadLaneReader(database);
+  const summaries = composeQueueSummaries(database);
+  const queue = vi.fn(summaries.queue.bind(summaries));
+  const projection = createOperatorProjection({
+    stateRoot, database, clock, workerMembers: () => [], appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A),
+    ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors,
+    reader: {
+      read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
+      summaries: { ...summaries, queue, activity: () => { throw new Error("unexpected activity read"); } },
+    },
+  });
+  const detail = createOperatorRunDetail({ database, projection, stateRoot, runReader: reader,
+    canonical: { database, reader, descriptors: detailDescriptors } });
+  return { queue, detail, rows: () => projection.buildDashboardDayWire(searchPartitionDay(new Date(NOW))).queueSurfaces };
+}
+
+it("keeps an unreadable identity beside healthy runs on cold and incremental Queue days after a peer write", async () => {
+  const fixture = await createBoundProfileFixture();
+  const { profileId } = fixture.admission.profileBinding;
+  try {
+    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, "digest");
+    const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
+    using _machine = { [Symbol.dispose]() { machine.release(); } };
+    const profile = machine.profiles.admitProfile(profileId);
+    using _profile = { [Symbol.dispose]() { profile.release(); } };
+    const credentials = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot });
+    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined, credentials);
+    using database = open();
+    using peer = open();
+    const day = summaryDay(database, fixture.stateRoot);
+    const unreadable = { runId: damaged.envelope.runId, itemId: damaged.envelope.itemId, status: "cancelled",
+      title: "Run unreadable", actions: [], availableSections: [], pipeline: [] };
+    const before = day.rows();
+    expect(before).toMatchObject([unreadable, { runId: healthy.envelope.runId, status: "queued" }]);
+    expect(day.queue).toHaveBeenCalled();
+    day.queue.mockClear();
+    const added = runRecordOf({ seed: 897, enqueuedAt: NOW });
+    peer.authority.runs.enqueue(added);
+    const after = day.rows();
+    expect(day.queue).toHaveBeenCalledWith(expect.objectContaining({ workflow: added.envelope.workflow, limit: 1 }));
+    expect(after).toMatchObject([unreadable, before[1], { runId: added.envelope.runId }]);
+    expect(summaryDay(database, fixture.stateRoot).rows()).toEqual(after);
+    await expect(readRunDetail(day.detail, healthy.envelope.runId)).resolves.toMatchObject({ runId: healthy.envelope.runId });
+    await expect(readRunDetail(day.detail, damaged.envelope.runId)).rejects.toMatchObject({ code: "RUN_UNREADABLE" });
+    expect(() => database.authority.runs.get(damaged.envelope.runId)).toThrow(/Run unreadable/u);
   } finally { await fixture.close(); }
 });
 
