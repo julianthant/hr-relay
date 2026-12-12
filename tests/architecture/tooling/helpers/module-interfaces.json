@@ -1776,9 +1776,17 @@
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
+        "src/workflow-kit/workflow-authoring.ts",
+        "src/workflow-kit/workflow-compiler.ts",
         "src/workflow-kit/workflow-delegation.ts",
+        "src/workflow-kit/workflow-inputs.ts",
+        "src/workflow-kit/workflow-omissions.ts",
         "src/workflow-kit/workflow-projections.ts",
-        "src/workflow-kit/workflow-terminal.ts"
+        "src/workflow-kit/workflow-results.ts",
+        "src/workflow-kit/workflow-sources.ts",
+        "src/workflow-kit/workflow-start-rows.ts",
+        "src/workflow-kit/workflow-terminal.ts",
+        "src/workflow-kit/workflow-validation.ts"
       ],
       "frozenImports": []
     },

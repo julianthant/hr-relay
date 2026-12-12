@@ -220,8 +220,6 @@
     "src/workflow-kit/flow.ts": 718,
     "src/workflow-kit/validation/scenario-execution.ts": 460,
     "src/workflow-kit/workflow-definition.ts": 1584,
-    "src/workflow-kit/workflow-projections.ts": 482,
-    "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 780,
     "src/workflows/separations/steps/identity-check/step.ts": 751,
     "src/workflows/separations/steps/kronos-timecard/step.ts": 475,
@@ -335,9 +333,7 @@
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 541,
     "tests/support/helpers/kuali-finalization-fixtures.ts": 712,
     "tests/support/helpers/phase1f-executor-harness.ts": 401,
-    "tests/support/helpers/separations-composition-fixtures.ts": 479,
-    "tests/workflow-kit/workflow-definition.test.ts": 575,
-    "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412
+    "tests/support/helpers/separations-composition-fixtures.ts": 479
   },
   "functions": {
     "scripts/bench/read-lanes.ts#measureG4": 243,
@@ -419,7 +415,6 @@
     "src/models/intake/validate.ts#validateIntakeRows": 218,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
     "src/workflow-kit/workflow-definition.ts#workflowAuthor": 215,
-    "src/workflow-kit/workflow.ts#defineWorkflowDescriptor": 570,
     "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308,
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
   },
