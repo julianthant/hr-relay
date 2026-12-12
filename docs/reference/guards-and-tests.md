@@ -314,7 +314,10 @@ names the hook (`hook-failed (afterEach)`). A listed file that cannot import or 
 counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
 needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
 with its reason.
-The job summary records results and exclusions. An empty plan succeeds.
+The job summary records results and exclusions. GitHub error annotations identify each refused
+case, missing result and uncollected file. Trailer errors name the commit and point to the listed
+test file or, when no file is available, the proof script. A successful proof emits no error
+annotations. An empty plan succeeds.
 
 Record one Git trailer for each exception. Match the file and case title exactly as the planner
 prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
