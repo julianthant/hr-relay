@@ -7,9 +7,12 @@ import { hiddenFixturePath } from "./helpers/process-fixture-urls.js";
 it("requires imported URL exports for child process fixtures", () => {
   const files = gitVisibleFiles(["tests", "scripts", "src"]).filter(file => /\.[cm]?[jt]sx?$/u.test(file));
   for (const root of ["tests", "scripts", "src"]) expect(files.some(file => file.startsWith(`${root}/`))).toBe(true);
-  expect(files.filter(file => hiddenFixturePath(file, readFileSync(join(REPO_ROOT, file), "utf8")))).toEqual([]);
+  const names = files.filter(file => file.startsWith("tests/support/helpers/process-urls/")).map(file => file.split("/").at(-1)?.slice(0, -3) ?? "");
+  expect(names.length).toBeGreaterThan(0);
+  expect(files.filter(file => hiddenFixturePath(file, readFileSync(join(REPO_ROOT, file), "utf8"), names))).toEqual([]);
 });
 
+const hidden = (path: string, text: string) => hiddenFixturePath(path, text, ["sample-child", "child", "cases"]);
 const parentPath = ["tests/support", "processes/parent.ts"].join("/");
 
 it.each([
@@ -17,38 +20,47 @@ it.each([
   'path.resolve(root, "tests/support/processes/child.ts")',
   'new URL("../processes/child.ts", import.meta.url)',
   'new URL("./child.ts", import.meta.url)',
-  'fork(join(import.meta.dirname, "debug-event-child.ts"))',
-  'fork(resolve(import.meta.dirname, "debug-event-child.ts"))',
-  'new URL("debug-event-child.ts", import.meta.url)',
-  'const child = "debug-event-child.ts"; fork(child)',
-  'join(root, "processes", name)',
+  'fork(join(import.meta.dirname, "sample-child.ts"))',
+  'fork(resolve(import.meta.dirname, "sample-child.ts"))',
+  'new URL("sample-child.ts", import.meta.url)',
+  'const child = "sample-child.ts"; fork(child)',
+  'const name = "sample-child"',
+  'const name = `prefix/${dir}/sample-child.ts`',
+  'const name = `sample-child${suffix}`',
+  'const name = `${root}/sample-child${suffix}`',
+  'const name = "prefix-sample-child-suffix"',
+  'const name = "sample\\x2dchild.ts"',
 ])("rejects a hidden process edge in %s", expression => {
-  expect(hiddenFixturePath(parentPath, expression)).toBe(true);
+  expect(hidden(parentPath, expression)).toBe(true);
 });
 
 it("accepts the URL owner and its consumer but refuses a different target", () => {
   const file = "tests/support/helpers/process-urls/child.ts";
   const owner = 'export const childUrl = new URL("../../processes/child.ts", import.meta.url);';
-  expect(hiddenFixturePath(file, owner)).toBe(false);
-  expect(hiddenFixturePath(file, owner.replace("child.ts", "other.ts"))).toBe(true);
-  expect(hiddenFixturePath("tests/support/helpers/parent.ts", 'import { childUrl } from "./process-urls/child.js"; fork(childUrl);')).toBe(false);
+  expect(hidden(file, owner)).toBe(false);
+  expect(hidden(file, owner.replace("child.ts", "other.ts"))).toBe(true);
+  expect(hidden("tests/support/helpers/parent.ts", 'import { childUrl as url } from "./process-urls/child.js"; runInheritedRuntimeChild(lock, url, args);')).toBe(false);
+  expect(hidden("tests/support/helpers/parent.ts", 'import { childUrl } from "./process-urls/child.js"; fork(childUrl);')).toBe(false);
 });
 
 it("distinguishes a graph-visible sibling import from a child launch", () => {
-  expect(hiddenFixturePath(parentPath, 'await import("./cases.js")')).toBe(false);
-  expect(hiddenFixturePath(parentPath, 'fork("./cases.js")')).toBe(true);
+  expect(hidden(parentPath, 'await import("./support.js")')).toBe(false);
+  expect(hidden(parentPath, 'fork("./cases.js")')).toBe(true);
 });
 
 it.each([
-  'import { fork as launch } from "node:child_process"; const dir = "tests/support/processes"; launch(join(dir, "debug-event-child.ts"));',
-  'const dir = "tests/support/processes"; fork(join(dir, "debug-event-child.ts"));',
-  'const dir = "../processes"; fork(path.resolve(base, dir, "debug-event-child.ts"));',
-  'const child = "../processes/debug-event-child.ts"; fork(new URL(child, import.meta.url));',
-  'const child = "../processes/debug-event-child.ts"; const alias = child; fork(alias);',
+  'import { fork as launch } from "node:child_process"; const dir = "tests/support/processes"; launch(join(dir, "sample-child.ts"));',
+  'const dir = root; join(dir, "sample-child.ts");',
+  'const dir = "tests/support/processes"; runInheritedRuntimeChild(lock, pathToFileURL(join(dir, "sample-child.ts")), args);',
+  'const launch = fork; launch(resolve(dir, "sample-child"));',
+  'const dir = "tests/support/processes"; fork(join(dir, "sample-child.ts"));',
+  'const dir = "../processes"; fork(path.resolve(base, dir, "sample-child.ts"));',
+  'const child = "../processes/sample-child.ts"; fork(new URL(child, import.meta.url));',
+  'const child = "../processes/sample-child.ts"; const alias = child; fork(alias);',
 ])("rejects a second consumer with a variable path in %s", text => {
-  expect(hiddenFixturePath("tests/support/helpers/extra.ts", text)).toBe(true);
+  expect(hidden("tests/support/helpers/extra.ts", text)).toBe(true);
 });
 
 it.each(["scripts/extra.ts", "src/extra.ts"])("rejects hidden process launches in %s", file => {
-  expect(hiddenFixturePath(file, 'fork(resolve(root, "tests/support/processes", "debug-event-child.ts"))')).toBe(true);
+  expect(hidden(file, 'fork(resolve(root, "tests/support/processes", "sample-child.ts"))')).toBe(true);
 });

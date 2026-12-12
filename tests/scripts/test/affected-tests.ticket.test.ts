@@ -86,10 +86,10 @@ it("requires transitive native and past-cap portable fixture consumers without t
   const portable = "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts";
   const first = Array.from({ length: 8 }, (_, i) => `tests/a${i}.integration.test.ts`);
   const { root, write, commit } = createFixture(roots, Object.fromEntries([...first, portable].map(file => [file, 300])));
-  const child = ["tests/support", "processes/ec-member-retry-controller.ts"].join("/");
+  const child = ["tests/support", "processes/synthetic-controller.ts"].join("/");
   write(child, "export const value = 1;");
-  write("tests/support/helpers/process-urls/ec-member-retry-controller.ts", 'export const url = new URL("../../processes/ec-member-retry-controller.ts", import.meta.url);');
-  write("tests/support/helpers/launch.ts", 'import "./process-urls/ec-member-retry-controller.js";');
+  write("tests/support/helpers/process-urls/synthetic-controller.ts", 'export const url = new URL("../../processes/synthetic-controller.ts", import.meta.url);');
+  write("tests/support/helpers/launch.ts", 'import "./process-urls/synthetic-controller.js";');
   write(native, 'import "../../support/helpers/launch.js";');
   write(portable, 'import "../../../../support/helpers/launch.js";');
   const base = commit();
@@ -114,16 +114,17 @@ it.each([...NATIVE_FILES, ...SERIAL_FILES].filter(file => file.includes(".window
   expect(() => planFor([file])).toThrow(file);
 });
 
-it.each(["*", "**", "***", "_", "__"])("resolves Markdown emphasis %s and keeps glob patterns out", mark => {
-  const file = "tests/backend/storage/sqlite/authority-database.change-log.integration.test.ts";
-  const body = `Checks: ${mark}${file}${mark} tests/**/*.test.ts *change-log.integration.test.ts`;
-  expect(requiredTests(body, [file])).toEqual([file]);
-  expect(() => requiredTests(body, [])).toThrow(file);
+it("accepts plain Checks lists and reports a missing first test", () => {
+  const files = ["tests/a.integration.test.ts", "tests/b.integration.test.ts"];
+  const body = `Checks: ${files.join(", ")}`;
+  expect(requiredTests(body, files)).toEqual(files);
+  expect(() => requiredTests(body, files.slice(1))).toThrow("tests/a.integration.test.ts");
+  expect(requiredTests("Checks: GitHub Actions only. Run npm run test:unit.", files)).toEqual([]);
 });
 
 it("requires the Windows launcher chain proof without crediting macOS for Windows execution", () => {
   const { root, write, commit } = createFixture(roots);
-  const stem = "relay-launcher-parent";
+  const stem = "windows-parent";
   const parent = `tests/support/processes/${stem}.ts`;
   const windows = "tests/scripts/dev/relay.windows-native.integration.test.ts";
   const proof = "tests/scripts/test/path-references.test.ts";
@@ -142,9 +143,19 @@ it("requires the Windows launcher chain proof without crediting macOS for Window
   expect(() => createCiPlan({ ...context, affected: select(windows) })).toThrow(windows);
 });
 
-it.each(["**tests/a.test.ts:42**", "__tests/a.test.ts:42:3__", "*tests/a.test.ts, tests/b.test.ts*", "**tests/a.test.ts:42 and tests/b.test.ts:8**"])("requires each emphasized reference in %s", group => {
-  const files = ["tests/a.test.ts", "tests/b.test.ts"].filter(file => group.includes(file));
-  const body = `Checks: ${group} tests/**/*.test.ts *change-log.integration.test.ts`;
-  expect(requiredTests(body, files)).toEqual(files);
-  for (const missing of files) expect(() => requiredTests(body, files.filter(file => file !== missing))).toThrow(missing);
+it.each([
+  ...["*", "**", "***", "_", "__"].map(mark => `${mark}tests/a.integration.test.ts${mark}`),
+  "**tests/a.integration.test.ts:42**", "__tests/a.integration.test.ts:42:3__",
+  "*tests/a.integration.test.ts, tests/b.integration.test.ts*",
+  "**tests/a.integration.test.ts:42 and tests/b.integration.test.ts:8**",
+  "**tests/a.integration.test.ts,\ntests/b.integration.test.ts**",
+  "**tests/a.integration.test.ts and tests/**/*.test.ts**",
+  "tests/a.integration.test.ts, tests/**/*.test.ts",
+  "[tests/a.integration.test.ts](link)", "`tests/a.integration.test.ts`",
+])("rejects unsupported Checks syntax in %s even if the first test is missing", group => {
+  const files = ["tests/a.integration.test.ts", "tests/b.integration.test.ts"];
+  const body = `Branch: task/ci/test\nChecks: ${group}`;
+  for (const tracked of [files, files.slice(1)]) {
+    expect(() => requiredTests(body, tracked)).toThrow(`line 2: Checks: ${group.split("\n")[0]}`);
+  }
 });
