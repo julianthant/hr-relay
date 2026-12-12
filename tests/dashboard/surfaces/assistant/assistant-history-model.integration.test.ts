@@ -26,7 +26,7 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
   let history = await open();
   const chat = history.chats.read()[0]?.id; assert.ok(chat);
   const mount = async (store: typeof history) => {
-    function Harness() { useAssistantController(resultClient({ assistantRespond: async () => ({ state: 'answered' as const }) }), 1, undefined, false, chat, undefined, { history: store, toast }); return null; }
+    function Harness() { useAssistantController(resultClient({ assistantRespond: async () => ({ state: 'answered' as const }) }), 1, { shellMounted: false, chatId: chat, history: store, toast }); return null; }
     await act(async () => root?.unmount());
     const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(Harness)));

@@ -23,7 +23,7 @@ it('blocks every setup attachment before panel registration and both local file 
   const ports: AssistantPorts = { async onRegisterSpreadsheet() { registrations++; },
     async onAttachFile() { attachments++; return file; } };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
-  function Harness() { controller = useAssistantController(client, 'profile', undefined, false); model = useAssistantPanel({ conversationPort, ports, served: controller }); return null; }
+  function Harness() { controller = useAssistantController(client, 'profile', { shellMounted: false }); model = useAssistantPanel({ conversationPort, ports, served: controller }); return null; }
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(Harness)));
   for (const text of [ASSISTANT_MODEL_COMMAND]) {
@@ -45,7 +45,7 @@ describe('assistant attachments', () => {
   const upload = (name: string, bytes = 'fixture', size = bytes.length) => ({ name, size, async arrayBuffer() { return new TextEncoder().encode(bytes).buffer; } }) as unknown as File;
   async function mountServed(client: ReturnType<typeof resultClient>, ports: AssistantPorts = { async onAttachFile(picked) { return { id: crypto.randomUUID(), name: picked!.name, status: 'Attached' }; } }) {
     let controller!: ReturnType<typeof useAssistantController>;
-    function Harness() { controller = useAssistantController(client, 'profile', undefined, false); model = useAssistantPanel({ conversationPort, ports, served: controller }); return null; }
+    function Harness() { controller = useAssistantController(client, 'profile', { shellMounted: false }); model = useAssistantPanel({ conversationPort, ports, served: controller }); return null; }
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(Harness)));
     return () => controller;

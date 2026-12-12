@@ -224,7 +224,7 @@ it.each([
 
     let controller!: ReturnType<typeof useAssistantController>, opened: AssistantDataTarget | undefined;
     function OpenConversation() {
-      controller = useAssistantController(client, 'run-card-test', undefined, false, chatId, undefined, { history, readModels: false });
+      controller = useAssistantController(client, 'run-card-test', { shellMounted: false, chatId, history, readModels: false });
       const parts = controller.state.messages.flatMap(message => message.parts ?? []);
       const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
       return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });

@@ -111,7 +111,7 @@ function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, lo
     }
     owner.onOpenTarget(target);
   }, [panel, restoreComposer]);
-  const servedController = useAssistantController(assistant.client, authority, subjectRef, false, model.currentId, commands, { history, preferenceChanged, readModels: assistantOpened, toast, onNavigation });
+  const servedController = useAssistantController(assistant.client, authority, { subjectRef, shellMounted: false, chatId: model.currentId, commands, history, preferenceChanged, readModels: assistantOpened, toast, onNavigation });
   useLayoutEffect(() => {
     const conversationId = focusComposer.current;
     focusComposer.current = undefined;

@@ -1,0 +1,68 @@
+import { useContext, useSyncExternalStore } from 'react';
+import { ASSISTANT_API_KEY_UNAVAILABLE, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../settings/general/chatgpt-account-model.js';
+import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
+import type { AssistantAccessView } from '../../../models/dashboard/chatgpt-account.js';
+
+const ACCOUNT_NOT_CONNECTED = 'Connect ChatGPT to use the assistant.';
+const ACCOUNT_READ_FAILED = 'Relay could not check your ChatGPT account.';
+
+export type AccountAccess = Readonly<{
+  accountPort: ChatGptAccountPort; account: ChatGptAccountSnapshot; usingApiKey: boolean; apiKeyAvailable: boolean;
+  accountBinding: AssistantAccessView | ChatGptAccountSnapshot | undefined; readChecking: () => boolean; checking: boolean;
+}>;
+
+export function useAccountAccess(): AccountAccess {
+  const accountPort = useContext(ChatGptAccountContext);
+  const account = useChatGptAccount(accountPort);
+  const access = useAssistantAccess(accountPort);
+  const usingApiKey = access?.mode === 'api-key';
+  const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
+  const checking = useSyncExternalStore(accountPort.subscribe, readChecking, readChecking);
+  return { accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking };
+}
+
+function accountResource(accountPort: ChatGptAccountPort) {
+  const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
+  const code = resource !== undefined && 'code' in resource ? resource.code : undefined;
+  return {
+    usageUnread: code === 'CHATGPT_USAGE_UNAVAILABLE',
+    failure: code === undefined ? undefined : code === 'CHATGPT_AUTH_UNAVAILABLE' ? ACCOUNT_READ_FAILED : ERROR_CATALOG[code].text,
+  };
+}
+
+function accountAction({ usingApiKey, checking, account, accountPort }: AccountAccess) {
+  if (usingApiKey) return 'settings';
+  if (checking || account.state === 'loading') return undefined;
+  if (account.state === 'unavailable' && accountPort.refresh !== undefined) return 'retry';
+  return account.state === 'connected' || account.state === 'unavailable' || account.state === 'signing-in' ? 'settings' : 'sign-in';
+}
+
+function connectedNotice(account: ChatGptAccountSnapshot): string {
+  return account.state === 'connected' && account.planUsage === 'limit-reached' ? ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT : ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED;
+}
+
+function accountNotice(account: ChatGptAccountSnapshot, usingApiKey: boolean, failure: string | undefined): string {
+  if (usingApiKey) return ASSISTANT_API_KEY_UNAVAILABLE;
+  if (failure !== undefined) return failure;
+  switch (account.state) {
+    case 'loading': return 'Loading ChatGPT account…';
+    case 'signing-in': return 'Finish signing in to ChatGPT in your browser.';
+    case 'connected': return connectedNotice(account);
+    case 'signed-out': return ACCOUNT_NOT_CONNECTED;
+    case 'unavailable': return ACCOUNT_READ_FAILED;
+    default: return ASSISTANT_FAILURES.ASSISTANT_ACCOUNT_EXPIRED;
+  }
+}
+
+export function accountPresentation(access: AccountAccess) {
+  const { accountPort, account, usingApiKey, apiKeyAvailable, checking } = access;
+  const { usageUnread, failure } = accountResource(accountPort);
+  const accountAvailable = accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
+  return {
+    accountAvailable,
+    accountAction: accountAction(access),
+    accountHeading: usingApiKey ? 'Assistant API key unavailable' : account.state === 'connected' ? 'ChatGPT plan usage unavailable' : 'ChatGPT connection unavailable',
+    accountNotice: accountNotice(account, usingApiKey, failure),
+  };
+}

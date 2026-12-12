@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { afterEach, it } from 'vitest';
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, type AssistantHistoryOperation } from '../../../../src/models/dashboard/assistant.js';
-import { ASSISTANT_PROPOSAL_CAPTION, createAssistantHistory, importBatches } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { importBatches } from '../../../../src/dashboard/surfaces/assistant/assistant-history-convert.js';
+import { ASSISTANT_PROPOSAL_CAPTION } from '../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 const servers: ReturnType<typeof assistantHistoryServer>[] = [];

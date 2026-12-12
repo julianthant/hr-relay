@@ -1,7 +1,6 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
-/** How the panel stands on the saved chat: still being read, unreadable, read with a note to show, or read clean. */
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
   if (loading) return 'loading';
@@ -9,7 +8,7 @@ export function assistantHistoryState(loading: boolean, notice: string | undefin
   return notice ? 'notice' : 'ready';
 }
 export const ASSISTANT_UNKNOWN_NOTICE = ERROR_CATALOG.ASSISTANT_OUTCOME_UNKNOWN.text;
-export interface AssistantSource {
+interface AssistantSource {
   readonly id: string;
   readonly title: string;
   readonly url?: string;
@@ -20,9 +19,7 @@ export interface AssistantSource {
 export interface AssistantMessage {
   readonly id: string;
   readonly role: 'operator' | 'assistant';
-  /** Plain text: an operator message, a refusal, or a reply's words for titles and copy. */
   readonly text: string;
-  /** A served reply's parts; the panel renders these instead of `text`. */
   readonly parts?: readonly AssistantReplyPart[];
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;
@@ -32,7 +29,6 @@ export interface AssistantMessage {
 export type AssistantTurn =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting' | 'failed' | 'cancelled' | 'unknown'; readonly requestId: number; readonly prompt: string; readonly staged?: readonly string[]; readonly approvalMode?: AssistantApprovalMode;
-      /** The served message id; a Retry of a lost reply resends it, so the server replays a turn it already accepted instead of running it again. */
       readonly messageId?: string };
 
 export interface AssistantState {
@@ -41,7 +37,6 @@ export interface AssistantState {
   readonly turn: AssistantTurn;
   readonly sequence: number;
   readonly restored?: boolean;
-  /** The served view of each session chip in the chat: status and Stop. */
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
   readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
@@ -49,10 +44,17 @@ export interface AssistantState {
 
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
-  | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; /** Staged attachment ids the request names. */ readonly staged?: readonly string[]; readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode }
+  | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[]; readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
+
+function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type: 'send' }>): AssistantState {
+  const turn = state.turn;
+  if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
+  const requestId = state.sequence + 1;
+  return { ...state, sequence: requestId, messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(action.attachments?.length ? { attachments: action.attachments } : {}) }], turn: { state: 'waiting', requestId, prompt: state.draft, ...(action.staged?.length ? { staged: action.staged } : {}), ...(action.messageId === undefined ? {} : { messageId: action.messageId }), ...(action.approvalMode === undefined ? {} : { approvalMode: action.approvalMode }) } };
+}
 
 export function assistantReducer(state: AssistantState, action: AssistantAction): AssistantState {
   const turn = state.turn;
@@ -61,11 +63,8 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
       return { draft: '', messages: [], sequence: state.sequence, turn: { state: 'idle' } };
     case 'edit':
       return { ...state, draft: action.value };
-    case 'send': {
-      if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
-      const requestId = state.sequence + 1;
-      return { ...state, sequence: requestId, messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(action.attachments?.length ? { attachments: action.attachments } : {}) }], turn: { state: 'waiting', requestId, prompt: state.draft, ...(action.staged?.length ? { staged: action.staged } : {}), ...(action.messageId === undefined ? {} : { messageId: action.messageId }), ...(action.approvalMode === undefined ? {} : { approvalMode: action.approvalMode }) } };
-    }
+    case 'send':
+      return sendTurn(state, action);
     case 'retry':
       return turn.state === 'failed' && state.draft === turn.prompt
         ? { ...state, sequence: state.sequence + 1, turn: { ...turn, state: 'waiting', requestId: state.sequence + 1 } } : state;
