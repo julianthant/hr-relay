@@ -583,6 +583,28 @@ reading their contents and reports only the directory and the `private-test-data
 
 [Guards and tests](guards-and-tests.md) owns test command and fixture details.
 
+## Branch profiles
+
+`npm run profile -- <branch>` gives a branch its own development-class copy. The installed
+staging and development commands still prepare their worktrees. The command refuses `main`
+and `production` as copy names. Only installed copies accept `--source-person`.
+
+The machine's application data directory holds `Relay-branches/registry.json`. Each schema 1
+entry binds an ownership ID to the branch name, development class, relative folder and four
+consecutive ports in the 18000–18999 range. In order, the ports serve the backend, lifetime
+lock, launcher lock and frontend. Folder names start with `branch-` and use up to 96 normalized
+lowercase ASCII letters, digits, underscores and hyphens. Colliding names are refused. An
+exclusive directory lock serializes changes. A rename publishes the validated registry in one
+step. Unreadable, invalid or unknown versions stop the command.
+
+Creation holds the development lifetime lock while copying its tracker and rebinding the
+installation and owner records. The disposable clone marker stays in place. The copy retains
+the source keychain references and the restrictions on keychain writes and Duo signing.
+Preview stores, disposable workspaces and library import targets cannot overlap the branch
+directory. Repeating the command leaves the copy intact. `--remove` requires the registered
+folder's ownership marker and both branch locks. It retires the folder before publishing
+the shorter registry and restores the folder if publication fails.
+
 ## Installation roots, boot, and maintenance
 
 `applicationDataWorkspace()` selects `%LOCALAPPDATA%\Relay` on Windows and the OS user's

@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { importProfileLibrary } from "../../../scripts/profiles/profile-copy.js";
 import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
-import { installedApplicationDataWorkspace, validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
+import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { branchProfilePorts, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 
@@ -130,3 +131,13 @@ it.each([{ folder: "../Relay" }, { lockPort: 3943 }, { frontendPort: 18004 }, { 
     expect(readFileSync(registry, "utf8")).toBe(bytes);
   },
 );
+
+it("refuses branch library imports before reading source backups or opening the target", async () => {
+  const lock = await acquireRuntimeLifetimeLock(0);
+  try {
+    const targetWorkspace = join(branchProfilesRoot(currentApplicationDataHostFacts()), "branch-example");
+    await expect(importProfileLibrary({
+      sourceWorkspace: tmpdir(), targetWorkspace, sourceProfile: randomUUID(),
+    }, lock)).rejects.toThrow("destination-not-isolated");
+  } finally { await lock.close(); }
+});
