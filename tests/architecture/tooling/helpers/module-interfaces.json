@@ -1,6 +1,19 @@
 {
   "modules": [
     {
+      "folder": "src/backend/app/registries",
+      "interfaces": ["src/backend/app/registries/test-target-registry.ts"],
+      "private": [
+        "src/backend/app/registries/test-target-schema.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "privateImporters": [
+        "src/backend/app/registries/test-target-registry.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/app/composition/dashboard",
       "interfaces": ["src/backend/app/composition/dashboard/compose.ts"],
       "private": ["src/backend/app/composition/dashboard/profile-account-routes.ts"],

@@ -13,7 +13,7 @@
     "tests/architecture/runs/start-plan-contract.test.ts": 38,
     "tests/backend/app/composition/runtime-composition.test.ts": 50,
     "tests/backend/app/registries/test-target-registry.separations-chain-test-target-resolution.integration.test.ts": 49,
-    "tests/backend/app/registries/test-target-registry.separations-kuali-finalization-test-target-resolution.integration.test.ts": 28,
+    "tests/backend/app/registries/test-target-registry.separations-kuali-finalization-test-target-resolution.integration.test.ts": 10,
     "tests/backend/app/registries/test-target-registry.the-person-lookup-live-read-resolver.integration.test.ts": 23,
     "tests/backend/runs/commands/command-kernel.command-notices.integration.test.ts": 29,
     "tests/backend/runs/commands/command-kernel.single-path.integration.test.ts": 59,
