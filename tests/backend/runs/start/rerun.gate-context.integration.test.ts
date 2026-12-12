@@ -8,7 +8,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, NonNegativeIntSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { validateCompletedTransactionContinuations } from "../../../../src/backend/runs/start/recovery-plan.js";
 import { previewRerunWarnings, RerunRefusedError } from "../../../../src/backend/runs/start/rerun.js";
@@ -171,8 +171,8 @@ it("previews a transaction after an earlier claim skipped its gate in the same a
   assert.equal(skip.fact.execution, `${run.envelope.traceId}/approval#1.1`);
   const repositories = h.database.authority;
   const preview = previewRerunWarnings({ ...repositories,
-    runs: { ...repositories.runs, get: () => ({ ...run, claimGeneration: 2 }) },
-    runCheckpoints: { ...repositories.runCheckpoints, listByItem: () => [{ ...checkpoint, claimGeneration: 2 }] },
+    runs: { ...repositories.runs, get: () => ({ ...run, claimGeneration: NonNegativeIntSchema.parse(2) }) },
+    runCheckpoints: { ...repositories.runCheckpoints, listByItem: () => [{ ...checkpoint, claimGeneration: PositiveIntSchema.parse(2) }] },
   }, h.descriptor, source);
   assert.deepEqual(preview.warnings.map(({ nodeId }) => nodeId), [WRITE_FIXTURE_NODE_ID]);
 });
