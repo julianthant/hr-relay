@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
+import { expression, job } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
 const gate = workflow.split("\n  development:\n")[1];
@@ -28,6 +30,29 @@ it("selects the macOS package proof only for packaging paths on task pushes", ()
   }
 });
 
+it("runs Windows proofs only for Windows inputs on task pushes", () => {
+  const paths = job(workflow, "package-paths");
+  expect(paths).toContain("windows: ${{ steps.filter.outputs.windows }}");
+  const filter = paths.match(/^ {12}windows:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
+  assert.ok(filter);
+  const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
+  const windows = job(workflow, "windows");
+  expect(windows).toContain("needs: package-paths");
+  expect(windows).toContain("runs-on: windows-latest");
+  expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
+  const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
+  assert.ok(condition);
+  const starts = (file: string) => expression(condition, {
+    "package-paths": { outputs: { windows: String(patterns.some(pattern => matchesGlob(file, pattern))) } },
+  }, {});
+  for (const file of ["relay.cmd", "scripts/dev/relay.ts", "src/backend/storage/windows-private-path.ts",
+    "src/backend/transports/http/native-path-picker.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts",
+    "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts", "scripts/test/ci-files.ts",
+    ".github/workflows/development.yml"]) expect(starts(file), file).toBe(true);
+  for (const file of ["README.md", "src/dashboard/app/main.tsx", "scripts/build/mac-package.ts",
+    "tests/backend/storage/private-path.macos-native.integration.test.ts"]) expect(starts(file), file).toBe(false);
+});
+
 it("uploads one arm64 update pair built on a native macOS runner", () => {
   expect(pair).toContain("runs-on: macos-26\n");
   expect(pair).toContain("run: npm run app:package:mac:update-pair");
@@ -51,7 +76,7 @@ it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base
   assert.ok(script, "Missing Development proof command");
   const execution = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
     env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: "success", PACKAGE_CHANGED: "false",
-      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped",
+      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped", WINDOWS_CHANGED: "false", WINDOWS_RESULT: "skipped",
       RESULTS: JSON.stringify(proof === "missing" ? {} : { "red-on-base": { result: proof } }) },
     encoding: "utf8",
   });
@@ -60,6 +85,10 @@ it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base
 });
 
 it.each([
+  ...["success", "failure", "cancelled", "skipped", ""].map(windows => ({
+    paths: "success", changed: "false", mac: "skipped", pair: "skipped", required: "true", windows, accepted: windows === "success",
+  })),
+  { paths: "success", changed: "false", mac: "skipped", pair: "skipped", required: "", windows: "skipped", accepted: false },
   { paths: "success", changed: "true", mac: "success", pair: "success", accepted: true },
   { paths: "success", changed: "false", mac: "skipped", pair: "skipped", accepted: true },
   { paths: "success", changed: "true", mac: "failure", pair: "success", accepted: false },
@@ -72,8 +101,8 @@ it.each([
   { paths: "success", changed: "false", mac: "success", pair: "skipped", accepted: false },
   { paths: "success", changed: "", mac: "skipped", pair: "skipped", accepted: false },
   { paths: "failure", changed: "false", mac: "skipped", pair: "skipped", accepted: false },
-])("checks packaging path result $paths, filter $changed, macOS result $mac and pair result $pair", ({
-  paths, changed, mac, pair, accepted,
+].map(row => ({ required: "false", windows: "skipped", ...row })))("checks path proof %# for packaging and Windows", ({
+  paths, changed, mac, pair, required, windows, accepted,
 }) => {
   expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}");
   expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}");
@@ -84,7 +113,7 @@ it.each([
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
     env: { ...process.env, CHECKS_RESULT: "success", RESULTS: '{"red-on-base":{"result":"success"}}',
       PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
-      MAC_UPDATE_PAIR_RESULT: pair },
+      MAC_UPDATE_PAIR_RESULT: pair, WINDOWS_CHANGED: required, WINDOWS_RESULT: windows },
     encoding: "utf8",
   });
   expect(result.error).toBeUndefined();
