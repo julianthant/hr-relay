@@ -1,10 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import type { TestCase, TestModule, TestRunResult, TestSpecification } from "vitest/node";
+import { loadVitest, modulesOf, observedState, projectFor, type TestCase, type TestRunResult, type TestSpecification } from "./vitest-api.js";
 import { z } from "zod";
 
 export type ProofCase = { title: string; start: number; end: number };
@@ -21,9 +19,6 @@ type ProofPlan = {
 };
 const uncollectedReason = "not collected by any Vitest project";
 type BaseOutcome = string;
-const hookStates = z.object({ result: z.object({ hooks: z.record(z.string(), z.string()).optional() }).optional() });
-const gradedHooks = ["beforeEach", "afterEach"] as const;
-
 const reason = z.string().trim().min(1);
 const exceptionSchema = z.union([
   z.strictObject({ file: z.string().min(1), case: z.string(), reason }),
@@ -97,14 +92,15 @@ function findDeclaration(file: ProofFile, test: TestCase): ProofCase | undefined
   return file.cases.find(testCase => offset >= testCase.start && offset <= testCase.end);
 }
 
-function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
+function selectedSpecs(modules: ReturnType<typeof modulesOf>, files: Map<string, ProofFile>) {
   const byId = new Map<string, ProofCase>();
   const specs: TestSpecification[] = [];
-  for (const module of modules) {
+  for (const { module, tests, error } of modules) {
+    if (error !== undefined) continue;
     const file = files.get(module.moduleId);
     if (!file) continue;
     const selected: TestCase[] = [];
-    for (const test of module.children.allTests()) {
+    for (const test of tests) {
       const declaration = findDeclaration(file, test);
       if (!declaration) continue;
       byId.set(test.id, declaration);
@@ -115,23 +111,15 @@ function selectedSpecs(modules: TestModule[], files: Map<string, ProofFile>) {
   return { specs, byId };
 }
 
-function observedState(test: TestCase): BaseOutcome {
-  const { state } = test.result();
-  if (state !== "failed") return state;
-  const hooks = hookStates.parse(Reflect.get(test, "task")).result?.hooks ?? {};
-  const broken = gradedHooks.filter(hook => hooks[hook] !== undefined && hooks[hook] !== "pass");
-  return broken.length > 0 ? `hook-failed (${broken.join(", ")})` : state;
-}
-
 function firstLine(message: string): string {
   return message.split("\n")[0].trim();
 }
 
-function recordResults(result: TestRunResult, byId: Map<string, ProofCase>, { results: states, missing }: ProofOutcome): void {
+function recordResults(result: TestRunResult, task: Parameters<typeof observedState>[1], byId: Map<string, ProofCase>, { results: states, missing }: ProofOutcome): void {
   const observed = new Map<string, BaseOutcome>();
-  for (const module of result.testModules) {
-    for (const test of module.children.allTests()) {
-      observed.set(test.id, module.errors().length > 0 ? `module-error: ${firstLine(module.errors()[0].message)}` : observedState(test));
+  for (const { tests } of modulesOf(result)) {
+    for (const test of tests) {
+      observed.set(test.id, observedState(test, task));
     }
   }
   for (const [id, declaration] of byId) {
@@ -151,26 +139,12 @@ function requireNoUnhandledErrors(result: TestRunResult): void {
   if (result.unhandledErrors.length > 0) throw new Error("Vitest reported unhandled errors during red-on-base");
 }
 
-async function loadBaseVitest(baseRoot: string) {
-  const parentURL = pathToFileURL(join(baseRoot, "package.json")).href;
-  const hooks = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      return nextResolve(specifier, specifier === "vitest/node" ? { ...context, parentURL } : context);
-    },
-  });
-  try {
-    return await import("vitest/node");
-  } finally {
-    hooks.deregister();
-  }
-}
-
 async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome): Promise<void> {
-  const { createVitest } = await loadBaseVitest(baseRoot);
+  const { createVitest, experimental_getRunnerTask } = await loadVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: [], update: false });
   try {
-    const projectOf = (file: string) => runner.projects.find(project => project.matchesTestGlob(join(baseRoot, file)));
+    const projectOf = (file: string) => projectFor(runner, join(baseRoot, file));
     for (const file of plan.changed) {
       if (!projectOf(file)) proof.uncollected.push(file);
     }
@@ -184,15 +158,16 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
     }
     if (planned.length === 0) return;
     const collected = await runner.collectTests(planned);
-    const { specs, byId } = selectedSpecs(collected.testModules.filter(module => module.errors().length === 0), files);
+    const modules = modulesOf(collected);
+    const { specs, byId } = selectedSpecs(modules, files);
     requireNoUnhandledErrors(collected);
-    for (const module of collected.testModules) {
+    for (const { module, error } of modules) {
       const file = files.get(module.moduleId);
-      if (!file || module.errors().length === 0) continue;
-      const outcome = `collect-failed: ${firstLine(module.errors()[0].message)}`;
+      if (!file || error === undefined) continue;
+      const outcome = `collect-failed: ${firstLine(error)}`;
       for (const test of file.cases) proof.results.set(test, [...(proof.results.get(test) ?? []), outcome]);
     }
-    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), byId, proof);
+    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), experimental_getRunnerTask, byId, proof);
   } finally {
     await runner.close();
   }

@@ -1,0 +1,191 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Reporter, SerializedError, TestCase, TestModule, TestSuite, Vitest } from "vitest/node";
+import { z } from "zod";
+
+export type { TestCase, TestRunResult, TestSpecification } from "vitest/node";
+
+const reportSchema = z.strictObject({
+  testResults: z.array(z.discriminatedUnion("status", [
+    z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
+    z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
+  ])),
+  runErrors: z.array(z.string().min(1)),
+});
+const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
+export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
+
+export async function loadVitest(baseRoot: string) {
+  const parentURL = pathToFileURL(join(baseRoot, "package.json")).href;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      return nextResolve(specifier, specifier === "vitest/node" ? { ...context, parentURL } : context);
+    },
+  });
+  try {
+    return await import("vitest/node");
+  } finally {
+    hooks.deregister();
+  }
+}
+
+export function projectFor(runner: Vitest, path: string) {
+  const matches = runner.projects.filter(project => project.matchesTestGlob(path));
+  if (matches.length > 1) throw new Error(`Multiple Vitest projects collect ${path}`);
+  return matches[0];
+}
+
+export function modulesOf(result: { testModules: readonly TestModule[] }) {
+  const modules = new Set<string>();
+  const ids = new Set<string>();
+  return result.testModules.map(module => {
+    const name = module.moduleId;
+    if (modules.has(name)) throw new Error(`Vitest reported a duplicate file: ${name}`);
+    modules.add(name);
+    const tests = [...module.children.allTests()];
+    for (const test of tests) {
+      if (ids.has(test.id)) throw new Error(`Vitest reported a duplicate test in ${name}: ${test.id}`);
+      ids.add(test.id);
+    }
+    return { module, tests, error: module.errors()[0]?.message };
+  });
+}
+
+type RunnerTask = typeof import("vitest/node").experimental_getRunnerTask;
+
+export function observedState(test: TestCase, task: RunnerTask): string {
+  const result = test.result();
+  const broken: string[] = [];
+  let error: string | undefined;
+  let current: TestCase | TestSuite | TestModule = test;
+  for (;;) {
+    const hooks = task(current).result?.hooks;
+    for (const [name, state] of Object.entries(hooks ?? {})) {
+      if (state !== "pass") broken.push(name);
+    }
+    if (current.type !== "test") {
+      const first = current.errors()[0];
+      if (first) error = `${current.type}-error: ${first.message.split("\n")[0].trim()}`;
+    }
+    if (current.type === "module") break;
+    current = current.parent;
+  }
+  if (broken.length) return `hook-failed (${broken.join(", ")})`;
+  if (error) return error;
+  if (result.state === "failed" && !result.errors.length) return "failed without an error";
+  return result.state;
+}
+
+export function readReport(report: string, files: readonly string[], root: string): ReportRow[] {
+  const { testResults, runErrors } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
+  if (runErrors.length) throw new Error(`Vitest reported ${runErrors.length} run error(s):\n${runErrors.join("\n")}`);
+  const selected = new Set(files);
+  const rows = new Map<string, ReportRow>();
+  for (const row of testResults) {
+    const path = relative(root, resolve(root, row.name.replaceAll("\\", "/"))).replaceAll("\\", "/");
+    if (!selected.has(path)) throw new Error(`Vitest reported an unselected file: ${path}`);
+    if (rows.has(path)) throw new Error(`Vitest reported a duplicate file: ${path}`);
+    rows.set(path, row);
+  }
+  return files.map(path => {
+    const row = rows.get(path);
+    if (!row) throw new Error(`Vitest reported no result for ${path}`);
+    return row;
+  });
+}
+
+function firstError(errors: readonly SerializedError[]): string | undefined {
+  const error = errors.find(candidate => candidate.stack || candidate.message);
+  return error?.stack || error?.message;
+}
+
+function taskError(task: TestModule | TestSuite | TestCase): string | undefined {
+  if (task.type === "test") {
+    const result = task.result();
+    return result.state === "failed" ? firstError(result.errors) : undefined;
+  }
+  const ownError = firstError(task.errors());
+  if (ownError) return ownError;
+  for (const child of task.children) {
+    const error = taskError(child);
+    if (error) return error;
+  }
+  return undefined;
+}
+
+function causeChain(error: SerializedError): SerializedError[] {
+  return error.cause ? [error, ...causeChain(error.cause)] : [error];
+}
+
+function erroredFiles(error: SerializedError): string[] {
+  const path = error["VITEST_TEST_PATH"];
+  if (typeof path === "string") return [path];
+  const crash = causeChain(error).map(link => crashedFiles.exec(link.message)?.[1]).find(files => files !== undefined);
+  return crash?.split(", ") ?? [];
+}
+
+function unhandledText(error: SerializedError): string {
+  return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
+}
+
+function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string[]): void {
+  for (const test of tests) {
+    const outcome = observedState(test, task);
+    if (outcome !== "passed") runErrors.push(`${test.module.moduleId}: ${test.fullName}: ${outcome}`);
+  }
+}
+
+function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[], task: RunnerTask) {
+  const rows = new Map<string, ReportRow>();
+  const unfinished = new Map<string, string>();
+  const runErrors: string[] = [];
+  for (const { module, tests } of modulesOf({ testModules })) {
+    const name = module.moduleId;
+    const state = module.state();
+    if (state === "failed") {
+      const error = taskError(module);
+      if (!error) runErrors.push(`Vitest reported ${name} failed without an error`);
+      else rows.set(name, { name, status: "failed", error });
+    } else if (state === "passed" && tests.length) {
+      checkPassedTests(tests, task, runErrors);
+      rows.set(name, { name, status: "passed", error: null });
+    } else unfinished.set(name, state === "passed" ? "no collected tests" : state);
+  }
+  for (const error of unhandledErrors) {
+    const files = erroredFiles(error);
+    if (!files.length) runErrors.push(unhandledText(error));
+    for (const name of files) {
+      unfinished.delete(name);
+      if (rows.get(name)?.status !== "failed") rows.set(name, { name, status: "failed", error: unhandledText(error) });
+    }
+  }
+  for (const [name, state] of unfinished) runErrors.push(`Vitest did not finish ${name}: ${state}`);
+  return { testResults: [...rows.values()], runErrors };
+}
+
+export async function writeVitestReport(args: readonly string[], projects: string[]) {
+  const [report, ...files] = args;
+  if (!report || files.length === 0) throw new Error("Vitest needs a report path and selected files");
+  const { createVitest, experimental_getRunnerTask } = await import("vitest/node");
+  const reporter: Reporter = {
+    onTestRunEnd(testModules, unhandledErrors, reason) {
+      if (reason === "interrupted") return;
+      writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors, experimental_getRunnerTask)));
+    },
+  };
+  const runner = await createVitest({ run: true, watch: false, project: projects, maxWorkers: 3,
+    passWithNoTests: false, reporters: ["verbose", reporter] });
+  try {
+    const specs = files.map(file => {
+      const path = resolve(file);
+      const project = projectFor(runner, path);
+      if (!project) throw new Error(`No Vitest project collects ${file}`);
+      return project.createSpecification(path);
+    });
+    await runner.runTestSpecifications(specs);
+  } finally {
+    await runner.close();
+  }
+}

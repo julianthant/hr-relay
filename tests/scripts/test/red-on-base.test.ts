@@ -133,10 +133,8 @@ function workflowFixture() {
   const repo = fixture();
   repo.write(".gitignore", "node_modules\n");
   repo.write("value.ts", "export const value = 1;\n");
-  repo.write("vitest.config.ts", [
-    'import { defineConfig } from "vitest/config";',
-    'export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.ts"] } }] } });',
-  ].join("\n"));
+  repo.write("vitest.config.ts", `import { defineConfig } from "vitest/config";
+    export default defineConfig({ test: { projects: [{ extends: false, test: { name: "unit", include: ["tests/**/*.test.ts"] } }] } });`);
   repo.write(changedFile, 'import { it } from "vitest"; it("unchanged", () => { process.exit(42); });');
   repo.git("update-ref", "refs/remotes/origin/development", repo.commit());
   repo.git("checkout", "-b", "task/fixture");
@@ -279,7 +277,7 @@ describe("red-on-base workflow proof", () => {
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain(`hook-failed (${hook})`);
   });
-  it.each(["beforeEach", "afterAll", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", phase => {
+  function checkHook(phase: string) {
     const repo = workflowFixture();
     const marker = JSON.stringify(join(repo.root, ".ran"));
     repo.write(newFile, `import { describe, it, beforeEach, afterAll } from "vitest";
@@ -293,7 +291,9 @@ describe("red-on-base workflow proof", () => {
     expect(existsSync(join(repo.root, ".ran"))).toBe(phase !== "beforeEach");
     expect(result.status, result.stderr).toBe(phase === "callback" ? 0 : 1);
     expect(result.summary).toContain(phase === "callback" ? '"proof": failed' : `hook-failed (${phase})`);
-  });
+  }
+  it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", checkHook);
+  it("rejects a nested afterAll failure alongside a red callback", () => checkHook("afterAll"));
   it("counts a file that cannot import on the base as red with collect-failed", () => {
     const repo = workflowFixture();
     repo.write(newFile, [
