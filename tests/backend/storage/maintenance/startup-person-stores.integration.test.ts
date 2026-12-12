@@ -11,7 +11,15 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import * as inventory from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
+import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
+import { runClaim } from "../../../../src/models/run/record.js";
+import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
+import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
+import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
+import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING, CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -116,5 +124,78 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
       expect(standing).toMatchObject({ cause: { cause: { cause: { message: "profile-database-binding-required" } } } });
       expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
     } else expect(readFileSync(fixture.path)).toEqual(Buffer.alloc(8_192, 0x5a));
+  } finally { await fixture.close(); }
+});
+
+function parkAndDelete(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, db: AuthorityDatabase) {
+  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
+    { stateRoot: fixture.stateRoot, artifactRoot: fixture.admission.artifactRoot });
+  const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
+  seedAtomicWriteOwner(db, { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, fixture.path, 2, snapshot);
+  fenceWriteFixture(db, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, fixture.path);
+  const { runId, writeIntentId } = WRITE_INTENT_ATTEMPTING;
+  const run = db.authority.runs.get(runId), claim = run && runClaim(run);
+  if (!run || !claim) throw new Error("missing-write-owner");
+  const now = "2026-10-21T12:00:00.000Z", message = "synthetic-unresolved-submit";
+  db.authority.writeIntents.parkAttempt({ writeIntentId, generation: 1, expectedVersion: 1, code: "unknown", message,
+    authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", message), now });
+  expect(db.authority.runs.transition({ runId, expectedVersion: run.version, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
+    lifecycle: { state: "parked-write", writeIntentId, intentGeneration: 1, parkedAt: now, code: "unknown", message }, now }).state).toBe("applied");
+  const other = runRecordOf({ seed: 893, enqueuedAt: NOW });
+  const deleted = other.envelope.runId, service = testRunService(db, clock);
+  db.authority.runs.enqueue({ ...other, envelope: { ...other.envelope, configFingerprint: snapshot.fingerprint } });
+  expect(service.transition({ commandId: randomUUID(), runId: deleted, expectedVersion: other.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }).state).toBe("applied");
+  expect(service.delete({ commandId: randomUUID(), runId: deleted, expectedVersion: other.version + 1 }).state).toBe("deleted");
+  return deleted;
+}
+
+it.each(["missing", "unopenable", "older-backup"] as const)("checks the last committed UNKNOWN and tombstone after loss (%s)", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  const census = vi.spyOn(inventory, "probeAutomaticRestoreBrowsersClosed").mockResolvedValue(undefined);
+  try {
+    let deleted: string;
+    {
+      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+        boundProfileCredentials(fixture.admission));
+      if (kind === "older-backup") await backup(fixture, writer);
+      deleted = parkAndDelete(fixture, writer);
+      if (kind !== "older-backup") await backup(fixture, writer);
+    }
+    fixture.admission.release();
+    fixture.machine.release();
+    if (kind === "unopenable") writeFileSync(fixture.path, Buffer.alloc(8_192, 0x5a));
+    else rmSync(fixture.path);
+    expect(await bootAndCountRestores(fixture)).toBe(1);
+    const standing = startupStandingForProfile(fixture.lifetime, profileId);
+    if (kind === "older-backup") {
+      expect(standing).toMatchObject({ standing: "held", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
+      expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+      return;
+    }
+    expect(standing?.standing).not.toBe("held");
+    using restored = new DatabaseSync(fixture.path, { readOnly: true });
+    const { runId, writeIntentId } = WRITE_INTENT_ATTEMPTING;
+    expect(restored.prepare("SELECT status FROM write_intents WHERE id=?").get(writeIntentId)).toMatchObject({ status: "parked" });
+    expect(restored.prepare("SELECT id FROM write_attempts WHERE intent_id=?").all(writeIntentId)).toEqual([{ id: WRITE_ATTEMPT.writeAttemptId }]);
+    expect(restored.prepare("SELECT state FROM runs WHERE id=?").get(runId)).toMatchObject({ state: "parked-write" });
+    expect(restored.prepare("SELECT run_id FROM deleted_runs WHERE run_id=?").get(deleted)).toBeDefined();
+    expect(restored.prepare("SELECT id FROM runs WHERE id=?").get(deleted)).toBeUndefined();
+  } finally { census.mockRestore(); await fixture.close(); }
+});
+
+it.each(["missing", "stale", "tampered"] as const)("refuses writable admission with a %s stopped-store witness", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  try {
+    const path = join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
+    const prior = readFileSync(path);
+    {
+      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+        boundProfileCredentials(fixture.admission));
+      writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    }
+    if (kind === "missing") rmSync(path);
+    else writeFileSync(path, kind === "stale" ? prior : "{}");
+    expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow(/stopped-store-witness/u);
   } finally { await fixture.close(); }
 });
