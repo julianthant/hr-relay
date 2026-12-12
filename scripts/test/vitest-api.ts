@@ -20,15 +20,28 @@ export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 function installProofRunner(runner: Vitest, baseRoot: string): void {
   const path = join(baseRoot, ".red-on-base-runner.mjs");
   writeFileSync(path, `import { TestRunner } from "vitest";
+    import { AsyncLocalStorage } from "node:async_hooks";
+    const active = new AsyncLocalStorage();
+    globalThis[Symbol.for("relay.proof.handler")] = value => typeof value !== "function" ? value : new Proxy(value, {
+      get(target, key, receiver) {
+        return key === "toString" ? target.toString.bind(target) : Reflect.get(target, key, receiver);
+      },
+      apply(target, receiver, args) {
+        const test = active.getStore();
+        if (test) test.meta.relayEntered = true;
+        return Reflect.apply(target, receiver, args);
+      },
+    });
     export default class ProofRunner extends TestRunner {
       async runTask(test) {
         const callback = TestRunner.getTestFn(test);
         if (!callback) throw new Error("Missing Vitest callback");
         test.meta.relayCleanStart = !test.result.errors?.length;
-        await callback();
+        test.meta.relayEntered = false;
+        await active.run(test, callback);
       }
       onTaskFinished(test) {
-        test.meta.relayCallbackErrors = test.meta.relayCleanStart ? test.result.errors?.length : undefined;
+        test.meta.relayCallbackErrors = test.meta.relayCleanStart && test.meta.relayEntered ? test.result.errors?.length : undefined;
         test.meta.relayCleanStart = false;
       }
     }`, { flag: "wx" });

@@ -317,9 +317,10 @@ matching project's `createSpecification`, so no filter can load a sibling file w
 prefix. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
 The result must match the collected ID, module, declaration line and column, and full case name.
-The proof runner records the error count after the callback and before teardown. A failed case
-counts as red only if it started clean, produced errors in the callback phase and added none
-during teardown. Suite and module errors also invalidate proof. The summary names failed hooks
+The disposable overlay records entry into the user handler after Vitest resolves fixtures.
+The proof runner counts a failure as red only if the case started clean, entered the handler,
+produced errors before teardown and added none during teardown. Suite and module errors also
+invalidate proof. The summary names failed hooks
 (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
 counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
 needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job

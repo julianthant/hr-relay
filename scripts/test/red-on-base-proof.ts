@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadVitest, modulesOf, projectFor, type TestCase, type TestRunResult, type TestSpecification } from "./vitest-api.js";
 import { z } from "zod";
 
 export type ProofCase = { title: string; start: number; end: number };
-export type ProofFile = { file: string; lines: readonly number[]; cases: ProofCase[] };
+export type ProofFile = { file: string; text: string; lines: readonly number[]; cases: ProofCase[] };
 type ProofPlan = {
   root: string;
   summaryPath: string;
@@ -75,6 +75,11 @@ function parseException(value: string, sha: string) {
 function prepareBase(plan: ProofPlan, baseRoot: string): void {
   const paths = plan.run.map(file => file.file);
   if (paths.length > 0) plan.git("-C", baseRoot, "--literal-pathspecs", "restore", `--source=${plan.after}`, "--worktree", "--", ...paths);
+  for (const { file, text } of plan.run) {
+    const path = join(baseRoot, file);
+    if (!lstatSync(path).isFile()) throw new Error(`Expected a regular proof file: ${file}`);
+    writeFileSync(path, text);
+  }
   const npm = (...args: string[]) => execFileSync("npm", args, { cwd: baseRoot, stdio: "inherit" });
   const changedPackages = plan.git("diff", "--name-only", plan.before, plan.after, "--", "package.json", "package-lock.json", ".npmrc");
   if (changedPackages) npm("ci");
