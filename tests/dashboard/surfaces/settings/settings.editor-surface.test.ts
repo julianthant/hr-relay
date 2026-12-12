@@ -31,7 +31,7 @@ describe("editable Settings surface", () => {
     const host = await mountSettingsPage(transport.client, "credentials", { onExitGuardChange: next => { guard = next; } });
     const input = host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
     assert.ok(input);
-    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       if (setter === undefined) throw new Error("input setter unavailable");
       Reflect.apply(setter, input, ["synthetic-local"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -59,10 +59,10 @@ describe("editable Settings surface", () => {
     const opened: string[] = [];
     const transport = await settingsClient([]);
     const host = await mountSettingsPage(transport.client, "credentials", { onSection: next => { opened.push(next); } });
-    const link = () => [...host!.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings sections"] a')].find(candidate => candidate.getAttribute("href") === "?settings=general")!;
+    const link = () => [...host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings sections"] a')].find(candidate => candidate.getAttribute("href") === "?settings=general")!;
     const input = host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
     assert.ok(input);
-    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+    await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       if (setter === undefined) throw new Error("input setter unavailable");
       Reflect.apply(setter, input, ["synthetic-local"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -111,7 +111,7 @@ describe("editable Settings surface", () => {
     await act(async () => {
       const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
       if (descriptor?.set === undefined) throw new Error("HTML input value setter is unavailable");
-      // eslint-disable-next-line @typescript-eslint/unbound-method
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
       Reflect.apply(descriptor.set, navigation, ["111"]);
       navigation.dispatchEvent(new Event("input", { bubbles: true }));
       navigation.dispatchEvent(new Event("change", { bubbles: true }));
@@ -158,7 +158,7 @@ describe("editable Settings surface", () => {
     await act(async () => {
       const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
       if (descriptor?.set === undefined) throw new Error("HTML input value setter is unavailable");
-      // eslint-disable-next-line @typescript-eslint/unbound-method
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
       Reflect.apply(descriptor.set, pageConcurrency, [""]);
       pageConcurrency.dispatchEvent(new Event("input", { bubbles: true }));
       pageConcurrency.dispatchEvent(new Event("change", { bubbles: true }));
@@ -226,7 +226,7 @@ describe("editable Settings surface", () => {
       return field;
     };
     const type = async (field: HTMLInputElement, value: string): Promise<void> => {
-      await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+      await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
         if (setter === undefined) throw new Error("input setter unavailable");
         Reflect.apply(setter, field, [value]); field.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -259,7 +259,7 @@ it("shows a spinner on the credential row whose entry is being saved, and no oth
   const host = await mountSettingsPage(transport.client, "credentials");
   const input = host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
   assert.ok(input);
-  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter === undefined) throw new Error("input setter unavailable");
     Reflect.apply(setter, input, ["spinner-username"]); input.dispatchEvent(new Event("input", { bubbles: true })); });

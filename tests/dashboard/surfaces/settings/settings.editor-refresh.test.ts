@@ -76,7 +76,7 @@ it("keeps an explicit username Save visible and unsent until the held re-read la
   await act(async () => (host?.querySelector('button[aria-label="Edit UCPath username"]') as HTMLButtonElement | null)?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
-  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter === undefined) throw new Error("input setter unavailable");
     Reflect.apply(setter, input, ["held-username"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -114,7 +114,7 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   await act(async () => pencil("Edit UCPath username")?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
-  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method
+  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter === undefined) throw new Error("input setter unavailable");
     Reflect.apply(setter, input, ["refused-username"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
