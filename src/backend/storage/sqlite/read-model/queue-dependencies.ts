@@ -8,6 +8,11 @@ const shared = new Set(["worker_slots", "worker_pools", "run_batches", "auth_lea
   "dryrun_results", "settings", "settings_snapshots", "ocr_source_uploads"]);
 const enrichment = new Set(["gate_results", "write_attempts", "ocr_review_revisions", "ocr_approved_snapshots", "run_delegations"]);
 
+function membershipChanged(before: RunRecord | undefined, after: RunRecord | undefined): boolean {
+  return before?.envelope.enqueuedAt !== after?.envelope.enqueuedAt
+    || before?.envelope.parent?.runId !== after?.envelope.parent?.runId;
+}
+
 function heartbeatOnly(before: RunRecord | undefined, after: RunRecord | undefined): boolean {
   if (before === undefined || after === undefined || !("heartbeatAt" in before.lifecycle) || !("heartbeatAt" in after.lifecycle)) return false;
   return before.lifecycle.heartbeatAt !== after.lifecycle.heartbeatAt && isDeepStrictEqual(after, {
@@ -41,8 +46,7 @@ export function queueChanges(model: ModelEntities, changes: ReturnType<typeof re
   for (const entry of entries) markEnrichment(keys, entry);
   for (const [id, entity] of changes.changed) {
     const before = model.runs.get(id)?.run, after = entity?.run;
-    const membership = before?.envelope.enqueuedAt !== after?.envelope.enqueuedAt
-      || before?.envelope.parent?.runId !== after?.envelope.parent?.runId;
+    const membership = membershipChanged(before, after);
     const families = changes.familiesByRun.get(id);
     const heartbeat = families?.size === 1 && families.has("run") && heartbeatOnly(before, after);
     if (before !== undefined) markRun(keys, before, membership, heartbeat);
