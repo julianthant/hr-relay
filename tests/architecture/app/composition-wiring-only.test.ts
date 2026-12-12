@@ -11,31 +11,6 @@ const STATEMENT_CALLS = new Set(["prepare", "exec"]);
 
 type SiteKind = "sql" | "transaction";
 
-const ALLOWLIST: Readonly<Record<string, string>> = {
-  "src/backend/app/composition/dashboard/dashboard-commands.ts#commandKernel.nativeKernel.authority.withAuthorityTransaction transaction":
-    "Kernel authority port checks the runtime generation before and after the given work.",
-  "src/backend/app/composition/dashboard/dashboard-commands.ts#startPlanning.nativeStartPlans.authority.withAuthorityTransaction transaction":
-    "Start-plan authority port checks the runtime generation before and after the given work.",
-  "src/backend/app/composition/dashboard/dashboard-http.ts#dashboardApp.app.bulkCommandAcceptances.withTransaction transaction":
-    "Bulk-command port adapts the command repository and checks the runtime generation around the given work.",
-  "src/backend/app/composition/dashboard/notification-health.ts#createNotificationHealthObserver.advanced transaction":
-    "Notification health writes every sampled concern record in one transaction.",
-  "src/backend/app/composition/dashboard/profile-settings-processes.ts#serve.result.authority.withAuthorityTransaction transaction":
-    "Profile settings port checks the selected profile is current around the given work.",
-  "src/backend/app/composition/dashboard/runtime-settings.ts#activateConfig transaction":
-    "Boot writes the first runtime config snapshot inside one transaction.",
-  "src/backend/app/composition/profile-credential-inventory.ts#scanRows sql":
-    "Credential inventory scans every migration table of a profile store; moves to a storage repository.",
-  "src/backend/app/composition/profile-credential-inventory.ts#composeStoppedControlCredentialInventory.assess.observe sql":
-    "Stopped-control inventory scans every migration table of a source store; moves to a storage repository.",
-  "src/backend/app/composition/worker/profile-slot-acquisition.ts#readWorkerSlot transaction":
-    "Worker slot lookup checks runtime currency and the slot's pool before binding.",
-  "src/backend/app/composition/worker/profile-slot-acquisition.ts#resolveProfileSettings transaction":
-    "Worker boot requires the active runtime config under the current settings revision.",
-  "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime.claimNext.claim transaction":
-    "Claim port checks runtime currency and stop state before claiming the next item.",
-};
-
 export interface CompositionSite {
   readonly kind: SiteKind;
   readonly scope: string;
@@ -189,6 +164,30 @@ describe("composition-wiring-only", () => {
   });
 
   it("keeps composition SQL and transaction bodies to the frozen, non-stale sites", () => {
+    const ALLOWLIST: Readonly<Record<string, string>> = {
+      "src/backend/app/composition/dashboard/dashboard-commands.ts#commandKernel.nativeKernel.authority.withAuthorityTransaction transaction":
+        "Kernel authority port checks the runtime generation before and after the given work.",
+      "src/backend/app/composition/dashboard/dashboard-commands.ts#startPlanning.nativeStartPlans.authority.withAuthorityTransaction transaction":
+        "Start-plan authority port checks the runtime generation before and after the given work.",
+      "src/backend/app/composition/dashboard/dashboard-http.ts#dashboardApp.app.bulkCommandAcceptances.withTransaction transaction":
+        "Bulk-command port adapts the command repository and checks the runtime generation around the given work.",
+      "src/backend/app/composition/dashboard/notification-health.ts#createNotificationHealthObserver.advanced transaction":
+        "Notification health writes every sampled concern record in one transaction.",
+      "src/backend/app/composition/dashboard/profile-settings-processes.ts#serve.result.authority.withAuthorityTransaction transaction":
+        "Profile settings port checks the selected profile is current around the given work.",
+      "src/backend/app/composition/dashboard/runtime-settings.ts#activateConfig transaction":
+        "Boot writes the first runtime config snapshot inside one transaction.",
+      "src/backend/app/composition/profile-credential-inventory.ts#scanRows sql":
+        "Credential inventory scans every migration table of a profile store; moves to a storage repository.",
+      "src/backend/app/composition/profile-credential-inventory.ts#composeStoppedControlCredentialInventory.assess.observe sql":
+        "Stopped-control inventory scans every migration table of a source store; moves to a storage repository.",
+      "src/backend/app/composition/worker/profile-slot-acquisition.ts#readWorkerSlot transaction":
+        "Worker slot lookup checks runtime currency and the slot's pool before binding.",
+      "src/backend/app/composition/worker/profile-slot-acquisition.ts#resolveProfileSettings transaction":
+        "Worker boot requires the active runtime config under the current settings revision.",
+      "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime.claimNext.claim transaction":
+        "Claim port checks runtime currency and stop state before claiming the next item.",
+    };
     const found = compositionFiles().flatMap((file) => siteIds(file, compositionSites(file, readFileSync(join(REPO_ROOT, file), "utf8"))));
     assert.deepEqual(auditSiteAllowlist(found, ALLOWLIST), []);
   });
