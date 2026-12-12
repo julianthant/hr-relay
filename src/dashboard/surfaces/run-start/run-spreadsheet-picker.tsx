@@ -6,12 +6,10 @@ import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js
 
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
 
-/** One library spreadsheet the picker can offer; `description` says why one cannot be used as it is. */
 export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
 
 const GUIDANCE = "Pin spreadsheets in Spreadsheets to list them here. Search finds the rest.";
 
-/** The one spreadsheet picker: a Add spreadsheet button that opens a searchable list. An empty search lists the pinned spreadsheets; typing searches every spreadsheet name, A-Z. */
 export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;
 }) {
@@ -36,7 +34,6 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
   </DropdownMenu>;
 }
 
-/** The worksheet chip of a picked spreadsheet: a searchable menu, newest worksheet first, for one worksheet (radio) or several (checks). */
 function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnly, onChange }: {
   owner: string; worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; disabled: boolean; max?: number | undefined; readOnly: boolean; onChange: (sheetIds: readonly string[]) => void;
 }) {
@@ -73,21 +70,27 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   </DropdownMenu>;
 }
 
-/** One picked spreadsheet: name left; worksheet chip and remove right. `note` says what stops the row. */
-export function SpreadsheetRow({ name, note, worksheets, picked, mode, busy, locked = false, worksheetsReady, max, onWorksheets, onRemove, onRetry, inspectWorksheets = false }: {
-  name: string; note?: string | undefined;
-  worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; busy: boolean; locked?: boolean; worksheetsReady: boolean; max?: number | undefined; inspectWorksheets?: boolean;
-  onWorksheets: (sheetIds: readonly string[]) => void; onRemove: () => void; onRetry?: (() => void) | undefined;
+export interface WorksheetChoice {
+  readonly worksheets: readonly SheetWorksheet[];
+  readonly picked: readonly string[];
+  readonly mode: "one" | "many";
+  readonly ready: boolean;
+  readonly max?: number | undefined;
+  readonly onChange: (sheetIds: readonly string[]) => void;
+}
+
+export function SpreadsheetRow({ name, note, sheets, busy, locked = false, onRemove, onRetry, inspectWorksheets = false }: {
+  name: string; note?: string | undefined; sheets: WorksheetChoice; busy: boolean; locked?: boolean; inspectWorksheets?: boolean;
+  onRemove: () => void; onRetry?: (() => void) | undefined;
 }) {
   return <RunListRow title={name} description={note} lead={<Table2 aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />}>
-    <WorksheetMenu owner={name} worksheets={worksheets} picked={picked} mode={mode} disabled={!worksheetsReady || busy && !inspectWorksheets}
-      readOnly={inspectWorksheets} max={max} onChange={onWorksheets} />
+    <WorksheetMenu owner={name} worksheets={sheets.worksheets} picked={sheets.picked} mode={sheets.mode} disabled={!sheets.ready || busy && !inspectWorksheets}
+      readOnly={inspectWorksheets} max={sheets.max} onChange={sheets.onChange} />
     {onRetry !== undefined && <Button variant="secondary" disabled={busy || locked} onClick={onRetry}>Retry</Button>}
     {!inspectWorksheets && <IconButton size="xs" label={`Remove ${name}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={onRemove} />}
   </RunListRow>;
 }
 
-/** An input section: title and description left, the one add button right, the picked items in a card under it. */
 export function SpreadsheetSection({ title, description, picker, children }: { title: string; description: string; picker: ReactNode; children?: ReactNode }) {
   return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-2.5">
     <div className="flex items-center justify-between gap-4"><RunHeading title={title} description={description} />{picker}</div>

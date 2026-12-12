@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import type { RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
@@ -12,11 +12,11 @@ import { sourceFailure } from "./run-source-failure.js";
 import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
 import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-recovery.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
-import type { RunStartInput } from "./run-start-input.js";
+import type { RunStartInputView } from "./run-start-input.js";
 import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { runStartGates } from "./run-start-request-model.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
-import type { RunStartSteps } from "./run-start-steps.js";
+import type { RunStartStepsView } from "./run-start-steps.js";
 import type { RunStartWorkflow } from "./run-start.js";
 
 export type RunStartStage = "Input" | "Steps" | "Start";
@@ -450,8 +450,8 @@ export function runDialogControls(view: RunDialogState, gates: LaunchGates, fing
 }
 
 type RunDialogViewInput = Readonly<{
-  input: Omit<ComponentProps<typeof RunStartInput>, "referencesOnly" | "update">;
-  stepsView: Omit<ComponentProps<typeof RunStartSteps>, "workflow" | "isRerun" | "sending" | "stepLabel" | "update">;
+  input: RunStartInputView;
+  stepsView: RunStartStepsView;
   isRerun: boolean;
   workflows: readonly RunStartWorkflow[];
   steps: RunStartWorkflow["steps"];

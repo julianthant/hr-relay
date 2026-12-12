@@ -90,6 +90,7 @@
   "src/dashboard/surfaces/run-start/run-start-picker.tsx",
   "src/dashboard/surfaces/run-start/run-start-sections.tsx",
   "src/dashboard/surfaces/run-start/run-start-steps.tsx",
+  "src/dashboard/surfaces/run-start/run-start-typed-input.tsx",
   "src/dashboard/surfaces/run-start/run-start.tsx",
   "src/dashboard/surfaces/sessions/add-workers.tsx",
   "src/dashboard/surfaces/sessions/session-panel.tsx",
