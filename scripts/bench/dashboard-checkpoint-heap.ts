@@ -29,17 +29,22 @@ export function heapProfileFile(name: string): { moment: HeapMoment; thread: str
 
 export const heapThreadSlug = (title: string) => title.replaceAll(/[^\w]+/gu, "-").replaceAll(/^-|-$/gu, "");
 
-async function readWorker(worker: HeapWorker): Promise<HeapBreakdown["workers"][number]> {
-  const stats = await worker.getHeapStatistics();
-  return { name: worker.threadName ?? `thread-${String(worker.threadId)}`, heapUsedBytes: stats.used_heap_size,
-    heapTotalBytes: stats.total_heap_size, externalBytes: stats.external_memory };
+async function readWorker(worker: HeapWorker): Promise<HeapBreakdown["workers"][number] | undefined> {
+  try {
+    const stats = await worker.getHeapStatistics();
+    return { name: worker.threadName ?? `thread-${String(worker.threadId)}`, heapUsedBytes: stats.used_heap_size,
+      heapTotalBytes: stats.total_heap_size, externalBytes: stats.external_memory };
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ERR_WORKER_NOT_RUNNING") return undefined;
+    throw new Error("checkpoint-heap-worker-read-failed", { cause });
+  }
 }
 
 export async function readHeapBreakdown(workers: Iterable<HeapWorker>): Promise<HeapBreakdown> {
   const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage();
-  const settled = await Promise.allSettled([...workers].map(readWorker));
+  const readings = await Promise.all([...workers].map(readWorker));
   return { rssBytes: rss, heapUsedBytes: heapUsed, heapTotalBytes: heapTotal, externalBytes: external, arrayBuffersBytes: arrayBuffers,
-    workers: settled.flatMap(entry => entry.status === "fulfilled" ? [entry.value] : []) };
+    workers: readings.filter(entry => entry !== undefined) };
 }
 
 function trackWorkers(): Set<HeapWorker> {
@@ -92,12 +97,20 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
   const read = options.read ?? readHeapBreakdown.bind(undefined, trackWorkers());
   const capture = options.profiled ? startHeapSampling(options.directory) : undefined;
   let ready: HeapBreakdown | undefined, peak: HeapBreakdown | undefined, readAt = 0, capturedAt = 0;
+  let pending = 0, failure: Error | undefined;
   const readNow = (rssBytes: number) => {
     readAt = rssBytes;
-    return read().then(breakdown => {
+    pending += 1;
+    const reading = read().then(breakdown => {
+      pending -= 1;
       ready ??= breakdown;
       if (peak === undefined || breakdown.rssBytes > peak.rssBytes) peak = breakdown;
     });
+    void reading.catch((cause: unknown) => {
+      pending -= 1;
+      failure ??= cause instanceof Error ? cause : new Error("checkpoint-heap-read-failed", { cause });
+    });
+    return reading;
   };
   return {
     ready(rssBytes: number) {
@@ -113,6 +126,10 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
       return rssBytes - readAt >= readStepBytes ? readNow(rssBytes) : undefined;
     },
     quit() { capture?.("quit"); },
-    result: () => ({ heapReady: ready, heapPeak: peak }),
+    result() {
+      if (failure !== undefined) throw failure;
+      if (pending > 0) throw new Error("checkpoint-heap-read-pending");
+      return { heapReady: ready, heapPeak: peak };
+    },
   };
 }
