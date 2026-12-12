@@ -34,21 +34,34 @@ function snapshotOf(input: LifecycleInput, facts: View["facts"], quitting: boole
   });
 }
 
+function readDeadline(signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(10_000);
+  return signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+}
+
+async function readQuitView(read: (signal: AbortSignal) => Promise<View>, lifetime: AbortSignal, input: Readonly<LifecycleInput>) {
+  for (;;) {
+    const signal = readDeadline(lifetime);
+    try { return await read(signal); }
+    catch (error) {
+      if (lifetime.aborted || !signal.aborted || !(error instanceof Error) || error.cause !== signal.reason) throw error;
+      input.onFailure(error);
+    }
+  }
+}
+
 export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
   const { database, model } = input;
   if (model === undefined) throw new Error("dashboard-lifecycle-model-missing");
   const sequence = () => database.changes.capturedChangeKey().changeLogSeq;
-  const read = async (signal?: AbortSignal) => {
-    const deadline = AbortSignal.timeout(10_000);
-    return readLifecycleView(model, sequence(), signal === undefined ? deadline : AbortSignal.any([signal, deadline]));
-  };
+  const read = async (signal: AbortSignal) => readLifecycleView(model, sequence(), signal);
   const current = (view: View) => model.position().state === "live" && model.position().generation === view.generation && view.seq === sequence();
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   const clearScheduledQuit = () => { clearTimeout(scheduled); scheduled = undefined; };
   const lifetime = new AbortController();
   const observeQuit = () => {
-    void read(lifetime.signal).then(view => {
+    void readQuitView(read, lifetime.signal, input).then(view => {
       clearScheduledQuit();
       if (lifetime.signal.aborted) return;
       const fresh = current(view);
@@ -62,11 +75,11 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
     });
   };
   return Object.freeze({
-    async snapshot(signal?: AbortSignal) { return snapshotOf(input, (await read(signal)).facts, quitting); },
+    async snapshot(signal?: AbortSignal) { return snapshotOf(input, (await read(readDeadline(signal))).facts, quitting); },
     quitAccepted() { if (!quitting && scheduled === undefined) scheduled = setTimeout(observeQuit, 0); },
     async installIdleUpdate() {
       if (input.updateHost === undefined) throw new ApplicationAdmissionRefusedError("application-update-installer-unavailable");
-      const view = await read();
+      const view = await read(readDeadline());
       database.withAuthorityTransaction(repositories => {
         if (!current(view) || view.facts.admission !== "open" || view.facts.busy || !input.updateHost?.pending()) {
           throw new ApplicationAdmissionRefusedError("application-update-work-active");
