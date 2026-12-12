@@ -1,9 +1,9 @@
+import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { currentAtomicWriteFixture, atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { afterEach, describe, it } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import {
   deriveIdempotencyKeyDigest,
@@ -32,41 +32,22 @@ function commitHistory(database: AuthorityDatabase, input: unknown, checkpoint: 
 }
 
 const CLOCK = manualClock(new Date(NOW));
-const databases: AuthorityDatabase[] = [];
-const paths = new WeakMap<AuthorityDatabase, string>();
-let template: { profile: Awaited<ReturnType<typeof createBoundProfileFixture>>; snapshot: Buffer } | undefined;
+const cleanups: Array<() => void | Promise<void>> = [];
 
-async function databasePath(): Promise<string> {
-  if (template === undefined) {
-    const profile = await createBoundProfileFixture();
-    const primed = AuthorityDatabase.open(
-      { path: profile.path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" },
-      CLOCK,
-    );
-    primed.close();
-    template = { profile, snapshot: readFileSync(profile.path) };
-  }
-  for (const suffix of ["-wal", "-shm"]) {
-    const companion = `${template.profile.path}${suffix}`;
-    if (existsSync(companion)) rmSync(companion);
-  }
-  writeFileSync(template.profile.path, template.snapshot);
-  return template.profile.path;
-}
-
-function open(path: string, hooks?: AuthorityWriteCommitHooks): AuthorityDatabase {
-  const database = AuthorityDatabase.open(
-    { path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" },
-    CLOCK,
-    hooks,
-  );
-  databases.push(database);
-  paths.set(database, path);
-  return database;
+async function open(hooks?: AuthorityWriteCommitHooks) {
+  const profile = await createBoundProfileFixture();
+  const { path } = profile;
+  cleanups.push(() => profile.close());
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" }, CLOCK, hooks);
+  cleanups.unshift(() => {
+    releaseSeededWriteOwners(database, NOW);
+    database.close();
+  });
+  return { database, path };
 }
 
 function fence(database: AuthorityDatabase): void {
-  const path = paths.get(database);
+  const path = syntheticDatabasePath(database);
   assert.ok(path);
   seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
   const result = fenceWriteFixture(database, {
@@ -76,17 +57,13 @@ function fence(database: AuthorityDatabase): void {
   assert.equal(result.state, "fenced");
 }
 
-afterEach(() => {
-  for (const database of databases) releaseSeededWriteOwners(database, NOW);
-  for (const database of databases.splice(0)) database.close();
+afterEach(async () => {
+  for (const close of cleanups.splice(0)) await close();
 });
 
-afterAll(async () => {
-  await template?.profile.close();
-});
 describe("atomic write authority commit", () => {
   it.each(["written-at", "output"] as const)("refuses a mismatched confirmation checkpoint %s before settlement", async (field) => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
     const invalid = field === "written-at"
@@ -103,7 +80,7 @@ describe("atomic write authority commit", () => {
   });
 
   it("commits intent, attempt, ledger outbox, and terminal outcome span all-or-none", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const generationBeforeCommit = database.getMeta().authorityGeneration;
     const report = commitHistory(database, ATOMIC_WRITE_COMMIT, atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT));
@@ -126,7 +103,7 @@ describe("atomic write authority commit", () => {
   });
 
   it("selects and counts a committed write through confirmed transaction sources", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const sources = database.authority.confirmedTransactionSources;
     const { system, runId, instance } = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT).transaction;
@@ -149,8 +126,7 @@ describe("atomic write authority commit", () => {
           if (step === failedStep) throw new Error(`injected failure after ${step}`);
         },
       };
-      const path = await databasePath();
-      const database = open(path, hooks);
+      const { database, path } = await open(hooks);
       fence(database);
       const generationBeforeCommit = database.getMeta().authorityGeneration;
 
@@ -172,7 +148,7 @@ describe("atomic write authority commit", () => {
   }
 
   it("rejects mismatched generic outcome and outbox identities before changing authority", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const generationBeforeCommit = database.getMeta().authorityGeneration;
     assert.throws(() => commitHistory(database, {
@@ -191,7 +167,7 @@ describe("atomic write authority commit", () => {
   });
 
   it("rejects mismatched ledger/terminal trace identity before changing authority", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const generationBeforeCommit = database.getMeta().authorityGeneration;
     assert.throws(() => commitHistory(database, {
@@ -204,7 +180,7 @@ describe("atomic write authority commit", () => {
   });
 
   it("rejects ledger subject evidence that disagrees with the fenced subject proof", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     fence(database);
     const generationBeforeCommit = database.getMeta().authorityGeneration;
     assert.throws(() => commitHistory(database, {
@@ -220,7 +196,7 @@ describe("atomic write authority commit", () => {
   });
 
   it("rejects subject-bearing ledger output for an explicitly unscoped fence", async () => {
-    const database = open(await databasePath());
+    const { database } = await open();
     const idempotencyKey = "document-44444444|upload|2026-08-01";
     const idempotencyKeyDigest = deriveIdempotencyKeyDigest("onbase", idempotencyKey);
     const bindingProofDigest = deriveWriteBindingProofDigest(UNSCOPED_PROOF);

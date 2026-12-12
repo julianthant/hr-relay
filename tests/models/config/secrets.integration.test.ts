@@ -1,6 +1,8 @@
 import { createCredentialPersistenceFixtures } from "../../support/helpers/credential-persistence-fixtures.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { randomUUID } from "node:crypto";
+import { restoreNewestPersonBackup } from "../../../src/backend/app/composition/startup-person-stores.js";
+import { AuthorityBackupService } from "../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { executeSettingsCommand } from "../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../src/backend/runs/commands/settings-service.js";
@@ -11,7 +13,7 @@ import { seedInitialSettingsRuntimeConfig } from "../../support/fixtures/operato
 import { NOW } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { default as assert } from "node:assert/strict";
 
-import { copyFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { rmSync } from "node:fs";
 
 import { join } from "node:path";
@@ -50,21 +52,24 @@ describe("SQLite settings authority", () => {
     let restored: AuthorityDatabase | undefined;
     try {
       seedInitialSettingsRuntimeConfig(database, capturedInstantClock(NOW), pair);
-      const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, { primaryDisplay: null }, clock, pair), store);
-      const snapshot = join(profile.stateRoot, "prior.sqlite");
-      await database.backup.onlineBackupTo(snapshot);
+      const settings = (credentials: typeof store) => createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, { primaryDisplay: null }, clock, pair), credentials);
+      const backup = new AuthorityBackupService(profile.admission, database.backup, { directory: join(profile.stateRoot, "backups", "authority") }, clock);
+      assert.equal((await backup.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).state, "verified");
       const revision = store.read().revision;
       const request = { family: "settings", type: "apply-protected-settings", commandId: randomUUID(), requestedAt: "2026-09-06T12:00:00.000Z",
         requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: revision },
         payload: { protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: randomUUID(), entries: { sharepointOnboardingRosterUrl: { set: "https://roster.example.test/synthetic-private-value" } } } };
-      assert.equal(executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID }, settings }, request).state, "applied");
+      assert.equal(executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID }, settings: settings(store) }, request).state, "applied");
       const credentialPath = join(profile.stateRoot, "credentials", "protected.json"), credentialBytes = readFileSync(credentialPath);
-      database.close(); copyFileSync(snapshot, profile.path);
-      restored = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined, store);
+      database.close();
+      const result = await restoreNewestPersonBackup(profile.admission, profile.admission.machine.acquireOfflineMaintenance(), clock);
+      assert.equal(result.state, "restored");
+      const { admission, credentials } = profile.renewAfterRestore();
+      restored = AuthorityDatabase.open(admission, options, clock, undefined, undefined, undefined, credentials);
       assert.equal(restored.authority.commands.get(request.commandId), undefined);
-      assert.equal(store.read().revision, revision + 1);
-      assert.equal(requireSecret("sharepointOnboardingRosterUrl", createCredentialSecretSource(store)), "https://roster.example.test/synthetic-private-value");
-      assert.equal(executeSettingsCommand({ authority: restored, clock, ids: { uuid: randomUUID }, settings }, request).state, "applied");
+      assert.equal(credentials.read().revision, revision + 1);
+      assert.equal(requireSecret("sharepointOnboardingRosterUrl", createCredentialSecretSource(credentials)), "https://roster.example.test/synthetic-private-value");
+      assert.equal(executeSettingsCommand({ authority: restored, clock, ids: { uuid: randomUUID }, settings: settings(credentials) }, request).state, "applied");
       assert.deepEqual(readFileSync(credentialPath), credentialBytes);
     } finally { restored?.close(); database.close(); await profile.close(); }
   });
