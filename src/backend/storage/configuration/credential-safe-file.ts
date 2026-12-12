@@ -32,6 +32,7 @@ export function errorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
+/** Verify each component before descendants; retain identities across every operation. */
 export function noSymlinkAncestry(path: string, identities: Map<string, DirectoryIdentity>): boolean {
   const absolute = resolve(path);
   const root = parse(absolute).root;
@@ -169,22 +170,17 @@ function readCheckedPrivateFile<Result extends { byteLength: number }>(path: str
   }
   let descriptor;
   try { descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (error) {
-    if (nonce && errorCode(error) === "ENOENT") throw new PrivateFileReadTransitionError("credential nonce lock disappeared before open");
-    throw new Error(unavailable, { cause: error });
-  }
+  catch (error) { throw new Error(unavailable, { cause: error }); }
   let descriptorIdentity = pathStatus;
   let result: (Omit<Result, "byteLength"> & { identity: DirectoryIdentity; stat: Stats | BigIntStats }) | undefined;
   let primary: { error: unknown } | undefined;
   try {
     const before = descriptorStatus(descriptor); descriptorIdentity = before;
-    if (nonce && privateFileNumber(before.nlink) === 0) throw new PrivateFileReadTransitionError("credential nonce lock disappeared after open");
     if (!before.isFile() || !allowedLinkCounts.includes(privateFileNumber(before.nlink)) || privatePathRejects(path, before, rule)
       || (lock && before.size > maxBytes)) throw new Error(invalid);
     if (before.size > maxBytes) throw new Error(`document-too-large: credential store ${label} exceeds its private bound`);
     const { byteLength, ...content } = read(descriptor, before.size);
-    const after = descriptorStatus(descriptor), live = nonce ? fileStatus(path, true) : fileStatus(path);
-    if (live === undefined) throw new PrivateFileReadTransitionError("credential nonce lock disappeared during read");
+    const after = descriptorStatus(descriptor), live = fileStatus(path);
     const completeRead = equalByteCount(byteLength, before.size);
     const moved = lock ? "directory-integrity: credential lock moved while it was read" : `directory-integrity: ${label} moved while it was read`;
     const identityChanged = pathStatus.dev !== before.dev || pathStatus.ino !== before.ino
@@ -224,8 +220,11 @@ function readCheckedPrivateFile<Result extends { byteLength: number }>(path: str
 export function createPrivateLock(path: string, credentialDirectory: string, bytes: Uint8Array, verify: () => boolean): boolean {
   let descriptor: number | undefined;
   try {
-    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
-    descriptor = openSync(path, flags, CREDENTIAL_FILE_MODE);
+    descriptor = openSync(
+      path,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      CREDENTIAL_FILE_MODE,
+    );
   } catch (error) {
     if (errorCode(error) !== "EEXIST") throw new Error("credential store lock could not be created", { cause: error });
   }
@@ -318,6 +317,7 @@ export class PrivateFileLockUnavailableError extends Error {
   constructor() { super("private file lock is unavailable"); this.name = "PrivateFileLockUnavailableError"; }
 }
 
+/** Reused checks for one profile operation. Discarded when that operation ends; a nested lock keeps the outer proof. */
 export type OperationProof = {
   active: boolean;
   readonly slots: Map<string, unknown>;
