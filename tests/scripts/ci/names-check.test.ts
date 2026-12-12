@@ -271,6 +271,38 @@ describe("pre-review draft boundaries", () => {
     });
   });
 
+  it.each(["architectureRoot", "testScript"])("requires a declaration when only %s changes", key => {
+    withTask(root => {
+      const path = "docs/guard-inventory.json";
+      const inventory = { architectureRoot: "tests/architecture", testScript: "test:architecture" };
+      commitFiles(root, { [path]: inventory });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [path]: { ...inventory, [key]: "replacement" } });
+      const declaration = `${path} changed ${key}`;
+      const result = draftResult(root, "Closes #2706", [path]);
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim()).toBe(`PR_BODY: missing ${declaration}`);
+      expect(draftResult(root, `Closes #2706\n${declaration}`, [path]).status).toBe(0);
+    });
+  });
+
+  it("ignores a reference destination and multiline title but accepts the same lines in prose", () => {
+    withTask(root => {
+      const path = "tests/architecture/example.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const destination = `[example]:\n${path}\n\nCloses #2706`;
+      const title = `[example]: /example "Title\nCloses #2706\n"\n\n${path}`;
+      const missing = draftResult(root, destination, [path]);
+      expect(missing.status).toBe(1);
+      expect(missing.stderr.trim()).toBe(`PR_BODY: missing ${path}`);
+      const unclosed = draftResult(root, title, [path]);
+      expect(unclosed.status).toBe(1);
+      expect(unclosed.stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+      expect(draftResult(root, `${destination}\n${path}`, [path]).status).toBe(0);
+      expect(draftResult(root, `${title}\nCloses #2706`, [path]).status).toBe(0);
+    });
+  });
+
   it("ignores multiline code spans but accepts a backtick-wrapped filename", () => {
     withTask(root => {
       const path = "tests/architecture/example.ts";
