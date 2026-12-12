@@ -63,6 +63,28 @@ describe("native recovery evidence inventory",()=>{
     expect(inspectStorageRecovery(f.observer,"b".repeat(64)).report.state).toBe("unavailable");
     f.admission.release();expect(()=>f.read()).toThrow(/released/u);
   });
+  it("tracks the private startup receipt and its UUID stage without reporting interrupted recovery",()=>{
+    const f=fixture();
+    const receipt=join(f.root,".startup-inspection.json");
+    const stage=join(f.root,".startup-inspection-11111111-1111-4111-8111-111111111111.tmp");
+    writeFileSync(join(f.root,"state.db"),"authority",{mode:0o600});
+    writeFileSync(receipt,"{}",{mode:0o600});
+    writeFileSync(stage,"{}",{mode:0o600});
+    const first=f.read();
+    expect(first.report).toEqual({state:"clear"});
+    expect(f.read()).toEqual(first);
+    for(const path of [receipt,stage]){
+      const before=f.read();
+      writeFileSync(path,"changed receipt");
+      expect(f.read().identity).not.toBe(before.identity);
+    }
+  });
+  it.each(["symlink","hardlink","directory"])("refuses a startup receipt with unsafe shape: %s",shape=>{
+    const f=fixture(),path=join(f.root,".startup-inspection.json"),source=join(f.root,"other");
+    writeFileSync(source,"{}",{mode:0o600});
+    if(shape==="symlink")symlinkSync(source,path);else if(shape==="hardlink")linkSync(source,path);else mkdirSync(path);
+    expect(f.read().report.state).toBe("unavailable");
+  });
   it("projects the current external operation and its owned staging without granting readiness",()=>{
     const f=fixture(true);writeFileSync(f.staged,Buffer.from("unacknowledged staging bytes"),{mode:0o600});
     const first=f.read();expect(first.report).toEqual({state:"interrupted",findings:[{marker:"authority-restore",state:"interrupted"},{marker:"authority-restore",state:"interrupted"}]});
@@ -71,7 +93,7 @@ describe("native recovery evidence inventory",()=>{
     expect(f.read().identity).not.toBe(first.identity);expect(f.read().report).toEqual({state:"interrupted",findings:[
       {marker:"authority-restore",state:"interrupted"},{marker:"authority-restore",state:"interrupted"},{marker:"authority-restore",state:"interrupted"}]});
   });
-  it.each([".unknown-recovery.json","unowned.sqlite",".restore-not-an-acquisition.sqlite.tmp"])("preserves and refuses unowned evidence without parsing or adopting its bytes: %s",name=>{
+  it.each([".startup-inspection.json.stray",".startup-inspection-invalid.tmp",".unknown-recovery.json","unowned.sqlite",".restore-not-an-acquisition.sqlite.tmp"])("preserves and refuses unowned evidence without parsing or adopting its bytes: %s",name=>{
     const f=fixture();const path=join(f.root,name);writeFileSync(path,"not-json",{mode:0o600});
     expect(f.read().report).toMatchObject({state:"unavailable",findings:[{marker:"unowned-recovery-entry",state:"unavailable"}]});
   });
