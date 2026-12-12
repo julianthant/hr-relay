@@ -1,7 +1,8 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
-import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { measureJournal, referenceLookups } from "../../../support/helpers/backend/sqlite-column-decodes.js";
+import { recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
 import { observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -48,7 +49,8 @@ it("reads continuation issuance for several runs without rescanning the journal 
     h.database.withAuthorityReadSnapshot(() => {
       h.database.dashboard.summaryWorkflows();
       for (const entry of cases) {
-        const audit = h.database.authority.lifecycleJournal.findContinuationIssue(entry.runId, entry.version);
+        const audit = observed.read(() => h.database.authority.lifecycleJournal.findContinuationIssue(entry.runId, entry.version),
+          { commands: [entry.commandId], audits: [entry.commandId] });
         assert.equal(audit?.request.commandId, entry.commandId);
         assert.ok(audit?.result.kind === "run");
         assert.equal(audit.result.runId, entry.runId);
@@ -126,18 +128,7 @@ function lookupRead(journal: AuthorityDatabase["authority"]["lifecycleJournal"],
   };
 }
 
-function unseekedTableReads(plan: readonly string[]): string[] {
-  return plan.filter(line => {
-    const table = /^(?:SCAN|SEARCH) (?:(?:main|history)\.)?(commands|run_references)\b/u.exec(line)?.[1];
-    if (!table) return false;
-    const readsResult = line === `SCAN ${table}` || line.startsWith(`SEARCH ${table} USING AUTOMATIC `);
-    if (readsResult && plan.includes(`CO-ROUTINE ${table}`) &&
-      ["main", "history"].every(schema => plan.some(step => step.startsWith(`SEARCH ${schema}.${table} `)))) return false;
-    return !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line);
-  });
-}
-
-function observeLookups(passes = 1) {
+function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
@@ -145,6 +136,8 @@ function observeLookups(passes = 1) {
   const projectedStatements = new Map<string, StatementSync>();
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
+  const candidates: Record<string, unknown>[] = [];
+  const read = measureJournal(decoded.mock.calls, candidates, fault);
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = hydration.prepare(this, sql);
@@ -164,29 +157,13 @@ function observeLookups(passes = 1) {
         projectedStatements.set(key, statement);
         reads.set(key, (reads.get(key) ?? 0) + 1);
         const rows = all(key, ...parameters);
-        const unique = new Set<string>();
-        for (const row of rows) {
-          assert.ok(typeof row.lookup_json === "string" && typeof row.id === "string");
-          assert.ok(!unique.has(row.id), "each candidate is decoded once per key");
-          unique.add(row.id);
-          hydration.auditIds.add(row.id);
-          projections.push(row.lookup_json);
-          const fields = sql.includes("json_array(id)") ? ["manifestId"] : ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId"];
-          const lookup: unknown = parse(row.lookup_json);
-          assert.ok(lookup && typeof lookup === "object" && fields.some(field => Reflect.get(lookup, field) === key),
-            "a nested reference alone must not reach the lifecycle decoder");
-          if (Reflect.get(lookup, "operation") === "delegation-retry") {
-            const pause = lifecycleCommandId("delegation-manual-pause", row.id);
-            hydration.pauseIds.add(pause);
-            hydration.auditIds.add(pause);
-          }
-        }
+        recordCandidates({ rows, sql, key }, { candidates, projections, hydration, parse });
         return rows;
       };
     }
     return statement;
   });
-  return { reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
+  return { read, reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
     assert.ok(prepareProjection);
     const rows = prepareProjection("EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
     const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
@@ -212,12 +189,15 @@ it("loads no candidates for a missing run and one origin per requested run acros
   try {
     h.database.withAuthorityReadSnapshot(() => {
       h.database.dashboard.summaryWorkflows();
-      assert.equal(journal.findRunOrigin(missing), undefined);
-      assert.equal(journal.findRunOrigin(missing), undefined);
+      assert.equal(observed.read(() => journal.findRunOrigin(missing), { commands: [], audits: [] }), undefined);
+      assert.equal(observed.read(() => journal.findRunOrigin(missing), { commands: [], audits: [] }), undefined);
       assert.equal(observed.projections.length, 0);
       for (const [index, id] of ids.entries()) {
-        assert.deepEqual(journal.findRunOrigin(id), origins[index]);
-        assert.deepEqual(journal.findRunOrigin(id), origins[index]);
+        const origin = origins[index];
+        assert.ok(origin);
+        const selection = { commands: [origin.commandId], audits: [] };
+        assert.deepEqual(observed.read(() => journal.findRunOrigin(id), selection), origin);
+        assert.deepEqual(observed.read(() => journal.findRunOrigin(id), selection), origin);
         assert.equal(observed.projections.length, index + 1);
       }
     });
@@ -295,17 +275,18 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
 it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
   const { f, runs, manifests, retryIds } = await settledRetriedDelegation();
   const journal = f.database.authority.lifecycleJournal;
-  const expected = lookupRead(journal, runs, manifests, retryIds);
+  const reference = referenceLookups(() => lookupRead(journal, runs, manifests, retryIds));
+  const { expected } = reference;
   f.database.dashboard.summaryWorkflows();
   const observed = observeLookups(2);
   try {
     f.database.withAuthorityReadSnapshot(() => {
       f.database.dashboard.summaryWorkflows();
-      const actual = lookupRead(journal, runs, manifests, retryIds);
+      const actual = observed.read(() => lookupRead(journal, runs, manifests, retryIds), reference.first);
       assert.deepEqual(actual, expected);
       const command = actual.invocations[0]; assert.ok(command);
       assert.equal(Reflect.set(command, "recordedAt", "2000-01-01T00:00:00.000Z"), true);
-      assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
+      assert.deepEqual(observed.read(() => lookupRead(journal, runs, manifests, retryIds), reference.second), expected);
     });
     const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(manifest => manifest.manifestId)];
     observed.checkBudget();
@@ -335,7 +316,8 @@ it("reads archived and current lifecycle commands through the attached history i
   const history = copy.database.history.dashboardHistory();
   const runs = [...archivedRuns, current];
   const journal = history.authority.lifecycleJournal;
-  const expected = lookupRead(journal, runs, manifests, retryIds);
+  const reference = referenceLookups(() => lookupRead(journal, runs, manifests, retryIds));
+  const { expected } = reference;
   assert.ok(expected.runs.some(run => run.refreshes.length > 0) && expected.invocations.every(command => command !== undefined));
   assert.ok(expected.runs.at(-1)?.resume !== undefined);
   history.dashboard.summaryWorkflows();
@@ -343,7 +325,7 @@ it("reads archived and current lifecycle commands through the attached history i
   try {
     history.withAuthorityReadSnapshot(() => {
       history.dashboard.summaryWorkflows();
-      assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
+      assert.deepEqual(observed.read(() => lookupRead(journal, runs, manifests, retryIds), reference.first), expected);
       observed.checkArchiveScan();
     });
     assert.ok(observed.statements.length > 0 && observed.statements.every(sql => sql.trim().startsWith("WITH candidates")));
