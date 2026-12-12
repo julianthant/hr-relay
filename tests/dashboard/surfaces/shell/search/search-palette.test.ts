@@ -171,3 +171,29 @@ it("clears the active option when a filter removes every match", async () => {
   await act(async () => filterButton("All").click());
   assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
 });
+
+it("only shows pending run reads on filters that include runs", async () => {
+  const more = vi.fn();
+  await openSearch({ loading: true, more });
+  const pending = () => document.querySelector('[aria-label="Loading runs"]');
+  assert.ok(pending());
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(pending(), null);
+  assert.equal(document.querySelector('[role="status"]')?.textContent, "No matches");
+  await act(async () => { document.querySelector('[role="listbox"]')!.dispatchEvent(new Event("scroll")); });
+  assert.equal(more.mock.calls.length, 0);
+  await act(async () => filterButton("Runs").click());
+  assert.ok(pending());
+});
+
+it("reports each failed source without passing off unavailable results as empty", async () => {
+  await openSearch({ unavailable: "Search unavailable.", sheetsUnavailable: "Library unavailable." });
+  const notices = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(el => el.textContent).join(" ");
+  assert.equal(notices(), "Search unavailable. Library unavailable.");
+  await act(async () => filterButton("Spreadsheets").click());
+  assert.equal(notices(), "Library unavailable.");
+  await act(async () => filterButton("Runs").click());
+  assert.equal(notices(), "Search unavailable.");
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(notices(), "No matches");
+});
