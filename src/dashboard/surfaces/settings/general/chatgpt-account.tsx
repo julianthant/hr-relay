@@ -1,83 +1,16 @@
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useState, type RefObject } from "react";
 import { ExternalLink } from "lucide-react";
 import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, Select, Skeleton, dsIcon } from "../../../ds/ui.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { AssistantAccessModeSchema, type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
+import { useAccountActions, type AccountActions } from "./chatgpt-account-actions-model.js";
 import { ASSISTANT_API_KEY_UNAVAILABLE, CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
 const FIT = "[&_.ds-result-row-value]:max-w-full [&_.ds-result-row-value]:min-w-0 [&_.ds-result-row-side]:max-w-full";
 
-type Pending = "sign-in" | "cancel" | "sign-out";
 type Account = ChatGptAccountSnapshot;
 type Failure = { sentence: string; onClick: () => void };
-type Actions = ReturnType<typeof useAccountActions>;
-
-function useAccountActions(port: ChatGptAccountPort, accountState: Account["state"]) {
-  const [pending, setPending] = useState<Pending>();
-  const [error, setError] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
-  const [disconnectError, setDisconnectError] = useState<string>();
-  const [seenState, setSeenState] = useState(accountState);
-  const mounted = useRef(false);
-  const locked = useRef(false);
-  const actionEpoch = useRef(0);
-  const actionFocus = useRef<HTMLElement | null>(null);
-  const region = useRef<HTMLDivElement>(null);
-  if (seenState !== accountState) {
-    setSeenState(accountState);
-    if (accountState === "signing-in" || accountState === "sign-in-expired") { locked.current = false; setPending(undefined); }
-  }
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (pending !== undefined) return;
-    const previous = actionFocus.current;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
-      region.current?.querySelector<HTMLElement>("a,button:not([data-destructive])")?.focus();
-    }
-    actionFocus.current = null;
-  }, [accountState, pending]);
-  const begin = (action: Pending): number | undefined => {
-    if (locked.current) return undefined;
-    locked.current = true;
-    setPending(action);
-    setError(undefined);
-    return ++actionEpoch.current;
-  };
-  const finish = (request: number) => {
-    if (request !== actionEpoch.current) return;
-    locked.current = false;
-    if (mounted.current) setPending(undefined);
-  };
-  const perform = async (action: "sign-in" | "cancel") => {
-    if (locked.current) return;
-    actionFocus.current = document.activeElement instanceof HTMLElement && region.current?.contains(document.activeElement)
-      ? document.activeElement : null;
-    const request = begin(action);
-    if (request === undefined) return;
-    try {
-      if (action === "sign-in") await port.signIn({ usePlan: true });
-      else await port.cancelSignIn();
-    } catch {
-      if (mounted.current && request === actionEpoch.current) setError(action === "cancel"
-        ? "Sign-in cancellation could not be confirmed. Try again."
-        : ERROR_CATALOG.CHATGPT_CONNECT_FAILED.text);
-    } finally { finish(request); }
-  };
-  const disconnect = async () => {
-    setConfirming(false);
-    const request = begin("sign-out");
-    if (request === undefined) return;
-    setDisconnectError(undefined);
-    try {
-      const code = await port.signOut();
-      if (code !== undefined && mounted.current) setDisconnectError(ERROR_CATALOG[code === "CHATGPT_AUTH_UNAVAILABLE" ? "CHATGPT_DISCONNECT_FAILED" : code].text);
-    } catch {
-      if (mounted.current) setDisconnectError(ERROR_CATALOG.CHATGPT_DISCONNECT_FAILED.text);
-    } finally { finish(request); }
-  };
-  return { pending, error, confirming, setConfirming, disconnectError, mounted, actionFocus, region, perform, disconnect };
-}
+type Actions = AccountActions;
 
 function accountFailure(account: Account, port: ChatGptAccountPort, actions: Actions, flags: { expired: boolean; checkFailed: boolean; held: boolean }): Failure | undefined {
   const refresh = () => { void port.refresh?.(); };

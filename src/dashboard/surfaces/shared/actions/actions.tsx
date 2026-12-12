@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
 import { cn } from "../../../lib/utils.js";
 import { IconActionButton } from "./icon-action-button.js";
-import { FooterActionButton, isToggle, type Flip, type Pressed } from "./footer-action-button.js";
+import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
+import { isToggle } from "./action-toggle-model.js";
 import {
   commandResultTitle,
   type CommandResultFeedEntry,

@@ -43,29 +43,6 @@ type SessionsViewProps = {
   operations?: Readonly<Record<string, SessionPreviewOperation>>;
 };
 
-function useConsoleResize(open: boolean) {
-  const consoleRef = useRef<HTMLElement>(null);
-  const [height, setHeight] = useState(DEFAULT_HEIGHT);
-  const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
-  const [limit, setLimit] = useState(DEFAULT_HEIGHT);
-  useLayoutEffect(() => { if (open) setLimit(maxHeight()); }, [open]);
-  const resize = (next: number) => setHeight(Math.min(maxHeight(), Math.max(MIN_HEIGHT, next)));
-  const drag = (event: PointerEvent<HTMLDivElement>) => {
-    const start = { y: event.clientY, height: consoleRef.current?.offsetHeight ?? height };
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    const move = (moved: globalThis.PointerEvent) => resize(start.height + start.y - moved.clientY);
-    const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); };
-    target.addEventListener("pointermove", move); target.addEventListener("pointerup", end);
-  };
-  const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    resize(event.key === "ArrowUp" ? height + RESIZE_STEP : Math.min(height, consoleRef.current?.offsetHeight || height) - RESIZE_STEP);
-  };
-  return { consoleRef, height, limit, drag, key };
-}
-
 function pendingAddOf(operations: Readonly<Record<string, SessionPreviewOperation>>): PendingAdd | undefined {
   const add = operations.add;
   return add?.state === "pending" && add.request.action === "add" ? add.request : undefined;
@@ -109,7 +86,25 @@ function closeSessions(onOpenChange: (open: boolean) => void) {
 export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: SessionsViewProps) {
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const { consoleRef, height, limit, drag, key } = useConsoleResize(open);
+  const consoleRef = useRef<HTMLElement>(null);
+  const [height, setHeight] = useState(DEFAULT_HEIGHT);
+  const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
+  const [limit, setLimit] = useState(DEFAULT_HEIGHT);
+  useLayoutEffect(() => { if (open) setLimit(maxHeight()); }, [open]);
+  const resize = (next: number) => setHeight(Math.min(maxHeight(), Math.max(MIN_HEIGHT, next)));
+  const drag = (event: PointerEvent<HTMLDivElement>) => {
+    const start = { y: event.clientY, height: consoleRef.current?.offsetHeight ?? height };
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const move = (moved: globalThis.PointerEvent) => resize(start.height + start.y - moved.clientY);
+    const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); };
+    target.addEventListener("pointermove", move); target.addEventListener("pointerup", end);
+  };
+  const key = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    resize(event.key === "ArrowUp" ? height + RESIZE_STEP : Math.min(height, consoleRef.current?.offsetHeight || height) - RESIZE_STEP);
+  };
   const all = data.state === "ready" ? data.workers : [];
   const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
   const pendingAdd = pendingAddOf(operations);

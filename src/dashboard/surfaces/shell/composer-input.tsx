@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Plus, ShieldAlert, Square, X } from 'lucide-react';
 import { Button, FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
-import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useComposer, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
+import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
 import { readAssistantAttachment, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { useAssistantModelChoice, type AssistantModelChoice } from './assistant-approval-model.js';
 import './composer-input.css';
@@ -13,7 +13,7 @@ import { AssistantApprovalModeSchema, type AssistantModelPreferenceView } from '
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
 type Composer = ReturnType<typeof useComposer>;
-type ModelPreference = AssistantModelPreferenceView['preference'];
+type ModelPreference = AssistantModelPreferenceView['preference'] | undefined;
 type MenuShared = Readonly<{ composer: Composer; focusOnClose: RefObject<boolean>; disabledFor: (kind: ComposerMenu) => boolean }>;
 
 function MenuButton({ kind, label, trigger, children, size = 'icon-sm', className, shared }: { kind: ComposerMenu; label: string; trigger: ReactNode; children: ReactNode; size?: 'sm' | 'icon-sm'; className?: string; shared: MenuShared }) {
@@ -24,13 +24,6 @@ function MenuButton({ kind, label, trigger, children, size = 'icon-sm', classNam
       <DropdownMenuGroup>{children}</DropdownMenuGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
-}
-
-function usePickedModel(modelPreference: ModelPreference) {
-  const [picked, setPicked] = useState<AssistantModelPreference>();
-  const [pickedFor, setPickedFor] = useState(modelPreference);
-  if (pickedFor !== modelPreference) { setPickedFor(modelPreference); setPicked(undefined); }
-  return [picked, setPicked] as const;
 }
 
 function modelText(preview: boolean, shown: AssistantModelPreference | undefined, effort: string) {
@@ -56,22 +49,6 @@ function ModelMenu({ shown, saving, text, models, choose, shared }: { shown: Ass
     </DropdownMenuRadioGroup>
   </MenuButton>;
 }
-function useAttachments(composer: Composer) {
-  const [error, setError] = useState<string | null>(null);
-  const [attaching, setAttaching] = useState(false);
-  const sources = useRef(new Map<string, File>());
-  async function attach(load: () => Promise<AssistantFile | null | void>, source?: File, replaces?: string) {
-    setAttaching(true); setError(null);
-    try {
-      const file = await load();
-      if (file) { if (source) sources.current.set(file.id, source); composer.setFiles(files => [...files.filter(existing => existing.id !== file.id && existing.id !== replaces), file]); }
-    }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
-    finally { setAttaching(false); composer.textarea.current?.focus(); }
-  }
-  return { error, attaching, sources, attach };
-}
-
 type Attachments = ReturnType<typeof useAttachments>;
 
 function AttachmentRow({ file, composer, attachments, onAttachFile }: { file: AssistantFile; composer: Composer; attachments: Attachments; onAttachFile: AssistantPorts['onAttachFile'] }) {

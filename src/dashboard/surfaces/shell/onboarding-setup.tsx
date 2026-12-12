@@ -1,8 +1,9 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Check, KeyRound, LoaderCircle } from "lucide-react";
 import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoSummary, useServedDuoSetup, useWaitStage, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { useCloseReenrol, useConfirmation, useReopen } from "./onboarding-setup-model.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
 
@@ -10,62 +11,15 @@ const methods = [["key", "Security key", "Use a security key or passkey with Duo
 const statusLabels = { idle: "Not started", pending: "Waiting for Duo", complete: "Added", unknown: "Not confirmed", unavailable: "Unavailable" } as const;
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
-type Draft = ServedOnboardingPort["onboarding"];
-type Browser = NonNullable<Draft>["browser"];
+type Draft = ServedOnboardingPort extends { onboarding: infer Value } ? Value : never;
+type SetupBrowser = NonNullable<Draft>["browser"];
 type Method = typeof methods[number][0];
 
-function failureCode(error: unknown): string {
-  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN";
-}
-
-function useCloseReenrol(port: ServedOnboardingPort) {
-  const [closing, setClosing] = useState<"complete" | "cancel">();
-  const closeLatch = useRef(false);
-  const [closeFailure, setCloseFailure] = useState<string>();
-  const closeReenrol = async (action: "complete" | "cancel") => {
-    if (closeLatch.current || port.reenrolSwitch?.switching) return;
-    closeLatch.current = true; setClosing(action); setCloseFailure(undefined);
-    try { await port[action](); }
-    catch (error) {
-      setCloseFailure(`${action === "complete" ? "Duo setup not switched" : "Duo setup not cancelled"}. ${operatorFailureSentence(failureCode(error))}`);
-    } finally { closeLatch.current = false; setClosing(undefined); }
-  };
-  return { closing, closeFailure, closeReenrol };
-}
-
-function useReopen(port: ServedOnboardingPort) {
-  const [reopening, setReopening] = useState(false);
-  const [reopenFailure, setReopenFailure] = useState<string>();
-  const reopen = async () => {
-    if (reopening) return;
-    setReopening(true); setReopenFailure(undefined);
-    try { await port.reopenBrowser(); }
-    catch (error) { setReopenFailure(operatorFailureSentence(failureCode(error))); }
-    finally { setReopening(false); }
-  };
-  return { reopening, reopenFailure, reopen };
-}
-
-function useConfirmation(setup: Setup) {
-  const [confirmation, setConfirmation] = useState<DuoConfirmationScope>();
-  const confirming = confirmation !== undefined && setup.matchesConfirmation(confirmation);
-  if (confirmation !== undefined && !confirming) setConfirmation(undefined);
-  const dismiss = () => {
-    if (confirmation !== undefined) setup.dismissConfirmation(confirmation);
-    setConfirmation(undefined);
-  };
-  const confirm = () => {
-    if (confirmation !== undefined) setup.confirm(confirmation);
-    dismiss();
-  };
-  return { confirming, setConfirmation, dismiss, confirm };
-}
-
-function isPreparing(browser: Browser | undefined): boolean {
+function isPreparing(browser: SetupBrowser | undefined): boolean {
   return browser?.state === "opening" || browser?.state === "reopening" || browser?.state === "checking";
 }
 
-function browserNoticeText(browser: Browser | undefined, preparingStage: ReturnType<typeof useWaitStage>): string | undefined {
+function browserNoticeText(browser: SetupBrowser | undefined, preparingStage: ReturnType<typeof useWaitStage>): string | undefined {
   if (browser?.state === "failed") return operatorFailureSentence(browser.code);
   if (browser?.state === "closed") return "The setup browser was closed. Select Reopen to continue.";
   if (!isPreparing(browser)) return undefined;
@@ -140,24 +94,30 @@ function Spinner() {
   return <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />;
 }
 
-function SetupFooter({ port, added, setup, close }: { port: ServedOnboardingPort; added: boolean; setup: Setup; close: ReturnType<typeof useCloseReenrol> }) {
+type Close = ReturnType<typeof useCloseReenrol>;
+
+function ReenrolActions({ port, added, close }: { port: ServedOnboardingPort; added: boolean; close: Close }) {
   const reenrolSwitch = port.reenrolSwitch;
-  const { closing } = close;
-  const switching = closing === "complete" || reenrolSwitch?.switching === true;
-  const closingSetup = closing !== undefined || switching;
-  const feedback = reenrolSwitch?.feedback ?? close.closeFailure;
-  const cancelling = closing === "cancel";
-  return <footer className="setup-footer">{feedback !== undefined && <p role={reenrolSwitch?.waiting ? "status" : "alert"} className="setup-notice" data-tone={reenrolSwitch?.waiting ? "info" : "failure"}>{feedback}</p>}
-    {port.reenrol === true ? <div className="action-row"><Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={cancelling || undefined} onClick={() => void close.closeReenrol("cancel")}>{cancelling && <Spinner />}{cancelling ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined} onClick={() => void close.closeReenrol("complete")}>{switching && <Spinner />}{switching ? "Switching…" : "Use new key"}</Button></div>
+  const switching = close.closing === "complete" || reenrolSwitch?.switching === true;
+  const closingSetup = close.closing !== undefined || switching;
+  const cancelling = close.closing === "cancel";
+  return <div className="action-row"><Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={cancelling || undefined} onClick={() => void close.closeReenrol("cancel")}>{cancelling && <Spinner />}{cancelling ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined} onClick={() => void close.closeReenrol("complete")}>{switching && <Spinner />}{switching ? "Switching…" : "Use new key"}</Button></div>;
+}
+
+function SetupFooter({ port, added, setup, close }: { port: ServedOnboardingPort; added: boolean; setup: Setup; close: Close }) {
+  const waiting = port.reenrolSwitch?.waiting === true;
+  const feedback = port.reenrolSwitch?.feedback ?? close.closeFailure;
+  return <footer className="setup-footer">{feedback !== undefined && <p role={waiting ? "status" : "alert"} className="setup-notice" data-tone={waiting ? "info" : "failure"}>{feedback}</p>}
+    {port.reenrol === true ? <ReenrolActions port={port} added={added} close={close} />
       : <div className="action-row"><Button variant="secondary" size="lg" onClick={() => window.close()}>Close</Button><Button variant={added ? "primary" : "secondary"} size="lg" onClick={() => setup.returnToParent()}>Back to Relay</Button></div>}
   </footer>;
 }
 
-function preparingKey(draft: Draft, browser: Browser | undefined): string | undefined {
+function preparingKey(draft: Draft, browser: SetupBrowser | undefined): string | undefined {
   return isPreparing(browser) && browser !== undefined ? `${draft?.operationId}:${browser.state}:${browser.generation}` : undefined;
 }
 
-function reopenable(browser: Browser | undefined): boolean {
+function reopenable(browser: SetupBrowser | undefined): boolean {
   return browser?.state === "failed" || browser?.state === "closed";
 }
 

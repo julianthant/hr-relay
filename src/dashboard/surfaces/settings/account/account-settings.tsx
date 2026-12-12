@@ -9,7 +9,7 @@ import { readBack } from "../../../app/commands/command-readback.js";
 import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { EditTextDialog, PencilRow, RelayLoginRows, type RelayLogin } from "./account-pencil-rows.js";
-import { sendKeyChange, withPending, type DuoKeysPort, type KeyList, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
+import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
   readonly ucpathUsername?: string;
@@ -87,25 +87,6 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
 
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
 
-function useDuoKeyList(port: DuoKeysPort | undefined) {
-  const [list, setList] = useState<KeyList>();
-  const [readAttempt, retry] = useState(0);
-  const currentOwner = useRef<DuoKeysPort | undefined>(undefined);
-  useEffect(() => {
-    if (port === undefined) return;
-    currentOwner.current = port;
-    let cancelled = false;
-    void port.read().then(snapshot => {
-      if (!cancelled) setList({ owner: port, state: "ready", snapshot });
-    }, () => {
-      if (!cancelled) setList({ owner: port, state: "failed" });
-    });
-    return () => { cancelled = true; currentOwner.current = undefined; };
-  }, [port, readAttempt]);
-  const refresh = () => { setList(undefined); retry(value => value + 1); };
-  return { list, setList, currentOwner, refresh };
-}
-
 function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry }: {
   loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
   setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void;
@@ -131,6 +112,13 @@ function DuoKeyRow({ securityKey, onSelect }: { securityKey: SecurityKey; onSele
     </span>} />;
 }
 
+function setupOpener(onSetup: (() => Promise<string | undefined>) | undefined, toast: ReturnType<typeof useToasts>["toast"]): (() => void) | undefined {
+  if (onSetup === undefined) return undefined;
+  return () => {
+    void onSetup().then(failure => { if (failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
+  };
+}
+
 function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () => Promise<string | undefined> }) {
   const { list, setList, currentOwner, refresh } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
@@ -148,12 +136,11 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
     setPending(current => [...current, next]);
     queued.current = before.then(revision => sendKeyChange(next, revision, { currentOwner, setList, refresh, toast })).finally(() => setPending(current => current.filter(item => item !== next)));
   };
-  const openSetup = onSetup === undefined ? undefined : () => {
-    void onSetup().then(failure => { if (failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
-  };
+  const openSetup = setupOpener(onSetup, toast);
+  const failedRead = state?.state === "failed";
   return <>
-    <div data-settings-path={DUO_SECURITY_TARGET}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={state?.state === "failed" || port === undefined}
-      failedRead={state?.state === "failed"} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} />} /></div>
+    <div data-settings-path={DUO_SECURITY_TARGET}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
+      failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}
       focusFallback={() => setup.current?.focus({ preventScroll: true })} submit={name => change({ owner: dialog.owner, kind: dialog.kind, keyId: dialog.key.id, name }, snapshot.revision)} />}

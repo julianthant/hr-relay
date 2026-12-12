@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { readBack } from "../../../app/commands/command-readback.js";
 import type { DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
@@ -70,4 +70,23 @@ export async function sendKeyChange(change: PendingKey, revision: number, deps: 
   } catch {
     return confirmKeyChange(change, revision, deps);
   }
+}
+
+export function useDuoKeyList(port: DuoKeysPort | undefined) {
+  const [list, setList] = useState<KeyList>();
+  const [readAttempt, retry] = useState(0);
+  const currentOwner = useRef<DuoKeysPort | undefined>(undefined);
+  useEffect(() => {
+    if (port === undefined) return;
+    currentOwner.current = port;
+    let cancelled = false;
+    void port.read().then(snapshot => {
+      if (!cancelled) setList({ owner: port, state: "ready", snapshot });
+    }, () => {
+      if (!cancelled) setList({ owner: port, state: "failed" });
+    });
+    return () => { cancelled = true; currentOwner.current = undefined; };
+  }, [port, readAttempt]);
+  const refresh = () => { setList(undefined); retry(value => value + 1); };
+  return { list, setList, currentOwner, refresh };
 }

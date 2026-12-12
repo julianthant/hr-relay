@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { useEditableSettings } from "./editor/settings-editor-model.js";
+import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
+import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
+import type { SettingsPageProps } from "./settings.js";
+
+type Editor = ReturnType<typeof useEditableSettings>;
+
+export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsPageProps["onExitGuardChange"]) {
+  const [pendingExit, setPendingExit] = useState<(() => void) | undefined>(undefined);
+  const exitFocusTarget = useRef<HTMLElement | null>(null);
+  const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
+  const hasDirtyDraft = totalDirty > 0;
+  useEffect(() => {
+    if (!hasDirtyDraft) return undefined;
+    const preventUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", preventUnload);
+    return () => window.removeEventListener("beforeunload", preventUnload);
+  }, [hasDirtyDraft]);
+  const requestExit = useCallback((proceed: () => void): void => {
+    if (hasDirtyDraft) {
+      exitFocusTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPendingExit(() => proceed);
+      return;
+    }
+    proceed();
+  }, [hasDirtyDraft]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || pendingExit !== undefined) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"]')) return;
+      event.preventDefault();
+      requestExit(onClose);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, pendingExit, requestExit]);
+  useEffect(() => {
+    onExitGuardChange?.(requestExit);
+    return () => onExitGuardChange?.(undefined);
+  }, [onExitGuardChange, requestExit]);
+  const discardAndExit = (): void => {
+    if (pendingExit === undefined) throw new Error("Settings discard was confirmed without a pending exit");
+    exitFocusTarget.current = null;
+    editor.discard();
+    editor.protectedEditor.discard();
+    setPendingExit(undefined);
+    pendingExit();
+  };
+  return { pendingExit, setPendingExit, exitFocusTarget, totalDirty, requestExit, discardAndExit };
+}
+
+type Arrival = Readonly<{ activeId: string | undefined; searchTarget: string | undefined; requestedTarget: string | undefined; backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean }>;
+
+export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold }: Arrival) {
+  const [searchVisit, setSearchVisit] = useState(0);
+  const scrollPositions = useRef(new Map<string, number>());
+  const target = selected?.target;
+  const searchContext = useMemo(() => ({ target, visit: searchVisit }), [target, searchVisit]);
+  useEffect(() => {
+    const element = content.current;
+    if (!element || activeId === undefined) return;
+    if (searchTarget === undefined) element.scrollTop = scrollPositions.current.get(activeId) ?? 0;
+    const remember = () => scrollPositions.current.set(activeId, element.scrollTop);
+    element.addEventListener("scroll", remember, { passive: true });
+    return () => { element.removeEventListener("scroll", remember); };
+  }, [content, activeId, searchTarget, searchVisit]);
+  useSettingsSearchArrival(content, { target, visit: searchVisit, section: activeId, label: selected?.label, hold });
+  useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);
+  return { searchContext, onVisit: () => setSearchVisit(visit => visit + 1) };
+}

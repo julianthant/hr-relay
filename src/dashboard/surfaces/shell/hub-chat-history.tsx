@@ -4,7 +4,8 @@ import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, In
 import { useDashboardClient } from "../../state/client-context.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
 import { chatAge, chatListView } from "./hub-shell-model.js";
-import type { ChatEditing, ChatModel, Editing, HistoryList, HubShellProps } from "./hub-shell.js";
+import type { ChatEditing, ChatModel, Editing, HistoryList } from "./hub-shell-body-model.js";
+import type { HubShellProps } from "./hub-shell.js";
 
 const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
 

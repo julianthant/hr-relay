@@ -27,7 +27,7 @@ export type ServedAccount = {
 };
 type ProblemState = "failed" | "refused" | "uncertain";
 
-export const MAX_TIMER_MS = 2_147_483_647;
+const MAX_TIMER_MS = 2_147_483_647;
 
 export function createServedAccount(input: Pick<ServedAccount, "client" | "open" | "nowMs" | "expiry" | "queryStatus" | "refresh">): ServedAccount {
   return { ...input, listeners: new Set(), snapshot: { state: "loading" }, resource: { state: "loading" }, epoch: 0, disposed: false, busy: false, loaded: false,
@@ -42,7 +42,7 @@ export function isCurrent(m: ServedAccount, request: number): boolean {
   return !m.disposed && request === m.epoch;
 }
 
-export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountState> {
+export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountView> {
   return (await m.queryStatus()).account;
 }
 

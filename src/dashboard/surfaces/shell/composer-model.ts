@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
-import type { AssistantApprovalMode } from '../../../models/dashboard/assistant.js';
+import type { AssistantApprovalMode, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
+import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
 export const ASSISTANT_MODEL = 'GPT-6.1 Sol';
 export const ASSISTANT_APPROVALS = {
@@ -61,7 +62,7 @@ function useSettlement({ settlementKey, text, files, clear }: Settlement) {
     settled.current = settlementKey;
     const sent = submitted.current; submitted.current = undefined;
     if (sent && sent.version === draftVersion.current && sent.text === text && sent.files === files) clear();
-  }, [settlementKey, text, files]);
+  }, [settlementKey, text, files, clear]);
   return { draftVersion, submitted };
 }
 
@@ -80,7 +81,8 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
   const fileInput = useRef<HTMLInputElement>(null);
   const popup = useComposerPopup(menu);
   const sending = useRef(false);
-  const { draftVersion, submitted } = useSettlement({ settlementKey, text, files, clear: () => { setText(''); setFiles([]); setMenu(null); } });
+  const clear = useCallback(() => { setText(''); setFiles([]); setMenu(null); }, []);
+  const { draftVersion, submitted } = useSettlement({ settlementKey, text, files, clear });
   async function send() {
     if (!text.trim() || sending.current) return;
     sending.current = true;
@@ -95,4 +97,29 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
     } finally { sending.current = false; }
   }
   return { text, setText, files, setFiles, effort, approvalMode, setApprovalMode, menu, setMenu, textarea, fileInput, popup, send };
+}
+
+export function usePickedModel(modelPreference: AssistantModelPreferenceView['preference'] | undefined) {
+  const [picked, setPicked] = useState<AssistantModelPreference>();
+  const [pickedFor, setPickedFor] = useState(modelPreference);
+  if (pickedFor !== modelPreference) { setPickedFor(modelPreference); setPicked(undefined); }
+  return [picked, setPicked] as const;
+}
+
+type Composer = ReturnType<typeof useComposer>;
+
+export function useAttachments(composer: Composer) {
+  const [error, setError] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const sources = useRef(new Map<string, File>());
+  async function attach(load: () => Promise<AssistantFile | null | void>, source?: File, replaces?: string) {
+    setAttaching(true); setError(null);
+    try {
+      const file = await load();
+      if (file) { if (source) sources.current.set(file.id, source); composer.setFiles(files => [...files.filter(existing => existing.id !== file.id && existing.id !== replaces), file]); }
+    }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
+    finally { setAttaching(false); composer.textarea.current?.focus(); }
+  }
+  return { error, attaching, sources, attach };
 }

@@ -4,8 +4,8 @@ import { IconActionButton } from "./icon-action-button.js";
 import { dsIcon } from "../../../ds/ui.js";
 import type { ActionDescriptorWire, ActionIconKey, ActionIntent } from "../../../../models/dashboard/actions.js";
 import type { ActionTarget, DashboardActionHandler } from "./actions.js";
+import { isToggle } from "./action-toggle-model.js";
 
-type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
 export type Pressed = { key: string; version: number } | null;
 export type Flip = { runId: string; command: string; version: number; queued: boolean; confirmed: boolean } | null;
 type Press = Readonly<{ key: string; runId: string; version: number }>;
@@ -39,11 +39,7 @@ const CANCEL_TREE_KEY = "cancel-tree";
 const CANCEL_TREE_TITLE =
   "Cancels this group, its delegated review and every member. Final — there is no undo.";
 
-export function isToggle(action: ActionDescriptorWire): action is CommandAction {
-  return action.kind === "command" && (action.command === "pause" || action.command === "resume");
-}
-
-const unconfirmedCommand = (action: ActionDescriptorWire): action is CommandAction => action.kind === "command" && !action.confirm;
+const unconfirmedCommand = (action: ActionDescriptorWire): boolean => action.kind === "command" && !action.confirm;
 
 function shownAction(action: ActionDescriptorWire, isFlipped: boolean): { key: string; label: string; icon?: ActionIconKey } {
   if (!isFlipped) return { key: action.key, label: action.label, icon: action.icon };

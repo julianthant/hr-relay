@@ -116,12 +116,6 @@ function settlementKey(served: Served): string | undefined {
   return served.state.messages.findLast(message => message.role === 'assistant' && (served.queue === undefined || message.id.startsWith('assistant-')))?.id;
 }
 
-function useAutomaticTitle(served: Served, title: string | undefined, onAutomaticTitle: ((title: string) => void) | undefined): void {
-  const firstPrompt = served.state.messages.find(message => message.role === 'operator')?.text;
-  const settled = served.state.messages.some(message => message.role === 'assistant') === true;
-  useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
-}
-
 function PanelComposer({ served, model, loading, draft, modelPreference, initialText, onSend, stopTurn, attaches }: {
   served: Served; model: Model; loading: boolean; draft: ComposerDraftPort | undefined; modelPreference: AssistantModelPreferenceView['preference'] | undefined;
   initialText: string; onSend: (value: ComposerValue) => Promise<boolean>; stopTurn: (() => void) | undefined; attaches: boolean;
@@ -148,7 +142,9 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
   useLayoutEffect(() => { const element = model.transcript.current; if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight; }, [conversation, served.state, model.transcript]);
-  useAutomaticTitle(served, title, onAutomaticTitle);
+  const firstPrompt = served.state.messages.find(message => message.role === 'operator')?.text;
+  const settled = served.state.messages.some(message => message.role === 'assistant');
+  useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
   const turn = served.state.turn;
   const queue = served.queue;
   const activeId = served.state.turnQueue?.activeId;

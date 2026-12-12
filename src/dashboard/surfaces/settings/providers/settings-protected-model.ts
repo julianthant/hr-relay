@@ -57,6 +57,12 @@ function useProtectedAutosave(input: ProtectedInput, drafts: Drafts, held: boole
   }, [available, draft, errors, held, failedNames, input.readReady]);
 }
 
+function holdRetained(retained: ReturnType<typeof retainedProtectedAttempt>, pending: RefObject<string | undefined>, attemptScope: RefObject<CommandExecutionScope | undefined>): void {
+  if (retained === undefined) return;
+  if (pending.current === undefined && retained.request.family === "settings" && retained.request.type === "apply-protected-settings") pending.current = retained.request.commandId;
+  if (attemptScope.current === undefined) attemptScope.current = retained.scope;
+}
+
 export function useProtectedSettings(input: ProtectedInput) {
   const binding = useDashboardCommandBinding();
   const live = useRef(true);
@@ -69,8 +75,7 @@ export function useProtectedSettings(input: ProtectedInput) {
   const attemptScope = useRef<CommandExecutionScope | undefined>(undefined);
   const readingBack = useRef<string | undefined>(undefined);
   const retained = retainedProtectedAttempt(binding);
-  if (pending.current === undefined && retained?.request.family === "settings" && retained.request.type === "apply-protected-settings") pending.current = retained.request.commandId;
-  if (attemptScope.current === undefined && retained !== undefined) attemptScope.current = retained.scope;
+  holdRetained(retained, pending, attemptScope);
   const available = input.document?.protectedSettings;
   const drafts = useProtectedDrafts({ input, busy, pending, setSave });
   const context: ProtectedSaveContext = { binding, input, live, pending, readingBack, setSave, clearDraft: drafts.clearDraft, setFailedNames: drafts.setFailedNames };

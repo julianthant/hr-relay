@@ -77,5 +77,5 @@ export function useSettingsRefresh(client: Client, acceptance: Acceptance) {
       if (publish && generation.current === request) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
-  }, [client, request, resource, setEditor]);
+  }, [client, lifecycle, request, generation, visitRead, resource, setEditor, setReadProblem]);
 }

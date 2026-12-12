@@ -46,7 +46,7 @@ function useRequestLifecycle(client: Client, binding: DashboardCommandBinding | 
       controller.abort();
     };
   }, [request, commandOwner]);
-  return { request, commandOwner, generation, acceptedRequest, currentRequest, commandLife, visitRead };
+  return useMemo(() => ({ request, commandOwner, generation, acceptedRequest, currentRequest, commandLife, visitRead }), [request, commandOwner]);
 }
 
 function useStreamedRows(binding: DashboardCommandBinding | undefined) {
@@ -62,16 +62,17 @@ function useStreamedRows(binding: DashboardCommandBinding | undefined) {
   return { streamed, stream, rowWaiters: rowWaiters.current };
 }
 
-type AutosaveInput = Readonly<{ ready: boolean; draft: SettingsDraft; saveAtOnce: RefObject<boolean>; submit: () => void; deps: readonly unknown[] }>;
+type AutosaveInput = Readonly<{ ready: boolean; draft: SettingsDraft; saveAtOnce: RefObject<boolean>; submit: () => void;
+  editor: EditableSettingsState; invalid: boolean; readProblem: string | undefined; readReady: boolean; saving: boolean }>;
 
-function useAutosave({ ready, draft, saveAtOnce, submit, deps }: AutosaveInput): void {
+function useAutosave({ ready, draft, saveAtOnce, submit, editor, invalid, readProblem, readReady, saving }: AutosaveInput): void {
   const autosave = useEffectEvent(submit);
   useEffect(() => {
     if (!ready || Object.keys(draft).length === 0) return;
     if (saveAtOnce.current) { autosave(); return; }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);
-  }, [draft, ...deps]);
+  }, [ready, draft, saveAtOnce, editor, invalid, readProblem, readReady, saving]);
 }
 
 function useStreamAcceptance(streamed: ReturnType<typeof useStreamedRows>["streamed"], editorState: EditableSettingsState["state"], acceptance: Acceptance, keepProtected: (document: EditableSettingsWire) => EditableSettingsWire): void {
@@ -82,7 +83,7 @@ function useStreamAcceptance(streamed: ReturnType<typeof useStreamedRows>["strea
     const shown = resource.snapshot().value;
     if (shown === undefined ? editorState !== "failed" : document.revision <= shown.revision) return;
     acceptFor(acceptance, request, keepProtected(document));
-  }, [streamed, request, resource, editorState, setEditor, keepProtected]);
+  }, [streamed, request, generation, acceptance, resource, editorState, setEditor, keepProtected]);
 }
 
 function useEditorReads(input: EditorInput) {
@@ -95,7 +96,7 @@ function useEditorReads(input: EditorInput) {
   const streamUnavailable = streamed?.unavailable === true;
   const editor = useMemo<EditableSettingsState>(() => streamUnavailable && shownEditor.state === "loading"
     ? { state: "failed", message: failureText("SETTINGS_INITIAL_READ_UNAVAILABLE") } : shownEditor, [streamUnavailable, shownEditor]);
-  const acceptance: Acceptance = { lifecycle, resource, setEditor, setReadProblem };
+  const acceptance = useMemo<Acceptance>(() => ({ lifecycle, resource, setEditor, setReadProblem }), [lifecycle, resource, setEditor]);
   const refresh = useSettingsRefresh(client, acceptance);
   useEffect(() => {
     let active = true;
@@ -165,7 +166,7 @@ export function useEditableSettings(input: EditorInput) {
     try { void save.perform(ordinaryCommand(binding, editor.document, leaves, draft), draft); } catch { save.failed(draft); }
   };
   useAutosave({ ready: readReady && editor.state === "loaded" && !save.saving && readProblem === undefined && !invalid, draft, saveAtOnce: drafts.saveAtOnce, submit,
-    deps: [editor, invalid, readProblem, readReady, save.saving] });
+    editor, invalid, readProblem, readReady, saving: save.saving });
   const onFieldBlur = (event: SettingsBlurEvent): void => {
     const path = blurredSettingsPath(event);
     if (path === undefined) return;
