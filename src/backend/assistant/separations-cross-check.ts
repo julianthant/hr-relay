@@ -155,7 +155,7 @@ type CheckInput = Readonly<{
   assertOwner(): void;
   progress(completed: number): void;
 }>;
-function admittedRow(admitted: RunRecord, members: Map<string, CrossCheckRow[]>) {
+function admittedRow(admitted: RunRecord, members: Map<string, CrossCheckRow>) {
   const parsed = UcpathCheckInput.safeParse(admitted.input.parsed.value);
   const row = parsed.success ? members.get(parsed.data.emplId) : undefined;
   if (row === undefined || admitted.envelope.workflow !== "ucpath-check" || admitted.envelope.dryRun) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
@@ -163,7 +163,7 @@ function admittedRow(admitted: RunRecord, members: Map<string, CrossCheckRow[]>)
   return row;
 }
 
-async function observeCheck(input: CheckInput, admitted: RunRecord, members: Map<string, CrossCheckRow[]>, counts: { completed: number; stopUnconfirmed: number }): Promise<CrossCheckObservation | undefined> {
+async function observeCheck(input: CheckInput, admitted: RunRecord, members: Map<string, CrossCheckRow>, counts: { completed: number; stopUnconfirmed: number }): Promise<CrossCheckObservation | undefined> {
   const { runs, signal, operatorStopped } = input;
   const row = admittedRow(admitted, members);
   const runId = admitted.envelope.runId;

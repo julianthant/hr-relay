@@ -45,7 +45,7 @@ function settlement(ctx: ActiveTurn, turn: Turn) {
   const unavailable = (code: AssistantFailureCode): AssistantM1RespondEnvelope => ({ kind: "delivery", acceptedTurn: attempt.acceptedTurn, usage,
     receipt: { conversationId, messageId, ordinal: attempt.ordinal, revision: observedRevision, delivery: "delivery-unknown" }, history: { state: "unavailable", code } });
   return { ctx, turn, usage, attempt, chainPreview, readback, unavailable,
-    get settled() { return settled; }, commit(revision: number) { settled = true; observedRevision = revision; } };
+    get settled() { return settled; }, markSettled(revision: number) { settled = true; observedRevision = revision; } };
 }
 
 type Settlement = ReturnType<typeof settlement>;
@@ -83,7 +83,7 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
     issueProposals(state, outcome, reply, settledRevision);
     return settledRevision;
   });
-  state.commit(revision);
+  state.markSettled(revision);
   return reason;
 }
 

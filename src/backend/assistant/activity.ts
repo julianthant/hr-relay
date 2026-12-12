@@ -53,6 +53,14 @@ type ActivityContext = ReturnType<typeof activityLabels> & {
   since: string;
 };
 
+function actionStatus(state: AssistantActionRecord["state"], proposed: boolean, applied: boolean) {
+  if (proposed) return "proposed";
+  if (state === "cancelled") return "declined";
+  if (state === "unknown") return "unknown";
+  if (state === "settled") return applied ? "approved" : "refused";
+  return "reviewed";
+}
+
 function actionRow(ctx: ActivityContext, action: AssistantActionRecord, proposed: boolean, message: { id: string; at: string }): ActivityRow[] {
   const { options, actionLabel, authority: { runs } } = ctx;
   if (action.binding.profileId !== options.database.getMeta().profileId) throw new Error("assistant-activity-action-profileId-mismatch");
@@ -61,8 +69,7 @@ function actionRow(ctx: ActivityContext, action: AssistantActionRecord, proposed
   const affectedRuns = !proposed && applied ? result.affectedTargets.filter(target => target.family === "run") : [];
   const runId = command.family === "run" ? command.target.runId : affectedRuns.length === 1 ? affectedRuns[0]?.runId : undefined;
   const run = runId === undefined ? undefined : runs.get(runId);
-  const status = proposed ? "proposed" : action.state === "cancelled" ? "declined"
-    : action.state === "unknown" ? "unknown" : action.state === "settled" ? applied ? "approved" : "refused" : "reviewed";
+  const status = actionStatus(action.state, proposed, applied);
   return [{ ...message, label: `${statusLabel[status]}: ${actionLabel(action, run)}`, action: command.type, status,
     ...(run === undefined ? {} : { target: runTarget(run) }) }];
 }
@@ -107,7 +114,7 @@ function appendProposals(ctx: ActivityContext, rows: ActivityRow[]) {
 type ProposalActivity = ReturnType<ActivityContext["authority"]["assistantProposals"]["forActivity"]>[number];
 function appendDecision(ctx: ActivityContext, rows: ActivityRow[], decision: {
   id: string; results: ProposalActivity["rows"]; answeredAt: string; operation: ProposalActivity["snapshot"]["rows"][number]["operation"];
-  label(run: RunRecord | undefined): string; source: RunRecord | undefined; action: ActivityRow["action"];
+  label: (run: RunRecord | undefined) => string; source: RunRecord | undefined; action: ActivityRow["action"];
 }) {
   const { id, results, answeredAt, operation, label, source, action } = decision;
   const { runs } = ctx.authority;

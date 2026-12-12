@@ -171,16 +171,16 @@ function remainingEntries(flow: Flow, operation: Extract<AssistantChainOperation
 
 function startInput(flow: Flow, operation: Extract<AssistantChainOperation, { kind: "start" }>, files: ReturnType<typeof completedFiles>) {
   const { chain, local, draftParts } = flow;
-  const { completedAttachments, completedFileDigests } = files;
   const source = Array.isArray(operation.entries) ? undefined : chain.steps[operation.entries.peopleFrom - 1];
   const completed = source === undefined ? undefined : notes(source, "done");
   const remaining = remainingEntries(flow, operation, files);
+  const people = completed?.phase === "done" ? completed.people : undefined;
   const entries = remaining !== undefined ? remaining.map(entry => expand(entry, local.references))
-    : completed?.phase === "done" ? completed.people?.map(entry => reference(entry, local.references)) : undefined;
-  if (entries?.length === 0 && (completedAttachments.size > 0 || completedFileDigests.size > 0)) return undefined;
+    : people?.map(entry => reference(entry, local.references));
+  if (entries?.length === 0 && (files.completedAttachments.size > 0 || files.completedFileDigests.size > 0)) return undefined;
   if (entries === undefined || entries.length === 0) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "No people were found for this step.");
-  if (completed?.phase === "done" && completed.people !== undefined) draftParts.push({
-    kind: "bullets", items: completed.people.map(person => [{ kind: "value", value: person.display }]),
+  if (people !== undefined) draftParts.push({
+    kind: "bullets", items: people.map(person => [{ kind: "value", value: person.display }]),
   });
   return { workflow: operation.workflow, entries, dryRun: operation.dryRun };
 }
