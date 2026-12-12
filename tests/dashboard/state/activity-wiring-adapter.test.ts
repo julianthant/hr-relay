@@ -9,7 +9,9 @@ import { buildActivityVolumeBoundarySkeleton } from "../../../src/rules/activity
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import { LocalDateSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { projectActivityPopulation, projectActivityBrowse, useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { projectActivityPopulation } from "../../../src/dashboard/state/activity-population.js";
+import { projectActivityBrowse } from "../../../src/dashboard/state/activity-browse.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -105,9 +107,7 @@ it("combines failure codes across workflows for the global most common failure",
   const reportDigest = sha256Hex(canonicalJsonStringify(report));
   const selected = ActivityPopulationSelectionSchema.parse({ ...base, report: { ...report, snapshot: { ...reportSnapshot, reportDigest } }, successfulTiming,
     snapshot: { ...base.snapshot, reportDigest, populationDigest: sha256Hex(canonicalJsonStringify({ population: base.population, successfulTiming })) } });
-
   const projected = projectActivityPopulation(selected);
-
   assert.deepEqual(projected.failures, [{ label: "A", runs: 5 }, { label: "B", runs: 4 }]);
   assert.deepEqual(selected.report.failures.map(row => [row.workflowId, row.code, row.runs]), [["one", "A", 3], ["two", "A", 2], ["three", "B", 4]]);
   const host = document.createElement("div"); const root = createRoot(host);
@@ -123,11 +123,11 @@ it("uses authoritative page rows once and refuses fixture logs for served identi
   const selected = selection(Array.from({ length: 21 }, () => ({ status: "done" as const, durationMs: 1000 })));
   const client = clientOf(selected);
   const browse = browseResult(selected, { metric: "completed", page: 1, sort: { column: "duration", direction: "descending" } });
-  const result = await projectActivityBrowse(client, selected, browse, sources, new AbortController().signal);
+  const result = await projectActivityBrowse(client, { selection: selected, result: browse, sources }, new AbortController().signal);
   assert.equal(result.state, "loaded"); if (result.state !== "loaded") throw new Error("loaded expected");
   assert.equal(result.totalMatches, 21); assert.equal(result.start, 20); assert.equal(result.rows.length, 1);
   const run = selected.population[0];
-  const refused = await projectActivityBrowse(client, selected, browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources, new AbortController().signal);
+  const refused = await projectActivityBrowse(client, { selection: selected, result: browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources }, new AbortController().signal);
   assert.deepEqual(refused, { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text });
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
 });
@@ -283,7 +283,7 @@ it("refuses a served detail without exact day membership before reading any logs
   const client = clientOf(selected);
   client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_START_PICKER_DAY_WIRE, queueSurfaces: [] }));
   const run = selected.population[0];
-  await assert.rejects(projectActivityBrowse(client, selected, browseResult(selected, { metric: "completed", page: 0, run: run.runId }), { fixture: "served" }, new AbortController().signal), /The Analytics selection is out of date\. Select the period again\./u);
+  await assert.rejects(projectActivityBrowse(client, { selection: selected, result: browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources: { fixture: "served" } }, new AbortController().signal), /The Analytics selection is out of date\. Select the period again\./u);
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
 });
 
@@ -324,8 +324,8 @@ it("opens registered and retained Logs from the same report and labels the retai
   assert.deepEqual(summary.analytics?.workflows.map(row => row.label), [registeredLabel, UNAVAILABLE_WORKFLOW_LABEL]);
   for (const [index, run] of selected.population.entries()) {
     const label = index === 0 ? registeredLabel : UNAVAILABLE_WORKFLOW_LABEL;
-    const result = await projectActivityBrowse(client, selected,
-      browseResult(selected, { metric: "completed", page: 0, workflow: run.workflowId, run: run.runId }), policy, signal);
+    const result = await projectActivityBrowse(client, { selection: selected,
+      result: browseResult(selected, { metric: "completed", page: 0, workflow: run.workflowId, run: run.runId }), sources: policy }, signal);
     assert.ok(result.state === "loaded");
     assert.equal(result.workflowLabel, label);
     assert.equal(result.rows[0]?.workflowLabel, label);

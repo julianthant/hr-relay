@@ -18,7 +18,7 @@ import { rerunAction, type LogSelection } from "./log-selection-model.js";
 import { pauseTimeline, runStatusTimeline } from "./log-timeline-model.js";
 import { withoutRepeatedFacts } from "./log-feed-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
 import { RunStateChips, StartedByLine } from "../run-state-chips.js";

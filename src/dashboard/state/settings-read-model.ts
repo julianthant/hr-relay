@@ -2,7 +2,7 @@ import { useMemo, useRef } from "react";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { SETTINGS_READ_DEADLINE_MS, readWithDeadline } from "../client/read-deadline.js";
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { useDashboardCommandBinding } from "./client-context.js";
+import { useDashboardCommandBinding } from "./client-context-model.js";
 import { onKeptResultsDropped } from "./async-resource.js";
 
 export class SettingsReadSuperseded extends Error {}

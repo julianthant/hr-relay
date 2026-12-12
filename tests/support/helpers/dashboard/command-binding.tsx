@@ -4,7 +4,8 @@ import { FrontendBootstrapWireSchema } from "../../../../src/models/dashboard/bo
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { serverLocalDay } from "../../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { useMemo, type ReactNode } from "react";
-import { DashboardCommandBindingProvider, useDashboardClient, useDashboardCommandExecutor } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
+import { useDashboardClient, useDashboardCommandExecutor } from "../../../../src/dashboard/state/client-context-model.js";
 import type { DashboardAuthority } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import { FIXTURE_BOOTSTRAP } from "../../fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../fixtures/dashboard/fixture-queue.js";

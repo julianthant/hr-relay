@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import { observeAsyncResource, LOADING, type AsyncResource } from "./async-resource.js";
-import { useDashboardClient } from "./client-context.js";
+import { useDashboardClient } from "./client-context-model.js";
 import { readWithDeadline } from "../client/read-deadline.js";
 
 /** A startup read that has not answered by now fails into its notice instead of holding the loader. */

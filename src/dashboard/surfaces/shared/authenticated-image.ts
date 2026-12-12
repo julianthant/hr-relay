@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useOptionalDashboardClient } from "../../state/client-context.js";
+import { useOptionalDashboardClient } from "../../state/client-context-model.js";
 
 export type AuthenticatedImage = Readonly<{ src: string | undefined; failed: boolean }>;
 type Settled = Readonly<{ source: string; attempt: number; url?: string; failed?: true }>;
