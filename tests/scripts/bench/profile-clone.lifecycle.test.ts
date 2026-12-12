@@ -76,52 +76,60 @@ it("rejects #2517 c711cbfdb2 retention after a failed timing gate with verified 
   expect(() => requireReleased(root.path)).toThrow("private copy retained after verified shutdown");
 });
 
-it.each(["pass", "failed gate", "rebase failure", "child error", "spawn failure"] as const)(
-  "checks read clone custody through launcher and child for %s", async outcome => {
-    using root = syntheticRoot();
-    const failure = new Error(outcome);
-    const child = Object.assign(new EventEmitter(), { pid: outcome === "spawn failure" ? undefined : 123 });
-    const run = vi.fn(async (workspace: string) => {
-      expect(bench.rebase).toHaveBeenCalledWith(expect.objectContaining({ workspace, owner: "bench-clone" }));
-      return outcome !== "failed gate";
-    });
-    const send = vi.fn((message: unknown, done: (error: null) => void) => {
-      child.emit("message", message);
-      done(null);
-    });
-    vi.stubGlobal("process", Object.create(process, {
-      send: { value: send }, exitCode: { value: undefined, writable: true },
-    }));
-    if (outcome === "rebase failure") bench.rebase.mockImplementationOnce(() => { throw failure; });
-    bench.spawn.mockImplementationOnce((_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
-      bench.workspace = options.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
-      expect(options.env[RUNTIME_PROFILE_ENV]).toBe("development");
-      expect(options.env.BENCH_PARENT_ONLY).toBeUndefined();
-      expect(bench.workspace).toMatch(/relay-bench-run-/u);
-      if (outcome === "child error" || outcome === "spawn failure") {
-        queueMicrotask(() => child.emit("error", failure));
-      } else {
-        void runReadBenchOnClone("development", "synthetic", run).then(
-          () => child.emit("close", process.exitCode, null),
-          error => child.emit("close", error === failure ? 1 : 2, null),
-        );
-      }
-      return child;
-    });
-    const result = runReadBenchOnClone("development", "synthetic", run);
-    if (outcome === "child error" || outcome === "spawn failure") await expect(result).rejects.toBe(failure);
-    else {
-      await result;
-      const code = outcome === "pass" ? 0 : 1;
-      expect(process.exitCode).toBe(code);
-      if (outcome !== "rebase failure") expect(send).toHaveBeenCalledWith({ kind: "read-bench-closed", code }, expect.any(Function));
+const existingOutcomes = ["pass", "failed gate", "rebase failure", "spawn failure"] as const;
+
+async function checkReadClone(outcome: typeof existingOutcomes[number] | "child error") {
+  using root = syntheticRoot();
+  const failure = new Error(outcome);
+  const child = Object.assign(new EventEmitter(), { pid: outcome === "spawn failure" ? undefined : 123 });
+  const run = vi.fn(async (workspace: string) => {
+    expect(bench.rebase).toHaveBeenCalledWith(expect.objectContaining({ workspace, owner: "bench-clone" }));
+    return outcome !== "failed gate";
+  });
+  const send = vi.fn((message: unknown, done: (error: null) => void) => {
+    child.emit("message", message);
+    done(null);
+  });
+  vi.stubGlobal("process", Object.create(process, {
+    send: { value: send }, exitCode: { value: undefined, writable: true },
+  }));
+  if (outcome === "rebase failure") bench.rebase.mockImplementationOnce(() => { throw failure; });
+  bench.spawn.mockImplementationOnce((_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    bench.workspace = options.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+    expect(options.env[RUNTIME_PROFILE_ENV]).toBe("development");
+    expect(options.env.BENCH_PARENT_ONLY).toBeUndefined();
+    expect(bench.workspace).toMatch(/relay-bench-run-/u);
+    if (outcome === "child error" || outcome === "spawn failure") {
+      queueMicrotask(() => child.emit("error", failure));
+    } else {
+      void runReadBenchOnClone("development", "synthetic", run).then(
+        () => child.emit("close", process.exitCode, null),
+        error => child.emit("close", error === failure ? 1 : 2, null),
+      );
     }
-    expect(bench.spawn).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledTimes(Number(outcome === "pass" || outcome === "failed gate"));
-    if (outcome === "rebase failure" || outcome === "child error") {
-      expect(send).not.toHaveBeenCalled();
-      expect(existsSync(`${bench.workspace}.retained.json`)).toBe(true);
-      expect(existsSync(String(bench.workspace))).toBe(true);
-    } else requireReleased(root.path);
-  },
-);
+    return child;
+  });
+  const result = runReadBenchOnClone("development", "synthetic", run);
+  if (outcome === "child error" || outcome === "spawn failure") await expect(result).rejects.toBe(failure);
+  else {
+    await result;
+    const code = outcome === "pass" ? 0 : 1;
+    expect(process.exitCode).toBe(code);
+    if (outcome !== "rebase failure") expect(send).toHaveBeenCalledWith({ kind: "read-bench-closed", code }, expect.any(Function));
+  }
+  expect(bench.spawn).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(Number(outcome === "pass" || outcome === "failed gate"));
+  if (outcome === "rebase failure" || outcome === "child error") {
+    expect(send).not.toHaveBeenCalled();
+    expect(existsSync(`${bench.workspace}.retained.json`)).toBe(true);
+    expect(existsSync(String(bench.workspace))).toBe(true);
+  } else requireReleased(root.path);
+}
+
+it.each(existingOutcomes)("checks read clone custody through launcher and child for %s", async outcome => {
+  await checkReadClone(outcome);
+});
+
+it("retains the private copy when a started child errors without confirming shutdown", async () => {
+  await checkReadClone("child error");
+});
