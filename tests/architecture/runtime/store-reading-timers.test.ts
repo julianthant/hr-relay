@@ -9,6 +9,7 @@ const reviewed = new Map([
   ["src/backend/app/composition/dashboard/timeline.ts#timelineTimer", "Refreshes the read model and checks timeline and worker change-log revisions."],
   ["src/backend/app/composition/dashboard/timeline.ts#diagnosticRetentionTimer", "Enforces daily diagnostic and timeline retention."],
   ["src/backend/app/composition/dashboard/notifications.ts#timer", "Checks notification source revisions and storage health deadlines."],
+  ["src/backend/runtime/scheduling/timeout-deadline-scheduler.ts#arm", "Rearms long waits against the original monotonic deadline without reading storage."],
   ["src/backend/runtime/settings/settings-runtime.ts#timer", "Checks settings and run activity revisions for keep-awake."],
   ["src/backend/app/composition/dashboard/settings.ts#timer", "Checks the clock's fiscal year for the rollover while Settings rows have subscribers."],
   ["src/backend/runtime/workers/worker-loop.ts#tick", "Renews the active worker claim while its run is in progress."],
