@@ -464,6 +464,18 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
+child process imports, listeners, temporary directories and clone setup for the
+[clone lifecycle](../../scripts/bench/profile-clone.ts) and its
+[launcher](../../scripts/bench/profile-launch.ts). It rejects fixed local ports elsewhere in
+benchmark scripts. The lifecycle rebases settings before the callback runs. The launcher
+filters the child environment and obtains the port from child readiness or the bound server.
+
+[Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
+launcher and child with synthetic workspaces. A matching closure receipt releases the working
+copy even when a timing gate fails. A started child without proof of closure keeps its copy
+for [manual verification](../../scripts/bench/README.md).
+
 The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
 pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
 publish. The command executor publishes only the current day request, even when an older
