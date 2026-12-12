@@ -17,7 +17,6 @@ export async function searchPersonMatchWithPort(assertCurrent: () => void, port:
   assertCurrent();
   const hits = (await port.search(input)).map((hit) => UcpathMatchHitSchema.parse(hit));
   const [only] = hits;
-  // A search by name, DOB and SSN that returns one hit under the input's exact name is that person; Person Org's display name may add given names.
   if (input.ssn !== undefined && input.dob !== undefined && hits.length === 1 && only !== undefined
     && normalizedName(only.name) === normalizedName(`${input.lastName}, ${input.firstName}`)) {
     const output = SearchPersonMatchOutputSchema.parse({ hits, confirmed: [only], dropped: [] });
@@ -67,13 +66,97 @@ export function parsePersonMatchRows(rows: readonly Readonly<{ emplId: string; f
   });
 }
 
-// Ported from legacy:src/systems/ucpath/navigate.ts@06113f30 (classifyPersonSearchSignal): a dialog after Search with no results grid means no match.
 export function assertPersonMatchNoResultsDialog(message: string): void {
   const text = message.replace(/\s+/gu, " ").trim();
   if (/error|invalid|required|not authori[sz]ed|unavailable|timed? ?out/iu.test(text)) throw new Error(`UCPath Match returned an error dialog: ${text.slice(0, 200)}`);
 }
 
 const SMART_HR_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL?CONTEXTIDPARAMS=TEMPLATE_ID%3aPTPPNAVCOL&scname=ADMN_UC_ADMIN_LOC_HIRE_NAVCOLL&PanelCollapsible=Y&PTPPB_GROUPLET_ID=UC_HIRE_TASKS_TILE_FL&CRefName=UC_HIRE_TASKS_TILE_FL&AJAXTRANSFER=Y";
+async function submitMatchSearch(assertCurrent: () => void, page: Page, criteria: MatchInput) {
+  assertCurrent();
+  await page.goto(SMART_HR_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
+  assertCurrent();
+  recordBrowserAction("opened", "ucpath.match.search");
+  const frame = page.frameLocator(recipes.frame);
+  assertCurrent();
+  await frame.locator(recipes.searchType).selectOption("P");
+  assertCurrent();
+  await frame.locator(recipes.parameter).fill("PERSON_SEARCH");
+  assertCurrent();
+  await frame.locator(recipes.load).click();
+  assertCurrent();
+  await frame.locator(recipes.resultCode).fill("PERSON_RESULTS");
+  assertCurrent();
+  await frame.locator(recipes.firstName).fill(criteria.firstName);
+  assertCurrent();
+  await frame.locator(recipes.lastName).fill(criteria.lastName);
+  assertCurrent();
+  await frame.locator(recipes.dob).fill(criteria.dob ?? "");
+  assertCurrent();
+  await frame.locator(recipes.ssn).fill(criteria.ssn ?? "");
+  assertCurrent();
+  recordBrowserAction("typed", "ucpath.match.criteria", `${criteria.lastName}, ${criteria.firstName}; DOB ${criteria.dob ?? "not supplied"}; SSN ${criteria.ssn === undefined ? "not supplied" : "masked"}`);
+  assertCurrent();
+  await frame.locator(recipes.prompt).click();
+  const prompt = page.locator(recipes.dialog);
+  assertCurrent();
+  await prompt.waitFor({ state: "visible", timeout: 15000 });
+  assertCurrent();
+  await prompt.click();
+  assertCurrent();
+  await page.locator(recipes.mask).waitFor({ state: "hidden", timeout: 15000 });
+  assertCurrent();
+  await frame.locator(recipes.search).click();
+  assertCurrent();
+  recordBrowserAction("clicked", "ucpath.match.search");
+  return frame;
+}
+
+async function searchMatches(assertCurrent: () => void, page: Page, criteria: MatchInput) {
+  const frame = await submitMatchSearch(assertCurrent, page, criteria);
+  const results = frame.locator(recipes.results);
+  const miss = page.locator(recipes.dialog);
+  assertCurrent();
+  await Promise.any([results.first().waitFor({ state: "visible", timeout: 15000 }), miss.waitFor({ state: "visible", timeout: 15000 })]);
+  assertCurrent();
+  if (await miss.isVisible()) {
+    assertCurrent();
+    if (await results.first().isVisible()) throw new Error("UCPath Match has both results and no-person dialog");
+    assertCurrent();
+    const message = await miss.evaluate((button, selector) => {
+      const containers = button.ownerDocument.querySelectorAll(selector);
+      return Array.from(containers).map((container) => (container as HTMLElement).innerText).filter(Boolean).join(" ");
+    }, recipes.dialogMessage);
+    assertPersonMatchNoResultsDialog(message);
+    assertCurrent();
+    await miss.click();
+    assertCurrent();
+    recordBrowserAction("read", "ucpath.match.results", "No matches");
+    assertCurrent();
+    return [];
+  }
+  assertCurrent();
+  const hits = await results.evaluateAll((elements) => elements.map((element) => ({
+    rowIndex: element.id.split("$")[1] ?? "",
+    emplId: element.textContent?.trim() ?? "",
+    firstName: element.ownerDocument.getElementById(`HTML2$${element.id.split("$")[1]}`)?.textContent?.trim() ?? "",
+    lastName: element.ownerDocument.getElementById(`HTML4$${element.id.split("$")[1]}`)?.textContent?.trim() ?? "",
+  })));
+  assertCurrent();
+  const pagination = await results.first().evaluate((element, selector) => {
+    const table = element.closest("table");
+    if (table === null) throw new Error("UCPath Match result has no owning table");
+    return { text: table.textContent ?? "", next: table.querySelectorAll(selector).length };
+  }, recipes.nextResult);
+  const displayedTotal = pagination.text.match(/\bof\s+(\d+)\b/iu)?.[1];
+  if (pagination.next > 0 || displayedTotal !== undefined && Number(displayedTotal) !== hits.length) throw new Error("UCPath Match result grid is partial or paginated");
+  const parsed = parsePersonMatchRows(hits);
+  assertCurrent();
+  recordBrowserAction("read", "ucpath.match.results", JSON.stringify(parsed));
+  assertCurrent();
+  return parsed;
+}
+
 export async function searchPersonMatchOnPage(assertCurrent: () => void, page: Page, input: MatchInput) {
   const port: PersonMatchPort = {
     confirm: async (emplId) => {
@@ -86,85 +169,7 @@ export async function searchPersonMatchOnPage(assertCurrent: () => void, page: P
       assertCurrent();
       return person;
     },
-    search: async (criteria) => {
-      assertCurrent();
-      await page.goto(SMART_HR_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
-      assertCurrent();
-      recordBrowserAction("opened", "ucpath.match.search");
-      const frame = page.frameLocator(recipes.frame);
-      assertCurrent();
-      await frame.locator(recipes.searchType).selectOption("P");
-      assertCurrent();
-      await frame.locator(recipes.parameter).fill("PERSON_SEARCH");
-      assertCurrent();
-      await frame.locator(recipes.load).click();
-      assertCurrent();
-      await frame.locator(recipes.resultCode).fill("PERSON_RESULTS");
-      assertCurrent();
-      await frame.locator(recipes.firstName).fill(criteria.firstName);
-      assertCurrent();
-      await frame.locator(recipes.lastName).fill(criteria.lastName);
-      assertCurrent();
-      await frame.locator(recipes.dob).fill(criteria.dob ?? "");
-      assertCurrent();
-      await frame.locator(recipes.ssn).fill(criteria.ssn ?? "");
-      assertCurrent();
-      recordBrowserAction("typed", "ucpath.match.criteria", `${criteria.lastName}, ${criteria.firstName}; DOB ${criteria.dob ?? "not supplied"}; SSN ${criteria.ssn === undefined ? "not supplied" : "masked"}`);
-      assertCurrent();
-      await frame.locator(recipes.prompt).click();
-      const prompt = page.locator(recipes.dialog);
-      assertCurrent();
-      await prompt.waitFor({ state: "visible", timeout: 15000 });
-      assertCurrent();
-      await prompt.click();
-      assertCurrent();
-      await page.locator(recipes.mask).waitFor({ state: "hidden", timeout: 15000 });
-      assertCurrent();
-      await frame.locator(recipes.search).click();
-      assertCurrent();
-      recordBrowserAction("clicked", "ucpath.match.search");
-      const results = frame.locator(recipes.results);
-      const miss = page.locator(recipes.dialog);
-      assertCurrent();
-      await Promise.any([results.first().waitFor({ state: "visible", timeout: 15000 }), miss.waitFor({ state: "visible", timeout: 15000 })]);
-      assertCurrent();
-      if (await miss.isVisible()) {
-        assertCurrent();
-        if (await results.first().isVisible()) throw new Error("UCPath Match has both results and no-person dialog");
-        assertCurrent();
-        const message = await miss.evaluate((button, selector) => {
-          const containers = button.ownerDocument.querySelectorAll(selector);
-          return Array.from(containers).map((container) => (container as HTMLElement).innerText).filter(Boolean).join(" ");
-        }, recipes.dialogMessage);
-        assertPersonMatchNoResultsDialog(message);
-        assertCurrent();
-        await miss.click();
-        assertCurrent();
-        recordBrowserAction("read", "ucpath.match.results", "No matches");
-        assertCurrent();
-        return [];
-      }
-      assertCurrent();
-      const hits = await results.evaluateAll((elements) => elements.map((element) => ({
-        rowIndex: element.id.split("$")[1] ?? "",
-        emplId: element.textContent?.trim() ?? "",
-        firstName: element.ownerDocument.getElementById(`HTML2$${element.id.split("$")[1]}`)?.textContent?.trim() ?? "",
-        lastName: element.ownerDocument.getElementById(`HTML4$${element.id.split("$")[1]}`)?.textContent?.trim() ?? "",
-      })));
-      assertCurrent();
-      const pagination = await results.first().evaluate((element, selector) => {
-        const table = element.closest("table");
-        if (table === null) throw new Error("UCPath Match result has no owning table");
-        return { text: table.textContent ?? "", next: table.querySelectorAll(selector).length };
-      }, recipes.nextResult);
-      const displayedTotal = pagination.text.match(/\bof\s+(\d+)\b/iu)?.[1];
-      if (pagination.next > 0 || displayedTotal !== undefined && Number(displayedTotal) !== hits.length) throw new Error("UCPath Match result grid is partial or paginated");
-      const parsed = parsePersonMatchRows(hits);
-      assertCurrent();
-      recordBrowserAction("read", "ucpath.match.results", JSON.stringify(parsed));
-      assertCurrent();
-      return parsed;
-    },
+    search: criteria => searchMatches(assertCurrent, page, criteria),
   };
   assertCurrent();
   const output = await searchPersonMatchWithPort(assertCurrent, port, input);

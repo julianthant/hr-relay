@@ -50,5 +50,20 @@ describe("termination task employment record boundary", () => {
     const h = run("4");
     assert.equal((await h.result).observedEmplRecord, "4");
     assert.equal(h.recorded.length, 1);
+    assert.deepEqual(h.recorded, [[
+      { direction: "read", field: "observedName", value: staging.observedName },
+      { direction: "read", field: "observedEmplRecord", value: "4" },
+      { direction: "read", field: "observedReasonOptions", value: staging.observedReasonOptions },
+      { direction: "read", field: "transactionIdDisplay", value: "NEW" },
+      { direction: "write", field: "template", value: input.template },
+      { direction: "write", field: "transactionDate", value: staging.transactionDate },
+      { direction: "write", field: "effectiveDate", value: input.effectiveDate },
+      { direction: "write", field: "resolvedReasonOption", value: input.reasonCode },
+      { direction: "write", field: "lastDateWorked", value: input.lastDateWorked },
+      { direction: "write", field: "lastDateWorkedOverridden", value: true },
+      { direction: "read", field: "emplId", value: input.emplId },
+      { direction: "read", field: "stagedPageState", value: staging.stagedPageState },
+      { direction: "read", field: "observedAt", value: staging.observedAt },
+    ]]);
   });
 });

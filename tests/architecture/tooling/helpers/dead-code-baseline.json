@@ -589,7 +589,7 @@
     "src/models/ui/kuali-separation-document.ts": 3,
     "src/models/ui/new-kronos-timecard.ts": 3,
     "src/models/ui/ucpath-emergency-contact.ts": 1,
-    "src/models/ui/ucpath-hire.ts": 3,
+    "src/models/ui/ucpath-hire.ts": 2,
     "src/models/ui/ucpath-job-summary.ts": 1,
     "src/models/ui/ucpath-paypath.ts": 2,
     "src/models/ui/ucpath-smart-hr-termination.ts": 1,
