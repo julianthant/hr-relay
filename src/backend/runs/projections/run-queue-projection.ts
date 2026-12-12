@@ -57,7 +57,7 @@ interface QueueState {
   publications: QueuePublications;
   dayCache: QueueDayCache;
   dayReads: QueueDayReads;
-  publish(change: RunQueueProjectionChange): void;
+  readonly publish: (change: RunQueueProjectionChange) => void;
 }
 
 let projectionOf: (queue: QueueAuthority) => QueueState;

@@ -19,7 +19,7 @@ export abstract class RunAdmission extends RunInterrupts {
 
   constructor(...args: ConstructorParameters<typeof RunInterrupts>) {
     super(...args);
-    this.#enqueue = args[0].enqueue;
+    this.#enqueue = args[0].enqueue.bind(args[0]);
   }
 
   abstract requeue(input: unknown): RunRecoveryOutcome;
