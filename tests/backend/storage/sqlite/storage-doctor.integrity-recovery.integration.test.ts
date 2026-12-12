@@ -286,7 +286,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
 
   it("classifies corrupt, truncated, newer, foreign-key-invalid, invariant-invalid, and record-invalid files without modifying them", async () => {
     const root = await testRoot(), path = join(root, "state.db");
-    openDatabase(path).close();
+    const seeded = openDatabase(path);
+    try { seeded.authority.commands.insert(COMMAND_FIXTURES[0]); }
+    finally { seeded.close(); }
     const baseline = readFileSync(path);
     const assertClosedCompanions = () => {
       for (const suffix of ["-wal", "-shm", "-journal"]) assert.equal(existsSync(path + suffix), false);
@@ -310,9 +312,6 @@ describe("fail-closed degraded boot and read-only doctor", () => {
         } finally { badForeignKey.close(); }
       }],
       ["authority-record-invalid", () => {
-        const invariantDatabase = openDatabase(path);
-        try { invariantDatabase.authority.commands.insert(COMMAND_FIXTURES[0]); }
-        finally { invariantDatabase.close(); }
         const badInvariant = new DatabaseSync(path);
         try { badInvariant.prepare("UPDATE commands SET family = ? WHERE id = ?").run("run", UUID_1); }
         finally { badInvariant.close(); }
