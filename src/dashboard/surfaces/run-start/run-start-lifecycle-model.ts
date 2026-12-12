@@ -5,8 +5,12 @@ import { useViewNavigation, useViewState } from "../../app/navigation/view-route
 import { useToasts } from "../../ds/ui.js";
 import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { heldFingerprint, useRunDialogMachine, visibleRunDialog, type AuthorityCheck, type LaunchRecovery } from "./run-dialog-model.js";
+import { useRunDialogMachine } from "./run-dialog-machine.js";
+import type { AuthorityCheck, LaunchRecovery } from "./run-dialog-model.js";
+import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchRestore from "./run-launch-draft-restore.js";
+import * as launchRows from "./run-launch-draft-rows.js";
 import type { LaunchDraft } from "./run-launch-draft-model.js";
 import { createRunLaunchService, type RerunLaunchSource } from "./run-launch-model.js";
 import { readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal, dismissLaunchRecovery } from "./run-launch-recovery.js";
@@ -26,19 +30,15 @@ function isStartable(workflow: RunStartWorkflow): boolean {
   return workflow.inputRun.state === "present" || workflow.uploadRun?.pdfInput !== undefined;
 }
 
-/** a stable empty step list, so "no workflow selected" is not a fresh array each render */
 const EMPTY_STEPS: RunStartWorkflow["steps"] = Object.freeze([]);
 
-/** What the dialog reads when the served catalogue holds nothing to select. */
 const NO_WORKFLOW_SELECTED = Object.freeze({
   state: "absent",
   reason: "no workflow is selected",
 } as const);
 
-/** The original input cannot be sent again: a spreadsheet, worksheet, row or PDF of the source run is gone or unreadable, or its value was protected. */
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
 
-/** Never auto-pick a harness; select one only when the operator already chose its panel. */
 function defaultWorkflowId(
   workflows: readonly RunStartWorkflow[],
   panelWorkflowId: string,
@@ -148,11 +148,10 @@ function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource
     setCurrentStage((current) => reconcileRunStartStage(launchStages, current));
   }, [launchStages, setCurrentStage]);
 
-  /** Lock forced omissions using the descriptor cascade; the planner owns the rule. */
   const forcedByStep = useMemo(() => new Map([...forcedStepOmissions(steps, selectedStepKeys), ...stoppedByStep]), [steps, selectedStepKeys, stoppedByStep]);
   const handOffByStep = useMemo(() => handOffStepOmissions(steps, selectedStepKeys), [steps, selectedStepKeys]);
   const rows = useMemo(() => startRowsOf({ steps, rows: workflow?.rows }), [steps, workflow?.rows]);
-  const inputDriven = useCallback((row: StepRow): boolean => launchDraft.rowInputDriven(workflow, typedValues, row), [workflow, typedValues]);
+  const inputDriven = useCallback((row: StepRow): boolean => launchRows.rowInputDriven(workflow, typedValues, row), [workflow, typedValues]);
   const openRowDrafts = useMemo(() => customizeSteps && !draft.interruptedRerun ? rows.flatMap(row => {
     if (row.form === undefined || inputDriven(row) || !rowFieldsOpen(row, selectedStepKeys, manualRows)) return [];
     return [{ row, form: row.form, draft: stepDrafts[row.key] ?? initialStepOmissionDraft(row.form) }];
@@ -182,7 +181,6 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     const binding = commandBindingRef.current;
     return binding !== undefined && binding.scope.client === client && binding.scope.actorId === actorId ? { state: "ok" } : { state: "replaced" };
   };
-  /** The workflow the rerun draft was restored for. */
   const restoredFor = useRef<RunStartWorkflow | undefined>(undefined);
   const { state: machine, send } = useRunDialogMachine({
     stage: currentStage,
@@ -192,7 +190,6 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
       loadSource: async source => {
         const response = await launchService.openRerun({ runId: source.runId, expectedVersion: source.expectedVersion });
         if (response.state === "refused" && response.code === "sample-run") {
-          // A sample run never reruns: say so in a toast and close, never as the dialog's banner.
           toast(sampleRunRefusalToast());
           onOpenChange(false);
         }
@@ -207,7 +204,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
           if (pdfs === null) throw new Error(RERUN_INPUT_GONE);
           pdfInput.restore(pdfs);
         }
-        const next = launchDraft.restoreRerunDraft(restored, sourceWorkflow, rerunInputText);
+        const next = launchRestore.restoreRerunDraft(restored, sourceWorkflow, rerunInputText);
         restoredFor.current = sourceWorkflow;
         setWorkflowId(sourceWorkflow.workflowId);
         draftRef.current = next;
@@ -252,7 +249,6 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   useEffect(() => { send({ type: "draft-changed" }); setRequestProblem(null); }, [fingerprint, send]);
   useEffect(() => { send({ type: "binding-changed" }); }, [commandBinding?.scope, send]);
 
-  /** Changing workflow clears its parser input and bound plan; another workflow cannot reuse either. */
   const selectWorkflow = useCallback((next: string, preserveStage = false) => {
     resetPdfs();
     setWorkflowId(next);
@@ -260,7 +256,6 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     if (!preserveStage) { setCurrentStage("Input"); setCustomizeSteps(false); }
   }, [workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, resetPdfs, commandBinding?.authority.today]);
 
-  /** The rerun this dialog is open for, and whether its one click is still going. */
   const openedFor = useRef<Readonly<{ source: RerunLaunchSource; text: string | undefined; service: object }> | undefined>(undefined);
   const [opened, setOpened] = useState<RerunLaunchSource>();
   const unattended = useRef(view.unattended);
@@ -270,14 +265,10 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const fromRerun = useRef(false);
   const keptPending = useRef(false);
   useEffect(() => { if (!open) { openedFor.current = undefined; setOpened(undefined); } }, [open]);
-  /** Nothing is drawn while a one-click rerun goes on by itself. */
   const drawn = open && !hidden && view.unattended === undefined && !(rerunInOneClick && opened !== rerunSource);
 
-  // Opening lands on the panel you are standing in, every time — including the
-  // second time, which is why this keys on `open` rather than running once.
   useEffect(() => {
     if (!open) return;
-    // A refresh under a rerun already open keeps its draft and its requests. A source that failed, or whose workflow changed, is read again once no command is out.
     const previous = openedFor.current, restored = restoredFor.current;
     const reopened = previous !== undefined && previous.source === rerunSource && previous.text === rerunInputText && previous.service === launchService;
     const changed = restored !== undefined && !sameDefinition(restored, workflows.find(entry => entry.workflowId === restored.workflowId));
@@ -285,10 +276,8 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     const binding = commandBindingRef.current;
     resetPdfs();
     setPickerQuery("");
-    // Landing on another workflow clears the draft, so there is nothing kept to announce.
     if (lastOpenedWorkflow.current !== (routed ? selectedWorkflowRef.current : defaultWorkflowId(workflows, panelWorkflowId))) keptPending.current = false;
     if (!routed && selectedWorkflowRef.current !== defaultWorkflowId(workflows, panelWorkflowId)) selectWorkflow(defaultWorkflowId(workflows, panelWorkflowId), true);
-    // The Start run doors name the workflow, so an open can land on another one than the last: its draft starts clean.
     if (lastOpenedWorkflow.current !== selectedWorkflowRef.current) update(current => launchDraft.changeWorkflow(current, workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), binding?.authority.today));
     lastOpenedWorkflow.current = selectedWorkflowRef.current;
     update(current => ({ ...current, valueDrafts: {}, copiedOmissions: {}, sourceInputUnchanged: false,
@@ -304,10 +293,8 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
       update(() => launchDraft.freshLaunchDraft(workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), binding?.authority.today));
     }
     fromRerun.current = rerunSource !== undefined;
-    // A start keeps the routed stage; only a rerun opens on its own first stage.
     suppressStage.current = rerunSource === undefined;
     try { send({ type: "open", recovery: recoveryState, ...(rerunSource === undefined ? {} : { rerun: rerunSource,
-      // A dialog already open for this rerun starts over by itself only while nothing was asked for.
       unattended: rerunInOneClick && (previous?.source !== rerunSource || unattended.current === "waiting") }) }); }
     finally { suppressStage.current = false; }
     openedFor.current = rerunSource === undefined ? undefined : { source: rerunSource, text: rerunInputText, service: launchService };
@@ -316,13 +303,11 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   }, [open, workflows, panelWorkflowId, selectWorkflow, rerunSource, rerunInputText, rerunInOneClick, actorId, launchService, routed,
     setCustomizeSteps, resetPdfs, update, send, commandBindingRef, selectedWorkflowRef, lastOpenedWorkflow, setPickerQuery]);
 
-  /** Closing without starting keeps the draft; the next open says so for a few seconds. */
   const [draftKept, setDraftKept] = useState(false);
   const closeAndReset = useCallback((next: boolean) => {
     if (!next && rerunSource === undefined) {
       keptPending.current = JSON.stringify(draftRef.current) !== JSON.stringify(launchDraft.freshLaunchDraft(workflows.find(entry => entry.workflowId === workflowId), commandBinding?.authority.today));
     }
-    // The close event resets the routed stage, so it goes first and closing the route then drops every launch coordinate.
     if (!next) send({ type: "close" });
     onOpenChange(next);
   }, [onOpenChange, send, rerunSource, workflows, workflowId, commandBinding?.authority.today, draftRef]);
@@ -342,7 +327,6 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     if (!entry || entry.launch.state === "unavailable") return;
     selectedWorkflowRef.current = id;
     if (entry.served) {
-      // A pick starts a clean draft here, so a later reopen on it keeps what was typed and there is nothing kept to announce now.
       lastOpenedWorkflow.current = id;
       setDraftKept(false);
       send({ type: "pick-workflow" });

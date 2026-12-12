@@ -5,10 +5,11 @@ import { createRoot } from "react-dom/client";
 import { describe, it } from "vitest";
 import type { CommandAttemptView } from "../../../../src/dashboard/app/commands/command-outcome.js";
 import type { CommandOutcome } from "../../../../src/dashboard/app/commands/command-executor.js";
-import {
-  heldFingerprint, initialRunDialogState, REFERENCES_UNAVAILABLE, runDialogControls, runDialogTransition, shownRepeatWarning, useRunDialogMachine, visibleRunDialog,
-  type LaunchGates, type RunDialogEffects, type RunDialogEvent, type RunDialogState, type RunDialogStep, type RunStartStage,
-} from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { useRunDialogMachine } from "../../../../src/dashboard/surfaces/run-start/run-dialog-machine.js";
+import type { LaunchGates, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { heldFingerprint, initialRunDialogState, REFERENCES_UNAVAILABLE, shownRepeatWarning, visibleRunDialog } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
+import { runDialogTransition } from "../../../../src/dashboard/surfaces/run-start/run-dialog-transition.js";
+import { runDialogControls } from "../../../../src/dashboard/surfaces/run-start/run-dialog-view.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
@@ -16,7 +17,6 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../.
 import { CommandResultSchema, StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-
 const FP = "fingerprint-now";
 const OLD = "fingerprint-before";
 const HASH = "a".repeat(64);

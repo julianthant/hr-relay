@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createSpreadsheetWiringAdapter } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
-import {
-  initialRunDialogState, runDialogView, visibleRunDialog, type LaunchGates, type RunDialogState,
-} from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import type { LaunchGates, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { initialRunDialogState, visibleRunDialog } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
+import { runDialogView } from "../../../../src/dashboard/surfaces/run-start/run-dialog-view.js";
 import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 

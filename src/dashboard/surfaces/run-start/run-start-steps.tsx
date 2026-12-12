@@ -3,6 +3,7 @@ import type { StepOmissionForm } from "../../../models/workflow/step-omission.js
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Badge, Switch } from "../../ds/ui.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchRows from "./run-launch-draft-rows.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
 import { forcedStepOmissions, type StepOmissionFactDraft } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
@@ -38,12 +39,12 @@ export function RunStartSteps({
   const forcedByChild = forcedStepOmissions(children, children.map(({ key }) => key).filter(key => !manualRows.includes(key)));
 
   const toggleRow = (row: StepRow, next: boolean) => {
-    if (workflow !== undefined) update(current => launchDraft.toggleRow(current, workflow, snapshot, row, next));
+    if (workflow !== undefined) update(current => launchRows.toggleRow(current, { workflow, snapshot }, row, next));
   };
-  const toggleManual = (row: StepRow, next: boolean) => update(current => launchDraft.toggleManual(current, snapshot, row, next));
+  const toggleManual = (row: StepRow, next: boolean) => update(current => launchRows.toggleManual(current, snapshot, row, next));
 
   const changeFact = (row: StepRow, form: StepOmissionForm, field: string, next: StepOmissionFactDraft) =>
-    update(current => launchDraft.changeFact(current, snapshot, row, form, field, next));
+    update(current => launchRows.changeFact(current, snapshot, row, { form, field, next }));
 
   const copiedFields = (row: StepRow): ReadonlySet<string> => new Set(Object.keys(copiedOmissions).flatMap(index => {
     const candidate = snapshot?.values[Number(index)];

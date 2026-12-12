@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { projectStartRows, projectStartSteps, resolveStartStepOmissions, startRowWire, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
-import { restoreRerunDraft, selectedStepKeys } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import { restoreRerunDraft } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
+import { selectedStepKeys } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import { stoppedStepOmissions, toggleStepSelection } from "../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import { pdfRunRequiresOcr } from "../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
 import { rowFieldsOpen, rowIncluded, rowOpenFold, startRowsOf, stepEntries } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";

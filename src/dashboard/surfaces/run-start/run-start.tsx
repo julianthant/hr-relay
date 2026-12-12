@@ -11,8 +11,8 @@ import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.j
 import "./launch-presentation.css";
 import { useRunChecks, type RunCheckRow } from "./run-checks-model.js";
 import { useKeepFocusInDialog } from "./run-dialog-focus.js";
-import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-model.js";
-import * as launchDraft from "./run-launch-draft-model.js";
+import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
+import * as launchOptions from "./run-launch-draft-options.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RERUN_INPUT_GONE, useRunStartLifecycle } from "./run-start-lifecycle-model.js";
@@ -91,7 +91,7 @@ export function RunStartDialog({
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const ocrChoicePending = !isRerun && customizeSteps && currentStage === "Start" && rows.some(offersOcrReadings);
   const requiresOcr = !typedOcr && !ocrChoicePending && pdfSurface !== undefined && pdfRunRequiresOcr(pdfSurface, pdfInput.draft, pdfInput.picks, selectedStepKeys);
-  const checks = useRunChecks(client, workflow?.workflowId, open && !hidden, currentStage === "Start" || (!isRerun && currentStage === "Steps"), open, requiresOcr);
+  const checks = useRunChecks(client, { workflowId: workflow?.workflowId, active: open && !hidden, prepare: currentStage === "Start" || (!isRerun && currentStage === "Steps"), open, requiresOcr });
   const fixedCheck = useRef<{ check: string; reread: boolean } | null>(null);
   const fixCheck = (item: RunCheckRow) => {
     if (item.fix === undefined || onFixCheck === undefined) return;
@@ -118,7 +118,7 @@ export function RunStartDialog({
     [openRowDrafts, preview.submissions]);
   const stepOmissions = useMemo(() => stepEntries(openRows), [openRows]);
 
-  const priority = launchDraft.effectivePriority(priorityChoice, preview.entries.length);
+  const priority = launchOptions.effectivePriority(priorityChoice, preview.entries.length);
   const buildPlanRequest = runStartPlanRequest(draft, spreadsheets, savedRows, { workflowId, snapshot, acknowledgment,
     pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions, dryRun, captureBrowserScreenshots, priority });
   const spreadsheetReadiness = runStartSpreadsheetReadiness(spreadsheets, referenceSelections, isRerun, snapshot);

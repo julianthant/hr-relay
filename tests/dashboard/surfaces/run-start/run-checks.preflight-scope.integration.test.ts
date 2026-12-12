@@ -89,11 +89,10 @@ function checksHarness(workflowId: string, failingCheck: "config.valid" | "secre
   return { client, clock, observations, reports, requests, scope };
 }
 
-/** The unavailable-checks notice with its Check again action is on screen. */
 const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
 
 function Checks({ client, workflowId, requiresOcr }: { client: DashboardClient; workflowId: string; requiresOcr: boolean }) {
-  const checks = useRunChecks(client, workflowId, true, true, true, requiresOcr);
+  const checks = useRunChecks(client, { workflowId, active: true, prepare: true, open: true, requiresOcr });
   return createElement("div", null,
     createElement(RunChecksStage, { checks: checks.state, onFix: () => undefined, onRecheck: checks.recheck }),
     createElement("button", { disabled: runChecksBlocked(checks.state), "data-checks-start": true }, "Start dry run"));

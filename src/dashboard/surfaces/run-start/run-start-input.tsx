@@ -6,6 +6,7 @@ import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well, dsIcon } from "../../ds/ui.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchOptions from "./run-launch-draft-options.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RunSpreadsheets, TypedInput } from "./run-start-kit.js";
 import type { RunInputPreview } from "./run-start-model.js";
@@ -15,7 +16,6 @@ import { newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbook
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
 
-/** Every row of the picked worksheet, read-only: rows without a usable lookup key are listed as skipped. */
 function WorksheetRows({ rows, runCount, worksheetName }: { rows: readonly WorkbookRowChoice[]; runCount: number; worksheetName: string }) {
   if (rows.length === 0) return null;
   const skipped = rows.length - runCount;
@@ -57,18 +57,17 @@ export function RunStartInput({
   const checkBusy = library.catalogRefreshing || library.compatibility === undefined;
   const checkHandlers = {
     onAdd: (libraryId: string) => { const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
-      if (sheet !== undefined) update(current => launchDraft.pickCheck(current, libraryId, { sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
+      if (sheet !== undefined) update(current => launchOptions.pickCheck(current, libraryId, { sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
-      return pick === undefined ? current : launchDraft.pickCheck(current, libraryId, { sheetIds });
+      return pick === undefined ? current : launchOptions.pickCheck(current, libraryId, { sheetIds });
     }),
-    onRemove: (libraryId: string) => update(current => launchDraft.removeCheck(current, libraryId)),
+    onRemove: (libraryId: string) => update(current => launchOptions.removeCheck(current, libraryId)),
   };
   const requiredLabelOf = (labels: readonly string[]) => labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}` : labels.join('');
   const referenceLoading = (description?: string) => <RunList title="References" description={description}>
     <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
   </RunList>;
-  /** The one Spreadsheets field: the reference spreadsheet a run looks people up in and, when the workflow allows, the extra spreadsheets it checks each person against. */
   const referenceControls = (types: readonly string[], withCheck: boolean) => {
     const check = withCheck && workbookCheck !== undefined ? { sheets: checkSheets, ...checkHandlers } : undefined;
     if (types.length === 0) return check === undefined ? undefined : library.catalogLoading ? referenceLoading("Optional.")
@@ -86,14 +85,14 @@ export function RunStartInput({
           worksheets: sheetOptions.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })), worksheetsState: "ready", worksheetsError: null,
           onPick: libraryId => {
             const entry = library.catalog.find(candidate => candidate.libraryId === libraryId);
-            if (entry !== undefined) update(current => launchDraft.pickReference(current, typeId, libraryId));
+            if (entry !== undefined) update(current => launchOptions.pickReference(current, typeId, libraryId));
           },
           onWorksheets: sheetIds => {
             const sources = sheetOptions.filter(candidate => sheetIds.includes(candidate.sheetId));
             const [source] = sources;
-            if (source !== undefined) update(current => launchDraft.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
+            if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
           },
-          onRemove: () => update(current => launchDraft.removeReference(current, typeId)) }} />;
+          onRemove: () => update(current => launchOptions.removeReference(current, typeId)) }} />;
     })}</>;
   };
   if (referencesOnly) return referenceControls(requiredTypes, false);
@@ -107,7 +106,7 @@ export function RunStartInput({
                       surface={inputRun.surface}
                       workflowId={workflowId}
                       text={text}
-                      onText={next => update(current => launchDraft.changeText(current, next))}
+                      onText={next => update(current => launchOptions.changeText(current, next))}
                       preview={preview}
                       inputRef={typedInputRef}
                       autoFocus
