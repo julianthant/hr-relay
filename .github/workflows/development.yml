@@ -173,6 +173,10 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run Windows native and serial proofs
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         shell: bash
         run: scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
 
@@ -194,6 +198,15 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Require the Windows proof
+        env:
+          WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          case "$WINDOWS_CHANGED:$WINDOWS_RESULT" in
+            true:success | false:skipped) ;;
+            *) echo "::error::Windows proof result does not match the path filter"; exit 1 ;;
+          esac
       - name: Require every fast proof
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
@@ -212,15 +225,6 @@ jobs:
           case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT:$MAC_UPDATE_PAIR_RESULT" in
             true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
-          esac
-      - name: Require the Windows proof
-        env:
-          WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}
-          WINDOWS_RESULT: ${{ needs.windows.result }}
-        run: |
-          case "$WINDOWS_CHANGED:$WINDOWS_RESULT" in
-            true:success | false:skipped) ;;
-            *) echo "::error::Windows proof result does not match the path filter"; exit 1 ;;
           esac
 
   past-cap-plan:
