@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
-import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
@@ -53,9 +53,20 @@ function seedStore(scenario: string, directory: string, seedScript = "scripts/se
   });
 }
 
+async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: number; lockPort: number }) {
+  assert.notEqual(backendPort, lockPort);
+  for (const port of [backendPort, lockPort]) {
+    await assert.rejects(async () => {
+      const competitor = await RuntimeLifetimeLock.acquire(port);
+      await competitor.close();
+    }, RuntimeAlreadyRunningError);
+  }
+}
+
 async function startPreview(directory: string) {
   const signals = new EventEmitter();
   const ports = await previewPorts();
+  await assertPreviewPortsHeld(ports);
   const stopped = runDevDashboard({ preview: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
   const stop = () => { signals.emit("SIGTERM"); return stopped; };
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
