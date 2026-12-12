@@ -24,7 +24,8 @@ export class DashboardReadModelError extends Error {
   }
 }
 
-type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey; readonly queue?: QueueInput };
+type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
+  | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
 interface Host {
   position: ModelPosition;
   queue?: QueueInput;
@@ -73,12 +74,12 @@ function release(host: Host, key: ViewKey, token: number): void {
   const opens = host.opens.get(key);
   if (!opens?.delete(token)) return;
   if (opens.size === 0) host.opens.delete(key);
-  issue(host, { kind: "model-release", key });
+  issue(host, { kind: "model-release", key, openId: token });
 }
 
-function openRequest(host: Host, key: ViewKey): RequestBody {
+function openRequest(host: Host, key: ViewKey, reopen?: number): RequestBody {
   const queue = key.startsWith("queue-day:") ? host.queue : undefined;
-  return { kind: "model-open", key, ...(queue === undefined ? {} : { queue }) };
+  return { kind: "model-open", key, ...(reopen === undefined ? {} : { reopen }), ...(queue === undefined ? {} : { queue }) };
 }
 
 function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string> {
@@ -120,7 +121,7 @@ function publish(host: Host, frame: ModelFrame): void {
 
 function reopen(host: Host): void {
   for (const [key, opens] of host.opens) {
-    for (let index = 0; index < opens.size; index += 1) issue(host, openRequest(host, key));
+    for (const token of opens) issue(host, openRequest(host, key, token));
   }
 }
 

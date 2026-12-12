@@ -34,6 +34,7 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
   return {
     remainingAfter: (replaced: ReadonlySet<ViewKey>) => limit - retainedBytes(entries, pinnedBytes, replaced),
     pins: () => pinnedEntries(entries),
+    isPinned: (key: ViewKey) => entries.get(key)?.pinned === true,
     get(key: ViewKey): Value | undefined {
       const held = entries.get(key);
       if (held === undefined) return undefined;

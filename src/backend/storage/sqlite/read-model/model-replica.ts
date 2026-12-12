@@ -50,18 +50,15 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
     const offset = Number(key.slice("startup:".length));
     const runs = replica.database === replica.history
       ? [...entities.runs.values()].slice(offset, offset + STARTUP_PAGE_SIZE).map(row => row.run)
-      : currentHistoryView(replica, () => replica.history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE }));
-    if (runs === HISTORY_MOVED) return HISTORY_MOVED;
+      : replica.history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE });
     return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
   }
   const id = runKey(key);
   if (id !== undefined) {
     if (!entities.archived.has(id)) return entities.runs.get(id) ?? null;
-    return currentHistoryView(replica, () => {
-      const run = replica.history.authority.runs.get(id);
-      if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
-      return runEvidence(replica.history.authority, run);
-    });
+    const run = replica.history.authority.runs.get(id);
+    if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
+    return runEvidence(replica.history.authority, run);
   }
   throw new Error("dashboard-model-view-unknown");
 }
@@ -102,7 +99,7 @@ interface Replica {
   readonly bodies: ReturnType<typeof createModelBodyCache<ViewBody & { bodySeq: number }>>;
   readonly dependencies: Map<ViewKey, Set<string>>;
   readonly observed: Set<ViewKey>;
-  readonly opened: Map<ViewKey, number>;
+  readonly opened: Map<ViewKey, Set<number>>;
   readonly dirty: Set<ViewKey>;
   readonly releasing: Set<ViewKey>;
   readonly clock: Pick<Clock, "monotonicMs">;
@@ -115,24 +112,29 @@ interface Replica {
 }
 
 function request(replica: Replica, message: ModelRequest): void {
-  if (message.kind === "model-touch") {
-    replica.bodies.get(message.key);
-    return;
-  }
+  if (message.kind === "model-touch") { replica.bodies.get(message.key); return; }
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
-  const { key } = message;
   if (message.kind === "model-open" && message.queue !== undefined && message.queue.revision !== replica.queue?.revision) {
     replica.queue = message.queue;
     replica.releasing.clear();
     for (const view of replica.observed) if (view.startsWith("queue-day:")) replica.dirty.add(view);
   }
-  if (message.kind === "model-release" && key.startsWith("queue-day:") && !replica.dirty.has(key)) replica.releasing.add(key);
-  else replica.releasing.delete(key);
-  const count = replica.opened.get(key) ?? 0;
-  if (message.kind === "model-open") replica.opened.set(key, count + 1);
-  else if (count <= 1) replica.opened.delete(key);
-  else replica.opened.set(key, count - 1);
+  updatePins(replica, message);
+}
+
+function updatePins(replica: Replica, message: Extract<ModelRequest, { kind: "model-open" | "model-release" }>) {
+  const { key } = message;
+  const opens = replica.opened.get(key) ?? new Set<number>();
+  if (message.kind === "model-open") {
+    opens.add(message.reopen ?? message.request);
+    replica.opened.set(key, opens);
+    replica.releasing.delete(key);
+  } else {
+    if (!opens.delete(message.openId)) return;
+    if (opens.size === 0) replica.opened.delete(key);
+    if (key.startsWith("queue-day:") && !replica.dirty.has(key)) replica.releasing.add(key);
+  }
   replica.dirty.add(key);
 }
 
@@ -141,17 +143,24 @@ function addActiveViews(dirty: Set<ViewKey>, id: string): void {
   dirty.add(`run-panel:${id}`);
 }
 
-function renderView(replica: Replica, model: ModelEntities, key: ViewKey, seq: number): Publication | undefined {
+function activeRun(model: ModelEntities, key: ViewKey) {
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
-  const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
+  return run !== undefined && runClaim(run) !== undefined;
+}
+
+function renderView(replica: Replica, model: ModelEntities, key: ViewKey, seq: number): Publication | undefined {
+  const pinned = replica.opened.has(key) || activeRun(model, key);
   if (replica.releasing.has(key)) {
     const held = replica.bodies.get(key);
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
-  const view = modelView(replica, model, key);
-  return view === HISTORY_MOVED ? undefined : renderPublication(key, () => ({ key, pinned, bodySeq: seq, body: JSON.stringify(view) }));
+  const render = () => renderPublication(key, () => ({ key, pinned, bodySeq: seq, body: JSON.stringify(modelView(replica, model, key)) }));
+  const id = runKey(key);
+  const history = id === undefined ? key.startsWith("startup:") && replica.database !== replica.history : model.archived.has(id);
+  const result = history ? currentHistoryView(replica, render) : render();
+  return result === HISTORY_MOVED ? undefined : result;
 }
 
 function discardedOnRelease(replica: Replica, key: ViewKey): boolean {
@@ -170,7 +179,7 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
     if (!released) retry.add(key);
     removed.add(key);
   }
-  const { failed, views } = applyPublications(bodies, removed, outcomes);
+  const { failed, views } = applyPublications(bodies, removed, outcomes, key => activeRun(model, key));
   for (const { key } of failed) replica.opened.delete(key);
   for (const key of removed) { observed.delete(key); replica.dependencies.delete(key); }
   for (const { key } of views) observed.add(key);

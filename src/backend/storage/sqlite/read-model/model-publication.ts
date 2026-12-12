@@ -24,40 +24,48 @@ export function renderPublication(key: ViewKey, render: () => Body): Publication
   }
 }
 
-function reservePins(cache: Cache, replaced: ReadonlySet<ViewKey>, outcomes: Map<ViewKey, Publication>): number {
-  let remaining = cache.remainingAfter(replaced);
-  for (const result of outcomes.values()) {
-    if (result.state !== "refused" && result.view.pinned && !result.key.startsWith("queue-day:")) remaining -= Buffer.byteLength(result.view.body);
-  }
-  if (remaining >= 0) return remaining;
+type ActiveRun = (key: ViewKey) => boolean;
+
+function reclaimQueuePins(cache: Cache, outcomes: Map<ViewKey, Publication>, removed: Set<ViewKey>, needed: number) {
+  const displaced: ViewKey[] = [];
+  let bytes = 0;
   for (const { key, size } of cache.pins()) {
-    if (replaced.has(key) || !key.startsWith("queue-day:")) continue;
-    outcomes.set(key, refused(key));
-    remaining += size;
-    if (remaining >= 0) break;
+    if (!key.startsWith("queue-day:") || outcomes.has(key) || removed.has(key)) continue;
+    displaced.push(key);
+    bytes += size;
+    if (bytes >= needed) break;
   }
-  return remaining;
+  if (bytes < needed) return 0;
+  for (const key of displaced) outcomes.set(key, refused(key));
+  return bytes;
 }
 
-function admit(cache: Cache, removed: Set<ViewKey>, outcomes: Map<ViewKey, Publication>) {
-  const replaced = new Set([...removed, ...outcomes.keys()]);
-  let remaining = reservePins(cache, replaced, outcomes);
-  for (const [key, result] of outcomes) {
-    if (result.state === "refused" || !key.startsWith("queue-day:") || !result.view.pinned) continue;
+function pinPriority(cache: Cache, key: ViewKey, active: ActiveRun) {
+  if (active(key)) return cache.isPinned(key) ? 0 : 1;
+  if (cache.isPinned(key)) return 2;
+  return key.startsWith("queue-day:") ? 4 : 3;
+}
+
+function admit(cache: Cache, removed: Set<ViewKey>, outcomes: Map<ViewKey, Publication>, active: ActiveRun) {
+  let remaining = cache.remainingAfter(new Set([...removed, ...outcomes.keys()]));
+  const pins = [...outcomes.values()].filter(result => result.state !== "refused" && result.view.pinned);
+  pins.sort((a, b) => pinPriority(cache, a.key, active) - pinPriority(cache, b.key, active));
+  for (const result of pins) {
+    if (result.state === "refused") continue;
     const size = Buffer.byteLength(result.view.body);
-    if (size > remaining) outcomes.set(key, refused(key));
+    if (size > remaining && active(result.key)) remaining += reclaimQueuePins(cache, outcomes, removed, size - remaining);
+    if (size > remaining) outcomes.set(result.key, refused(result.key));
     else remaining -= size;
   }
   for (const [key, result] of outcomes) {
-    if (result.state !== "refused" && key.startsWith("queue-day:") && !result.view.pinned
-      && Buffer.byteLength(result.view.body) > remaining) outcomes.set(key, refused(key));
+    if (result.state !== "refused" && !result.view.pinned && Buffer.byteLength(result.view.body) > remaining) outcomes.set(key, refused(key));
   }
   return outcomes.values();
 }
 
-export function applyPublications(cache: Cache, removed: Set<ViewKey>, outcomes: Map<ViewKey, Publication>) {
+export function applyPublications(cache: Cache, removed: Set<ViewKey>, outcomes: Map<ViewKey, Publication>, active: ActiveRun) {
   const failed: ViewRefusal[] = [], admitted: Body[] = [];
-  for (const result of admit(cache, removed, outcomes)) {
+  for (const result of admit(cache, removed, outcomes, active)) {
     if (result.state === "refused") {
       failed.push(result);
       removed.add(result.key);

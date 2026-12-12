@@ -5,7 +5,7 @@ import type { ModelFrame } from "../../../../src/backend/storage/sqlite/read-mod
 import { createModelReplica, type QueueView } from "../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { admitFixtureSlot } from "../../fixtures/run-lifecycle-fixtures.js";
-import { runRecordOf } from "./dashboard-harness.js";
+import type { runRecordOf } from "./dashboard-harness.js";
 
 export function lane(database: Database, options: { queueView?: QueueView; history?: Database; limit?: number; hostLimit?: number; clock?: { monotonicMs(): number } } = {}) {
   const frames: ModelFrame[] = [];
