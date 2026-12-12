@@ -125,6 +125,15 @@ function assertUnenrolled(paths: Files) {
   }
 }
 
+export function assertReadableStore(store: Store, source?: { database: Source; fences: string }) {
+  const paths = files(store);
+  if (!read(paths, "pin", Pin)) return assertUnenrolled(paths);
+  const prior = current(store, paths);
+  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, source.fences))) {
+    throw new StoreWitnessRefused("generation");
+  }
+}
+
 function assertEnrollment(paths: Files, profileId: string, initial = false) {
   const identity = Buffer.from(profileId);
   try {

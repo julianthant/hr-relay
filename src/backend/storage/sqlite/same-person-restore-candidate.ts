@@ -2,7 +2,7 @@ import { join,resolve } from "node:path";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { assertLoss } from "../admission/lost-store.js";
-import { storeOwner } from "../admission/stopped-store-witness.js";
+import { assertReadableStore, storeOwner } from "../admission/stopped-store-witness.js";
 import type { ProfileRestoreContext } from "../admission/installation.js";
 import { captureRestoreWriteFenceProof, type RestoreWriteFenceProof } from "./restore-write-fences.js";
 import { withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
@@ -63,5 +63,8 @@ export function captureSnapshotWriteFences(path: string, loss: ProfileRestoreCon
 
 export function assertRestoreSource(admission: RuntimeAdmission, profile: ProfileRestoreContext, path: string, proof: RestoreWriteFenceProof) {
   if (profile.loss) assertLoss(storeOwner(admission, profile.binding.profileId), profile.loss);
-  else withReadonlyAuthoritySnapshot(path, proof.assertCurrent);
+  else withReadonlyAuthoritySnapshot(path, database => {
+    proof.assertCurrent(database);
+    assertReadableStore(storeOwner(admission, profile.binding.profileId), { database, fences: proof.digest });
+  });
 }

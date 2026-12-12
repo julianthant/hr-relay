@@ -7,7 +7,7 @@ import { fsyncPath } from "../../private-path.js";
 import { assertProfileRestoreDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { assertLoss } from "../lost-store.js";
-import { assertReplayWitness, inspectStoppedStore } from "../stopped-store-witness.js";
+import { assertReadableStore, assertReplayWitness, inspectStoppedStore } from "../stopped-store-witness.js";
 import { lstatMaybe } from "../process-root.js";
 import {
   AuthorityRestoreInputSchema, AuthorityRestoreJournalSchema, GenerationSchema, ProfileRestoreContextSchema,
@@ -55,7 +55,10 @@ function captureProfileRestore(lease: RestoreLease, profileId: string,
   if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "journal.json"))) fail("profile-restore-operation-busy");
   const continuity = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
   if (loss) assertLoss({ control, stateRoot: locator.stateRoot, binding }, loss);
-  else assertProfileRestoreDatabaseBinding(join(root, "state.db"), binding);
+  else {
+    assertProfileRestoreDatabaseBinding(join(root, "state.db"), binding);
+    assertReadableStore({ control, stateRoot: locator.stateRoot, binding });
+  }
   const context = ProfileRestoreContextSchema.parse({ binding, continuity, credentials, ...(loss ? { loss } : {}) });
   assertRestoreCredentialSnapshot(locator, context);
   return context;
@@ -92,7 +95,10 @@ function beginAuthorityRestore(lease: RestoreLease, input: AuthorityRestoreInput
   const parsed = AuthorityRestoreInputSchema.parse(input);
   lease.assertHeld(); lease.assertRestoreHeld(restore); checkRestoreInput(locator, parsed);
   if (parsed.profile.loss) assertLoss({ control, stateRoot: locator.stateRoot, binding: parsed.profile.binding }, parsed.profile.loss);
-  else assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
+  else {
+    assertProfileRestoreDatabaseBinding(parsed.authorityPath, parsed.profile.binding);
+    assertReadableStore({ control, stateRoot: locator.stateRoot, binding: parsed.profile.binding });
+  }
   assertProfileRestoreDatabaseBinding(parsed.stagedPath, parsed.profile.binding);
   lease.mutate(() => {
     lease.assertHeld(); lease.assertRestoreHeld(restore);
