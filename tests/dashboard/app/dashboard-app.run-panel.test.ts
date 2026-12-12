@@ -19,6 +19,7 @@ import { createFixtureBff } from '../../support/helpers/dashboard/fixture-bff.js
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
+function textOf(node: Element | null): string { return node?.textContent ?? ''; }
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); window.history.replaceState(null, '', '/'); });
 
 it('keeps Queue, run detail and attempt history usable with a retained undeclared workflow', async () => {
@@ -51,22 +52,25 @@ it('keeps Queue, run detail and attempt history usable with a retained undeclare
 
   const currentRow = host.querySelector(`[data-demo-row-id="${current.runId}"]`);
   const retainedRow = host.querySelector(`[data-demo-row-id="${retained.runId}"]`);
-  assert.ok(currentRow?.textContent?.includes(current.title));
-  assert.ok(retainedRow?.textContent?.includes(displayName));
-  assert.ok(retainedRow?.textContent?.includes('Unavailable workflow'));
-  const open = retainedRow?.querySelector<HTMLButtonElement>('[data-queue-open]');
+  assert(currentRow); assert(retainedRow);
+  assert.ok(textOf(currentRow).includes(current.title));
+  assert.ok(textOf(retainedRow).includes(displayName));
+  assert.ok(textOf(retainedRow).includes('Unavailable workflow'));
+  const open = retainedRow.querySelector<HTMLButtonElement>('[data-queue-open]');
   assert(open);
   await act(async () => open.click());
-  const detail = host.querySelector('.dashboard-log-column');
-  assert.ok(detail?.textContent?.includes('Unavailable workflow'));
-  assert.ok(detail?.textContent?.includes(displayName));
+  const detail = textOf(host.querySelector('.dashboard-log-column'));
+  assert.ok(detail.includes('Unavailable workflow'));
+  assert.ok(detail.includes(displayName));
   assert.ok(host.querySelector(`[data-demo-row-id="${current.runId}"]`), 'opening a retained run keeps the current Queue available');
 
-  assert.ok(!retainedRow?.querySelector('button[aria-label^="Attempts for"]'), 'a row with one attempt offers no attempts menu');
-  const earlierOpen = host.querySelector(`[data-demo-row-id="${earlier.runId}"]`)?.querySelector<HTMLButtonElement>('[data-queue-open]');
+  assert.ok(!retainedRow.querySelector('button[aria-label^="Attempts for"]'), 'a row with one attempt offers no attempts menu');
+  const earlierRow = host.querySelector(`[data-demo-row-id="${earlier.runId}"]`);
+  assert(earlierRow);
+  const earlierOpen = earlierRow.querySelector<HTMLButtonElement>('[data-queue-open]');
   assert(earlierOpen);
   await act(async () => earlierOpen.click());
-  assert.ok(host.querySelector('.dashboard-log-column')?.textContent?.includes(earlierName));
+  assert.ok(textOf(host.querySelector('.dashboard-log-column')).includes(earlierName));
 });
 
 it('mounts read-only retained Logs for an undeclared workflow and reaches them from Skip to run logs', async () => {
