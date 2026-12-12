@@ -1,117 +1,71 @@
-import { resolveWriteCommandTarget } from "../../../runs/commands/write-command-target.js";
 import { randomUUID } from "node:crypto";
 import { yieldToTimersAndRequests } from "./startup-turn.js";
-import { emitFaultWithCauses, emitOptionalDiagnostic } from "../../../logs/debug-events.js";
+import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { join } from "node:path";
-import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
-import { AssistantModelPreferenceSchema } from "../../../../models/config/assistant-model-preference.js";
-import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
-import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
-import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
-import { WorkerPoolMemberSchema } from "../../../../models/run/worker-slot.js";
+import { parseDashboardWorkflowSources } from "../../../../models/config/dashboard-workflow-sources.js";
 import { WorkerSetupRefusedError, type WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema } from "../../../../rules/identity/ids.js";
-import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import { createAssistantActivityQuery } from "../../../assistant/activity.js";
-import { createAssistantPlugins } from "../../../assistant/plugins/registry.js";
-import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import type { RunRecord } from "../../../../models/run/record.js";
-import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
-import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkflowFacts } from "../../../assistant/plugins/workflows/facts.js";
-import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
-import { readAssistantFailurePatterns } from "./assistant-failure-patterns.js";
-import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
-import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing/providers/chatgpt-ocr-adapter.js";
-import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
-import { createCommandKernel } from "../../../runs/commands/command-kernel.js";
-import { createDashboardCommandService } from "../../../runs/commands/command-service.js";
-import { createOcrSourceService } from "../../../runs/commands/ocr-source-service.js";
-import { createRunWorkerCapacity, RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
-import { createStartPlanService } from "../../../runs/commands/start-plan-service.js";
+import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
-import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
-import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
-import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
-import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
-import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import { createRunHistoryService } from "../../../runs/commands/run-history-service.js";
-import { createCommandBrowserManager } from "../../../runtime/browser/command-browser.js";
-import { createPreflightReportService } from "../../../runtime/preflight/report-service.js";
-import { createTimeoutDeadlineScheduler } from "../../../runtime/scheduling/timeout-deadline-scheduler.js";
-import { activeSettingsConfig,activeSettingsRuntimeIdentity, readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
+import { readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
-import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
-import { RuntimeSettingsRestartRequiredError } from "../../../storage/sqlite/settings-activation.js";
-import { startDashboardHttpServer,type DashboardHttpServer } from "../../../transports/http/http-server.js";
-import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
-import { createDashboardApp } from "../../../transports/http/routes/api.js";
 import { openStaticBundle } from "../../../transports/http/static-bundle.js";
 import { recordStreamLoggingFault } from "../../../transports/http/subscriptions/stream-read-diagnostics.js";
-import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync.js";
-import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
-import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
-import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { DESCRIPTORS } from "../../registries/workflow-registry.js";
 import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 
 import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
-import { createAssistantSessionRead } from "./queue.js";
-import { composeDataQueries } from "./data.js";
-import { composeExplorer } from "./explorer.js";
-import { composeFailureResolution } from "./failure-resolution.js";
-import { composeIntake } from "./intake.js";
-import { composeNotificationPublications,composeNotificationRoutes,createHistoryNotificationTarget,notificationDescriptors } from "./notification-wiring.js";
+import { composeNotificationPublications, notificationDescriptors } from "./notification-wiring.js";
 import type { DashboardRuntime, DashboardComposeInput, StartupCleanup, StartupCustody } from "./runtime-contracts.js";
-import { prepareDashboardEnvironment,prepareDashboardRuntime } from "./runtime-resources.js";
+import { prepareDashboardEnvironment, prepareDashboardRuntime, type DashboardRuntimeResources } from "./runtime-resources.js";
 import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
-import { composeStorage } from "./storage.js";
-import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
-import { createCanaryStartAdmission } from "./canary-start.js";
-import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { supervisorFaultMessage } from "./supervisor-fault.js";
-import { closingSharedBrowser, createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
-import { createParentLoginMutex } from "../../../runtime/browser/parent-login-mutex.js";
-import { authorizeWorkflowBrowser, createBrowserControlAdmissions } from "./workflow-browser-scope.js";
-import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
+import { composeWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
-export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
-  const workflowSources = parseDashboardWorkflowSources(configuredWorkflowSources, workflowId => DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true));
-  const environment = prepareDashboardEnvironment(input, custody);
-  const { repoRoot, frontend } = environment;
-  const staticBundle = frontend === "built-bundle"
-    ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot)
-    : undefined;
-  await yieldToTimersAndRequests();
-  let wakeForWork: (workflowId: string) => void = () => undefined;
-  const resources = await prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));
-  const { settingsProcesses, logWriter, stopLogWriter } = resources;
-  const { requiredClosure, requireProducerClosure, dashboardPreflightRunners, env, clock, ids, machineAdmission, profile, assertCurrent, selected, stateRoot, appVersion, context, database, admission, chatGptAccount, selectedModelProfileId, selectedModelEpoch, assertSelectedModelContext, captureSelectedModel, resolved, protectedSettingsAuthority, protectedSecrets, settingsBoundary, configSnapshotId, backupDirectory, backupServiceState, loggingRepository, debugEvents, loopDelayMonitor, descriptors, setHash, runtimePreflight, lifecycle, backfillGapNotifier, notificationInbox, notificationObserver, preflightAuthority, readLanes } = resources;
-  await yieldToTimersAndRequests();
+import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
+import { superviseDashboard, bindSupervisor, prepareArtifacts, type SupervisedDashboard } from "./dashboard-supervisor.js";
+import { dashboardCommands } from "./dashboard-commands.js";
+import { dashboardServices, type DashboardServices } from "./dashboard-services.js";
+import { dashboardApp, recoverWatches, listen, observeDashboard } from "./dashboard-http.js";
+
+type Sources = ReturnType<typeof parseDashboardWorkflowSources>;
+type Startup = DashboardRuntimeResources & { input: DashboardComposeInput; startupCleanups: StartupCleanup[]; custody: StartupCustody; workflowSources: Sources };
+
+function initialReads(ctx: Startup) {
+  const { chatGptAccount, context, assertSelectedModelContext, clock, custody, database, lifecycle, ids, descriptors, readLanes, stateRoot, appVersion, setHash, admission } = ctx;
   const subscriptionAccount = { ...chatGptAccount, ...context.accountAuthority };
   const assistantAccess = createCopyAssistantAccess(runtimeProfile, assertSelectedModelContext, subscriptionAccount,
     { clock, retainOcrClosure: error => { custody.failedClosures.push(error); } });
   const ocrAccount = assistantAccess?.ocrAccount(chatGptAccount) ?? chatGptAccount;
   const history = database.history.dashboardHistory();
-  let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
-  let startupPending: (workflowId: string) => boolean = () => false;
+  const workerState: { snapshotWorkers(): readonly WorkerMemberView[]; startupPending(workflowId: string): boolean } = {
+    snapshotWorkers: () => [], startupPending: () => false,
+  };
   const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,
     publishQueued: () => { throw new Error("isolated-history-read-only"); }, resolveDescriptor: descriptors.resolve });
   const ledger = createTransactionHistory(history.authority);
   const { activity, activityPopulation, reports, readActivityDocument } = composeActivity({ database: history, clock, descriptors, ledger, readLanes, readLogTiming: true });
   const { samples, projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
     appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
-    snapshotWorkers: () => snapshotWorkers(), startupPending: id => startupPending(id) });
-  await yieldToTimersAndRequests();
+    snapshotWorkers: () => workerState.snapshotWorkers(), startupPending: id => workerState.startupPending(id) });
+  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument, samples, projection, workerMembers, notificationReads, workerState };
+}
+
+type Reads = Startup & ReturnType<typeof initialReads>;
+
+function historyCommands(ctx: Reads) {
+  const { database, lifecycle, assertCurrent, projection, admission, context, profile } = ctx;
   const runHistory = createRunHistoryService({ database, lifecycle, afterClear: () => { assertCurrent(); projection.rebuildFromAuthority(); projection.rebuildFromTimeline(); } });
   const confirmedHistoryCommand = (request: ClearRunHistoryRequest) => {
     if (request.target.profileId !== admission.profileBinding.profileId || request.target.epoch !== context.profileEpoch) {
@@ -122,9 +76,11 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     context.assertCurrent();
     return { commandId: request.commandId };
   };
-  const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
-    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
-  await yieldToTimersAndRequests();
+  return { runHistory, confirmedHistoryCommand };
+}
+
+function faultReports(ctx: Startup) {
+  const { debugEvents, input } = ctx;
   const reportSupervisorFault = (error: Error, origin?: Readonly<{ workerId: string; pid?: number }>): void => {
     if (error instanceof RunWorkerStartupError && error.cause instanceof WorkerSetupRefusedError) return;
     if (error instanceof WorkerSetupRefusedError) {
@@ -142,275 +98,20 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "http", area: "response-transfer", code: "DASHBOARD_TRANSFER_FAILED",
       reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "transfer-failed" });
   };
-  const assertAssistantEffect = (commandId: string): void => { composedAssistant.assertEffect(commandId); };
-  profile.runtime.activity.beginSupervisorConstruction(profile.token);
-  const nominatim = createNominatimGeocodeAdapter({clock});
-  const workerScheduler = input.workerProcess?.scheduler ?? createTimeoutDeadlineScheduler(clock);
-  const browserControls = createBrowserControlAdmissions(), acquireLogin = createParentLoginMutex();
-  const browser = createWorkflowBrowserServer({ admission, clock, acquireLogin, scheduler: workerScheduler, config: resolved.config, secrets: protectedSecrets,
-    duo: createDuoCredentialStore(admission, clock), leases: database.authority.duoCeremonyLeases, authorize: authorizeWorkflowBrowser({ snapshot: () => workers.pool.snapshot(), controlAdmitted: browserControls.admitted, database, resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }),
-    onFault: error => reportSupervisorFault(error instanceof Error ? error : new Error("Shared browser host failed", { cause: error })) });
-  const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter, { browser,
-    ...(assistantAccess === undefined ? {} : { readOcrMode: () => assistantAccess.read().mode }) });
-  const workers = composeWorkerPool({
-    admission,
-    sessionGeneration: context.profileEpoch,
-    profileRoot: resolved.config.paths.browserProfileRoot,
-    database,
-    clock,
-    scheduler: workerScheduler,
-    maxWorkers: resolved.config.concurrency.defaultWorkers,
-    ids, lifecycle,
-    launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
-    spawn: request => input.workerProcess?.spawn?.(request, spawnWorker) ?? spawnWorker(request),
-    settleExit: member => { profile.runtime.activity.workerExited(admission, WorkerPoolMemberSchema.parse(member)); },
-    onChange: () => { projection.reconcileWorkerAuthority(); },
-    onFault: reportSupervisorFault,
-    onStopChannelClosed: error => { void debugEvents.emit({ category: "worker", phase: "settled", correlationId: randomUUID(), area: "supervisor",
-      reason: "stop-channel-closed", code: (error as NodeJS.ErrnoException).code }); },
-    preflight: runtimePreflight,
-    assertAssistantEffect, browserControl: browserControls.during,
-  });
-  snapshotWorkers = () => workers.pool.snapshot();
-  wakeForWork = workers.pool.wakeForWork;
-  profile.runtime.activity.bindSupervisor(profile.token, closingSharedBrowser(workers.pool, browser));
-  const stopWorkerControl = requiredClosure(async () => {
-    try {
-      await closingSharedBrowser(workers.pool, browser).stopAll("shutdown");
-      await nominatim.stop();
-    } finally { await stopLogWriter(); }
-  });
-  custody.closeWorkerControl = stopWorkerControl;
-  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
-  const { writeResolution, artifacts } = prepareWriteSafety({ admission, lifecycle, readableDescriptors, ids });
-  await artifacts.ready;
-  const artifactReader = createServerVerifiedArtifactReader({
-    admission,
-  });
-  await artifactReader.ready;
+  return { reportSupervisorFault, reportDashboardTransferFault };
+}
+
+export type DashboardStartup = Reads & ReturnType<typeof historyCommands> & ReturnType<typeof faultReports>;
+
+function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareArtifacts>["artifacts"], artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
+  const { admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, readLanes, logWriter, startupCleanups, requiredClosure, assertCurrent, machineAdmission } = ctx;
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForRunLogs: logWriter.waitForRunLogs, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
-  const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
-  const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
-  const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
-  let pinnedFacts: AssistantWorkflowFacts | undefined;
-  const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
-  let resolveQuit: () => void = () => undefined;
-  const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
-  const applicationLifecycle = createApplicationLifecycle({ database,
-    workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
-    requestQuit: input.requestApplicationQuit ?? resolveQuit,
-    ...(input.updateHost === undefined ? {} : { updateHost: input.updateHost }),
-    onFailure: reportSupervisorFault,
-  });
-  startupCleanups.push(() => applicationLifecycle.dispose());
-  const settingsChanges = new Set<() => void>();
-  const publishSettingsChanged = () => { for (const listener of [...settingsChanges]) listener(); };
-  const ocrReadiness = createOcrStartReadiness(ocrAccount, CHATGPT_OCR_MODEL);
-  const nativeKernel = createCommandKernel({
-    commandNotices: notificationInbox,
-    ensureReceipt: runId => trustReads.trust.ensureReceipt(runId),
-    readableDescriptors,
-    workbookRows: createRunWorkbookService({ database, clock,
-      resolveDescriptor: workflowId => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor }),
-    applicationQuitAvailable: true,
-    preflight: runtimePreflight.admission,
-    ...ocrReadiness,
-    assistantSurface: () => { if (assistantSurface === undefined) throw new Error("assistant-surface-unavailable"); return assistantSurface; },
-    workflowSources,
-    assistantFactsSha256: () => factsSha256,
-    failureResolution: composeFailureResolution(database.authority).commands,
-    lifecycle,
-    authority: { runLifecycle: database.runLifecycle, withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }),
-      afterAuthorityCommit: publish => database.afterAuthorityCommit(publish) },
-    clock,
-    ids,
-    appVersion,
-    descriptors,
-    writeResolution,
-    workerRuntime: { pool: workers.seam },
-    intakeParser,
-    intakeProjections,
-    configIdentity: { configFingerprint: resolved.fingerprint, configSnapshotId },
-    settings: settingsBoundary.executor,
-    settingsCommitted: publishSettingsChanged,
-    authorityProfileId: admission.profileBinding.profileId,
-    authorityInstallationId: admission.profileBinding.installationId,
-    prepareAssistantModelPreference: async request => {
-      assertCurrent();
-      if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || request.target.profileId !== selectedModelProfileId
-        || request.target.epoch !== selectedModelEpoch) throw new Error('assistant-model-selection-refused');
-      const choice = Object.freeze(AssistantModelPreferenceSchema.parse(request.payload)), identity = canonicalJsonStringify(choice);
-      const assertSelectionCurrent = (): true => {
-        assertSelectedModelContext();
-        if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || request.target.profileId !== selectedModelProfileId
-          || request.target.epoch !== selectedModelEpoch || canonicalJsonStringify(request.payload) !== identity) {
-          throw new Error('assistant-model-selection-changed');
-        }
-        return true;
-      };
-      const prepared = await (assistantAccess ?? chatGptAccount).prepareAssistantModelPreference(choice, assertSelectionCurrent);
-      assertSelectionCurrent();
-      return prepared;
-    },
-    assistantRevalidate: command => { composedAssistant.assertEffect(command.commandId, command); },
-  });
+  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
+}
 
-  const kernel = samples?.guard(nativeKernel) ?? nativeKernel;
-  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
-    own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
-  startupPending = startWorkerCapacity.startupPending;
-  const commands = createDashboardCommandService({
-    commandNotices: notificationInbox,
-    quitAccepted: applicationLifecycle.quitAccepted,
-    kernel, projection,
-    reportProjectionFailure: error => emitFaultWithCauses(debugEvents, input.workerProcess?.faultSink, error, { category: "http", area: "command-publication", code: "COMMAND_QUEUE_PUBLICATION_FAILED", reason: "projection-failed" }),
-    startWorkerCapacity,
-    ...(settingsProcesses === undefined ? {} : { executeOrdinarySettings(command) {
-      composedAssistant.assertEffect(command.commandId, command);
-      return settingsProcesses.execute(command, result => {
-        assertCurrent();
-        if (result.state === "applied") publishSettingsChanged();
-      });
-    } }),
-  });
-
-  const nativeStartPlans = createStartPlanService({
-    workbooks: { createReferenceCapture: () => workbookLibrary.createReferenceCapture() },
-    admitTestSubject: (ingress, signal) => createCanaryStartAdmission({ repoRoot, workbooks: workbookLibrary,
-      ocr: ocrSources, mintReadingId: ids.uuid, assertCurrent })(ingress, signal),
-    preflight: runtimePreflight.admission,
-    ...ocrReadiness,
-    protectedSecrets,
-    authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }) },
-    authorityRead: database,
-    descriptors,
-    clock,
-    ids,
-    planTtlMs: input.startPlanTtlMs ?? 10 * 60 * 1000,
-    configFingerprint: resolved.fingerprint,
-    configSnapshotId,
-    plannedBy: LOCAL_OPERATOR_ACTOR_ID,
-  });
-  const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
-  const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
-  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
-    reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
-      correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
-  const nativeDataQueries = composeDataQueries(runDetailDeps);
-  const dataQueries = { ...nativeDataQueries, rerunValues: (request: unknown) => samples?.rerunValues(request) ?? nativeDataQueries.rerunValues(request) };
-  const ocrSources = createOcrSourceService({ database, reader: lifecycle, clock, artifacts, artifactReader, assertCurrent });
-  const attachment = (conversationId: string, id: string) => database.authority.assistantHistory.attachment(conversationId, id, clock.now().toISOString());
-  const assistantPluginDeps = createAssistantPluginDeps({ database, runs: lifecycle, runDetail: runDetailDeps, assertCurrent, facts: assistantFacts,
-    search: () => shell.search, notifications: () => notifications, workbooks: () => workbookLibrary, attachment, clock,
-    edits: { apply: (context, work) => composedAssistant.applyEdit(context, work),
-      notification: notificationId => database.authority.notifications.get(notificationId), workbooks: () => workbookLibrary } });
-  database.bindAssistantEpoch(() => context.profileEpoch);
-  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
-    workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
-  const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
-    crossCheck: { workbooks: () => workbookLibrary, cancel: command => commands.submit(command) },
-    chainStore: database.authority.assistantChains,
-    watchStore: database.authority.assistantRunWatches,
-    onRunChange: (runId, listener) => projection.onChange(change => {
-      if (change.kind !== "runs" || change.runIds.some(id => id === runId)) listener();
-    }),
-    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel,
-      (input, signal) => readAssistantFailurePatterns(readLanes, input, signal), composedAssistant.watcher),
-    starts: { descriptors, served: workflowId => assistantDescriptors.some(descriptor => descriptor.id === workflowId), plans: startPlans, runs: lifecycle,
-      guard: {
-        runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
-          assertCurrent();
-          const plan = applying === undefined ? undefined : database.authority.startPlans.get(applying.startPlanId);
-          const consumed = applying !== undefined && plan?.consumedBy?.commandId === applying.commandId ? plan : undefined;
-          const belongsToStart = (row: RunRecord) => {
-            if (consumed === undefined || row.sessionId === undefined) return false;
-            const session = database.authority.runSessions.get(row.sessionId);
-            return session?.origin.kind === "start-plan" && session.origin.startPlanId === consumed.startPlanId;
-          };
-          const rows: RunRecord[] = [];
-          let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
-          do {
-            const page = reader.list({ workflow, disposition: "live", limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
-            if (page.state !== "listed") throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-            rows.push(...page.rows.filter(row => !belongsToStart(row)));
-            cursor = page.cursor;
-          } while (cursor !== undefined);
-          return rows;
-        }),
-        receipt: runId => {
-          assertCurrent();
-          return history.withAuthorityReadSnapshot(() => history.authority.evidenceReceipts.findByRun(runId));
-        },
-        async preflight(descriptor, signal) {
-          try {
-            assertCurrent();
-            const scope = runtimePreflight.currentScope(descriptor.id);
-            await runtimePreflight.admission.prepare(scope, signal);
-            signal.throwIfAborted();
-            assertCurrent();
-            const current = runtimePreflight.currentScope(descriptor.id);
-            if (canonicalJsonStringify(current) !== canonicalJsonStringify(scope)) return {
-              code: "RUN_START_READINESS_CHANGED", text: ERROR_CATALOG.RUN_START_READINESS_CHANGED.text,
-            };
-            const failure = runtimePreflight.admission.read(current).results.find(result => result.status === "fail");
-            if (failure !== undefined) return { code: "RUN_START_READINESS_BLOCKED", text: failure.summary };
-            if (descriptor.surfaces.uploadRun?.pdfInput !== undefined) await ocrReadiness.prepareOcrProvider(signal);
-            const setupRefusal = workers.running(descriptor.id) ? undefined : workers.setupRefusal(descriptor.id);
-            return setupRefusal === undefined ? undefined : { code: setupRefusal, text: ERROR_CATALOG[setupRefusal].text };
-          } catch (error) {
-            if (signal.aborted) throw error;
-            if (error instanceof RuntimeSettingsRestartRequiredError) return {
-              code: "PREFLIGHT_SETTINGS_RESTART_REQUIRED", text: ERROR_CATALOG.PREFLIGHT_SETTINGS_RESTART_REQUIRED.text,
-            };
-            if (!(error instanceof PreflightAdmissionRefusal)) throw error;
-            return error.message === ERROR_CATALOG.PROVIDER_UNAVAILABLE.text ? { code: "PROVIDER_UNAVAILABLE", text: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text }
-              : { code: "RUN_START_READINESS_UNAVAILABLE", text: ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text };
-          }
-        },
-      },
-      rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
-    service: { debugEvents, account: assistantAccess?.account ?? subscriptionAccount, activity: assistantActivity,
-      assertComposition: assertCurrent, actorId: resolved.config.actor.id, facts: assistantFacts,
-      owner: () => { assertCurrent(); return { profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }; },
-      runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
-      selectedModel: () => { const captured = captureSelectedModel(); return { preference: captured.view.preference, assertCurrent: captured.assertPreferenceCurrent }; },
-      readModelPreference: () => captureSelectedModel().view,
-      readSession: createAssistantSessionRead(readLanes, workerMembers, startupPending, samples),
-      clock },
-  });
-  const assistant = assistantAccess === undefined ? composedAssistant.assistant : { ...composedAssistant.assistant, models: assistantAccess.models };
-  const intake = composeIntake({ database, artifacts, parser: intakeParser, projections: intakeProjections, descriptors, clock, ids });
-  const workbookCommands = createCommandBrowserManager({ admission, acquireLogin, leases: database.authority.duoCeremonyLeases,
-    clock, scheduler: createTimeoutDeadlineScheduler(clock), recordEvidence: () => {
-      assertCurrent();
-      void debugEvents.emit({ category: "session", phase: "acquired", correlationId: randomUUID(), area: "workbook-sync",
-        code: "sharepoint-authenticated", reason: "account-verified" });
-    } });
-  profile.runtime.activity.registerCommandActivity(profile.token, workbookCommands);
-  startupCleanups.push(requiredClosure(async () => {
-    workbookCommands.requestCancellation(selected);
-    await workbookCommands.awaitCancellation();
-  }));
-  const workbookSync = createSharePointWorkbookSync({ commands: workbookCommands, protectedSecrets,
-    createDuoSource: () => createDuoCredentialStore(admission, clock),
-    captureConfiguration: () => {
-      assertCurrent();
-      const captured = database.withAuthorityReadSnapshot(() => ({ config: activeSettingsConfig(database.authority),
-        identity: canonicalJsonStringify(activeSettingsRuntimeIdentity(database.authority)) }));
-      return { config: captured.config, assertCurrent: () => {
-        assertCurrent();
-        if (profile.runtime.storage.selectedContext(profile.token) !== context || context.profileEpoch !== selectedModelEpoch
-          || canonicalJsonStringify(activeSettingsRuntimeIdentity(database.authority)) !== captured.identity)
-          throw new WorkbookLibraryError("WORKBOOK_SYNC_CONTEXT_CHANGED");
-        context.assertCurrent();
-      } };
-    } });
-  const workbookLibrary = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: workbookSync });
-  const workbookReadPosition = database.changes.trackAuthorityTables([
-    "workbook_library", "workbook_library_state", "workbook_payloads",
-    "workbook_types", "workflow_workbook_selections",
-  ]);
+function dashboardShell(ctx: DashboardServices) {
+  const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors, assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, lifecycle, notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter, settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
     actorLabel: () => {
       assertCurrent();
@@ -441,124 +142,65 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const { hub } = shell;
   startupCleanups.push(requiredClosure(() => hub.close()));
+  return shell;
+}
+
+async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>, "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer">, assemble: () => ReturnType<typeof dashboardApp>) {
+  const { preflightAuthority, assertCurrent, input, profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, readLanes, settingsProcesses, stopLogWriter, workers, composedAssistant, custody, bootImport } = ctx;
+  const { hub } = shell;
+  const { noteWriter, stopTimeline, diagnosticRetentionTimer } = timeline;
   const initialPreflight = await preflightAuthority.refresh(new AbortController().signal);
-  await resources.bootImport;
+  await bootImport;
   assertCurrent();
   input.onInitialPreflight?.(initialPreflight);
-  const app = createDashboardApp({
-    debugEvents,
-    debugReportRunReader: lifecycle,
-    assistant,
-    ...(assistantAccess === undefined ? {} : { assistantAccess }),
-    chatGptOcrModel: CHATGPT_OCR_MODEL,
-    chatGptOcrTest: createChatGptOcrPageTest({ account: ocrAccount, clock, model: CHATGPT_OCR_MODEL, assertCurrent }),
-    chatGptAccount: {
-      readStatus: () => { assertCurrent(); return chatGptAccount.readStatus(); },
-      checkStatus: async (signal, options) => { assertCurrent();
-        const result = await (options?.ocrModel === undefined ? chatGptAccount : ocrAccount).checkStatus(signal, options);
-        assertCurrent(); return result; },
-      signIn: async fields => { assertCurrent(); const result = await chatGptAccount.signIn(fields); assertCurrent(); return result; },
-      signOut: async () => { assertCurrent(); const result = await chatGptAccount.signOut(); assertCurrent(); return result; },
-    },
-    notifications,
-    ...(staticBundle === undefined ? {} : { staticBundle }),
-    requestIdentity: { identify: request => {
-      if (input.applicationTransport === undefined) assertCurrent();
-      else input.applicationTransport.consumeAdmission(request);
-      return createSoloRequestIdentityCheckpoint(resolved.config.actor).identify(request);
-    } },
-    preflight: createPreflightReportService({ dashboard: preflightAuthority, runtime: runtimePreflight, clock }),
-    ...shell,
-    projection,
-    runDetail: runDetailDeps, data: dataQueries,
-    diagnosticBundles: trustReads.diagnosticBundles,
-    explainReleaseLookup: trustReads.explainReleaseLookup,
-    commands: { ...commands, async submit(command) {
-      const result = await commands.submit(command);
-      if (result.state === "applied") {
-        const accepted = parseCommand(command);
-        if (accepted.family === "run" && accepted.type === "cancel") {
-          const { runId } = accepted.target;
-          if (result.affectedTargets.some(target => target.family === "run" && target.runId === runId)) composedAssistant.chains?.stopRun(runId);
-        }
-      }
-      return result;
-    } },
-    resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
-    commandJournal: database.authority.commands,
-    ...(samples === undefined ? {} : { refuseSampleCommand: samples.refuseRun }),
-    protectedCommandAcceptedAt: (commandId) => protectedSettingsAuthority.acceptedAt(commandId),
-    bulkCommandAcceptances: {
-      withTransaction: (work) => database.withAuthorityTransaction((repositories) => {
-        assertCurrent(); const result = work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk }); assertCurrent(); return result; }),
-    },
-    startPlans,
-    applicationLifecycle,
-    intake,
-    ocr: ocrSources,
-    intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
-    resumeCommandResult: createResumeCommandResultQuery(database),
-    workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
-      withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
-        assertCurrent(); const response = serve(workbookReadPosition()); assertCurrent(); return response; }),
-    },
-    ...settingsBoundary.routes,
-    ...composeStorage({ credentials: context.credentials, admission, repoRoot, stateRoot, backupDirectory, clock, serviceState: () => backupServiceState }),
-    runHistory: { clear: request => runHistory.clear(confirmedHistoryCommand(request)),
-      check: request => runHistory.check(confirmedHistoryCommand(request)) },
-    ...explorerBoundary,
-    activity,
-    activityPopulation,
+  const mounted = { ...ctx, shell, ...assemble() };
+  const reconcileWatches = recoverWatches(mounted);
+  const server = await listen(mounted);
+  const { gateParkTimer, historyTimer, watchTimer } = observeDashboard(mounted, reconcileWatches);
+  return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl: ctx.stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
+}
+export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {
+  const workflowSources = parseDashboardWorkflowSources(configuredWorkflowSources, workflowId => DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true));
+  const environment = prepareDashboardEnvironment(input, custody);
+  const { repoRoot, frontend } = environment;
+  const staticBundle = frontend === "built-bundle"
+    ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot)
+    : undefined;
+  await yieldToTimersAndRequests();
+  let wakeForWork: (workflowId: string) => void = () => undefined;
+  const resources = await prepareDashboardRuntime({ input, startupCleanups, custody, environment, staticBundle, wakeForWork: workflowId => wakeForWork(workflowId) });
+  const { database, clock, loggingRepository, admission, readLanes, logWriter, lifecycle, debugEvents } = resources;
+  await yieldToTimersAndRequests();
+  const startup = { ...resources, input, startupCleanups, custody, workflowSources };
+  const reads = { ...startup, ...initialReads(startup) };
+  const { projection, workerState } = reads;
+  await yieldToTimersAndRequests();
+  const history = historyCommands(reads);
+  const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
+    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
+  await yieldToTimersAndRequests();
+  const prepared = { ...reads, ...history, ...faultReports(startup) };
+  const supervisor = superviseDashboard(prepared, commandId => services.composedAssistant.assertEffect(commandId));
+  const supervised = { ...prepared, ...supervisor };
+  workerState.snapshotWorkers = () => supervisor.workers.pool.snapshot();
+  wakeForWork = supervisor.workers.pool.wakeForWork;
+  const control = bindSupervisor(supervised);
+  const preparedArtifacts = prepareArtifacts(supervised);
+  const { artifacts } = preparedArtifacts;
+  await artifacts.ready;
+  const artifactReader = createServerVerifiedArtifactReader({ admission });
+  await artifactReader.ready;
+  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifacts, artifactReader) };
+  const commands = dashboardCommands(ready, {
+    assistant: () => services.composedAssistant, surface: () => mounted.assistantSurface,
+    workbooks: () => services.workbookLibrary, ocr: () => services.ocrSources,
   });
-  const assistantSurface = assistantSurfaceCoverage(app.routes);
-
-  database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
-  composedAssistant.chains?.settleInterrupted();
-  database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
-  const watchRevision = database.changes.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
-  let observedWatchRevision: number | undefined;
-  const reconcileWatches = () => {
-    const revision = watchRevision();
-    if (revision === undefined || revision === observedWatchRevision) return;
-    composedAssistant.watcher?.reconcile();
-    observedWatchRevision = revision;
-  };
-  reconcileWatches();
-  const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
-  const observation = { clock, debugEvents };
-  const server: DashboardHttpServer = input.applicationTransport === undefined ? await startHttpServer({
-    app,
-    port: input.backendPortOverride ?? input.isolation.backendPort,
-    onTransferError: reportDashboardTransferFault,
-    observation,
-  }) : { port: input.applicationTransport.listener.port,
-    close: input.applicationTransport.listener.mount(app, input.applicationTransport.accepts, observation).close };
-  custody.transportClosed = false;
-  startupCleanups.push(requiredClosure(async () => {
-    const failures: unknown[] = [];
-    try { await server.close(); custody.transportClosed = true; } catch (error) { failures.push(error); }
-    if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
-  }));
-  dashboardPreflightRunners.markBackendOwned(server.port);
-  if (!input.copySignin?.skipQueuedRestore) startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
-  const gateParkTimer = startNotificationPolling(database, clock, notificationObserver, notifications.pollList);
-  startupCleanups.push(() => clearInterval(gateParkTimer));
-  const historyTimer = startAssistantHistoryCleanup(() => { database.authority.assistantHistory.reclaimExpired(clock.now().toISOString()); }, error => {
-    const event = { category: "worker", phase: "failed", correlationId: randomUUID(), area: "assistant-history-cleanup", code: "ASSISTANT_HISTORY_CLEANUP_FAILED",
-      reason: error instanceof RuntimeCustodyUncertainError || error instanceof AuthoritySourceClosureUnprovedError ? "custody-unproved" : "cleanup-failed" };
-    void debugEvents.emit(event);
-    input.workerProcess?.faultSink?.(JSON.stringify(event));
+  const configured = { ...ready, ...commands };
+  const services: DashboardServices = { ...configured, ...dashboardServices(configured, () => shell.search) };
+  const shell = dashboardShell(services);
+  let mounted: ReturnType<typeof dashboardApp>;
+  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer }, () => {
+    mounted = dashboardApp({ ...services, shell });
+    return mounted;
   });
-  startupCleanups.push(() => clearInterval(historyTimer));
-  const watchTimer = setInterval(() => {
-    try { reconcileWatches(); }
-    catch { void debugEvents.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "assistant-run-watcher", reason: "watch-reconcile-failed" }); }
-  }, 1000);
-  watchTimer.unref();
-  startupCleanups.push(() => clearInterval(watchTimer));
-  startupCleanups.push(requiredClosure(composedAssistant.assistant.closeQueuedTurns));
-  composedAssistant.assistant.resumeQueuedTurns();
-
-  return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }

@@ -11,19 +11,18 @@ const STATEMENT_CALLS = new Set(["prepare", "exec"]);
 
 type SiteKind = "sql" | "transaction";
 
-// Each frozen site is `<file>#<enclosing declarations> <kind>`, with ` #<n>` from the second site in the same scope.
 const ALLOWLIST: Readonly<Record<string, string>> = {
-  "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup.nativeKernel.authority.withAuthorityTransaction transaction":
+  "src/backend/app/composition/dashboard/dashboard-commands.ts#commandKernel.nativeKernel.authority.withAuthorityTransaction transaction":
     "Kernel authority port checks the runtime generation before and after the given work.",
-  "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup.nativeStartPlans.authority.withAuthorityTransaction transaction":
+  "src/backend/app/composition/dashboard/dashboard-commands.ts#startPlanning.nativeStartPlans.authority.withAuthorityTransaction transaction":
     "Start-plan authority port checks the runtime generation before and after the given work.",
-  "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup.app.bulkCommandAcceptances.withTransaction transaction":
+  "src/backend/app/composition/dashboard/dashboard-http.ts#dashboardApp.app.bulkCommandAcceptances.withTransaction transaction":
     "Bulk-command port adapts the command repository and checks the runtime generation around the given work.",
   "src/backend/app/composition/dashboard/notification-health.ts#createNotificationHealthObserver.advanced transaction":
     "Notification health writes every sampled concern record in one transaction.",
   "src/backend/app/composition/dashboard/profile-settings-processes.ts#serve.result.authority.withAuthorityTransaction transaction":
     "Profile settings port checks the selected profile is current around the given work.",
-  "src/backend/app/composition/dashboard/runtime-resources.ts#prepareDashboardRuntime transaction":
+  "src/backend/app/composition/dashboard/runtime-settings.ts#activateConfig transaction":
     "Boot writes the first runtime config snapshot inside one transaction.",
   "src/backend/app/composition/profile-credential-inventory.ts#scanRows sql":
     "Credential inventory scans every migration table of a profile store; moves to a storage repository.",
@@ -61,21 +60,18 @@ const calleeName = (call: ts.CallExpression): string | undefined =>
   ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text
     : ts.isIdentifier(call.expression) ? call.expression.text : undefined;
 
-// A plain reference: `work`, `this.work`, `repositories.runs.get`.
 function isPlainReference(node: ts.Expression): boolean {
   const target = unwrap(node);
   if (ts.isIdentifier(target) || target.kind === ts.SyntaxKind.ThisKeyword) return true;
   return ts.isPropertyAccessExpression(target) && isPlainReference(target.expression);
 }
 
-// SQLite statement calls take one statement argument; a regex `exec` or a multi-argument `prepare` is not one.
 function isStatementCall(call: ts.CallExpression): boolean {
   const name = calleeName(call);
   if (name === undefined || !STATEMENT_CALLS.has(name) || call.arguments.length !== 1) return false;
   return !ts.isPropertyAccessExpression(call.expression) || !ts.isRegularExpressionLiteral(unwrap(call.expression.expression));
 }
 
-// Forwarding means one call to a plain reference with plain references as arguments, returned or not.
 function forwardsOnly(callback: ts.ArrowFunction | ts.FunctionExpression): boolean {
   let expression: ts.Expression | undefined;
   if (ts.isBlock(callback.body)) {
@@ -108,7 +104,6 @@ function scopeOf(node: ts.Node): string {
   return names.length === 0 ? "<module>" : names.join(".");
 }
 
-/** SQL strings, SQLite statement calls and non-forwarding authority transaction bodies in one composition file, in source order. */
 export function compositionSites(fileName: string, text: string): CompositionSite[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const sites: CompositionSite[] = [];
@@ -136,7 +131,6 @@ export function compositionSites(fileName: string, text: string): CompositionSit
   return sites;
 }
 
-/** Stable identities for a file's sites: a new site in another scope never takes an old site's place. */
 export function siteIds(file: string, sites: readonly CompositionSite[]): string[] {
   const seen = new Map<string, number>();
   return sites.map(({ kind, scope }) => {
@@ -147,7 +141,6 @@ export function siteIds(file: string, sites: readonly CompositionSite[]): string
   });
 }
 
-/** Fail-both-ways audit: an unlisted site, a stale entry or an empty reason fails. */
 export function auditSiteAllowlist(found: readonly string[], allowlist: Readonly<Record<string, string>>): string[] {
   const present = new Set(found);
   return [
