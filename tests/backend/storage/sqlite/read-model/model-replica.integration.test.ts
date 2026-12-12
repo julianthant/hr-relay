@@ -1,7 +1,10 @@
-import { afterEach, expect, it } from "vitest";
+import { createCommandKernelTestWorld } from "../../../../support/helpers/backend/command-kernel-harness.js";
+import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
+import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
+import { afterEach, expect, it, vi } from "vitest";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createModelReplica, type QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -108,6 +111,62 @@ it("refuses an unavailable archived detail while serving the independent lifecyc
   expect(await lifecycle).toBe(before?.body);
   expect(host.readModel.body("lifecycle")).toEqual(before);
   expect(frames.every(frame => frame.state === "live")).toBe(true);
+  owner.abort();
+  settle();
+});
+
+it.each([10, 266])("recovers the replica on archived read I/O failure %i", async errcode => {
+  const database = await databaseFor("model-archive-io");
+  const run = runRecordOf({ seed: 78 });
+  const error = Object.assign(new Error("read failed"), { code: "ERR_SQLITE_ERROR", errcode });
+  const get = () => { throw errcode === 10 ? error : new Error("archive lookup failed", { cause: error }); };
+  const history = databaseOf(database, { authority: { runs: { listPage: () => [run], get } } });
+  const { frames, host, settle } = lane(database, { history });
+  settle();
+  const detail = expect(host.readModel.open(`run-detail:${run.envelope.runId}`, AbortSignal.timeout(5_000))).rejects.toMatchObject(unavailable);
+  settle();
+  await detail;
+  expect(frames.map(frame => frame.state)).toEqual(["live", "rebuilding", "degraded"]);
+  expect(host.readModel.body("lifecycle")).toBeUndefined();
+});
+
+it("limits a peer journal rename to its day but refreshes every day for a shared admission hold", async () => {
+  const world = createCommandKernelTestWorld();
+  const writer = await world.createHarness();
+  cleanups.push(async () => {
+    writer.database.close();
+    for (const profile of world.profiles) await profile.close();
+  });
+  const profile = world.profiles[0];
+  if (profile === undefined) throw new Error("missing kernel profile");
+  const plan = world.createPlan(writer, world.rejectActiveDescriptor, ["10800000"]);
+  const id = singleAppliedRunId(writer.kernel.execute(world.startCommand(plan)));
+  const run = writer.database.authority.runs.get(id);
+  if (run === undefined) throw new Error("missing started run");
+  using reader = AuthorityDatabase.open({ path: profile.path, migrationOwner: "model-journal-peer", busyTimeoutMs: 250 });
+  const render = vi.fn<QueueView>(({ entities, key }) => ({ value: key.startsWith("queue-day:2026-07-31")
+    ? { name: entities.runs.get(id)?.run.displayName } : {} }));
+  const { host: { readModel }, settle } = lane(reader, { queueView: render });
+  const keys = ["queue-day:2026-07-31", "queue-day:2026-07-31:rows", "queue-day:2026-06-20", "queue-day:2026-06-20:rows"] as const;
+  const owner = new AbortController();
+  const opens = keys.map(key => readModel.open(key, owner.signal));
+  settle();
+  await Promise.all(opens);
+  const historical = keys.slice(2).map(key => readModel.body(key));
+  render.mockClear();
+  const rename = world.runCommand("rename", id, run.version, { payload: { displayName: "Updated title" } });
+  expect(writer.kernel.execute(rename).state).toBe("applied");
+  const seq = writer.database.changes.capturedChangeKey().changeLogSeq;
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
+  expect(readModel.body(keys[0])).toMatchObject({ seq, body: JSON.stringify({ name: "Updated title" }) });
+  expect(keys.slice(2).map(key => readModel.body(key))).toEqual(historical);
+  render.mockClear();
+  const runtime = writer.database.authority.runtimeConfig.get();
+  if (runtime === undefined) throw new Error("missing runtime");
+  writer.database.authority.runs.holdAdmission({ commandId: world.nextCommandId(), runtimeGeneration: runtime.generation, reason: "shutdown" });
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([...keys].sort());
   owner.abort();
   settle();
 });
