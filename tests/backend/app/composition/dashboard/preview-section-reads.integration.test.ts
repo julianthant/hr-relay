@@ -38,20 +38,15 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
-function monitorPreview(child: ChildProcess, release: () => void) {
+function monitorPreview(child: ChildProcess) {
   let timer: NodeJS.Timeout | undefined;
+  let failure: Error | undefined;
   const stopped = new Promise<number>((resolve, reject) => {
-    let failure: Error | undefined;
-    child.once("error", error => { failure = error; });
+    child.on("error", error => { failure ??= error; });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
       if (code === null) failure ??= new Error(`preview terminated by signal ${String(signal)}`);
       else if (code !== 0) failure ??= new Error(`preview exited with code ${String(code)}`);
-      try { release(); }
-      catch (cleanup) {
-        reject(failure === undefined ? thrown(cleanup) : new AggregateError([failure, cleanup], "preview exit and folder release failed", { cause: cleanup }));
-        return;
-      }
       if (failure !== undefined) reject(failure);
       else resolve(0);
     });
@@ -61,7 +56,8 @@ function monitorPreview(child: ChildProcess, release: () => void) {
       timer = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       }, 5_000);
-      if (child.connected) child.send("stop");
+      try { if (child.connected) child.send("stop"); }
+      catch (error) { failure ??= thrown(error); }
     }
     return stopped;
   };
@@ -70,25 +66,44 @@ function monitorPreview(child: ChildProcess, release: () => void) {
 
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
-function launchPreview(directory: string, entry = previewEntry, reserve = reservePreviewFolders) {
-  validatePreviewStoreDirectory(directory);
-  const release = reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
-  try {
-    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
-      env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
-        ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) },
-      stdio: ["ignore", "inherit", "inherit", "ipc"],
-    });
-    const { stopped, stop } = monitorPreview(child, release);
-    const ready = Promise.race([
-      once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
-      stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
-    ]);
-    return { ready, stop };
-  } catch (error) {
-    release();
-    throw error;
+type Cleanup = () => void | Promise<number>;
+type PreviewOptions = { entry?: string; reserve?: typeof reservePreviewFolders; remove?: (directory: string) => void };
+
+function removeSeed(directory: string) {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+async function withPreview(
+  run: (start: () => ReturnType<typeof startPreview>, directory: string) => Promise<void>,
+  options: PreviewOptions = {},
+) {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-reads-"));
+  const cleanups: Cleanup[] = [() => (options.remove ?? removeSeed)(directory)];
+  const failures: unknown[] = [];
+  try { await run(() => startPreview(directory, cleanups, options), directory); }
+  catch (error) { failures.push(error); }
+  for (const cleanup of cleanups.reverse()) {
+    try { await cleanup(); }
+    catch (error) { if (!failures.includes(error)) failures.push(error); }
   }
+  if (failures.length) throw new AggregateError(failures, "preview case failed", { cause: failures[1] ?? failures[0] });
+}
+
+function launchPreview(directory: string, cleanups: Cleanup[], { entry = previewEntry, reserve = reservePreviewFolders }: PreviewOptions) {
+  validatePreviewStoreDirectory(directory);
+  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+  cleanups.push(reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID()));
+  const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
+    env, stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+  const { stopped, stop } = monitorPreview(child);
+  cleanups.push(stop);
+  const ready = Promise.race([
+    once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
+    stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
+  ]);
+  return { ready, stop };
 }
 
 function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
@@ -110,31 +125,23 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
   }
 }
 
-async function startPreview(directory: string, entry?: string, reserve?: typeof reservePreviewFolders) {
-  const { ready, stop } = launchPreview(directory, entry, reserve);
+async function startPreview(directory: string, cleanups: Cleanup[], options: PreviewOptions) {
+  const { ready, stop } = launchPreview(directory, cleanups, options);
   const deadline = Date.now() + 30_000;
-  try {
-    const ports = await ready;
-    await assertPreviewPortsHeld(ports);
-    const base = `http://127.0.0.1:${String(ports.backendPort)}`;
-    const read = async (path: string) => {
-      const response = await fetch(base + path);
-      if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
-      return await response.json() as unknown;
-    };
-    let last: unknown;
-    while (Date.now() < deadline) {
-      try { await read("/api/v1/profile/state"); return { base, read, stop }; }
-      catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
-    }
-    throw thrown(last);
-  } catch (error) {
-    try { await stop(); }
-    catch (cleanup) {
-      if (cleanup !== error) throw new AggregateError([error, cleanup], "preview startup and cleanup failed", { cause: cleanup });
-    }
-    throw error;
+  const ports = await ready;
+  await assertPreviewPortsHeld(ports);
+  const base = `http://127.0.0.1:${String(ports.backendPort)}`;
+  const read = async (path: string) => {
+    const response = await fetch(base + path);
+    if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
+    return await response.json() as unknown;
+  };
+  let last: unknown;
+  while (Date.now() < deadline) {
+    try { await read("/api/v1/profile/state"); return { base, read, stop }; }
+    catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
   }
+  throw thrown(last);
 }
 
 async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
@@ -228,7 +235,8 @@ it("keeps the read assertion, failed exit and seed removal failure in order", as
   }, { entry: exitFailureEntry, remove(directory) { removeSeed(directory); throw removal; } }), (error: unknown) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 3);
-    assert.ok(error.errors[0] instanceof assert.AssertionError && error.errors[0].message.includes("injected read failure"));
+    const primary: unknown = error.errors[0];
+    assert.ok(primary instanceof assert.AssertionError && primary.message.includes("injected read failure"));
     assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
     assert.equal(error.errors[2], removal);
     return true;
@@ -242,20 +250,18 @@ it("reports reservation release failure after both refused and successful spawn"
   await assert.rejects(run("\0"), (error: unknown) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 2);
-    assert.ok(error.errors[0] instanceof TypeError && error.errors[0].message.includes("null bytes"));
+    const refusal: unknown = error.errors[0];
+    assert.ok(refusal instanceof TypeError && refusal.message.includes("null bytes"));
     assert.equal(error.errors[1], release);
     return true;
   });
   await assert.rejects(run(previewEntry), { errors: [release] });
 });
 
-it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
+  withPreview(async (start, directory) => {
     await seedStore("everyday", directory);
-    const preview = await startPreview(directory);
-    stop = preview.stop;
+    const preview = await start();
     const before = storeFiles(directory);
     const { base, read } = preview;
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "preview", scenario: "everyday" });
@@ -320,35 +326,20 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.match(stream, /"state":"ready"/u);
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
+    assert.equal(await preview.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+  }), 120_000);
 
-it("serves unknown browser mode for a historical run without recorded mode", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-rerun-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("serves unknown browser mode for a historical run without recorded mode", () =>
+  withPreview(async (start, directory) => {
     await seedStore("everyday", directory, previewRerunSeedPath);
-    const preview = await startPreview(directory);
-    stop = preview.stop;
+    const preview = await start();
     await assertRerunWithUnknownBrowserMode(preview.read);
-    assert.equal(await stop(), 0);
-    stop = undefined;
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+    assert.equal(await preview.stop(), 0);
+  }), 120_000);
 
-it("holds the Duo account read when a migration stage is pending and preserves the seed", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-duo-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("holds the Duo account read when a migration stage is pending and preserves the seed", () =>
+  withPreview(async (start, directory) => {
     await seedStore("everyday", directory);
     const keys = join(directory, ".tracker", "data", "machine", "credential-keys");
     const head = readdirSync(keys).find(name => name.endsWith(".json"));
@@ -356,39 +347,25 @@ it("holds the Duo account read when a migration stage is pending and preserves t
     const stage = join(keys, `.${head.slice(0, -5)}.00000000-0000-4000-8000-0000000000d0.reenrol-head.canonical.tmp`);
     const pending = readFileSync(join(keys, head));
     writeFileSync(stage, pending, { mode: 0o600 });
-    const preview = await startPreview(directory);
-    stop = preview.stop;
+    const preview = await start();
     assert.deepEqual(readFileSync(stage), pending);
     const before = storeFiles(directory);
     const response = await fetch(`${preview.base}/api/v1/profile/account/duo-keys`);
     assert.equal(response.status, 409);
     assert.equal(await refusalCode(response), "CREDENTIAL_OPERATION_PENDING");
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
+    assert.equal(await preview.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+  }), 120_000);
 
-it("accepts the signed-out preview scenario without signing up a person", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-signed-out-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("accepts the signed-out preview scenario without signing up a person", () =>
+  withPreview(async (start, directory) => {
     await seedStore("signed-out", directory);
     const before = storeFiles(directory);
-    const preview = await startPreview(directory);
-    stop = preview.stop;
+    const preview = await start();
     const profile = PublicProfileStateSchema.parse(await preview.read("/api/v1/profile/state"));
     assert.deepEqual(profile, { state: "signed-out", signUpRequired: true });
     assert.deepEqual(DashboardEnvironmentSchema.parse(await preview.read("/api/v1/environment")), { kind: "preview", scenario: "signed-out" });
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 60_000);
+    assert.equal(await preview.stop(), 0);
+  }), 60_000);
