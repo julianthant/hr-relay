@@ -201,7 +201,10 @@ export async function runReadBenchOnClone(
     process.on("SIGTERM", stop);
     try {
       const result = await new Promise<ChildExit>((resolve, reject) => {
-        child.once("error", reject);
+        child.once("error", error => {
+          if (child.pid !== undefined) retainClone();
+          reject(error);
+        });
         child.once("close", (code, signal) => resolve({ code, signal }));
       });
       process.exitCode = readBenchChildExit(result, receipt, retainClone);
