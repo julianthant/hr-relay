@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { aggregateAssistantUsage } from "../../models/dashboard/assistant-usage.js";
 import {
-  ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RespondEnvelopeSchema, AssistantReplySchema,
+  ASSISTANT_M1_READ_RETRY_FAILURES, AssistantReplySchema,
   type AssistantM1RespondEnvelope, type AssistantReceipt, ASSISTANT_FAILURES, type AssistantReplyPart,
   ASSISTANT_CHATS_MAX, type AssistantFailureCode,
 } from "../../models/dashboard/assistant.js";
@@ -135,16 +135,7 @@ function storeTurn(state: Settlement): AssistantM1RespondEnvelope {
   return envelope;
 }
 
-export async function settleTurn(ctx: ActiveTurn, outcome: Turn): Promise<AssistantM1RespondEnvelope> {
+export function settleTurn(ctx: ActiveTurn, outcome: Turn) {
   const state = settlement(ctx, outcome);
-  const { usage } = state;
-  const { options, assertOwner } = ctx;
-  let envelope = storeTurn(state);
-  try { await options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
-  catch (error) {
-    envelope = { ...envelope, diagnostic: { code: closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" } };
-    if (envelope.kind === "result" && envelope.result.state === "no-reply") envelope = { ...envelope, result: { ...envelope.result, canRetry: false } };
-  }
-  if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
-  return AssistantM1RespondEnvelopeSchema.parse(envelope);
+  return { usage: state.usage, envelope: storeTurn(state) };
 }

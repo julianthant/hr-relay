@@ -29,7 +29,7 @@ import type { AssistantModelPreference } from "../../models/config/assistant-mod
 import type { AssistantChains } from "./chains.js";
 import type { CrossCheckPorts } from "./separations-cross-check.js";
 import {
-  AssistantProtocolError, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
+  AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
 } from "./turn-state.js";
 import { settleTurn } from "./turn-settlement.js";
 import { runModelTurn } from "./model-turn.js";
@@ -265,7 +265,16 @@ async function respond(state: ServiceState, input: unknown, requestSignal: Abort
     if (result.repeat !== undefined) return result.repeat;
     const { active } = result;
     const turn: Turn = active.lostAnswer ? { reason: "ASSISTANT_PROPOSAL_EXPIRED" } : await executeTurn(active);
-    return await settleTurn(active, turn);
+    const { options, assertOwner } = active;
+    const settled = settleTurn(active, turn);
+    let { envelope } = settled;
+    try { await options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: settled.usage }); }
+    catch (error) {
+      envelope = { ...envelope, diagnostic: { code: closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" } };
+      if (envelope.kind === "result" && envelope.result.state === "no-reply") envelope = { ...envelope, result: { ...envelope.result, canRetry: false } };
+    }
+    if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
+    return AssistantM1RespondEnvelopeSchema.parse(envelope);
   } catch (error) {
     if (incoming.accepted !== undefined) throw error;
     return AssistantM1RespondEnvelopeSchema.parse(noReply(state.failure(error, signal)));

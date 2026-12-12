@@ -14,7 +14,7 @@ import { assistantProposalParts } from "./typed-proposals.js";
 import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry } from "./plugins/registry.js";
 import { failurePatternReply } from "./plugins/failure-patterns/index.js";
 import { AssistantWorkflowFactsError, type AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
-import { ASSISTANT_PROVIDER_EFFORTS, type AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
+import { ASSISTANT_PROVIDER_EFFORTS } from "../../models/config/assistant-model-preference.js";
 import { ASSISTANT_CHAIN_TOOL } from "./chains.js";
 import { requestedWorkflows, workflowArgument, workflowQuestion } from "./workflow-selection.js";
 import { prepareSeparationsCrossCheck } from "./separations-cross-check.js";
@@ -142,17 +142,23 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
 
 type Tools = NonNullable<ReturnType<typeof modelTools>["tools"]>;
 
-async function modelReply(tools: Tools, messages: Message[]): Promise<Turn> {
-  const { crossCheck, unrecovered, context, assertAuthority, choices, ordered, proposal, clarification, reads, startedLinks, sessionParts } = tools;
-  const { table, acceptance } = tools.ctx;
-  if (messages.length !== 1 || crossCheck !== undefined) return { reason: "ASSISTANT_INVALID" };
+function completed(done: Turn) {
+  return { kind: "done" as const, done };
+}
+
+function modelReply(tools: Tools, messages: Message[]) {
+  const { crossCheck, unrecovered, context, assertAuthority, choices, ordered, proposal, clarification } = tools;
+  if (messages.length !== 1 || crossCheck !== undefined) return completed({ reason: "ASSISTANT_INVALID" });
   const reason = unrecovered.values().next().value;
-  if (reason !== undefined) return { reason };
+  if (reason !== undefined) return completed({ reason });
   const report = failurePatternReply(context);
-  if (report !== undefined) return { ...report, assertCurrent: assertAuthority };
-  if (choices.length > 1 && !ordered && proposal === undefined) return clarification(workflowQuestion(choices));
-  const modelText = messages[0].content.map(part => part.text).join("");
-  const bindings = await reads.bindings(table, acceptance.acceptedTurn);
+  if (report !== undefined) return completed({ ...report, assertCurrent: assertAuthority });
+  if (choices.length > 1 && !ordered && proposal === undefined) return completed(clarification(workflowQuestion(choices)));
+  return { kind: "message" as const, modelText: messages[0].content.map(part => part.text).join("") };
+}
+
+function boundReply(tools: Tools, modelText: string, bindings: readonly ServerReplyBinding[]): Turn {
+  const { assertAuthority, context, startedLinks, sessionParts, proposal, ctx: { table } } = tools;
   assertAuthority();
   const navigation = assistantNavigation(context);
   return { modelText, parts: [...resolveAssistantReply(modelText, table, [...bindings.filter(binding => !startedLinks.has(binding.reference)), ...startedLinks.values()]), ...sessionParts,
@@ -174,68 +180,55 @@ function parseCall(tools: Tools, call: Call) {
 
 type ParsedCall = NonNullable<ReturnType<typeof parseCall>>;
 
-async function proposeChain(tools: Tools, parameters: JsonValue): Promise<Turn> {
-  const { ctx, proposal, sessionParts, unrecovered, context, selectChainWorkflow, assertAuthority, clarification } = tools;
-  const { options, acceptance, signal, operatorStop, assertRetained } = ctx;
-  if (options.chains === undefined || proposal !== undefined || sessionParts.length > 0 || unrecovered.size > 0) return { reason: "ASSISTANT_PROPOSAL_REFUSED" };
-  ctx.effectful = true;
-  try {
-    const progress = await options.chains.propose(parameters, acceptance, context, selectChainWorkflow);
-    if (signal.reason === operatorStop) return { parts: progress.parts, modelText: progress.modelText, assertCurrent: assertRetained };
-    return { ...progress, assertCurrent: assertAuthority };
-  } catch (error) { if (error instanceof AssistantWorkflowSelectionError && error.ask) return clarification(error.detail); throw error; }
-}
-
-async function invokeTool(tools: Tools, call: Call, parsed: ParsedCall): Promise<Turn | undefined> {
-  const { tool, parameters } = parsed;
-  const { crossCheck, ctx, reads, assertAuthority, context, proposal, sessionParts } = tools;
-  const { acceptance, signal, operatorStop, assertRetained, crossChecks, conversationId } = ctx;
+function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) {
+  const { crossCheck, ctx, reads, assertAuthority, context, proposal, sessionParts, unrecovered, selectChainWorkflow } = tools;
+  const { acceptance, signal, operatorStop, assertRetained, crossChecks, conversationId, options } = ctx;
   if (crossCheck !== undefined) {
     ctx.effectful = true;
-    const report = await crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: reads.sessions?.start, signal,
+    const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: reads.sessions?.start, signal,
       stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
       progress: read => { if (read === undefined) crossChecks.delete(conversationId); else crossChecks.set(conversationId, read); } });
-    return { ...report, assertCurrent: signal.reason === operatorStop ? assertRetained : assertAuthority };
+    return { kind: "report" as const, report };
   }
-  if (tool.name === ASSISTANT_CHAIN_TOOL) return proposeChain(tools, parameters);
-  if (tool.kind === "change") {
-    if (proposal !== undefined || sessionParts.length > 0) return { reason: "ASSISTANT_EDIT_REFUSED" };
+  if (tool.name === ASSISTANT_CHAIN_TOOL) {
+    if (options.chains === undefined || proposal !== undefined || sessionParts.length > 0 || unrecovered.size > 0)
+      return completed({ reason: "ASSISTANT_PROPOSAL_REFUSED" });
     ctx.effectful = true;
-    return { edit: await tool.change(parameters, context) };
+    return { kind: "chain" as const, progress: options.chains.propose(parameters, acceptance, context, selectChainWorkflow) };
   }
-  return readTool(tools, call, tool, parameters);
+  if (tool.kind === "change") {
+    if (proposal !== undefined || sessionParts.length > 0) return completed({ reason: "ASSISTANT_EDIT_REFUSED" });
+    ctx.effectful = true;
+    return { kind: "change" as const, edit: tool.change(parameters, context) };
+  }
+  return readAction(tools, call, tool, parameters);
 }
 
-async function dispatchRead(tools: Tools, tool: Exclude<ParsedCall["tool"], { kind: "change" }>, parameters: JsonValue, session: { workflow: string } | undefined) {
-  const { selectWorkflow, startSession, propose, context, assertAuthority } = tools;
-  const dispatchParameters = session === undefined ? parameters : { ...session, workflow: selectWorkflow(session.workflow) };
-  const output = canonicalJsonStringify(JsonValueSchema.parse(tool.output.parse(tool.kind === "session" ? await startSession(tool, dispatchParameters)
-    : tool.kind === "proposal" ? await propose(tool, parameters) : await tool.invoke(parameters, context))));
-  assertAuthority();
-  if (Buffer.byteLength(output) > MAX_TOOL_OUTPUT_BYTES) throw new AssistantToolRefusal("ASSISTANT_LIMIT");
-  return output;
-}
-
-async function readTool(tools: Tools, call: Call, tool: Exclude<ParsedCall["tool"], { kind: "change" }>, parameters: JsonValue): Promise<Turn | undefined> {
-  const { choices, facts, outcomes, clarification } = tools;
+function readAction(tools: Tools, call: Call, tool: Exclude<ParsedCall["tool"], { kind: "change" }>, parameters: JsonValue) {
+  const { choices, facts, outcomes, selectWorkflow, startSession, propose, context, assertAuthority } = tools;
   const session = tool.kind === "session" && choices.length > 0 ? z.looseObject({ workflow: z.string() }).parse(parameters) : undefined;
   const key = canonicalJsonStringify({ name: tool.name, arguments: session === undefined ? parameters
     : { ...session, workflow: workflowArgument(session.workflow, facts.facts) ?? session.workflow } });
-  let outcome = outcomes.get(key);
-  if (outcome === undefined) {
-    try {
-      const output = await dispatchRead(tools, tool, parameters, session);
-      outcome = { output };
-    } catch (error) {
-      if (error instanceof AssistantWorkflowSelectionError && error.ask) return clarification(error.detail);
-      const code = toolRefusalCode(error);
-      if (code === undefined) throw error;
-      const text = error instanceof AssistantWorkflowSelectionError ? error.detail : ASSISTANT_FAILURES[code];
-      outcome = { code, output: canonicalJsonStringify({ error: code, text }) };
-    }
-    outcomes.set(key, outcome);
+  function validate(value: unknown) {
+    const output = canonicalJsonStringify(JsonValueSchema.parse(tool.output.parse(value)));
+    assertAuthority();
+    if (Buffer.byteLength(output) > MAX_TOOL_OUTPUT_BYTES) throw new AssistantToolRefusal("ASSISTANT_LIMIT");
+    return { output };
   }
-  return recordOutput(tools, call, outcome);
+  function invoke() {
+    const dispatchParameters = session === undefined ? parameters : { ...session, workflow: selectWorkflow(session.workflow) };
+    return tool.kind === "session" ? startSession(tool, dispatchParameters)
+      : tool.kind === "proposal" ? propose(tool, parameters) : tool.invoke(parameters, context);
+  }
+  return { kind: "read" as const, call, key, cached: outcomes.get(key), invoke, validate };
+}
+
+function readFailure(error: unknown) {
+  if (error instanceof AssistantWorkflowSelectionError && error.ask) throw error;
+  const code = toolRefusalCode(error);
+  if (code === undefined) throw error;
+  const text = error instanceof AssistantWorkflowSelectionError ? error.detail : ASSISTANT_FAILURES[code];
+  return { code, output: canonicalJsonStringify({ error: code, text }) };
 }
 
 function recordOutput(tools: Tools, call: Call, outcome: { code?: AssistantFailureCode; output: string }): Turn | undefined {
@@ -251,54 +244,87 @@ function recordOutput(tools: Tools, call: Call, outcome: { code?: AssistantFailu
   return undefined;
 }
 
-async function infer(tools: Tools, historyFull: HistoryFull, preference: AssistantModelPreference): Promise<Turn> {
-  const { input, assertAuthority, registry, context } = tools;
-  const { options, calls, signal, assertCurrent } = tools.ctx;
-  const { slug: model, effort } = preference;
-  for (let step = 0; step < MAX_MODEL_CALLS; step++) {
-    assertAuthority();
-    if (historyFull(input)) return { reason: "ASSISTANT_LIMIT" };
-    const slot = calls.length; calls.push(undefined);
-    const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, recordedQuota => {
-      try {
-        if (recordedQuota) assertCurrent();
-        else assertAuthority();
-      } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
-    }));
-    calls[slot] = turn.usage;
-    assertAuthority();
-    if (turn.model !== model) return { reason: "ASSISTANT_INVALID" };
-    input.push(...turn.output);
-    const toolCalls = turn.output.filter(item => item.type === "function_call"), messages = turn.output.filter(item => item.type === "message");
-    if (toolCalls.length === 0) return modelReply(tools, messages);
-    if (toolCalls.length !== 1 || messages.length !== 0) return { reason: "ASSISTANT_INVALID" };
-    if (failurePatternReply(context) !== undefined) return { reason: "ASSISTANT_INVALID" };
-    const call = toolCalls[0], parsed = parseCall(tools, call);
-    if (parsed === undefined) return { reason: "ASSISTANT_INVALID" };
-    const result = await invokeTool(tools, call, parsed);
-    if (result !== undefined) return result;
-  }
-  return { reason: "ASSISTANT_LIMIT" };
+function requestInference(tools: Tools, historyFull: HistoryFull) {
+  const { input, assertAuthority, registry } = tools;
+  const { options, calls, signal, assertCurrent, selected } = tools.ctx;
+  const { slug: model, effort } = selected.preference;
+  assertAuthority();
+  if (historyFull(input)) return;
+  const slot = calls.length;
+  calls.push(undefined);
+  const response = options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, recordedQuota => {
+    try {
+      if (recordedQuota) assertCurrent();
+      else assertAuthority();
+    } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
+  });
+  return { response, slot, model };
+}
+
+function nextAction(tools: Tools, request: { slot: number; model: string }, response: AssistantInferenceResult) {
+  const turn = AssistantInferenceResultSchema.parse(response);
+  tools.ctx.calls[request.slot] = turn.usage;
+  tools.assertAuthority();
+  const invalid = completed({ reason: "ASSISTANT_INVALID" });
+  if (turn.model !== request.model) return invalid;
+  tools.input.push(...turn.output);
+  const calls = turn.output.filter(item => item.type === "function_call"), messages = turn.output.filter(item => item.type === "message");
+  if (calls.length === 0) return modelReply(tools, messages);
+  if (calls.length !== 1 || messages.length !== 0 || failurePatternReply(tools.context) !== undefined) return invalid;
+  const call = calls[0], parsed = parseCall(tools, call);
+  return parsed === undefined ? invalid : toolAction(tools, call, parsed);
+}
+
+function availableTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: AssistantReplyPart[]; assemble: Assemble },
+  { catalog, authority }: Awaited<ReturnType<AssistantM1ServiceOptions["account"]["listAssistantModels"]>>) {
+  ctx.assertCurrent();
+  if (!ctx.options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError();
+  if (!catalog.models.some(entry => entry.slug === ctx.selected.preference.slug)) return { code: "ASSISTANT_MODEL_UNAVAILABLE", tools: undefined } as const;
+  return modelTools(ctx, ready, { ...setup, authority });
+}
+
+function modelError(ctx: ActiveTurn, error: unknown, sessionParts: AssistantReplyPart[], tools: Tools | undefined): Turn {
+  const { signal, operatorStop, failure } = ctx;
+  if (error instanceof AssistantWorkflowSelectionError && error.ask && tools !== undefined) return tools.clarification(error.detail);
+  if (signal.reason === operatorStop && !closure(error) && (!ctx.effectful || sessionParts.length > 0)) return { reason: "ASSISTANT_CANCELLED" };
+  if (error instanceof ChatGptDeliveryUncertainError) return { uncertain: true };
+  return modelRefusal(failure(error, signal), error);
+}
+
+function chainReply(tools: Tools, progress: Awaited<ReturnType<NonNullable<AssistantM1ServiceOptions["chains"]>["propose"]>>): Turn {
+  const { signal, operatorStop, assertRetained } = tools.ctx;
+  return signal.reason === operatorStop ? { parts: progress.parts, modelText: progress.modelText, assertCurrent: assertRetained }
+    : { ...progress, assertCurrent: tools.assertAuthority };
 }
 
 async function modelTurn(ctx: ActiveTurn, sessionParts: AssistantReplyPart[], assemble: Assemble, historyFull: HistoryFull): Promise<Turn> {
-  const { options, signal, assertCurrent, selected, operatorStop, failure } = ctx;
+  const { options, signal, operatorStop, assertRetained, table, acceptance } = ctx;
+  let tools: Tools | undefined;
   try {
     const prepared = modelContext(ctx);
     if (prepared.early !== undefined) return prepared.early;
-    const { catalog, authority } = await options.account.listAssistantModels(signal);
-    assertCurrent();
-    if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError();
-    const { slug: model } = selected.preference;
-    if (!catalog.models.some(entry => entry.slug === model)) return { reason: "ASSISTANT_MODEL_UNAVAILABLE" };
-    const result = modelTools(ctx, prepared.ready, { sessionParts, authority, assemble });
+    const result = availableTools(ctx, prepared.ready, { sessionParts, assemble }, await options.account.listAssistantModels(signal));
     if (result.tools === undefined) return { reason: result.code };
-    return await infer(result.tools, historyFull, selected.preference);
-  } catch (error) {
-    if (signal.reason === operatorStop && !closure(error) && (!ctx.effectful || sessionParts.length > 0)) return { reason: "ASSISTANT_CANCELLED" };
-    if (error instanceof ChatGptDeliveryUncertainError) return { uncertain: true };
-    return modelRefusal(failure(error, signal), error);
-  }
+    tools = result.tools;
+    const { assertAuthority, reads, outcomes } = tools;
+    for (let step = 0; step < MAX_MODEL_CALLS; step++) {
+      const request = requestInference(tools, historyFull);
+      if (request === undefined) break;
+      const action = nextAction(tools, request, await request.response);
+      if (action.kind === "done") return action.done;
+      if (action.kind === "message") return boundReply(tools, action.modelText, await reads.bindings(table, acceptance.acceptedTurn));
+      if (action.kind === "report") return { ...await action.report, assertCurrent: signal.reason === operatorStop ? assertRetained : assertAuthority };
+      if (action.kind === "chain") return chainReply(tools, await action.progress);
+      if (action.kind === "change") return { edit: await action.edit };
+      let outcome: { output: string; code?: AssistantFailureCode };
+      try { outcome = action.cached ?? action.validate(await action.invoke()); }
+      catch (error) { outcome = readFailure(error); }
+      outcomes.set(action.key, outcome);
+      const reply = recordOutput(tools, action.call, outcome);
+      if (reply !== undefined) return reply;
+    }
+    return { reason: "ASSISTANT_LIMIT" };
+  } catch (error) { return modelError(ctx, error, sessionParts, tools); }
 }
 
 export async function runModelTurn(ctx: ActiveTurn, assemble: Assemble, historyFull: HistoryFull): Promise<Turn> {
