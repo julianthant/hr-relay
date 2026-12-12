@@ -5,7 +5,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as storedRows from "../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import * as runRows from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { checkColumnDecodes, checkRowDecode } from "../../../support/helpers/backend/sqlite-column-decodes.js";
+import { addCount, countStatement, emptyCounts, jsonColumns } from "../../../support/helpers/backend/sqlite-read-counts.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { createReadPreparer, observeIndirectReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
@@ -18,6 +18,7 @@ export function reopenForAudit(fixture: Awaited<ReturnType<typeof trustWorld>>) 
 }
 
 type Read = {
+  sql: string;
   tables: ReadonlyMap<string, number>;
   invariant: boolean;
   lookups: () => number;
@@ -47,6 +48,7 @@ type StartupFault = { coverage?: boolean; scan?: string; name?: string; replace?
 
 function observeRowDecodes(decodeRunRow = false) {
   const decoded = vi.spyOn(JSON, "parse");
+  const columns = jsonColumns(decoded.mock.calls);
   const run = runRows.runRecordFromRow, ordinary = records.nativeOrdinaryRecordFromRow;
   const runs = vi.spyOn(runRows, "runRecordFromRow").mockImplementation(row => {
     if (decodeRunRow) {
@@ -54,26 +56,15 @@ function observeRowDecodes(decodeRunRow = false) {
       assert.ok(copy && typeof copy === "object");
       decodeRunRow = false;
     }
-    return checkRowDecode(decoded.mock.calls, { row, counts: { envelope_json: 1, lifecycle_json: 1 } }, () => run(row));
+    return columns.decode(row, () => run(row));
   });
   const decode = vi.spyOn(records, "nativeOrdinaryRecordFromRow").mockImplementation((table, row, version) => {
-    if (table !== "run_failures" && table !== "run_receipts") return ordinary(table, row, version);
-    return checkRowDecode(decoded.mock.calls, pageBudget(table, row), () => ordinary(table, row, version));
+    return columns.decode(row, () => ordinary(table, row, version));
   });
   return {
-    decoded, decode,
-    checkPage: () => {
-      checkColumnDecodes(decoded.mock.calls, decode.mock.calls.map(([table, row]) => pageBudget(table, row)));
-    },
+    decoded, decode, columns,
     restore() { decode.mockRestore(); runs.mockRestore(); decoded.mockRestore(); },
   };
-}
-
-function pageBudget(table: string, row: unknown) {
-  assert.ok(table === "run_failures" || table === "run_receipts", "unexpected batch row decoder");
-  const counts: Record<string, number> = { payload_json: 1 };
-  if (table === "run_failures") counts.resolution_json = 1;
-  return { row, counts };
 }
 
 function startupChecks(reads: readonly Read[]) {
@@ -99,8 +90,8 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
-  const tags = observeIndirectReads({ DatabaseSync, constants }, prepareRead, ({ tables }) => {
-    reads.push({ tables, invariant, prepared: false, lookups: () => 0, executions: () => 1 });
+  const tags = observeIndirectReads({ DatabaseSync, constants }, prepareRead, ({ sql, tables }) => {
+    reads.push({ sql, tables, invariant, prepared: false, lookups: () => 0, executions: () => 1 });
   });
   const validate = storedRows.invariantViolations;
   const validation = vi.spyOn(storedRows, "invariantViolations").mockImplementation((database, scope) => {
@@ -117,11 +108,17 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
       ? sql.replace(" ORDER BY", fault.sql + " ORDER BY")
       : invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
     const read = trackRead(this, injected, prepareRead, repeat);
-    reads.push({ ...read, invariant, prepared: true });
+    reads.push({ sql: injected, ...read, invariant, prepared: true });
     return read.statement;
   });
   return {
-    decoded: rows.decoded, checkPage: rows.checkPage,
+    ...rows,
+    counts() {
+      const result = emptyCounts();
+      for (const read of reads) countStatement(result, read.sql, read.tables, read.executions());
+      result.json = rows.columns.counts();
+      return result;
+    },
     ...startupChecks(reads),
     count(name: string, include: (tables: ReadonlyMap<string, number>) => boolean = () => true) {
       const matches = reads.filter(read => !read.invariant && read.tables.has(name) && include(read.tables));
@@ -202,15 +199,21 @@ export function auditStartupReads(path: string, rows: number, extra?: StartupFau
   const columns = startupColumns(raw, ready), scans = scanBudgets(raw);
   const observed = observeReads(false, typeof extra === "object" ? extra : undefined, extra === "decode-run-row");
   const { decoded } = observed;
+  const expected = emptyCounts();
+  for (const { row, counts } of columns) {
+    observed.columns.register(row);
+    for (const [column, count] of Object.entries(counts)) addCount(expected.json, column, count);
+  }
+  addCount(expected.json, "envelope_json", rows * (ready ? 4 : 3));
+  addCount(expected.json, "lifecycle_json", rows * (ready ? 4 : 3));
+  addCount(expected.json, "payload_json", rows * (ready ? 4 : 3));
+  addCount(expected.json, "resolution_json", rows * 2);
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
     if (typeof extra === "function") extra(raw);
     else if (typeof extra === "object" && !extra.name && !extra.replace && !extra.scan && !extra.coverage) raw.prepare(extra.sql).all();
     checkStartupBudget(observed, rows, ready, scans);
-    checkColumnDecodes(decoded.mock.calls, [...columns, ...stored.map(row => ({
-      row, counts: { envelope_json: ready ? 4 : 3, lifecycle_json: ready ? 4 : 3,
-        payload_json: ready ? 3 : 2, resolution_json: 2, receipt_json: 1 },
-    }))]);
+    assert.deepEqual(observed.counts().json, expected.json);
     for (const row of stored) {
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.lifecycle_json).length, ready ? 4 : 3, "run and owner decodes");
       assert.equal(decoded.mock.calls.filter(([text]) => text === row.payload_json).length, ready ? 3 : 2, "failure and owner decodes");
@@ -241,7 +244,13 @@ export function auditBatchReads(database: AuthorityDatabase, pages: readonly str
       assert.deepEqual(observed.count("run_results", tables => !tables.has("run_receipts")), { prepares: decoded, queries: decoded, decoded: 0 });
       assert.equal(observed.count("runs").queries, queries);
       assert.equal(observed.count("run_results").queries, queries + decoded);
-      observed.checkPage();
+      const budget = emptyCounts();
+      addCount(budget.json, "payload_json", 2 * decoded);
+      addCount(budget.json, "resolution_json", decoded);
+      assert.deepEqual(observed.counts().json, budget.json);
+      for (const [table] of observed.decode.mock.calls) {
+        assert.ok(table === "run_failures" || table === "run_receipts", "unexpected batch row decoder");
+      }
       const prepares = Math.min(queries, 1);
       assert.ok(outcomes.prepares === prepares && receipts.prepares === prepares,
         `expected one prepare per connection, got failures=${String(outcomes.prepares)} receipts=${String(receipts.prepares)}`);

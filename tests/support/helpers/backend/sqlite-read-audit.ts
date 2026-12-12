@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { constants, DatabaseSync, StatementSync, SQLTagStore } from "node:sqlite";
 import { vi } from "vitest";
-import { checkColumnDecodes } from "./sqlite-column-decodes.js";
+import { jsonColumns } from "./sqlite-read-counts.js";
 
 type SQLite = { constants: typeof constants; DatabaseSync: typeof DatabaseSync; StatementSync: typeof StatementSync };
 
@@ -70,10 +70,10 @@ export function observeReceiptReads(sqlite: SQLite) {
       assert.equal(decoded.mock.calls.filter(([text]) => text === snapshot).length, 1, "one terminal snapshot decode");
       const batch = all.mock.results[calls[0]];
       assert.ok(batch.type === "return" && batch.value.length === 1);
-      checkColumnDecodes(decoded.mock.calls, [
-        { row: batch.value[0], counts: { payload_json: 1 } },
-        { row: result.value[0], counts: { terminal_run_json: 1 } },
-      ]);
+      const columns = jsonColumns(decoded.mock.calls);
+      columns.register(batch.value[0]);
+      columns.register(result.value[0]);
+      assert.deepEqual(columns.counts(), { unattributed: 0, payload_json: 1, terminal_run_json: 1 });
       return receiptQuery;
     },
     restore() {

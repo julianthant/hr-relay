@@ -4,34 +4,9 @@ import { vi } from "vitest";
 import * as commands from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { withoutNativeRecordReadMemo } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { addCount, emptyCounts, jsonColumns } from "./sqlite-read-counts.js";
 
-type ColumnBudget = { row: unknown; counts: Readonly<Record<string, number>> };
-type Parses = readonly (readonly [string, ...unknown[]])[];
-
-export function checkColumnDecodes(calls: Parses, budget: readonly ColumnBudget[]) {
-  const columns = new Map<string, string>();
-  const remaining = new Map<string, number>();
-  for (const { row, counts } of budget) {
-    assert.ok(row && typeof row === "object");
-    for (const column of Object.keys(row)) {
-      const value: unknown = Reflect.get(row, column);
-      if (typeof value === "string") columns.set(value, column);
-    }
-    for (const [column, count] of Object.entries(counts)) {
-      const text: unknown = Reflect.get(row, column);
-      if (count === 0) continue;
-      assert.ok(typeof text === "string", column);
-      remaining.set(text, (remaining.get(text) ?? 0) + count);
-    }
-  }
-  for (const [text] of calls) {
-    const count = remaining.get(text) ?? 0;
-    assert.ok(count > 0, `unexpected decode of ${columns.get(text) ?? "unattributed"}`);
-    remaining.set(text, count - 1);
-  }
-  for (const [text, count] of remaining) assert.equal(count, 0, `missing decode of ${columns.get(text) ?? "unattributed"}`);
-}
-
+type Parses = Parameters<typeof jsonColumns>[0];
 type Selection = { commands: string[]; audits: string[] };
 
 function field(row: unknown, column: string) {
@@ -41,25 +16,13 @@ function field(row: unknown, column: string) {
   return value;
 }
 
-function commandBudget(row: unknown) {
-  assert.ok(row && typeof row === "object");
-  return { row, counts: { request_json: 1, outcome_json: Reflect.get(row, "outcome_json") === null ? 0 : 1 } };
-}
-
-export function checkRowDecode<T>(calls: Parses, budget: ColumnBudget, decode: () => T) {
-  const start = calls.length;
-  const result = decode();
-  checkColumnDecodes(calls.slice(start), [budget]);
-  return result;
-}
-
-function observeJournalRows(calls: Parses) {
+function observeJournalRows(columns: ReturnType<typeof jsonColumns>) {
   const commandRow = commands.commandFromRow, nativeRow = records.nativeOrdinaryRecordFromRow;
   const command = vi.spyOn(commands, "commandFromRow").mockImplementation((row, validate) =>
-    checkRowDecode(calls, commandBudget(row), () => commandRow(row, validate)));
+    columns.decode(row, () => commandRow(row, validate)));
   const native = vi.spyOn(records, "nativeOrdinaryRecordFromRow").mockImplementation((table, row, version) => {
     assert.equal(table, "command_audits");
-    return checkRowDecode(calls, { row, counts: { payload_json: 1 } }, () => nativeRow(table, row, version));
+    return columns.decode(row, () => nativeRow(table, row, version));
   });
   return { command, native };
 }
@@ -86,7 +49,8 @@ export function measureJournal(calls: Parses, candidates: readonly Record<string
   return function read<T>(lookup: () => T, expected: Selection) {
     auditIds.push(...expected.audits);
     const start = calls.length, first = candidates.length;
-    const { command, native } = observeJournalRows(calls);
+    const columns = jsonColumns(calls);
+    const { command, native } = observeJournalRows(columns);
     try {
       const result = withoutNativeRecordReadMemo(lookup);
       const rows = candidates.slice(first);
@@ -101,11 +65,13 @@ export function measureJournal(calls: Parses, candidates: readonly Record<string
       const audits = native.mock.calls.map(([, row]) => row);
       assert.deepEqual(selected.map(row => field(row, "id")).sort(), [...expected.commands].sort(), "selected command decoders");
       assert.deepEqual(audits.map(row => field(row, "command_id")).sort(), [...expected.audits].sort(), "selected audit decoders");
-      checkColumnDecodes(calls.slice(start), [
-        ...rows.map(row => ({ row, counts: { lookup_json: 1 } })),
-        ...selected.map(commandBudget),
-        ...audits.map(row => ({ row, counts: { payload_json: 1 } })),
-      ]);
+      for (const row of rows) columns.register(row);
+      const budget = emptyCounts();
+      addCount(budget.json, "lookup_json", rows.length);
+      addCount(budget.json, "request_json", expected.commands.length);
+      addCount(budget.json, "outcome_json", expected.commands.length);
+      addCount(budget.json, "payload_json", expected.audits.length);
+      assert.deepEqual(columns.counts(start), budget.json);
       return result;
     } finally { native.mockRestore(); command.mockRestore(); }
   };
