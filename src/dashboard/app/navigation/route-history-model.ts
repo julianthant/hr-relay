@@ -1,18 +1,10 @@
+import { useEffect, useState } from "react";
+import { parseRoute, routeAdvancesHistory, routeToSearch, type AppRouteState } from "./url-state.js";
 import type { RouteSetter } from "./view-route-model.js";
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
-import {
-parseRoute,
-routeAdvancesHistory,
-routeToSearch,
-type AppRouteState
-} from "./url-state.js";
 
-
-/** The route, kept in the URL so every screen is addressable. */
 export interface RouteHistoryTarget {
   readonly route: AppRouteState;
   readonly cursor: number;
-  /** Revokes a delayed guard callback after a newer navigation intent. */
   readonly intent?: number;
 }
 
@@ -24,8 +16,12 @@ export interface NativeRouteHistory {
   replay(target: RouteHistoryTarget): void;
 }
 
-const ROUTE_CURSOR_KEY = "hrDashboardRouteCursor";
+interface RouteWrite { readonly route: AppRouteState; readonly mode: "push" | "replace" }
+type PendingTraversal =
+  | { readonly cursor: number; readonly kind: "restore"; readonly afterRestore: () => void }
+  | { readonly cursor: number; readonly kind: "accept"; readonly route: AppRouteState };
 
+const ROUTE_CURSOR_KEY = "hrDashboardRouteCursor";
 
 function cursorOf(state: unknown): number | undefined {
   if (typeof state !== "object" || state === null) return undefined;
@@ -33,99 +29,107 @@ function cursorOf(state: unknown): number | undefined {
   return typeof cursor === "number" && Number.isInteger(cursor) && cursor >= 0 ? cursor : undefined;
 }
 
+class RouteHistory {
+  private accepted: AppRouteState;
+  private readonly show: (route: AppRouteState) => void;
+  private cursor = cursorOf(window.history.state) ?? 0;
+  private intent = 0;
+  private pendingWrite: RouteWrite | undefined;
+  private queuedWrite: RouteWrite | undefined;
+  private traversal: PendingTraversal | undefined;
+
+  constructor(route: AppRouteState, show: (route: AppRouteState) => void) {
+    this.accepted = route;
+    this.show = show;
+  }
+
+  readonly setRoute: RouteSetter = (next, mode = "push") => {
+    const route = typeof next === "function" ? next(this.pendingWrite?.route ?? this.queuedWrite?.route ?? this.accepted) : next;
+    this.intent += 1;
+    if (this.traversal !== undefined) { this.queuedWrite = { route, mode }; return; }
+    const scheduled = this.pendingWrite !== undefined;
+    this.pendingWrite = { route, mode: this.pendingWrite?.mode === "push" ? "push" : mode };
+    if (!scheduled) queueMicrotask(() => {
+      const write = this.pendingWrite;
+      this.pendingWrite = undefined;
+      if (write) this.commit(write);
+    });
+  };
+
+  readonly native: NativeRouteHistory = {
+    accept: target => { this.traversal = undefined; this.settle(target); },
+    restore: (target, afterRestore) => {
+      const delta = this.cursor - target.cursor;
+      if (delta === 0) { afterRestore(); return; }
+      this.traverse(delta, { cursor: this.cursor, kind: "restore", afterRestore });
+    },
+    replay: target => {
+      if (target.intent !== undefined && target.intent !== this.intent) return;
+      const delta = target.cursor - this.cursor;
+      if (delta === 0) { this.settle(target); return; }
+      this.traverse(delta, { cursor: target.cursor, kind: "accept", route: target.route });
+    },
+  };
+
+  markEntry(): void {
+    if (cursorOf(window.history.state) === undefined) {
+      window.history.replaceState({ [ROUTE_CURSOR_KEY]: this.cursor }, "", window.location.href);
+    }
+  }
+
+  popped(handler: PopstateRouteHandler | undefined): void {
+    const route = parseRoute(window.location.search);
+    const cursor = cursorOf(window.history.state);
+    if (cursor === undefined) throw new Error("dashboard history entry has no route cursor");
+    const { traversal } = this;
+    if (traversal?.cursor === cursor) { this.finish(traversal, { route, cursor }); return; }
+    if (traversal === undefined && cursor === this.cursor && routeToSearch(route) === routeToSearch(this.accepted)) return;
+    const target = { route, cursor, intent: ++this.intent };
+    if (handler === undefined) this.settle(target);
+    else handler(target);
+  }
+
+  private finish(traversal: PendingTraversal, target: RouteHistoryTarget): void {
+    this.traversal = undefined;
+    this.cursor = target.cursor;
+    const queued = this.queuedWrite;
+    this.queuedWrite = undefined;
+    if (queued !== undefined) this.commit(queued);
+    else if (traversal.kind === "restore") traversal.afterRestore();
+    else this.settle(target);
+  }
+
+  private traverse(delta: number, traversal: PendingTraversal): void {
+    this.traversal = traversal;
+    window.history.go(delta);
+  }
+
+  private settle({ route, cursor }: RouteHistoryTarget): void {
+    this.cursor = cursor;
+    this.accepted = route;
+    this.show(route);
+  }
+
+  private commit({ route, mode }: RouteWrite): void {
+    if (routeAdvancesHistory(route, window.location.search)) {
+      if (mode === "push") this.cursor += 1;
+      window.history[mode === "replace" ? "replaceState" : "pushState"]({ [ROUTE_CURSOR_KEY]: this.cursor }, "", `${window.location.pathname}${routeToSearch(route)}`);
+    }
+    this.accepted = route;
+    this.show(route);
+  }
+}
 
 export function useRoute(
   onPopstateRef: { readonly current: PopstateRouteHandler | undefined },
 ): [AppRouteState, RouteSetter, NativeRouteHistory] {
-  const [route, setRouteState] = useState<AppRouteState>(() => parseRoute(window.location.search));
-  const acceptedRoute = useRef(route);
-  const cursor = useRef(cursorOf(window.history.state) ?? 0);
-  const intent = useRef(0);
-  const pendingWrite = useRef<{ route: AppRouteState; mode: "push" | "replace" } | undefined>(undefined);
-  const queuedRoute = useRef<{ route: AppRouteState; mode: "push" | "replace" } | undefined>(undefined);
-  const pendingPop = useRef<
-    | { readonly cursor: number; readonly kind: "restore"; readonly afterRestore: () => void }
-    | { readonly cursor: number; readonly kind: "accept"; readonly route: AppRouteState }
-    | undefined
-  >(undefined);
-
+  const [route, showRoute] = useState<AppRouteState>(() => parseRoute(window.location.search));
+  const [history] = useState(() => new RouteHistory(route, showRoute));
+  useEffect(() => { history.markEntry(); }, [history]);
   useEffect(() => {
-    if (cursorOf(window.history.state) === undefined) {
-      window.history.replaceState({ [ROUTE_CURSOR_KEY]: cursor.current }, "", window.location.href);
-    }
-  }, []);
-
-  const commitRoute = useCallback((next: AppRouteState, mode: "push" | "replace" = "push") => {
-    if (routeAdvancesHistory(next, window.location.search)) {
-      if (mode === "push") cursor.current += 1;
-      window.history[mode === "replace" ? "replaceState" : "pushState"]({ [ROUTE_CURSOR_KEY]: cursor.current }, "", `${window.location.pathname}${routeToSearch(next)}`);
-    }
-    acceptedRoute.current = next;
-    setRouteState(next);
-  }, []);
-
-  useEffect(() => {
-    const onPop = (): void => {
-      const next = parseRoute(window.location.search);
-      const nextCursor = cursorOf(window.history.state);
-      if (nextCursor === undefined) throw new Error("dashboard history entry has no route cursor");
-      const pending = pendingPop.current;
-      if (pending !== undefined && pending.cursor === nextCursor) {
-        pendingPop.current = undefined;
-        cursor.current = nextCursor;
-        const queued = queuedRoute.current;
-        queuedRoute.current = undefined;
-        if (queued !== undefined) commitRoute(queued.route, queued.mode);
-        else if (pending.kind === "restore") pending.afterRestore();
-        else { acceptedRoute.current = next; setRouteState(next); }
-        return;
-      }
-      if (pending === undefined && nextCursor === cursor.current
-        && routeToSearch(next) === routeToSearch(acceptedRoute.current)) return;
-      const handler = onPopstateRef.current;
-      const target = { route: next, cursor: nextCursor, intent: ++intent.current };
-      if (handler === undefined) {
-        cursor.current = nextCursor;
-        acceptedRoute.current = next;
-        setRouteState(next);
-        return;
-      }
-      handler(target);
-    };
+    const onPop = (): void => history.popped(onPopstateRef.current);
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [onPopstateRef, commitRoute]);
-
-  const setRoute = useCallback<RouteSetter>((intentRoute, mode = "push") => {
-    const next = typeof intentRoute === "function" ? intentRoute(pendingWrite.current?.route ?? queuedRoute.current?.route ?? acceptedRoute.current) : intentRoute;
-    intent.current += 1;
-    // A push during native restoration would truncate the wrong forward
-    // branch. Finish the physical traversal, then commit the latest intent.
-    if (pendingPop.current !== undefined) { queuedRoute.current = { route: next, mode }; return; }
-    const scheduled = pendingWrite.current !== undefined;
-    pendingWrite.current = { route: next, mode: pendingWrite.current?.mode === "push" ? "push" : mode };
-    if (!scheduled) queueMicrotask(() => {
-      const write = pendingWrite.current;
-      pendingWrite.current = undefined;
-      if (write) commitRoute(write.route, write.mode);
-    });
-  }, [commitRoute]);
-
-  const nativeHistory = useMemo<NativeRouteHistory>(() => ({
-    accept: (target) => { pendingPop.current = undefined; cursor.current = target.cursor; acceptedRoute.current = target.route; setRouteState(target.route); },
-    restore: (target, afterRestore) => {
-      const delta = cursor.current - target.cursor;
-      if (delta === 0) { afterRestore(); return; }
-      pendingPop.current = { cursor: cursor.current, kind: "restore", afterRestore };
-      window.history.go(delta);
-    },
-    replay: (target) => {
-      if (target.intent !== undefined && target.intent !== intent.current) return;
-      const delta = target.cursor - cursor.current;
-      if (delta === 0) { cursor.current = target.cursor; acceptedRoute.current = target.route; setRouteState(target.route); return; }
-      pendingPop.current = { cursor: target.cursor, kind: "accept", route: target.route };
-      window.history.go(delta);
-    },
-  }), []);
-  return [route, setRoute, nativeHistory];
+  }, [history, onPopstateRef]);
+  return [route, history.setRoute, history.native];
 }

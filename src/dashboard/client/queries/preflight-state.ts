@@ -9,60 +9,83 @@ export type PreflightReadinessState = PreflightReadinessWire | Readonly<{ state:
   | Readonly<{ state: "running"; lastCompleted?: Report; previous?: PreflightReadinessWire }>;
 export type PreflightReadinessIdentity = Readonly<{
   configFingerprint: string; descriptorFingerprint: string; selection?: PreflightSelection;
-  /** Settings/protected revision and runtime status invalidate still-pending observations. */
   settingsRevision?: string;
   actorId?: string;
   selectedScope?: string;
 }>;
-export function createPreflightReadinessResource(client: PreflightQueries, identity: PreflightReadinessIdentity) {
+type PreflightRead = (isCurrent: () => boolean) => Promise<PreflightReadinessWire>;
+
+function unavailable(reason: string, lastCompleted: Report | undefined): PreflightReadinessWire {
+  return { state: "unavailable", reason, ...(lastCompleted === undefined ? {} : { lastCompleted }) };
+}
+
+function runningState(state: PreflightReadinessState, lastCompleted: Report | undefined): PreflightReadinessState {
+  const previous = state.state === "running" ? state.previous : state.state === "idle" ? undefined : state;
+  return { state: "running", ...(lastCompleted === undefined ? {} : { lastCompleted }), ...(previous === undefined ? {} : { previous }) };
+}
+
+function identifiesReport(identity: PreflightReadinessIdentity, report: Report): boolean {
+  return report.configFingerprint === identity.configFingerprint && report.descriptorFingerprint === identity.descriptorFingerprint;
+}
+
+function createPreflightObserver(identity: PreflightReadinessIdentity) {
   let state: PreflightReadinessState = { state: "idle" };
   let lastCompleted: Report | undefined;
   let epoch = 0;
-  let pending: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const publish = (next: PreflightReadinessState): void => { state = next; for (const listener of listeners) listener(); };
-  const observe = async (read: (isCurrent: () => boolean) => Promise<PreflightReadinessWire>): Promise<void> => {
-    const started = ++epoch;
-    const previous = state.state === "running" ? state.previous : state.state === "idle" ? undefined : state;
-    publish({ state: "running", ...(lastCompleted === undefined ? {} : { lastCompleted }), ...(previous === undefined ? {} : { previous }) });
-    try {
-      const result = await read(() => started === epoch);
-      if (started !== epoch) return;
-      if (result.state === "present" && (result.report.configFingerprint !== identity.configFingerprint || result.report.descriptorFingerprint !== identity.descriptorFingerprint)) {
-        publish({ state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_IDENTITY_CHANGED.text, ...(lastCompleted === undefined ? {} : { lastCompleted }) });
-      } else {
-        lastCompleted = result.state === "present" ? result.report : result.lastCompleted ?? lastCompleted;
-        publish(result.state === "unavailable" ? { ...result, ...(lastCompleted === undefined ? {} : { lastCompleted }) } : result);
-      }
-    } catch (error) {
-      if (started === epoch) publish({ state: "unavailable", reason: error instanceof Error ? error.message : ERROR_CATALOG.PREFLIGHT_READ_FAILED.text, ...(lastCompleted === undefined ? {} : { lastCompleted }) });
+  const settle = (result: PreflightReadinessWire): void => {
+    if (result.state === "present" && !identifiesReport(identity, result.report)) {
+      publish(unavailable(ERROR_CATALOG.PREFLIGHT_IDENTITY_CHANGED.text, lastCompleted));
+      return;
     }
+    lastCompleted = result.state === "present" ? result.report : result.lastCompleted ?? lastCompleted;
+    publish(result.state === "unavailable" ? { ...result, ...(lastCompleted === undefined ? {} : { lastCompleted }) } : result);
+  };
+  return {
+    snapshot: (): PreflightReadinessState => state,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    invalidate: (): void => { epoch += 1; publish(unavailable(ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text, lastCompleted)); },
+    observe: async (read: PreflightRead): Promise<void> => {
+      const started = ++epoch;
+      publish(runningState(state, lastCompleted));
+      try {
+        const result = await read(() => started === epoch);
+        if (started === epoch) settle(result);
+      } catch (error) {
+        if (started === epoch) publish(unavailable(error instanceof Error ? error.message : ERROR_CATALOG.PREFLIGHT_READ_FAILED.text, lastCompleted));
+      }
+    },
+  };
+}
+
+async function rerunThenRead(client: PreflightQueries, identity: PreflightReadinessIdentity, request: unknown, isCurrent: () => boolean): Promise<PreflightReadinessWire> {
+  const command = PreflightRerunCommandRequestSchema.parse(request);
+  if (command.target.expectedConfigFingerprint !== identity.configFingerprint
+    || command.target.expectedDescriptorFingerprint !== identity.descriptorFingerprint
+    || canonicalJsonStringify(command.target.selection ?? null) !== canonicalJsonStringify(identity.selection ?? null)
+    || identity.actorId !== undefined && command.requestedBy !== identity.actorId) throw new Error(formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_RESULT_IDENTITY_MISMATCH", {})).text);
+  await client.rerunPreflight(command);
+  if (!isCurrent()) return { state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text };
+  return readWithDeadline(() => client.readPreflight(identity.selection), "PREFLIGHT_READ_UNAVAILABLE");
+}
+
+export function createPreflightReadinessResource(client: PreflightQueries, identity: PreflightReadinessIdentity) {
+  const observer = createPreflightObserver(identity);
+  let pending: Promise<void> | undefined;
+  const start = (read: PreflightRead): Promise<void> => {
+    const observing = observer.observe(read).finally(() => { if (pending === observing) pending = undefined; });
+    pending = observing;
+    return observing;
   };
   return Object.freeze({
-    snapshot: (): PreflightReadinessState => state,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    invalidate() { epoch += 1; pending = undefined; publish({ state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text, ...(lastCompleted === undefined ? {} : { lastCompleted }) }); },
-    read: () => {
-      if (pending !== undefined) return pending;
-      const reading = observe(() => readWithDeadline(() => client.readPreflight(identity.selection), "PREFLIGHT_READ_UNAVAILABLE")).finally(() => { if (pending === reading) pending = undefined; });
-      pending = reading;
-      return reading;
-    },
+    snapshot: observer.snapshot,
+    subscribe: observer.subscribe,
+    invalidate() { pending = undefined; observer.invalidate(); },
+    read: () => pending ?? start(() => readWithDeadline(() => client.readPreflight(identity.selection), "PREFLIGHT_READ_UNAVAILABLE")),
     rerun: (request: unknown) => {
       pending = undefined;
-      const checking = observe(async isCurrent => {
-        const command = PreflightRerunCommandRequestSchema.parse(request);
-        if (command.target.expectedConfigFingerprint !== identity.configFingerprint
-          || command.target.expectedDescriptorFingerprint !== identity.descriptorFingerprint
-          || canonicalJsonStringify(command.target.selection ?? null) !== canonicalJsonStringify(identity.selection ?? null)
-          || identity.actorId !== undefined && command.requestedBy !== identity.actorId) throw new Error(formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_RESULT_IDENTITY_MISMATCH", {})).text);
-        await client.rerunPreflight(command);
-        if (!isCurrent()) return { state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text };
-        // Replay preserves the historical command result; only readback certifies current freshness.
-        return readWithDeadline(() => client.readPreflight(identity.selection), "PREFLIGHT_READ_UNAVAILABLE");
-      }).finally(() => { if (pending === checking) pending = undefined; });
-      pending = checking;
-      return checking;
+      return start(isCurrent => rerunThenRead(client, identity, request, isCurrent));
     },
   });
 }

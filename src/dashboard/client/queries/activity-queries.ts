@@ -25,6 +25,24 @@ function verifyPopulation(selection: ActivityPopulationSelection, from: string, 
   return selection;
 }
 
+type BrowseRead = NonNullable<ActivityPopulationSelectedRead["browse"]>;
+
+function browseRowsMatch(selected: ActivityPopulationSelection, observed: BrowseRead): boolean {
+  const populationRows = new Set(selected.population.map(row => canonicalJsonStringify(row)));
+  return observed.rows.every(row => populationRows.has(canonicalJsonStringify(row)))
+    && (observed.run === null || populationRows.has(canonicalJsonStringify(observed.run)));
+}
+
+function browseMatches(selected: ActivityPopulationSelection, browse: ActivityPopulationBrowse | undefined, observed: BrowseRead | null): boolean {
+  if (browse === undefined || observed === null) return browse === undefined && observed === null;
+  const identity = { from: selected.report.from, to: selected.report.to, token: selected.snapshot.token, browse };
+  return canonicalJsonStringify(observed.identity) === canonicalJsonStringify({ ...identity, digest: sha256Hex(canonicalJsonStringify(identity)) })
+    && observed.start === browse.page * 20 && observed.totalMatches <= observed.total && observed.total <= selected.population.length
+    && observed.rows.length === Math.min(20, observed.totalMatches - observed.start)
+    && (browse.run === undefined ? observed.run === null : observed.run?.runId === browse.run)
+    && browseRowsMatch(selected, observed);
+}
+
 export function createActivityQueries(transport:DashboardTransport):ActivityQueries {return Object.freeze({
   async activityPopulation(from:string,to:string,signal?:AbortSignal) {
     const range = ActivityPopulationRangeSchema.parse({ from, to });
@@ -40,19 +58,7 @@ export function createActivityQueries(transport:DashboardTransport):ActivityQuer
     const result = parseOrThrow(ActivityPopulationSelectedReadSchema, path, await transport.requestJson(path, { signal }));
     verifyPopulation(result.selection, parameters.from, parameters.to);
     if (canonicalJsonStringify(result.selection) !== canonicalJsonStringify(selected)) throw protocolError("activity-population-selection-mismatch");
-    if (browse === undefined) {
-      if (result.browse !== null) throw protocolError("activity-population-browse-identity-mismatch");
-    } else {
-      const observed = result.browse;
-      const populationRows = new Set(selected.population.map(row => canonicalJsonStringify(row)));
-      const identity = { from: parameters.from, to: parameters.to, token: parameters.snapshot, browse };
-      if (observed === null || canonicalJsonStringify(observed.identity) !== canonicalJsonStringify({ ...identity, digest: sha256Hex(canonicalJsonStringify(identity)) })
-        || observed.start !== browse.page * 20 || observed.totalMatches > observed.total || observed.total > selected.population.length
-        || observed.rows.length !== Math.min(20, observed.totalMatches - observed.start) || observed.rows.some(row => !populationRows.has(canonicalJsonStringify(row)))
-        || (browse.run === undefined ? observed.run !== null : observed.run?.runId !== browse.run)
-        || (observed.run !== null && !populationRows.has(canonicalJsonStringify(observed.run))))
-        throw protocolError("activity-population-browse-identity-mismatch");
-    }
+    if (!browseMatches(selected, browse, result.browse)) throw protocolError("activity-population-browse-identity-mismatch");
     return result;
   },
   async exportActivityPopulationCsv(input:ActivityPopulationSelection,signal?:AbortSignal) {
