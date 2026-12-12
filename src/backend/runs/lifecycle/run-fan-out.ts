@@ -178,7 +178,8 @@ export function fanOutQueuedRuns(
   repositories: AuthorityRepositories,
   lifecycle: RunRecordService,
   refuse: FanOutRefusal,
-  { descriptor, envelope, planned, now, origin }: Pick<FanOutContext, "descriptor" | "envelope" | "now" | "origin"> & {
+  { descriptor, envelope, planned, now, origin }: Pick<FanOutContext, "descriptor" | "now" | "origin"> & {
+    envelope: FanOutEnvelope;
     planned: readonly PlannedRunInsert[];
   },
 ): Readonly<{ affectedTargets: readonly TargetReference[]; versionChanges: readonly VersionChange[]; runs: readonly RunRecord[] }> {
