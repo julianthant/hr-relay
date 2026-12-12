@@ -1107,6 +1107,13 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/read-observation.ts"],
+      "privateImporters": ["src/backend/storage/sqlite/authority-database/read-snapshots.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-database/read-snapshots.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",

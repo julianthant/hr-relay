@@ -1,3 +1,4 @@
+import { observeTables } from "./read-observation.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import { CHANGE_LOG_TABLE } from "../../../../models/config/authority.js";
@@ -113,6 +114,28 @@ export function prepareChangeLogCommit(
   };
 }
 
+function projectionReads(): ProjectionRowReads {
+  return { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
+}
+
+export function observeSnapshotReads<T>(connection: ReadSnapshotConnection, record: (table: string) => void, read: () => T): T {
+  const { state } = connection;
+  if (connection.transactions.mode !== "read") throw new Error("authority-observation-snapshot-required");
+  return observeTables(connection.database(), record, () => {
+    const previous = state.projectionRowReads;
+    state.projectionRowReads = projectionReads();
+    try {
+      connection.openDelegationSnapshot();
+      connection.resetLifecycleLookups();
+      return read();
+    } finally {
+      state.projectionRowReads = previous;
+      connection.resetLifecycleLookups();
+      connection.openDelegationSnapshot();
+    }
+  });
+}
+
 export function readProjectionRecord<Key, Value>(
   connection: Pick<ReadSnapshotConnection, "assertOpen">, memo: Map<Key, Value> | undefined, key: Key, read: () => Value,
 ): Value {
@@ -150,7 +173,7 @@ function withOutermostReadSnapshot<Result>(connection: ReadSnapshotConnection, r
     database.exec("BEGIN");
     transactions.depth = 1;
     transactions.mode = "read";
-    state.projectionRowReads = { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
+    state.projectionRowReads = projectionReads();
     connection.openDelegationSnapshot();
     transactions.dirty = false;
     try {
