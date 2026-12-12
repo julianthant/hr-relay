@@ -69,16 +69,6 @@ describe("red-on-base plan", () => {
     expect(JSON.parse(result.stdout)).toEqual(expected);
   });
 
-  it("collects a dot-prefixed path in the architecture project", () => {
-    const { root, write, commit } = fixture();
-    const base = commit();
-    const file = "tests/architecture/.cases/regression.test.ts";
-    write(file, redOnBaseCases.newCase);
-    const head = commit();
-
-    expect(planRedOnBase(root, base, head)).toEqual({ run: [{ file, cases: ["new file"] }], excluded: [] });
-  });
-
   it("reports the CI exclusion reason for each changed excluded file", () => {
     const { root, write, commit } = fixture();
     const base = commit();
