@@ -199,11 +199,16 @@ function checkTarget(input: WriteResolutionBindingInput, node: TransactionRuntim
   }
   checks.push(held("canonical-input", `both bind canonical schema ${short(currentInputHash)}`));
 
-  if (!checkKey(input, node, checks)) return refuse(arm, stored, current, checks);
+  const keyCheck = checkKey(input, node);
+  checks.push(keyCheck);
+  if (keyCheck.state === "moved") {
+    checks.push(skipped("binding-proof-identity", "permanent-key-identity"));
+    return refuse(arm, stored, current, checks);
+  }
   return checkProof(input, node, checks, sameBuild);
 }
 
-function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNode, checks: WriteBindingCheckResult[]) {
+function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNode): WriteBindingCheckResult {
   const { descriptor, run, intent, arm } = input;
   try {
     rebuildCommitInput(input.repositories, descriptor, node, run, intent, arm);
@@ -215,7 +220,7 @@ function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNo
         evidenceDigest: sha256Hex("commit-input-rebuild-failed"),
       });
     const keyReference = idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(run));
-    checks.push(moved(
+    return moved(
       "permanent-key-identity",
       error instanceof UnprovedRetiredTargetError
         ? `the fenced ${intent.system} ${keyReference} matches a retired rule. The retired key cannot prove the complete original target.`
@@ -223,18 +228,14 @@ function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNo
         : `this build cannot re-derive intent ${intent.writeIntentId}'s fenced ${intent.system} ${keyReference} from the exact durable input; `
         + `${keyFailure.category} (evidence ${keyFailure.evidenceDigest.slice(0, 12)}…)`,
       keyFailure,
-    ));
-    checks.push(skipped("binding-proof-identity", "permanent-key-identity"));
-    return false;
+    );
   }
-  checks.push(held(
+  return held(
     "permanent-key-identity",
     `this build re-derives the exact fenced ${intent.system} `
     + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(run))} from the run's durable input — the write still names the `
     + "same external transaction",
-  ));
-
-  return true;
+  );
 }
 
 function checkProof(input: WriteResolutionBindingInput, node: TransactionRuntimeNode, checks: WriteBindingCheckResult[], sameBuild: boolean): WriteResolutionBinding {

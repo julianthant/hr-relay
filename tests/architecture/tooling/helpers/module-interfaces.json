@@ -1569,6 +1569,7 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
