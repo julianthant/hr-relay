@@ -1078,7 +1078,7 @@
     "src/backend/storage/sqlite/isolated-history-store.ts": 1,
     "src/backend/storage/sqlite/native-run-deletion.ts": 1,
     "src/backend/storage/sqlite/ocr-review.ts": 1,
-    "src/backend/storage/sqlite/offline-restore.ts": 5,
+    "src/backend/storage/sqlite/offline-restore.ts": 4,
     "src/backend/storage/sqlite/profile-local-databases.ts": 2,
     "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 2,
     "src/backend/storage/sqlite/run-search-index.ts": 2,
