@@ -445,18 +445,23 @@ Supply the ticket number and the path to the main checkout’s draft.
 npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
 ```
 
-Repeat `--owned` for each repository-relative ticket path or quoted glob. The command compares
+Repeat `--owned` for each repository-relative Git pathspec. A directory includes its descendants.
+Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
 one standalone `Closes #<issue>` line. Copy each missing declaration on its own line, optionally
-as a bullet. A declaration includes its file path, so listing the path again is unnecessary.
+as a bullet. Keep declarations outside code fences and HTML comments. Each declaration
+includes its file path, so listing the path again is unnecessary.
 
 - Baselines require the rule, entry and exact counts, such as
   `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
   Use `added` for an absent old count and `removed` for an absent new count.
 - Kept comments require the action, source path and exact text. Include the verification source
   in the surrounding prose. Guard inventories require the action and guard name. Architecture
-  file lists require the action and registered path. These checks also apply to owned files.
+  lists in TypeScript require the action, inventory name and row key. For example,
+  `removed EXTRA_SURFACE_MODULES src/backend/assistant/service.ts` follows the inventory file
+  path. A separate disposition for the same module has its own key. These checks also apply
+  to owned files.
 - For other implied paths, list the path and explain the reason on the next line.
 
 Coverage selects unit, integration and architecture without perf. The perf project runs without

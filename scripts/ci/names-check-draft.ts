@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { matchesGlob } from "node:path";
 import ts from "typescript";
 
 interface DraftOptions {
@@ -81,19 +80,63 @@ function groupedEntries(data: Record<string, unknown>): Entries {
   return entries;
 }
 
-function guardEntries(source: string): Entries {
-  const entries: Entries = new Map();
-  const file = ts.createSourceFile("guard.ts", source, ts.ScriptTarget.Latest, true);
-  function visit(node: ts.Node): void {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
-      const key = ts.isTemplateExpression(node) ? node.getText(file).slice(1, -1) : node.text;
-      if (!/\.(?:[cm]?[jt]sx?|css|json)$/u.test(key)) return;
-      const parent = ts.isComputedPropertyName(node.parent) ? node.parent.parent : node.parent;
-      if (ts.isArrayLiteralExpression(parent)) entries.set(key, key);
-      if (ts.isPropertyAssignment(parent)) {
-        const row = parent.name === node || ts.isComputedPropertyName(parent.name) ? parent : parent.parent;
-        entries.set(key, row.getText(file));
+const inventories = new Map([
+  ["logs/helpers/redaction-surface-audit/surface-module-inventory.ts", ["SURFACE_MODULE_ROOTS", "EXTRA_SURFACE_MODULES", "SURFACE_MODULE_DISPOSITIONS"]],
+  ["logs/helpers/redaction-surface-audit.ts", ["REDACTION_SURFACES", "SURFACE_LEAF_ORIGINS", "ROUTE_LEAF_ORIGINS"]],
+  ["logs/helpers/assistant-tool-egress.ts", ["ASSISTANT_PLUGIN_MODULES"]],
+  ["logs/redaction-surface-scan.test.ts", ["ids", "expectedOrigins", "currentLeaves", "sensitivePaths"]],
+  ["storage/fixtures/table-sql-owner/exceptions.ts", ["SQLITE_BOUNDARY_PATHS", "EXTRA_SQL"]],
+  ["storage/fixtures/table-sql-owner/stopped-authority-exceptions.ts", ["STOPPED_AUTHORITY_SQL"]],
+  ["tooling/helpers/reviewed-catch-defaults.ts", ["REVIEWED_CATCH_DEFAULTS"]],
+]);
+
+function rowKey(row: ts.Node): string {
+  if (ts.isStringLiteralLike(row)) return row.text;
+  if (ts.isPropertyAssignment(row)) return rowKey(row.name);
+  if (ts.isObjectLiteralExpression(row)) {
+    for (const key of ["id", "module", "path"]) {
+      const property = row.properties.find(item => ts.isPropertyAssignment(item) && item.name.getText().replace(/["']/gu, "") === key);
+      if (property && ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.initializer)) {
+        return property.initializer.text;
       }
+    }
+  }
+  return row.getText().replace(/\s+/gu, " ");
+}
+
+function registerRows(entries: Entries, name: string, rows: readonly ts.Node[]): void {
+  for (const row of rows) {
+    const key = `${name} ${rowKey(row)}`;
+    const value = row.getText();
+    const existing = entries.get(key);
+    entries.set(key, existing === undefined ? value : `${existing}\n${value}`);
+  }
+}
+
+function registerList(entries: Entries, name: string, node: ts.Node): void {
+  if (ts.isArrayLiteralExpression(node)) registerRows(entries, name, node.elements);
+  else if (ts.isObjectLiteralExpression(node)) registerRows(entries, name, node.properties);
+  else ts.forEachChild(node, child => registerList(entries, name, child));
+}
+
+function guardEntries(path: string, source: string): Entries {
+  const entries: Entries = new Map();
+  const names = inventories.get(path);
+  const sealing = path === "workflow-kit/task-contract-sealing.test.ts";
+  const catalog = /^logs\/helpers\/redaction-surface-audit\/[\w-]+-surfaces\.ts$/u.test(path);
+  if (!names && !sealing && !catalog) return entries;
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node): void {
+    if (ts.isVariableDeclaration(node) && node.initializer && names?.includes(node.name.getText())) {
+      registerList(entries, node.name.getText(), node.initializer);
+      return;
+    }
+    if (sealing && ts.isCallExpression(node) && node.expression.getText() === "assert.deepEqual"
+      && node.arguments[0]?.getText() === "census" && node.arguments[1]) {
+      registerList(entries, "census", node.arguments[1]);
+    }
+    if (catalog && ts.isPropertyAssignment(node) && node.name.getText() === "surfaces") {
+      registerSurfaces(entries, node.initializer);
     }
     ts.forEachChild(node, visit);
   }
@@ -101,10 +144,17 @@ function guardEntries(source: string): Entries {
   return entries;
 }
 
+function registerSurfaces(entries: Entries, node: ts.Expression): void {
+  if (!ts.isObjectLiteralExpression(node)) return registerList(entries, "surfaces", node);
+  for (const field of node.properties) {
+    if (ts.isPropertyAssignment(field)) registerList(entries, `surfaces.${field.name.getText()}`, field.initializer);
+  }
+}
+
 function entriesAt(path: string, revision: string): Entries {
   if (!path.startsWith("tests/architecture/") && path !== "docs/guard-inventory.json") return new Map();
   const source = git("show", `${revision}:${path}`);
-  return path.endsWith(".json") ? jsonEntries(path, JSON.parse(source)) : guardEntries(source);
+  return path.endsWith(".json") ? jsonEntries(path, JSON.parse(source)) : guardEntries(path.slice("tests/architecture/".length), source);
 }
 
 function changes(path: string, before: Entries, after: Entries): string[] {
@@ -126,26 +176,55 @@ function changes(path: string, before: Entries, after: Entries): string[] {
 function declarations(owned: string[]): string[] {
   const base = git("merge-base", "origin/development", "HEAD").trim();
   const delta = git("diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--").split("\0");
+  const exclusions = owned.map(pattern => `:(exclude,glob)${pattern}`);
+  const implied = new Set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--", ".", ...exclusions).split("\0"));
   const required: string[] = [];
   for (let i = 0; i < delta.length - 1; i += 2) {
     const path = delta[i + 1];
     const before = delta[i] === "A" ? new Map<string, string>() : entriesAt(path, base);
     const after = delta[i] === "D" ? new Map<string, string>() : entriesAt(path, "HEAD");
     const lines = changes(path, before, after);
-    if (!lines.length && !owned.some(pattern => matchesGlob(path, pattern))) required.push(path);
+    if (!lines.length && implied.has(path)) required.push(path);
     required.push(...lines);
   }
   return required;
 }
 
+function visibleLines(body: string): string[] {
+  const lines: string[] = [];
+  let fence: string | undefined;
+  let comment = false;
+  for (const line of body.split(/\r?\n/u)) {
+    if (fence) {
+      const marker = line.trim();
+      if (marker.startsWith(fence) && [...marker].every(char => char === marker[0])) fence = undefined;
+      continue;
+    }
+    if (!comment) {
+      fence = /^\s*(?:[-*+]\s+)?(`{3,}|~{3,})/u.exec(line)?.[1];
+      if (fence) continue;
+    }
+    let offset = 0;
+    while (offset < line.length) {
+      const delimiter = comment ? "-->" : "<!--";
+      const index = line.indexOf(delimiter, offset);
+      if (index === -1) break;
+      comment = !comment;
+      offset = index + delimiter.length;
+    }
+    if (!comment && offset === 0 && !/^(?: {4}|\t)/u.test(line)) lines.push(line);
+  }
+  return lines;
+}
+
 export function draftProblems(options: DraftOptions): string[] {
   if (!options.issue || !/^[1-9]\d*$/u.test(options.issue)) return ["expected --issue <number>"];
   if (!options.draft) return ["expected --draft <path>"];
-  const body = readFileSync(options.draft, "utf8");
-  const closing = body.match(/^Closes #\d+[ \t]*\r?$/gmu) ?? [];
+  const body = visibleLines(readFileSync(options.draft, "utf8"));
+  const closing = body.filter(line => /^Closes #\d+[ \t]*$/u.test(line));
   const expected = `Closes #${options.issue}`;
   const problems = closing.length === 1 && closing[0].trim() === expected ? [] : [`expected only ${expected}`];
-  const lines = new Set(body.split(/\r?\n/u).map(line => line.trim().replace(/^[-*] +/u, "").replace(/^`(.*)`$/u, "$1")));
+  const lines = new Set(body.map(line => line.trim().replace(/^[-*] +/u, "").replace(/^`(.*)`$/u, "$1")));
   for (const declaration of declarations(options.owned)) {
     if (!lines.has(declaration)) problems.push(`missing ${declaration}`);
   }
