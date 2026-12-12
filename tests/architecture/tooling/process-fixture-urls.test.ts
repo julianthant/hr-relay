@@ -26,3 +26,9 @@ it("accepts the URL owner and its consumer but refuses a different target", () =
   expect(hiddenFixturePath(file, owner.replace("child.ts", "other.ts"))).toBe(true);
   expect(hiddenFixturePath("tests/support/helpers/parent.ts", 'import { childUrl } from "./process-urls/child.js"; fork(childUrl);')).toBe(false);
 });
+
+it("distinguishes a graph-visible sibling import from a child launch", () => {
+  const path = "tests/support/processes/parent.ts";
+  expect(hiddenFixturePath(path, 'await import("./cases.js")')).toBe(false);
+  expect(hiddenFixturePath(path, 'fork("./cases.js")')).toBe(true);
+});
