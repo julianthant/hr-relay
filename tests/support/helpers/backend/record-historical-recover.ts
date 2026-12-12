@@ -18,16 +18,20 @@ import { withCanonicalRunCommandScope } from "../../../../src/backend/storage/sq
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { randomUUID } from "node:crypto";
 
+function recoveryRefusal(error: unknown, commandId: string) {
+  const result = error instanceof CommandRefusal ? error.result
+    : error instanceof RerunRefusedError || error instanceof RunContinuationRefusedError
+      ? CommandResultSchema.parse({ state: "rejected", commandId, code: "RUN_CONTINUATION_REFUSED", message: ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text })
+      : undefined;
+  if (result === undefined) throw error;
+  return result;
+}
+
 export function recordHistoricalRecover({ database, clock, lifecycle }: { database: AuthorityDatabase; clock: Clock; lifecycle: RunRecordService },
   descriptorOf: AnyWorkflowDescriptor | ((workflow: string) => AnyWorkflowDescriptor | undefined), input: unknown) {
-  const request = CommandRequestSchema.parse(input);
-  if (request.family !== "run" || request.type !== "recover-run") throw new Error("Expected a historical Recover request");
+  const request = recoveryRequest(input);
   const now = clock.now().toISOString();
-  const replayed = database.withAuthorityTransaction(repositories => {
-    repositories.commands.assertIdentity(request);
-    repositories.commands.insert(request);
-    if (repositories.commandAudits.findByCommand(request.commandId) !== undefined) return replay({}, repositories, request, now);
-  });
+  const replayed = replayRecovery(database, request, now);
   if (replayed !== undefined) return replayed;
   const audit = (result: ReturnType<typeof CommandResultSchema.parse>, versionChanges: VersionChange[]) =>
     ({ auditId: randomUUID(), request, result, versionChanges, completedAt: now, affectedDependencyIds: [] });
@@ -65,12 +69,22 @@ export function recordHistoricalRecover({ database, clock, lifecycle }: { databa
       return outcome.result;
     });
   } catch (error) {
-    const result = error instanceof CommandRefusal ? error.result
-      : error instanceof RerunRefusedError || error instanceof RunContinuationRefusedError
-        ? CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "RUN_CONTINUATION_REFUSED", message: ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text })
-        : undefined;
-    if (result === undefined) throw error;
+    const result = recoveryRefusal(error, request.commandId);
     database.withAuthorityTransaction(repositories => repositories.commandAudits.insert(audit(result, [])));
     return result;
   }
+}
+
+function recoveryRequest(input: unknown) {
+  const request = CommandRequestSchema.parse(input);
+  if (request.family !== "run" || request.type !== "recover-run") throw new Error("Expected a historical Recover request");
+  return request;
+}
+
+function replayRecovery(database: AuthorityDatabase, request: ReturnType<typeof recoveryRequest>, now: string) {
+  return database.withAuthorityTransaction(repositories => {
+    repositories.commands.assertIdentity(request);
+    repositories.commands.insert(request);
+    if (repositories.commandAudits.findByCommand(request.commandId) !== undefined) return replay({}, repositories, request, now);
+  });
 }

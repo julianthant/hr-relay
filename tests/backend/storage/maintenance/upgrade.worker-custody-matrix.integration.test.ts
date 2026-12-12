@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { createHash,randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -159,6 +160,7 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
   h.authority.closeDatabase();
   await h.manager.closeAll("worker-stop");
   profile.admission.release();
+  prepareUnenrolledPredecessor(profile.machine, profileId);
   const raw = new DatabaseSync(path);
   try {
     const freshTriggers = readTriggers(raw);

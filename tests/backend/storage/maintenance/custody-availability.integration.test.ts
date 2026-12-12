@@ -656,7 +656,7 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
   try {
     host.platform = "win32";
     const result = await composeStorageCommand(rebuildRuntimeIsolation,
-      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, f.workspace, machine);
+      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, { admission: machine });
     assert.equal(result.exitCode, 1);
     assert.deepEqual(files(f.workspace), before, "refused command must not create upgrade copies or change sources");
     if (json) assert.deepEqual(JSON.parse(result.output), { state: "refused-or-incomplete", code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
@@ -674,7 +674,7 @@ it("keeps the current Windows machine-control command a no-work success", async 
   const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace);
   try {
-    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, f.workspace, machine);
+    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, { admission: machine });
     assert.equal(result.exitCode, 0);
     assert.deepEqual(JSON.parse(result.output), { state: "current", runtimeAccess: "unchanged", profileCount: 1 });
     assert.deepEqual(files(f.workspace), before);
