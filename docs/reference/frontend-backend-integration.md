@@ -27,7 +27,10 @@ production dispatch; its absence remains explicit in the lifecycle query.
 `subscriptions/subscription.ts`. `transport.ts` owns JSON/binary requests and event streams;
 `errors.ts` owns `DashboardClientError`. `subscriptions/day-stream-prestart.ts` opens the day stream for the
 window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
-so the Queue does not wait for bootstrap; an unclaimed stream closes when another stream opens or bootstrap fails.
+so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
+another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
+The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
+A subscription that already claimed the stream keeps it.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` owns command envelopes and results.
@@ -141,7 +144,7 @@ resolved at its owning contract before workflow execution.
 | --- | --- | --- | --- |
 | Choose and follow a workflow | Catalog capability → day/run snapshot → ordered events. Select exact run/attempt; issue only served action descriptors. | Authoritative run identity, status and revision come from the service. Local overlays must settle against the original command; refused/unknown results cannot invent success. | `tests/dashboard/surfaces/workflows/workflow-catalog-model.test.ts`, `tests/dashboard/app/commands/command-dispatch.test.ts`, and `tests/dashboard/client/subscriptions/subscription.test.ts`. |
 | Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; uncertain recovery reads the original operation. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-launch-recovery.integration.test.ts`. |
-| Inspect a log or act on a decision | Ordered steps, observations and evidence → the decision card in the log holds the actions; the run header carries none. Served OCR Review opens the shared Records body through the route owner; served Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `log-panel-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
+| Inspect a log or act on a decision | Ordered steps, observations and evidence → the Logs body holds run commands and decision cards. The header keeps navigation, search and More. OCR Review opens the Records dialog through the route owner. Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `log-panel-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
 | Correct OCR and match a person | Immutable source/page identity + editable extracted fields + included records → approve the reviewed input. Spreadsheet bindings supply canonical fields for matching; unresolved identity needs Person Lookup or operator resolution. | Bind approval to exact source, corrected record set and revision. Multiple/no matches remain explicit; never select a plausible identity silently. Approved inputs are immutable; parent/child joins and independent outcomes remain visible. Match policy belongs to the intake owner. | `spreadsheet-fields-model.test.ts`; OCR record/toolbar browser specs. |
 | Replace extraction or a reading step with manual input | PDF `ocrMode` selects extraction or manual review and retains the delegated review gate. | Persist mode and declared manual values in the accepted plan with their schema and provenance. The review binds corrections and selected membership to its exact source and revision. | `start-plan-contract.test.ts`, `workflow.manual-entry.integration.test.ts` under `tests/workflows/emergency-contact/`, and `review.test.ts`. |
 | Import, read and update a roster | Worker import → choose header/columns → optional canonical field bindings → register copy. Workflow readers use field IDs, not display labels or column positions. | Preserve source/header/column provenance, mapping revision and stable row identity. Persist only selected data. Refuse duplicate bindings; show canonical value issues while retaining original library cells. Workflow execution validates rows through canonical coercers and the workflow schema; invalid typed patches refuse atomically. A workflow roster update needs the owning workflow's confirmed outcome and required approval; reconcile unknown outcomes before retry. Library changes and workflow writes use their respective backend owners. | `spreadsheet-mock-model.test.ts`, `spreadsheet-column-import-model.test.ts`, `spreadsheet-fields-model.test.ts`, `spreadsheet-editor-model.test.ts`. |
@@ -260,7 +263,7 @@ owns durable creation, operator provenance and source binding.
 Run detail may serve a `childRetry` action for the current failed OCR child while its unapproved
 parent can join it or qualifies for an authenticated read-only refresh from review or completion.
 Queue rows, linked-run chips and detail select the same panel kind from authenticated review availability.
-Logs renders it in the header and dispatches the existing `run/retry` command through the shared
+The Logs body shows Retry and dispatches the existing `run/retry` command through the shared
 executor. The action binds the exact child revision;
 readback verifies the immutable source and the replacement's native `retryOf` and parent identities.
 If the reply includes a parent target, it must match the parent named by both attempts. Concurrent
@@ -444,7 +447,12 @@ time in envelope order, and each connection's outbox hands envelopes out in curs
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
 connection still has the run open. A cut-off read's cause row names the phase it was in and the time
-it spent preparing, waiting for the log batch, on the read lane and finishing. Once ready, an idle
+it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
+waits for queued timeline work that affects its requested runs before opening the lane's log snapshot.
+If that work is pending without a queued drain, the read asks the writer to flush the batch
+and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
+serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
+Once ready, an idle
 read lane loads the lazily loaded read modules declared for that lane and runs their prebuilds, so the
 first run panel finds the run-detail resources already built. A lane loads another lane's modules only
 when a read asks for one. A refusal the read returned is not retried. Overflow, close and
