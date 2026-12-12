@@ -89,7 +89,7 @@ function populationSource(input: PopulationInput) {
   const reports = createActivitySelectionService<VisitSummary>({ database, clock, signingKey,
     ...(input.sourceIdentity === undefined ? {} : { sourceIdentity: input.sourceIdentity }),
     read: (from, to, generatedAt, visit) => queryActivitySummaries(database, { from, to, generatedAt }, input, visit),
-    chunks: (from, to, generatedAt, visit) => activitySummaryChunks(database, { from, to, generatedAt }, input, visit),
+    chunks: (from, to, generatedAt, visit) => activitySummaryChunks(database, { from, to, generatedAt }, input, { visitTopLevel: visit }),
   });
   const signer = createActivitySnapshotSigner(ActivityPopulationIdentitySchema, "ap1", clock, signingKey);
   const retained = new Map<string, ActivityPopulationSelection>();

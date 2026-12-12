@@ -26,7 +26,8 @@ function shiftActivityDay(value:string,days:number):string {
   return date.toISOString().slice(0,10);
 }
 
-export function visitActivitySummaryRange(database: AuthorityDatabase, from: string, to: string, ...[timeZone, visit]: [timeZone: string, visit: (row: ActivityRun) => void]) {
+export function visitActivitySummaryRange(database: AuthorityDatabase, from: string, to: string,
+  { timeZone, visit }: { timeZone: string; visit: (row: ActivityRun) => void }) {
   for (const page of activityRunPages(database, { from, to }, timeZone, false)) for (const row of page) visit(row);
 }
 
@@ -84,7 +85,7 @@ type ActivitySummaryDeps = {
 };
 
 export function queryActivitySummaries(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps, visitTopLevel?: (row: ActivitySummaryRun) => void): ActivityReportWire {
-  return database.withAuthorityReadSnapshot(() => finishActivityRead(activitySummaryChunks(database, input, deps, visitTopLevel, false)));
+  return database.withAuthorityReadSnapshot(() => finishActivityRead(activitySummaryChunks(database, input, deps, { visitTopLevel, chunked: false })));
 }
 
 type SummaryContext = {
@@ -147,7 +148,7 @@ function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: Sum
 }
 
 export function* activitySummaryChunks(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps,
-  ...[visitTopLevel, chunked = true]: [visitTopLevel?: (row: ActivitySummaryRun) => void, chunked?: boolean]): Generator<void, ActivityReportWire, void> {
+  { visitTopLevel, chunked = true }: { visitTopLevel?: SummaryContext["visitTopLevel"]; chunked?: boolean } = {}): Generator<void, ActivityReportWire, void> {
   const bounds = z.strictObject({ from: z.iso.date(), to: z.iso.date(), generatedAt: z.iso.datetime({ offset: true }) }).parse(input);
   if (bounds.from > bounds.to) throw new Error("run-summary-range-invalid");
 

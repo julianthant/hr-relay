@@ -477,7 +477,7 @@ it("bins the enqueue instant and refuses a timezone mismatch before an indexed d
     const mismatchTimeZone=activityDatePartAtInstant(enqueuedAt,"Etc/GMT+12")!==day?"Etc/GMT+12":"Pacific/Kiritimati";
     const mismatchDay=activityDatePartAtInstant(enqueuedAt,mismatchTimeZone);
     assert.notEqual(mismatchDay,day);
-    assert.throws(()=>visitActivitySummaryRange(f.db,mismatchDay,mismatchDay,mismatchTimeZone,()=>undefined),
+    assert.throws(()=>visitActivitySummaryRange(f.db,mismatchDay,mismatchDay,{ timeZone: mismatchTimeZone, visit: () => undefined }),
     /activity-summary-local-day-time-zone-mismatch/u);
   }finally{await f.dispose();}
 });
