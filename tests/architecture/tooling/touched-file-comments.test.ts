@@ -168,7 +168,18 @@ describe("kept comment ledger", () => {
       .toEqual([`${sourcePath}: tool directive needs no exception`]);
   });
 
+  it.each(["https://example.org?version=2", "https://example.org#contract"])(
+    "accepts a source with no path before its query or fragment %s", source => {
+      const kept = [{ ...entry, source }];
+      expect(auditKeptComments(kept, [], () => text)).toEqual([]);
+      expect(auditTouchedFile({ path: sourcePath, after: text }, kept)).toEqual([]);
+    },
+  );
+
   it.each([
+    { source: "http://example.org?version=2", ruling: proof.ruling, field: "source" },
+    { source: "https://user@example.org#contract", ruling: proof.ruling, field: "source" },
+    { source: "https://example.org?version= 2", ruling: proof.ruling, field: "source" },
     { source: " https://example.org", ruling: proof.ruling, field: "source" },
     { source: "invalid", ruling: proof.ruling, field: "source" },
     { source: proof.source, ruling: "https://example.org", field: "operator ruling" },
