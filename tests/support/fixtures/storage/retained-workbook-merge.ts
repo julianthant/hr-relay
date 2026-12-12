@@ -20,14 +20,14 @@ const merged = SavedWorkbookWireSchema.parse({ ...target, version: 2,
     rows: [originalSheet.rows[0],
       { id: JSON.stringify([targetId, 'people', 'person']), cells: [{ value: 'Target' }] },
       { id: JSON.stringify([sourceId, 'people', 'person']), cells: [{ value: 'Source' }] }] }] } });
-const version = (libraryId: string, id: string, name: string, revision: number, origin: 'import' | 'operator' | 'retained') => ({
+const version = (libraryId: string, id: string, name: string, { revision, origin }: { revision: number; origin: 'import' | 'operator' | 'retained' }) => ({
   id, name, version: revision, snapshotId: JSON.stringify([libraryId, id]), savedAt: at, source: origin,
 });
 const targetState = PredecessorWorkbookStateSchema.parse({ libraryId: targetId, revision: 2, selectedVersionId: 'revision:2',
-  origin: { kind: 'local' }, removed: false, pinned: false, tags: [], versions: [version(targetId, 'original', 'Original version', 1, 'import'),
-    version(targetId, 'revision:2', 'Saved revision 2', 2, 'operator'), version(targetId, `merge:${sourceId}`, 'From Source.xlsx', 1, 'retained')] });
+  origin: { kind: 'local' }, removed: false, pinned: false, tags: [], versions: [version(targetId, 'original', 'Original version', { revision: 1, origin: 'import' }),
+    version(targetId, 'revision:2', 'Saved revision 2', { revision: 2, origin: 'operator' }), version(targetId, `merge:${sourceId}`, 'From Source.xlsx', { revision: 1, origin: 'retained' })] });
 const sourceState = PredecessorWorkbookStateSchema.parse({ libraryId: sourceId, revision: 2, selectedVersionId: 'original',
-  origin: { kind: 'local' }, removed: true, pinned: false, tags: [], versions: [version(sourceId, 'original', 'Original version', 1, 'import')] });
+  origin: { kind: 'local' }, removed: true, pinned: false, tags: [], versions: [version(sourceId, 'original', 'Original version', { revision: 1, origin: 'import' })] });
 const record = PredecessorWorkbookActionRecordSchema.parse({ libraryId: targetId, at,
   action: { operationId: 'merge', expectedRevision: 1, expectedVersion: 1,
     change: { kind: 'merge', name: 'Merged.xlsx', duplicates: 'keep-both', sources: [{ libraryId: sourceId, expectedRevision: 1, expectedVersion: 1 }] } }, result: targetState });
@@ -43,7 +43,6 @@ const saveChanges = [
   { sheetId, rowId: JSON.stringify([sourceId, 'people', 'person']), fieldId: 'column:0', oldValue: null, newValue: 'Source' },
 ];
 
-/** A row payload in the store's own layout: from schema 38 its workbook is stored once in workbook_payloads and named by digest. */
 function rowPayload(database: DatabaseSync, record: Readonly<{ workbook: unknown }>): string {
   if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workbook_payloads'").get() === undefined) return canonicalJsonStringify(record);
   const { workbook, ...envelope } = record;

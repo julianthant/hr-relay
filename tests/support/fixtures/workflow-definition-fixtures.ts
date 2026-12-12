@@ -28,24 +28,23 @@ export function compileFixtureWorkflow(definition: AnyWorkflowDefinition): AnyCo
   return compileWorkflow(definition);
 }
 
-export const EveryEntryKindInput = z.strictObject({
+const EveryEntryKindInput = z.strictObject({
   emplId: EidSchema,
   expectedName: CANONICAL_FIELDS.fullName.schema,
 });
-export const EveryEntryKindCanonicalInput = defineCanonicalInput(
+const EveryEntryKindCanonicalInput = defineCanonicalInput(
   EveryEntryKindInput,
   z.strictObject({ emplId: EidSchema, expectedName: CANONICAL_FIELDS.fullName.schema }),
   [{ emplId: "10800000", expectedName: "Fixture, Person" }],
 );
-export const EveryEntryKindResultSchema = z.strictObject({
+const EveryEntryKindResultSchema = z.strictObject({
   selected: z.boolean(),
   sweep: z.enum(["committed", "already-present"]),
 });
 
 const FixtureGateResultSchema = z.strictObject({ approved: z.boolean() });
 
-export const EVERY_ENTRY_KIND_WORKFLOW_ID = "fixture-every-entry-kind";
-
+const EVERY_ENTRY_KIND_WORKFLOW_ID = "fixture-every-entry-kind";
 
 export const everyEntryKindWorkflow = defineWorkflow({
   id: EVERY_ENTRY_KIND_WORKFLOW_ID,
@@ -68,77 +67,26 @@ export const everyEntryKindWorkflow = defineWorkflow({
   scenarios: ["fixture-every-entry-kind/happy"],
   role: defineWorkflowRole({ kind: "standalone" }),
   steps: ({ task, parallel, gate, delegate, transaction, result }) => {
-    const search = task({
-      id: "search",
-      contract: SearchPersonOrg,
-      label: "Search",
-      replay: "checkpoint",
-    }, [], ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }));
-    const crmRecord = task({
-      id: "crm-record",
-      contract: CrmSearchOnboardingRecords,
-      label: "CRM Record",
-      replay: "checkpoint",
-    }, [], ({ input }) => ({ eid: input.emplId, name: input.expectedName }));
-    const crmDates = task({
-      id: "crm-dates",
-      contract: CrmReadOnboardingDates,
-      label: "CRM Dates",
-      replay: "checkpoint",
-    }, [], ({ input }) => ({ eid: input.emplId, name: input.expectedName }));
+    const search = task({ id: "search", contract: SearchPersonOrg, label: "Search", replay: "checkpoint" },
+      [], ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }));
+    const crmRecord = task({ id: "crm-record", contract: CrmSearchOnboardingRecords, label: "CRM Record", replay: "checkpoint" },
+      [], ({ input }) => ({ eid: input.emplId, name: input.expectedName }));
+    const crmDates = task({ id: "crm-dates", contract: CrmReadOnboardingDates, label: "CRM Dates", replay: "checkpoint" },
+      [], ({ input }) => ({ eid: input.emplId, name: input.expectedName }));
     const fan = parallel({ id: "fan", label: "CRM reads", join: "all", failure: "fail-fast" }, [
       { id: "record", leaves: [crmRecord] },
       { id: "dates", leaves: [crmDates] },
     ]);
-    const review = gate({
-      id: "review",
-      label: "Review",
-      statusKey: "awaitingReview",
-      result: FixtureGateResultSchema,
-    }, [search, crmRecord]);
-    const child = delegate({
-      id: "child",
-      label: "Child lookup",
-      target: { id: WorkflowIdSchema.parse("person-lookup"), input: PersonLookupInput, result: PersonLookupResultSchema },
-      edgeId: "fixture-child-lookup",
-      cardinality: "one",
-      await: "terminal",
-      join: "one",
-      policy: {
-        onChildFailed: "fail-parent",
-        cascadeCancel: "cascade",
-        afterChildRetry: "resume-parent",
-        visibility: "inline",
-      },
-    }, [review], {
+    const review = gate({ id: "review", label: "Review", statusKey: "awaitingReview", result: FixtureGateResultSchema }, [search, crmRecord]);
+    const child = delegate(childLookup(), [review], {
       bind: ({ input }) => ({ emplId: input.emplId }),
       deriveChildItemId: () => ItemIdSchema.parse("00000000-0000-4000-8000-000000000fe1"),
     });
-    const pendingSet = task({
-      id: "pending-set",
-      contract: UcpathReadPendingTerminationSet,
-      label: "Pending Set",
-      replay: "checkpoint",
-    }, [review], ({ input }) => ({ emplId: input.emplId, expectedName: input.expectedName }));
-    const sweep = transaction({
-      id: "sweep",
-      label: "Clear Pending",
-      prepare: UcpathStagePendingTerminationSweep,
-      commit: UcpathDeletePendingTerminations,
-      dryRun: "stop-after-prepare",
-      probePolicy: "always",
-      probeToFenceMaxMs: 90_000,
-    }, [pendingSet], {
-      prepareBind: ({ input, outputs }) => ({
-        emplId: input.emplId,
-        expectedName: input.expectedName,
-        observedSet: outputs["pending-set"],
-      }),
-      commitBind: ({ input, outputs }) => ({
-        emplId: input.emplId,
-        expectedName: input.expectedName,
-        observedSet: outputs["pending-set"],
-      }),
+    const pendingSet = task({ id: "pending-set", contract: UcpathReadPendingTerminationSet, label: "Pending Set", replay: "checkpoint" },
+      [review], ({ input }) => ({ emplId: input.emplId, expectedName: input.expectedName }));
+    const sweep = transaction(pendingSweep(), [pendingSet], {
+      prepareBind: ({ input, outputs }) => ({ emplId: input.emplId, expectedName: input.expectedName, observedSet: outputs["pending-set"] }),
+      commitBind: ({ input, outputs }) => ({ emplId: input.emplId, expectedName: input.expectedName, observedSet: outputs["pending-set"] }),
     });
     return {
       steps: [
@@ -154,9 +102,8 @@ export const everyEntryKindWorkflow = defineWorkflow({
   },
 });
 
-export const PARALLEL_LEAVES_WORKFLOW_ID = "fixture-parallel-leaves";
-export const ParallelLeavesResultSchema = z.strictObject({ searched: z.boolean(), verified: z.boolean() });
-
+const PARALLEL_LEAVES_WORKFLOW_ID = "fixture-parallel-leaves";
+const ParallelLeavesResultSchema = z.strictObject({ searched: z.boolean(), verified: z.boolean() });
 
 export const parallelLeavesWorkflow = defineWorkflow({
   id: PARALLEL_LEAVES_WORKFLOW_ID,
@@ -208,3 +155,28 @@ export const parallelLeavesWorkflow = defineWorkflow({
     };
   },
 });
+
+function childLookup() {
+  return {
+    id: "child",
+    label: "Child lookup",
+    target: { id: WorkflowIdSchema.parse("person-lookup"), input: PersonLookupInput, result: PersonLookupResultSchema },
+    edgeId: "fixture-child-lookup",
+    cardinality: "one",
+    await: "terminal",
+    join: "one",
+    policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
+  } as const;
+}
+
+function pendingSweep() {
+  return {
+    id: "sweep",
+    label: "Clear Pending",
+    prepare: UcpathStagePendingTerminationSweep,
+    commit: UcpathDeletePendingTerminations,
+    dryRun: "stop-after-prepare",
+    probePolicy: "always",
+    probeToFenceMaxMs: 90_000,
+  } as const;
+}

@@ -17,26 +17,26 @@ type Step =
 
 const fieldOf = (label: string) => label.split(" ").map((word, index) => index === 0 ? word.toLowerCase() : word[0].toUpperCase() + word.slice(1).toLowerCase()).join("");
 const observed = (node: string, step: string, system: string, fields: readonly (readonly [Direction, string, string])[]): Step => ({ kind: "observed", node, step, system, fields });
-const gesture = (node: string, system: string, g: "clicked" | "opened" | "typed" | "read", target: string, label: string, value?: string): Step =>
-  ({ kind: "gesture", node, gesture: g, target, label, system, ...(value === undefined ? {} : { value }) });
+const gesture = (node: string, system: string, gesture: "clicked" | "opened" | "typed" | "read", action: { target: string; label: string }): Step =>
+  ({ kind: "gesture", node, gesture, system, ...action });
 const candidateFields = (n: number) => (["Employee ID", "Name", "Department", "Job title", "HR status"] as const).map((label, index) => ["read", label,
   [person(n).emplId, person(n).name, person(n).department, person(n).jobTitle, person(n).hrStatus][index]] as const);
 const searchUcpath = (candidates: number): readonly Step[] => [
-  gesture("searching", "ucpath", "opened", "ucpath.person-org.summary", "Person Organizational Summary"),
-  gesture("searching", "ucpath", "typed", "ucpath.person-org.eid-input", "Person Org EID input"),
-  gesture("searching", "ucpath", "clicked", "ucpath.person-org.search-button", "Person Org Search button"),
-  gesture("searching", "ucpath", "read", "ucpath.person-org.search-results", "Person Org results grid"),
+  gesture("searching", "ucpath", "opened", { target: "ucpath.person-org.summary", label: "Person Organizational Summary" }),
+  gesture("searching", "ucpath", "typed", { target: "ucpath.person-org.eid-input", label: "Person Org EID input" }),
+  gesture("searching", "ucpath", "clicked", { target: "ucpath.person-org.search-button", label: "Person Org Search button" }),
+  gesture("searching", "ucpath", "read", { target: "ucpath.person-org.search-results", label: "Person Org results grid" }),
   ...(candidates === 0 ? [{ kind: "capture", node: "searching" } as const] : []),
   ...Array.from({ length: candidates }, (_, index): readonly Step[] => [
-    gesture("searching", "ucpath", "clicked", "ucpath.person-org.result-drill-in", "Person Org result drill-in control"),
+    gesture("searching", "ucpath", "clicked", { target: "ucpath.person-org.result-drill-in", label: "Person Org result drill-in control" }),
     observed("searching", "Search for person", "ucpath", candidateFields(index + 1)),
-    gesture("searching", "ucpath", "clicked", "ucpath.person-org.employment-instances-view-all", "Person Org Employment Instances View All toggle"),
+    gesture("searching", "ucpath", "clicked", { target: "ucpath.person-org.employment-instances-view-all", label: "Person Org Employment Instances View All toggle" }),
     ...(index === 0 ? [{ kind: "capture", node: "searching" } as const] : []),
   ]).flat(),
 ];
 const crmCheck = (found: boolean): readonly Step[] => [
-  gesture("cross-verify", "crm", "opened", "crm.onboarding.record", "CRM onboarding record"),
-  gesture("cross-verify", "crm", "read", "crm.onboarding.record", "CRM onboarding record"),
+  gesture("cross-verify", "crm", "opened", { target: "crm.onboarding.record", label: "CRM onboarding record" }),
+  gesture("cross-verify", "crm", "read", { target: "crm.onboarding.record", label: "CRM onboarding record" }),
   ...(found ? [{ kind: "capture", node: "cross-verify" } as const] : []),
   observed("crm-identity", "Cross-check identity", "crm", [["read", "CRM", found ? "Found" : "Not found"]]),
   { kind: "log", node: "crm-identity", message: "Identity cross-check", fields: { method: found ? "eid-match" : "no-match", candidates: "1" } },
@@ -53,7 +53,7 @@ const SCENARIO_STEPS: Readonly<Record<PersonLookupLogScenario, readonly Step[]>>
   "no-match": [...searchUcpath(0), ...crmCheck(false), ...status("Not found", "Not found")],
   "crm-off": [...searchUcpath(1), ...status("Active", "Not checked")],
   failed: [...searchUcpath(1),
-    gesture("cross-verify", "crm", "opened", "crm.onboarding.record", "CRM onboarding record")],
+    gesture("cross-verify", "crm", "opened", { target: "crm.onboarding.record", label: "CRM onboarding record" })],
 };
 
 const CATEGORIES = [["searching", "Search for person", "ucpath", ["searching", "search-identity"]], ["cross-verify", "Cross-check identity", "crm", ["cross-verify", "crm-identity"]],
@@ -65,27 +65,7 @@ const STATES: Readonly<Record<PersonLookupLogScenario, readonly string[]>> = {
 const timelineStateOf = (state: string) => state as "done" | "skipped" | "failed" | "pending";
 
 export function personLookupLogSnapshot(scenario: PersonLookupLogScenario): RunLogSnapshot {
-  let order = 1;
-  const nativeOf = (nodeId: string, n = order++) => NativeRunEventWireSchema.parse({ eventId: id(n), order: n * 100, runId: RUN, attempt: 1, traceId: TRACE, nodeId, spanPath: `${TRACE}/${nodeId}#1` });
-  const clock = (n: number) => new Date(Date.UTC(2026, 7, 3, 17, 10, n * 2)).toISOString();
-  const associations: { bundleId: string; artifactId: string; sessionId: string; nodeId: string; at: string }[] = [];
-  const rows = SCENARIO_STEPS[scenario].map((step, index) => {
-    const n = nativeOf(step.node), at = clock(index), logId = id(1000 + index);
-    if (step.kind === "observed") return { kind: "observed" as const, native: n, logId, sequence: index, at, attempt: 1, traceId: TRACE, spanPath: n.spanPath,
-      producer: { nodeId: step.node, step: step.step, taskId: "ucpath/search-person-org", ...(step.system === "local" ? {} : { system: step.system }) },
-      displayFields: step.fields.map(([direction, label, value]) => ({ direction, label, value })),
-      points: step.fields.map(([direction, label, value]) => ({ direction, field: fieldOf(label), values: [{ key: fieldOf(label), state: "allowed", classification: "safe-diagnostic", transform: "allow", value }] })) };
-    const base = { native: n, noteId: logId, runId: RUN, sequence: index, at };
-    if (step.kind === "gesture") return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info",
-      message: browserActionMessage({ kind: step.gesture, targetId: step.target, ...(step.value === undefined ? {} : { value: step.value }) }),
-      operatorAction: { kind: step.gesture === "typed" ? "fill" : step.gesture === "read" ? "read" : "click", label: step.label, system: step.system, registryLabel: true } } };
-    if (step.kind === "log") return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info", message: step.message,
-      fields: Object.entries(step.fields).map(([key, value]) => ({ key, kind: "text", value })) } };
-    const association = { bundleId: id(2000 + index), artifactId: id(3000 + index), sessionId: id(4000 + index) };
-    associations.push({ ...association, nodeId: step.node, at });
-    return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info",
-      message: browserActionMessage({ kind: "screenshot", targetId: "ucpath.task-capture", value: `${association.bundleId}:${association.artifactId}` }), screenshot: association } };
-  });
+  const { rows, associations, nativeOf, clock } = scenarioRows(scenario);
   const logs = NotePageSchema.parse({ runId: RUN, rows, notes: rows.flatMap(row => row.kind === "note" ? [row.note] : []), nextCursor: { state: "absent", reason: "end-of-page" } });
   const states = STATES[scenario];
   const steps = CATEGORIES.map(([key, label, system, nodes], index) => ({ key, label, system, state: timelineStateOf(states[index]),
@@ -115,4 +95,29 @@ export function personLookupLogSnapshot(scenario: PersonLookupLogScenario): RunL
     remediation: [{ kind: "operator-action", message: "Confirm which EID is correct at the source before re-running; nothing was written." }],
     sameFingerprintSeen: 1, diagnosticBundle: { state: "absent", reason: "fixture" }, occurredAt: clock(40) } } });
   return { detail, logs, sections: failed ? [captures, failure] : [captures], unavailableEvidence: [] };
+}
+
+function scenarioRows(scenario: PersonLookupLogScenario) {
+  let order = 1;
+  const nativeOf = (nodeId: string, n = order++) => NativeRunEventWireSchema.parse({ eventId: id(n), order: n * 100, runId: RUN, attempt: 1, traceId: TRACE, nodeId, spanPath: `${TRACE}/${nodeId}#1` });
+  const clock = (n: number) => new Date(Date.UTC(2026, 7, 3, 17, 10, n * 2)).toISOString();
+  const associations: { bundleId: string; artifactId: string; sessionId: string; nodeId: string; at: string }[] = [];
+  const rows = SCENARIO_STEPS[scenario].map((step, index) => {
+    const n = nativeOf(step.node), at = clock(index), logId = id(1000 + index);
+    if (step.kind === "observed") return { kind: "observed" as const, native: n, logId, sequence: index, at, attempt: 1, traceId: TRACE, spanPath: n.spanPath,
+      producer: { nodeId: step.node, step: step.step, taskId: "ucpath/search-person-org", ...(step.system === "local" ? {} : { system: step.system }) },
+      displayFields: step.fields.map(([direction, label, value]) => ({ direction, label, value })),
+      points: step.fields.map(([direction, label, value]) => ({ direction, field: fieldOf(label), values: [{ key: fieldOf(label), state: "allowed", classification: "safe-diagnostic", transform: "allow", value }] })) };
+    const base = { native: n, noteId: logId, runId: RUN, sequence: index, at };
+    if (step.kind === "gesture") return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info",
+      message: browserActionMessage({ kind: step.gesture, targetId: step.target, ...(step.value === undefined ? {} : { value: step.value }) }),
+      operatorAction: { kind: step.gesture === "typed" ? "fill" : step.gesture === "read" ? "read" : "click", label: step.label, system: step.system, registryLabel: true } } };
+    if (step.kind === "log") return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info", message: step.message,
+      fields: Object.entries(step.fields).map(([key, value]) => ({ key, kind: "text", value })) } };
+    const association = { bundleId: id(2000 + index), artifactId: id(3000 + index), sessionId: id(4000 + index) };
+    associations.push({ ...association, nodeId: step.node, at });
+    return { kind: "note" as const, native: n, logId, sequence: index, note: { ...base, level: "info",
+      message: browserActionMessage({ kind: "screenshot", targetId: "ucpath.task-capture", value: `${association.bundleId}:${association.artifactId}` }), screenshot: association } };
+  });
+  return { rows, associations, nativeOf, clock };
 }

@@ -1,0 +1,273 @@
+import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
+import { sourceBoundReadContract } from "./source-bound-read-fixtures.js";
+import { z } from "zod";
+import { flow } from "../../../src/workflow-kit/flow.js";
+import { defineWorkflowDescriptor, descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
+import { EidSchema, FingerprintSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
+import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
+import { CONFIG_SNAPSHOT } from "./phase1c-contract-fixtures.js";
+
+import { WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureSaveCommit, WRITE_FIXTURE_NOW } from "./write-sequencer-contracts.js";
+
+const WriteFixtureInput = z.strictObject({ eid: EidSchema });
+const WriteFixtureCanonicalInput = defineCanonicalInput(
+  WriteFixtureInput,
+  z.strictObject({ eid: EidSchema }),
+  [{ eid: WRITE_FIXTURE_EID }],
+);
+
+interface FixtureDescriptorOptions {
+  readonly contractFingerprint?: string;
+  readonly version?: number;
+  readonly memo?: boolean;
+  readonly documentNumber?: boolean;
+  readonly omittable?: boolean;
+  readonly enqueue?: "reject-active" | "allow-parallel";
+  readonly commitEid?: string;
+
+  readonly dryRun?: "stop-after-prepare" | "unsupported";
+  readonly traversal?: boolean;
+}
+
+function buildDescriptor(
+  commitVariant: "receipt" | "save-verify",
+  options: FixtureDescriptorOptions = {},
+): AnyWorkflowDescriptor {
+  const commitContract = commitVariant === "receipt" ? WriteFixtureCommit : WriteFixtureSaveCommit;
+  const commitEid = options.commitEid;
+  const fixtureInput = options.documentNumber === true ? WriteFixtureInput.extend({ documentNumber: z.string().optional() })
+    : options.memo === true ? WriteFixtureInput.extend({ memo: z.string().optional() }) : WriteFixtureInput;
+  const canonicalInput = options.documentNumber === true
+    ? defineCanonicalInput(fixtureInput, z.strictObject({ eid: EidSchema, documentNumber: z.string().optional() }), [{ eid: WRITE_FIXTURE_EID }])
+    : options.memo === true ? defineCanonicalInput(fixtureInput, z.strictObject({ eid: EidSchema, memo: z.string().optional() }), [{ eid: WRITE_FIXTURE_EID }]) : WriteFixtureCanonicalInput;
+  const fixtureGraph = flow(fixtureInput)
+    .transaction(WRITE_FIXTURE_NODE_ID, {
+      dependsOn: [],
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      commit: {
+        uses: commitContract,
+        bind: ({ input }) => ({ eid: EidSchema.parse(commitEid === undefined ? input.eid : commitEid) }),
+      },
+      dryRun: options.dryRun ?? "stop-after-prepare",
+      probePolicy: "always",
+      probeToFenceMaxMs: 30_000,
+    });
+  const omittedFlow = () => fixtureGraph.step("read", sourceBoundReadContract, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
+    .build({ schema: z.strictObject({ eid: EidSchema }), dependsOn: [], derive: ({ input }) => ({ eid: input.eid }) });
+  const traversalFlow = () => fixtureGraph.transaction("second-write", {
+    dependsOn: [WRITE_FIXTURE_NODE_ID], prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+    commit: { uses: commitContract, bind: ({ input }) => ({ eid: input.eid }) },
+    previewBind: ({ input }) => ({ prepare: { eid: input.eid }, commit: { eid: input.eid }, samples: [] }),
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+  }).gate("not-required", { dependsOn: [], label: "Not required", resolvedBy: "operator",
+    result: z.strictObject({ approved: z.boolean() }),
+    when: { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID },
+  }).step("after-write", WriteFixtureProbe, { dependsOn: ["second-write"], replay: "always-rerun",
+    bind: ({ input }) => ({ eid: input.eid }) }).build({ schema: z.strictObject({ transactionId: z.string().min(1) }),
+      dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => ({ transactionId: outputs[WRITE_FIXTURE_NODE_ID].output.transactionId }) });
+  const fixtureFlow = () => fixtureGraph.build({
+    schema: z.strictObject({ transactionId: z.string().min(1) }), dependsOn: [WRITE_FIXTURE_NODE_ID],
+    derive: ({ outputs }) => ({ transactionId: outputs[WRITE_FIXTURE_NODE_ID].output.transactionId }),
+  });
+  const definition = descriptorMetadata(options, canonicalInput);
+  return options.omittable === true ? defineWorkflowDescriptor({ ...definition, flow: omittedFlow() })
+    : options.traversal === true ? defineWorkflowDescriptor({ ...definition, flow: traversalFlow() })
+    : defineWorkflowDescriptor({ ...definition, flow: fixtureFlow() });
+}
+
+function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalInput: Input) {
+  return {
+    id: WRITE_FIXTURE_WORKFLOW_ID,
+    version: options.version ?? 1,
+    contractFingerprint: FingerprintSchema.parse(options.contractFingerprint ?? WRITE_FIXTURE_FINGERPRINT),
+    code: "wf",
+    label: "Write Fixture",
+    icon: "ShieldCheck",
+    category: "operations",
+    canonicalInput,
+    inputSubject: "eid",
+    surface: { shape: "single" },
+    enqueue: options.enqueue ?? "reject-active",
+    actions: STANDARD_WORKFLOW_ACTIONS,
+    surfaces: {},
+    details: [],
+    identity: { matchKey: (input: z.output<typeof WriteFixtureInput>) => `eid:${input.eid}` },
+    presentation: { title: (input: z.output<typeof WriteFixtureInput>) => `Write fixture ${input.eid}` },
+    scenarios: ["write-fixture/happy"],
+    ...(options.omittable === true ? { timeline: [{ key: "reading", label: "Read", nodes: ["read"] }, { key: "write", label: "Write", nodes: [WRITE_FIXTURE_NODE_ID],
+      manual: { form: { fields: [{ key: "reason", label: "Reason", kind: "text" as const }] }, produces: {}, skips: [WRITE_FIXTURE_NODE_ID], skipsGatesAndTransactions: true as const } }] } : {}),
+  } as const;
+}
+
+export const writeFixtureDescriptor = buildDescriptor("receipt");
+export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
+export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
+export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });
+export const writeFixtureDocumentDescriptor = buildDescriptor("receipt", { documentNumber: true });
+export const writeFixtureParallelDescriptor = buildDescriptor("receipt", { enqueue: "allow-parallel" });
+
+export const writeFixtureDescriptorWithoutDryRunArm = buildDescriptor("receipt", {
+  contractFingerprint: FingerprintSchema.parse("d".repeat(64)),
+  dryRun: "unsupported",
+});
+
+export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
+  return defineWorkflowDescriptor({
+    id: WorkflowIdSchema.parse("authored-dry-run-fixture"),
+    version: 1,
+    contractFingerprint: FingerprintSchema.parse("e".repeat(64)),
+    code: "ad",
+    label: "Authored Dry Run Fixture",
+    icon: "ShieldCheck",
+    category: "operations",
+    canonicalInput: WriteFixtureCanonicalInput,
+    inputSubject: "eid",
+    surface: { shape: "single" },
+    enqueue: "reject-active",
+    actions: STANDARD_WORKFLOW_ACTIONS,
+    surfaces: {
+      inputRun: {
+        placeholder: "Enter an EID",
+        parser: {
+          split: { kind: "whole-text" },
+          rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "eid" }],
+        },
+
+        supportsDryRun: true,
+      },
+    },
+    details: [],
+    identity: { matchKey: (input) => `eid:${input.eid}` },
+    presentation: { title: (input) => `Authored dry run ${input.eid}` },
+    scenarios: ["write-fixture/happy"],
+    flow: flow(WriteFixtureInput)
+      .transaction(WRITE_FIXTURE_NODE_ID, {
+        dependsOn: [],
+        prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+        commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
+        dryRun: "stop-after-prepare",
+        probePolicy: "always",
+        probeToFenceMaxMs: 30_000,
+      })
+      .build({
+        schema: z.strictObject({ transactionId: z.string().min(1) }),
+        dependsOn: [WRITE_FIXTURE_NODE_ID],
+        derive: ({ outputs }) => ({ transactionId: outputs[WRITE_FIXTURE_NODE_ID].output.transactionId }),
+      }),
+  });
+}
+export const writeFixtureSaveDescriptor = buildDescriptor("save-verify");
+
+export const WRITE_FIXTURE_MOVED_FINGERPRINT = FingerprintSchema.parse("f".repeat(64));
+export const WRITE_FIXTURE_MOVED_EID = "10899999";
+
+export const writeFixtureDescriptorAfterUnrelatedEdit = buildDescriptor("receipt", {
+  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
+});
+
+export const writeFixtureDescriptorWithMovedKey = buildDescriptor("receipt", {
+  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
+  commitEid: WRITE_FIXTURE_MOVED_EID,
+});
+
+export const writeFixtureDescriptorWithMovedKeySameContract = buildDescriptor("receipt", { commitEid: WRITE_FIXTURE_MOVED_EID });
+
+export const writeFixtureDescriptorWithDependencyAfterUnrelatedEdit = defineWorkflowDescriptor({
+  id: WRITE_FIXTURE_WORKFLOW_ID,
+  version: 1,
+  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
+  code: "wf",
+  label: "Write Fixture",
+  icon: "ShieldCheck",
+  category: "operations",
+  canonicalInput: WriteFixtureCanonicalInput,
+  inputSubject: "eid",
+  surface: { shape: "single" },
+  enqueue: "reject-active",
+  actions: STANDARD_WORKFLOW_ACTIONS,
+  surfaces: {},
+  details: [],
+  identity: { matchKey: (input) => `eid:${input.eid}` },
+  presentation: { title: (input) => `Write fixture ${input.eid}` },
+  scenarios: ["write-fixture/happy"],
+  flow: flow(WriteFixtureInput)
+    .step("probe-evidence", WriteFixtureProbe, {
+      dependsOn: [],
+      bind: ({ input }) => ({ eid: input.eid }),
+      replay: "checkpoint",
+    })
+    .transaction(WRITE_FIXTURE_NODE_ID, {
+      dependsOn: ["probe-evidence"],
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
+      dryRun: "stop-after-prepare",
+      probePolicy: "always",
+      probeToFenceMaxMs: 30_000,
+    })
+    .build({
+      schema: z.strictObject({ transactionId: z.string().min(1) }),
+      dependsOn: [WRITE_FIXTURE_NODE_ID],
+      derive: ({ outputs }) => ({ transactionId: outputs[WRITE_FIXTURE_NODE_ID].output.transactionId }),
+    }),
+});
+
+export const writeFixtureDescriptorAtVersion2 = buildDescriptor("receipt", {
+  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
+  version: 2,
+});
+
+export const writeFixtureSaveDescriptorAfterUnrelatedEdit = buildDescriptor("save-verify", {
+  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
+});
+
+export function writeFixtureTransactionNode(
+  descriptor: AnyWorkflowDescriptor,
+): Extract<RuntimeFlowNode, { kind: "transaction" }> {
+  const node = descriptorRuntimeNodes(descriptor)
+    .find((candidate): candidate is Extract<RuntimeFlowNode, { kind: "transaction" }> =>
+      candidate.kind === "transaction");
+  if (node === undefined) throw new Error("write fixture descriptor lost its transaction node");
+  return node;
+}
+export function writeFixtureQueuedRun(options: Readonly<{
+  runId?: string;
+  itemId?: string;
+  dryRun?: boolean;
+}> = {}): Record<string, unknown> {
+  return {
+    envelope: {
+      runId: options.runId ?? WRITE_FIXTURE_RUN_ID,
+      workflow: WRITE_FIXTURE_WORKFLOW_ID,
+      itemId: options.itemId ?? WRITE_FIXTURE_ITEM_ID,
+      traceId: "wf-090000-2222",
+      descriptorVersion: 1,
+      contractFingerprint: WRITE_FIXTURE_FINGERPRINT, buildId: currentBuildId(),
+      resolvedInstance: { ucpath: "prod" },
+      configFingerprint: CONFIG_SNAPSHOT.fingerprint,
+      configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
+      shape: "single",
+      priority: "bulk",
+      dryRun: options.dryRun ?? false,
+      attempt: 1,
+      enqueuedAt: WRITE_FIXTURE_NOW,
+    },
+    input: {
+      raw: { eid: WRITE_FIXTURE_EID },
+      parsed: {
+        schemaHash: deriveSchemaHash(WriteFixtureCanonicalInput, "output"),
+        protectedBindings: [],
+        value: { eid: WRITE_FIXTURE_EID },
+      },
+      ingressSchemaHash: deriveSchemaHash(WriteFixtureInput, "input"),
+    },
+    lifecycle: { state: "queued" },
+    claimGeneration: 0,
+    version: 1,
+    createdAt: WRITE_FIXTURE_NOW,
+    updatedAt: WRITE_FIXTURE_NOW,
+  };
+}

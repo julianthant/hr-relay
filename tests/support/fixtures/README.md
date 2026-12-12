@@ -84,6 +84,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
+| `fixtures/phase1c-command-fixtures.ts` | Command examples and their shared identifiers |
 | `fixtures/phase1c-contract-fixtures.ts` | phase1c contract fixtures |
 | `fixtures/phase1f-run-fixtures.ts` | phase1f run fixtures |
 | `fixtures/plan1-browser-operation.ts` | plan1 browser operation |
@@ -108,6 +109,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
+| `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
+| `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |

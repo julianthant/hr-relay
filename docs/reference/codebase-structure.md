@@ -35,6 +35,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `src/backend/` | Backend services and runtime composition enter through `app/composition/runtime-composition.ts`. |
 | `src/dashboard/` | The browser entry `app/main.tsx` evaluates the module graph one stage per task, then `app/boot.tsx` renders the operator app. |
 | `tests/` | Tests, fixtures, helpers, and process entrypoints. |
+| `tests/support/fixtures/` | The [fixture map](../../tests/support/fixtures/README.md) lists command, contract and write sequencer fixtures. In `storage/`, `historical-recent-schema.ts` restores schemas 37 through 56 and workbook layouts. `historical-run-schema.ts` handles earlier versions. `historical-authority-archive.ts` builds backup fixtures for incomplete profiles. |
 | `tests/support/processes/` | The credential source retention worker validates the fake keychain and IPC before loading its private case modules. Startup upgrade cases use `startup-upgrade-faults.ts` to inject failures and observe retained resources. Logout cases delegate to fixture seeding, fault injection, and restart readback. The nested logout process reuses the guarded worker entry. |
 
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under

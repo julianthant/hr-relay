@@ -1,6 +1,6 @@
 import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { randomUUID } from "node:crypto";
-import { runClaim } from "../../../../src/models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { CONFIG_SNAPSHOT, UUID_5, UUID_6, UUID_7, UUID_8 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { testRunLifecycle, testWorkerPorts, testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
@@ -9,7 +9,6 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { type WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { withBoundRunConfigFingerprint, type WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { createWriteSequencer, type ProductionWriteSequencer, type TransactionDryRunPreview, type WriteSequencerHooks } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { type RunRecord } from "../../../../src/models/run/record.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -90,8 +89,9 @@ export function createWriteSequencerTestWorld() {
     const world = createWriteFixtureWorld();
     const registry = buildWriteFixtureRegistry(world);
     const sessions = writeFixtureSessions(world);
-    const manager = await writeFixtureSessionManager(sessions, registry, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)), {
-      capture: async context => {
+    const manager = await writeFixtureSessionManager(sessions, registry, clock, {
+      duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)),
+      browserScreenshotCapture: { capture: async context => {
         if (context.trigger.kind === "lease-end") options.onLeaseEndCapture?.(context.trigger.outcome);
         if (context.trigger.kind !== "task-point") return;
         await options.onCapture?.(context.trigger.boundary);
@@ -99,7 +99,7 @@ export function createWriteSequencerTestWorld() {
         const role = world.events.includes("verify") ? "verify" : world.events.includes("prepare") ? "prepare" : "probe";
         if (context.trigger.boundary === options.captureFailure
           || context.trigger.boundary === "step" && role === options.captureFailure) throw new Error("synthetic capture failure");
-      },
+      } },
     }); held.manager = manager;
     const emitter = recordingEmitter();
     const spanSink = {

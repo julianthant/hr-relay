@@ -35,8 +35,6 @@ interface Harness {
   readonly restart: () => void;
 }
 
-
-
 const retainedWriteRecoveryOwners = new Set<object>();
 
 export function createWriteRecoveryTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
@@ -73,7 +71,6 @@ export function createWriteRecoveryTestWorld(profileFixture: () => Promise<Bound
     const world = createWriteFixtureWorld(); held.world = world;
     const registry = buildWriteFixtureRegistry(world);
     const inner = writeFixtureSessions(world);
-    // Record the session-open fingerprint to prove recovery leases the target run snapshot.
     const opened: string[] = [];
     const spied: SessionFactoryHarness = {
       ...inner,
@@ -85,9 +82,9 @@ export function createWriteRecoveryTestWorld(profileFixture: () => Promise<Bound
       },
     };
     const scheduler = new ManualScheduler(clock);
-    const manager = await writeFixtureSessionManager(spied, registry, clock, {
+    const manager = await writeFixtureSessionManager(spied, registry, clock, { duoCeremony: {
       openGate: input => duoCeremonyGatesOver(database, clock, scheduler).openGate(input),
-    }); held.manager = manager;
+    } }); held.manager = manager;
     const ids = sequentialIdFactory("c");
     retainedWriteRecoveryOwners.delete(held);
     return {

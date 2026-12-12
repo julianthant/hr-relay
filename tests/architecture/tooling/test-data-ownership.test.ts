@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync,readFileSync,realpathSync } from "node:fs";
@@ -9,8 +8,7 @@ import { TEST_DATA_CONFIG_PATH,TEST_DATA_LOCAL_CONFIG_PATH,TEST_DATA_LOCAL_EXAMP
 import { gitVisibleFiles,repoRelative,REPO_ROOT } from "../support/helpers/guard-files.js";
 
 function isUnitTest(path: string): boolean {
-  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path)
-    && !/\.integration\.test\.(?:ts|js)$/u.test(path)
+  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path) && !/\.integration\.test\.(?:ts|js)$/u.test(path)
     && !/^tests\/(?:architecture|perf)\//u.test(path);
 }
 const ARCHITECTURE_HELPERS_ROOT = /^tests\/architecture\/(?:support|[^/]+)\/helpers\//u;
@@ -26,7 +24,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/integration/separations-run-fixtures.ts",
   "tests/support/fixtures/integration/settings-runtime-corruption-fixtures.ts",
   "tests/support/helpers/integration/storage-recovery-fixture.ts",
-
   "tests/support/fixtures/preflight/corpus.ts",
   "tests/support/helpers/synthetic-storage-admission.ts",
   "tests/support/helpers/admission-fixture.ts",
@@ -38,6 +35,8 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
   "tests/support/fixtures/storage/retained-historical-data.ts",
   "tests/support/fixtures/storage/historical-run-schema.ts",
+  "tests/support/fixtures/storage/historical-recent-schema.ts",
+  "tests/support/fixtures/storage/historical-authority-archive.ts",
   "tests/support/fixtures/storage/older-build-authority.ts",
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
@@ -65,7 +64,6 @@ function importsFromText(path: string, text: string): { specifier: string; resol
 function importsOf(path: string) {
   return importsFromText(path, readFileSync(join(REPO_ROOT, path), "utf8"));
 }
-
 const DEFERRED_CAPABILITIES = [
   { importer: "tests/support/helpers/predecessor-profile-credentials.ts", module: "src/backend/storage/configuration/credential-store.js", symbol: "authenticateDocument" },
   { importer: "tests/support/helpers/exclusive-session-leases.ts", module: "node:sqlite", symbol: "DatabaseSync" },
@@ -88,6 +86,8 @@ const DEFERRED_CAPABILITIES = [
   { importer: "tests/support/helpers/backend/http-route-harness.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/helpers/assistant-m1-history-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/historical-run-schema.ts", module: "node:sqlite", symbol: "DatabaseSync" },
+  { importer: "tests/support/fixtures/storage/historical-recent-schema.ts", module: "node:sqlite", symbol: "DatabaseSync" },
+  { importer: "tests/support/fixtures/storage/historical-authority-archive.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/older-build-authority.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/historical-flat-profile-fixture.ts", module: "node:sqlite", symbol: "DatabaseSync" },
   { importer: "tests/support/fixtures/storage/retained-historical-data.ts", module: "node:sqlite", symbol: "DatabaseSync" },

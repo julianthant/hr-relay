@@ -27,29 +27,7 @@ it("reuses one private root across project setup and removes only its own invoca
       });
       contexts.push(context);
       assert.equal(context.projects.length, 3);
-      for (const project of [...context.projects, context.getRootProject()]) {
-        for (const path of project.config.globalSetup) {
-          const setup = await project.import<typeof PrivateTempSetup>(path);
-          teardowns.push(setup.teardown);
-          await setup.setup();
-          const directory = realpathSync(tmpdir());
-          assert.equal(dirname(directory), parent, "project setup must not nest private roots");
-          assert.match(directory, /[/\\]hrt-[^/\\]+$/u);
-          if (process.platform !== "win32") assert.equal(statSync(directory).mode & 0o777, 0o700);
-          for (const key of ["TMPDIR", "TMP", "TEMP"]) {
-            const value = process.env[key];
-            assert.ok(value);
-            assert.equal(realpathSync(value), directory);
-          }
-          const loader: string | undefined = process.env.RELAY_TEST_PROCESS_IMPORT;
-          assert.ok(loader);
-          assert.equal(dirname(dirname(fileURLToPath(loader))), directory);
-          await setup.setup();
-          assert.equal(realpathSync(tmpdir()), directory);
-          assert.equal(process.env.RELAY_TEST_PROCESS_IMPORT, loader);
-          roots.push(directory);
-        }
-      }
+      await runProjectSetups(context, parent, roots, teardowns);
       assert.equal(roots.length, invocation + 1);
     }
     const [first, second] = roots;
@@ -79,3 +57,29 @@ it("reuses one private root across project setup and removes only its own invoca
     rmSync(parent, { recursive: true, force: true });
   }
 });
+
+async function runProjectSetups(context: Awaited<ReturnType<typeof createVitest>>, parent: string, roots: string[], teardowns: (() => void)[]) {
+  for (const project of [...context.projects, context.getRootProject()]) {
+    for (const path of project.config.globalSetup) {
+      const setup = await project.import<typeof PrivateTempSetup>(path);
+      teardowns.push(setup.teardown);
+      await setup.setup();
+      const directory = realpathSync(tmpdir());
+      assert.equal(dirname(directory), parent, "project setup must not nest private roots");
+      assert.match(directory, /[/\\]hrt-[^/\\]+$/u);
+      if (process.platform !== "win32") assert.equal(statSync(directory).mode & 0o777, 0o700);
+      for (const key of ["TMPDIR", "TMP", "TEMP"]) {
+        const value = process.env[key];
+        assert.ok(value);
+        assert.equal(realpathSync(value), directory);
+      }
+      const loader: string | undefined = process.env.RELAY_TEST_PROCESS_IMPORT;
+      assert.ok(loader);
+      assert.equal(dirname(dirname(fileURLToPath(loader))), directory);
+      await setup.setup();
+      assert.equal(realpathSync(tmpdir()), directory);
+      assert.equal(process.env.RELAY_TEST_PROCESS_IMPORT, loader);
+      roots.push(directory);
+    }
+  }
+}

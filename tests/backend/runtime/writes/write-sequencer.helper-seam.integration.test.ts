@@ -76,18 +76,15 @@ function authoritySnapshot(h: Harness, runId: string) {
   };
 }
 
-// Reads fall through to the base; only the named members are replaced.
 const overlay = <T extends object>(base: T, members: Partial<T>): T =>
   Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
 
 interface StaleView {
   readonly run: RunRecord;
   readonly intent: WriteIntentRecord;
-  /** Settlement reads this run too, so it addresses the same lifecycle command as the first settlement. */
   readonly runInSettlement: boolean;
 }
 
-/** An authority port that can serve a second pass the attempting intent and running run captured at the click. */
 function staleAuthority() {
   const state: { view?: StaleView; refusals: unknown[] } = { refusals: [] };
   const authority = (database: Harness["database"]) => {
@@ -238,8 +235,6 @@ describe("idempotency probe verdicts through the sequencer", () => {
   });
 });
 
-/* ── parked termination recheck with an operator-typed transaction ID ────── */
-
 const TYPED_ID = "T002209631";
 const TYPED_RECEIPT = { kind: "ucpath-termination", emplId: COMPOSITION_EID, effectiveDate: COMPOSITION_EFFECTIVE_DATE,
   transactionId: TYPED_ID, approvalStatus: "Pending", displayedName: COMPOSITION_UCPATH_NAME, source: "ss-smart-hr-detail-read" };
@@ -386,8 +381,6 @@ describe("parked-write recheck of a typed transaction ID through the sequencer",
   });
 });
 
-/* ── commit and committed settlement ─────────────────────────────────────── */
-
 async function settleProtectedDocument(documentNumber: string, transactionId: string, keySource: "document" | "eid" = "document") {
   const h = await harness();
   const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
@@ -406,7 +399,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
   } else {
     const registry = buildProtectedDocumentWriteFixtureRegistry(world);
     const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
-      duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
+      { duoCeremony: duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)) });
     const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
       sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
       scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });

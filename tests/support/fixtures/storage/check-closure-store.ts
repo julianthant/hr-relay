@@ -41,12 +41,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     return found;
   };
   const mutate = async (table: MutationCase["table"], nth = 0) => { await caseFor(table, nth).mutate(database); };
-  const slotWorkerId = () => {
-    const slot = database.authority.workerSlots.list(WORKFLOW_ID)[0];
-    assert.ok(slot);
-    return slot.workerId;
-  };
-
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
 
   world.terminalizeForTrust(database);
@@ -58,32 +52,61 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
   await mutate("ocr_approved_snapshots");
   await mutate("command_audits");
 
-  const runOwnedBy = (tag: string, held: (run: RunningRun) => void) => {
-    const runId = fixtureUuid(`closure-run-${tag}`);
-    const itemId = fixtureUuid(`closure-item-${tag}`);
-    database.authority.runs.enqueue(RunRecordSchema.parse({
-      ...QUEUED_RUN,
-      envelope: { ...QUEUED_RUN.envelope, runId, itemId, traceId: `pl-120000-${tag}`,
-        contractFingerprint: personLookupDescriptor.contractFingerprint, descriptorVersion: personLookupDescriptor.version },
-      input: { ...QUEUED_RUN.input, parsed: { schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
-        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false }, protectedBindings: [] } },
-    }));
-    const workerId = slotWorkerId();
-    const claimed = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId, now: NOW });
-    assert.equal(claimed.state, "claimed");
-    assert.equal(claimed.state === "claimed" ? claimed.run.envelope.runId : undefined, runId);
-    let current = claimed.state === "claimed" ? claimed.run : undefined;
-    assert.ok(current);
-    for (const state of ["validating", "running"] as const) {
-      const moved = database.authority.runs.transition({ runId, expectedVersion: current.version,
-        claim: { workerId, claimGeneration: 1 }, lifecycle: { state, workerId, claimedAt: NOW, heartbeatAt: NOW }, now: NOW });
-      assert.equal(moved.state, "applied");
-      current = moved.state === "applied" ? moved.run : current;
-    }
-    held(current);
+  seedSettlements(database, world);
+  seedLeaseHistory(database, world);
+  commitWrite(database, databasePath, CLOCK, 1);
+  commitWrite(database, databasePath, CLOCK, 2);
+
+  await seedRelatedRows(database, world, caseFor, mutate);
+  seedWorkbooks(database, world);
+
+  releaseSeededWriteOwners(database, CLOCK.now().toISOString());
+  if (options.activeRuns === true) holdTwoRuns(database);
+  let closed = false;
+  return { databasePath, database,
+    closeDatabase: () => {
+      if (closed) return;
+      closed = true;
+      if (options.activeRuns !== true) releaseSeededWriteOwners(database, CLOCK.now().toISOString());
+      database.close();
+    },
+    cleanup: async () => { closed = true; world.cleanup(); } };
+}
+
+function runOwnedBy(database: AuthorityDatabase, tag: string, held: (run: RunningRun) => void) {
+  const slotWorkerId = () => {
+    const slot = database.authority.workerSlots.list(WORKFLOW_ID)[0];
+    assert.ok(slot);
+    return slot.workerId;
   };
 
-  runOwnedBy("0101", run => {
+  const runId = fixtureUuid(`closure-run-${tag}`);
+  const itemId = fixtureUuid(`closure-item-${tag}`);
+  database.authority.runs.enqueue(RunRecordSchema.parse({
+    ...QUEUED_RUN,
+    envelope: { ...QUEUED_RUN.envelope, runId, itemId, traceId: `pl-120000-${tag}`,
+      contractFingerprint: personLookupDescriptor.contractFingerprint, descriptorVersion: personLookupDescriptor.version },
+    input: { ...QUEUED_RUN.input, parsed: { schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
+      value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false }, protectedBindings: [] } },
+  }));
+  const workerId = slotWorkerId();
+  const claimed = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId, now: NOW });
+  assert.equal(claimed.state, "claimed");
+  assert.equal(claimed.state === "claimed" ? claimed.run.envelope.runId : undefined, runId);
+  let current = claimed.state === "claimed" ? claimed.run : undefined;
+  assert.ok(current);
+  for (const state of ["validating", "running"] as const) {
+    const moved = database.authority.runs.transition({ runId, expectedVersion: current.version,
+      claim: { workerId, claimGeneration: 1 }, lifecycle: { state, workerId, claimedAt: NOW, heartbeatAt: NOW }, now: NOW });
+    assert.equal(moved.state, "applied");
+    current = moved.state === "applied" ? moved.run : current;
+  }
+  held(current);
+}
+
+function seedSettlements(database: AuthorityDatabase, world: World) {
+  const { CLOCK } = world;
+  runOwnedBy(database, "0101", run => {
     const terminal = world.terminalSuccessRequest(database, run);
     database.runLifecycle.terminalizeSuccess(terminal.request, terminal.factoryAuthorization);
     const settled = database.authority.runs.get(run.envelope.runId);
@@ -93,7 +116,7 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
       run: settled, result, failure: undefined, checkpoints: [], writes: [], gateResults: [] }).receipt);
   });
 
-  runOwnedBy("0102", run => {
+  runOwnedBy(database, "0102", run => {
     const service = testRunService(database, CLOCK);
     const requested = service.transition({ commandId: fixtureUuid("closure-cancel-request"), runId: run.envelope.runId,
       expectedVersion: run.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
@@ -107,7 +130,11 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     assert.equal(service.delete({ commandId: fixtureUuid("closure-delete"), runId: run.envelope.runId, expectedVersion: cancelled.version }).state, "deleted");
   });
 
-  runOwnedBy("0103", run => {
+}
+
+function seedLeaseHistory(database: AuthorityDatabase, world: World) {
+  const { CLOCK } = world;
+  runOwnedBy(database, "0103", run => {
     const workerId = world.claimedWorkerId(run);
     const exclusive = database.authority.exclusiveSessionLeases.acquire({ identityKey: HASH_A, workerId, sessionId: fixtureUuid("closure-session"), now: NOW });
     assert.equal(exclusive.state, "acquired");
@@ -125,9 +152,11 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
       expectedVersion: requested.run.version, claim: { workerId, claimGeneration: run.claimGeneration }, endedAt: NOW }, personLookupDescriptor).state, "applied");
   });
 
-  commitWrite(database, databasePath, CLOCK, 1);
-  commitWrite(database, databasePath, CLOCK, 2);
+}
 
+async function seedRelatedRows(database: AuthorityDatabase, world: World,
+  caseFor: (table: MutationCase["table"], nth?: number) => MutationCase,
+  mutate: (table: MutationCase["table"], nth?: number) => Promise<void>) {
   for (const table of ["gate_results", "run_requests", "run_batches", "worker_pools"] as const) await mutate(table);
   const checkpointRunId = fixtureUuid("closure-checkpoint-run"), checkpointItemId = fixtureUuid("closure-checkpoint-item");
   database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId: checkpointRunId, itemId: checkpointItemId,
@@ -147,19 +176,6 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
     expectedRevision: 1, messageId: fixtureUuid("closure-message"), text: "Closure fixture message." }, NOW).state, "saved");
   await mutate("assistant_attachments");
 
-  seedWorkbooks(database, world);
-
-  releaseSeededWriteOwners(database, CLOCK.now().toISOString());
-  if (options.activeRuns === true) holdTwoRuns(database);
-  let closed = false;
-  return { databasePath, database,
-    closeDatabase: () => {
-      if (closed) return;
-      closed = true;
-      if (options.activeRuns !== true) releaseSeededWriteOwners(database, CLOCK.now().toISOString());
-      database.close();
-    },
-    cleanup: async () => { closed = true; world.cleanup(); } };
 }
 
 function holdTwoRuns(database: AuthorityDatabase): void {

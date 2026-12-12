@@ -13,8 +13,7 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import { servedFixtureSources } from "./mock-world/workflow-composition.js";
 import { launchHarness } from "../../fixtures/run-launch-fixtures.js";
 
-
-export function createMountedRerunWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
+export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
 class Measure { observe() {} unobserve() {} disconnect() {} }
 Reflect.set(globalThis, "ResizeObserver", Measure);
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -23,7 +22,7 @@ const disposers: (() => void | Promise<void>)[] = [];
 async function unmount() { await act(async () => root?.unmount()); root = undefined; }
 async function cleanup() { await unmount(); document.body.replaceChildren(); window.sessionStorage.clear();
   for (const dispose of disposers.splice(0)) await dispose(); }
-async function setup(createPreflight?: Parameters<typeof launchHarness>[4]) { const h = await launchHarness(undefined, undefined, undefined, profileFixture, createPreflight); disposers.push(h.dispose); return h; }
+async function setup(createPreflight?: NonNullable<Parameters<typeof launchHarness>[3]>["createPreflight"]) { const h = await launchHarness(undefined, undefined, undefined, { profileFixture, createPreflight }); disposers.push(h.dispose); return h; }
 type Harness = Awaited<ReturnType<typeof setup>>;
 const text = () => document.body.textContent ?? "";
 function button(name: string): HTMLButtonElement {
@@ -35,20 +34,16 @@ const warningShown = () => document.querySelector('[aria-label="Repeat transacti
 async function waitEnabled(name: string) {
   for (let wait = 0; wait < 300 && (findButton(name) === undefined || findButton(name)?.disabled === true); wait += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
 }
-/** The Start button as drawn: under a shown repeat warning its name ends in "again". */
 const startName = (name: string) => /^Start/u.test(name) && warningShown() && !name.endsWith(" again") ? `${name} again` : name;
-/** One press of a button, with no consent given to a repeat warning it raises. */
 async function pressOnce(asked: string) {
   const name = startName(asked);
   if (/^Start/u.test(name)) await waitEnabled(name);
   const node = button(name); assert.equal(node.disabled, false, `${name}: ${text()}`); await act(async () => node.click()); }
-/** A rerun of a source that already filed is warned when Start is first pressed: this reads the warning and leaves `name` ready to press again, which is the consent. */
 async function reachChecks(name: string) {
   await pressOnce(name);
   assert.ok(warningShown(), `the repeat warning for ${name}: ${text()}`);
   await waitEnabled(startName(name));
 }
-/** A press of Start consents to the repeat warning it raises; every other press is one click. */
 async function press(name: string) {
   await pressOnce(name);
   if (/^Start/u.test(name) && warningShown()) await pressOnce(name);
