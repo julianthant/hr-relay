@@ -180,9 +180,7 @@ function checkDraft(request: Request): void {
   if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
     reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
   }
-  const merge = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_REF?.endsWith("/merge")
-    && request.branch === process.env.GITHUB_HEAD_REF;
-  if (request.draft === undefined && !merge) return;
+  if (request.draft === undefined && !(request.base === "development" && request.branch?.startsWith("task/"))) return;
   const base = request.draft === undefined ? "HEAD^1" : request.base ?? "development";
   const script = fileURLToPath(new URL("./docs-existence.ts", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--draft", "-", base], {
