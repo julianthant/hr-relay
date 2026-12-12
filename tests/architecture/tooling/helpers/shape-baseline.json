@@ -610,8 +610,6 @@
     "tests/support/helpers/dashboard/smoke/stories/sign-in-stories.tsx": 1,
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 1,
     "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
-    "tests/support/helpers/timeline-write-fixture.ts": 2,
-    "tests/support/helpers/ucpath-findings-page.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 1,
     "tests/support/processes/credential-source-retention-worker.ts": 1,
     "tests/workflows/crm-doc-download/workflow.integration.test.ts": 1,
@@ -882,7 +880,6 @@
     "tests/support/helpers/dashboard/served-fixtures/fixture-detail-routes.integration.test.ts": 1,
     "tests/support/helpers/dashboard/smoke/state-rules.ts": 9,
     "tests/support/helpers/integration/storage-recovery-fixture.ts": 1,
-    "tests/support/helpers/timeline-write-fixture.ts": 6,
     "tests/support/private-temp.integration.test.ts": 3,
     "tests/support/processes/browser-root-retention.ts": 3,
     "tests/workflows/crm-doc-download/workflow.integration.test.ts": 4
@@ -1454,11 +1451,6 @@
     "tests/support/helpers/separations-composition-fixtures.ts": 1,
     "tests/support/helpers/storage/backup-fixtures.ts": 1,
     "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
-    "tests/support/helpers/test-target-registry-fixtures.ts": 1,
-    "tests/support/helpers/timeline-write-fixture.ts": 1,
-    "tests/support/helpers/ucpath-findings-page.ts": 3,
-    "tests/support/helpers/workflow/flow-task-fixtures.ts": 1,
-    "tests/support/helpers/workflow/omission-definition-fixtures.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 2,
     "tests/support/processes/credential-source-retention-worker.ts": 2
   },
@@ -1725,9 +1717,6 @@
     "tests/support/helpers/phase1f-executor-harness.ts": 1,
     "tests/support/helpers/separations-composition-fixtures.ts": 1,
     "tests/support/helpers/storage/confirmed-retention-fixtures.ts": 1,
-    "tests/support/helpers/synthetic-storage-admission.ts": 2,
-    "tests/support/helpers/timeline-write-fixture.ts": 1,
-    "tests/support/helpers/ucpath-findings-page.ts": 1,
     "tests/support/processes/credential-source-retention-worker.ts": 1
   },
   "import/max-dependencies": {

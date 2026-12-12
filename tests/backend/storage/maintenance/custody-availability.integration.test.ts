@@ -91,7 +91,7 @@ function parkedUnknown(database: AuthorityDatabase, path: string, stateRoot: str
     { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
   const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
   seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, 2, snapshot);
+    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
   fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
   const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
   const claim = runClaim(run); assert.ok(claim);
