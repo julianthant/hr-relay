@@ -1,3 +1,4 @@
+import { cardRows, taskFailures } from "./explorer-traversal.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -59,7 +60,7 @@ it("serves PDF-start choices with OCR enabled and the filing choice unset", asyn
     ] },
     { id: "extractWithOcr", label: "Extract with OCR", initial: "true", choices: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] },
     { id: "dry-run", label: "Dry run", initial: "false", choices: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] },
-    { id: "skip-members", label: "Preview approved Emergency Contacts", initial: "run", choices: [{ value: "run", label: "Runs" }, { value: "skip", label: "Skipped" }] },
+    { id: "skip-members", label: "Save approved emergency contacts in UCPath", initial: "run", choices: [{ value: "run", label: "Runs" }, { value: "skip", label: "Skipped" }] },
   ]);
 });
 
@@ -147,7 +148,7 @@ it("serves all five workflows with Logs titles, descriptions, complete fictional
     assert.deepEqual(workflow.reviewSpec.steps.map(step => [step.id, step.title, step.system]), workflow.timeline.map(step => [step.key, step.label, step.system]));
     for (const step of workflow.reviewSpec.steps) {
       assert.ok(step.description.length > 0, `${workflow.id}/${step.id} description`);
-      for (const block of step.blocks) if (block.kind === "card") for (const row of block.rows) {
+      for (const { row } of cardRows([step])) {
         assert.ok(row.value !== undefined, `${workflow.id}/${step.id}/${row.id} sample`);
         const source = workflow.reviewSpec.sources[row.source]; assert.ok(source, row.source);
         assert.ok(source.origin.length > 0 && source.detail.length > 0);
@@ -199,16 +200,16 @@ it("shows the original source page and proposed person before OCR approval, and 
 it("lists every task's declared failure intentionally, leaving only undeclared failures to the unlisted-failure rule, with no internal names or Social Security numbers in prose", async () => {
   for (const workflow of (await served()).filter(workflow => ["emergency-contact", "emergency-contact-member", "ocr", "ocr-page", "onbase"].includes(workflow.id))) {
     const prose: string[] = [workflow.reviewSpec.unlistedFailure];
-    for (const [index, group] of workflow.timeline.entries()) {
+    workflow.timeline.forEach((group, index) => {
       const step = workflow.reviewSpec.steps[index]; assert.ok(step);
       const outcomes = step.blocks.flatMap(block => block.kind === "decision" ? block.outcomes : []);
-      for (const node of workflow.nodes.filter(node => group.nodes.includes(node.id))) for (const task of node.tasks) for (const code of task.errorCodes) {
+      for (const { node, code } of taskFailures(workflow.nodes.filter(node => group.nodes.includes(node.id)))) {
         if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
         assert.ok(outcomes.some(outcome => outcome.value === code && outcome.stops && outcome.label === operatorFailureLabel(failureCodeFromTaskCode(code))
           && outcome.then.startsWith(operatorFailureSentence(failureCodeFromTaskCode(code)))), `${workflow.id}/${node.id}/${code}`);
       }
       prose.push(step.title, ...step.description.map(line => line.text), ...step.checks.map(line => line.text));
-      for (const block of step.blocks) {
+      step.blocks.forEach(block => {
         if (block.kind === "click") prose.push(block.target);
         if (block.kind === "starts") prose.push(block.title, block.each);
         if (block.kind === "decision") prose.push(block.label, ...block.outcomes.flatMap(outcome => [outcome.label, outcome.then]));
@@ -221,10 +222,10 @@ it("lists every task's declared failure intentionally, leaving only undeclared f
             prose.push(source.origin, source.detail, ...source.reads.flatMap(read => [read.page, read.field]));
           }
         }
-      }
-    }
+      });
+    });
     const text = prose.join("\n");
     assert.doesNotMatch(text, /\b\d{3}-\d{2}-\d{4}\b|Social Security|X_HR_|ucpath\/|workflow:|onbase\//iu);
-    for (const node of workflow.nodes) for (const task of node.tasks) for (const code of task.errorCodes) assert.equal(text.includes(code), false, code);
+    for (const { code } of taskFailures(workflow.nodes)) assert.equal(text.includes(code), false, code);
   }
 });

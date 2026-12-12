@@ -18,7 +18,7 @@ import { openDashboardLogReader, openTimelineLogReader } from "./profile-local-d
 
 export const READ_LANE_PROTOCOL = "relay.dashboard-read-lane.v1";
 export const READ_LANE_OPEN_MODE = "dashboard-read-worker-read-only-no-migrate";
-export const ReadLaneNameSchema = z.enum(["navigation", "search"]);
+export const ReadLaneNameSchema = z.enum(["navigation", "search", "model"]);
 export type ReadLaneName = z.infer<typeof ReadLaneNameSchema>;
 
 export const ReadLaneStartSchema = z.strictObject({

@@ -78,7 +78,7 @@ redactor.
 The worker logger in `src/backend/app/composition/worker-compose.ts` sanitizes its message and
 string-valued fields. Local diagnostic-field retention is a separate path.
 
-`src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Failed import or readback keeps the bytes. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.
+`src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Import requires private files and a private logs directory before handing records to the writer and again before removal. Failed import or readback keeps the bytes. The importer waits for every append receipt so a budget or identity refusal cannot hide a writer failure in the same batch. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.
 
 `attachBrowserDiagnostics` in `src/backend/runtime/browser/browser-diagnostics.ts` collects bounded
 console kinds, request methods, error-response statuses, and instants. Each console or network list
@@ -189,6 +189,8 @@ and compares every attachment-index row with the manifest. It verifies byte coun
 `src/backend/storage/artifacts/server-verified-artifact-reader.ts` before returning the wire or
 canonical manifest.
 
+The server and worker open retained artifacts in nonblocking mode and check that the open
+descriptor refers to a regular file. A named pipe causes an operational refusal.
 The reader rechecks run membership and unchanged bundle authority after byte verification.
 Attachment downloads bind the exact artifact to the verified bundle and use a verified byte lease.
 A loose artifact id does not establish access. Missing targets, purged captures, missing bytes,

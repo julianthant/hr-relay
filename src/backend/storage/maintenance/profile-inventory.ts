@@ -29,7 +29,7 @@ import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { countProfileCredentialLoginRows } from "../sqlite/profile-local-databases.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 import { assertCredentialCopyResourcesClosed,configuredBrowserRoots,retainedBrowserProfiles,type BrowserProfileCustody,type BrowserRegistryMembership } from "./profile-custody.js";
-
+import { isStartupReceiptFile } from "../sqlite/startup-file-proof.js";
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
@@ -451,7 +451,7 @@ function enumerateCredentialMembership<Custody extends CredentialMembershipCusto
       assertPath(path);
       if (staleChromeVersionLink(path, browserRoots)) return;
       const local = relative(root, path), parts = local.split(sep), top = parts[0];
-      const startupReceipt = !flat && /^(?:\.startup-inspection\.json|\.startup-inspection-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp)$/u.test(local);
+      const startupReceipt = !flat && isStartupReceiptFile(local);
       const entry = inventoryFileIdentity(path);
       identities.push(entry);
       if (startupReceipt && (entry.directory || privatePathRejects(path, fileStatus(path), "file-0600"))) throw new Error("profile-inventory-path-unsafe");

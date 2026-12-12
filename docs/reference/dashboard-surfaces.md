@@ -93,6 +93,12 @@ A catalog label is presentation; backend admission still requires registered cap
 before displaying results. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
+Search shows run loading and paging only under All and Runs. Each filter shows failures for
+its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
+read does not count as No matches. Enter on a filter selects it. In the search field, Enter
+opens the selected result. With no selection, the field has no active descendant.
+Enter or Space on Clear search clears the field and returns focus to it.
+
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
 shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
@@ -119,7 +125,8 @@ rebuilds and notification evidence checks read this store alongside lifecycle, c
 Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
-identity disclosure, and available actions. The focus toolbar sorts and filters the same row
+identity disclosure, and available actions. The row and its open button announce Needs Duo or
+Starting when the badge shows that state. The focus toolbar sorts and filters the same row
 population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
@@ -310,7 +317,8 @@ and current workflow. Served launches use the canonical planner and typed client
 activation, and refusal/recovery stays visible inside the launcher.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. Rerun shows source outcomes and retains lineage while creating a
+contains only reachable stages. The same live region announces Checking and the result.
+When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
 real `intake` session route.
@@ -417,7 +425,7 @@ completion time and receipt.
 
 The bell names loading, unavailable, or unread count and opens the inbox popover.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age.
+A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
 A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
@@ -657,7 +665,8 @@ The workspace distinguishes proposed source-column suggestions from explicit con
 It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
 corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
 revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions.
+IDs rather than labels or column positions; the review names each rejected field by its operator label.
+The outcome band states run blockers once.
 
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
@@ -675,7 +684,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
-and appear in its drilldown. Pending filter reads retain
+and appear in its drilldown. Screen readers announce each summary label once. The colored dots
+are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
@@ -686,12 +696,15 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Retrying the export clears the previous refusal.
 
 ## Explorer
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.
 
-Explorer mounts in Settings and reads the current registered definition through the dashboard client. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
+Explorer mounts in Settings and reads the current registered definition through the dashboard client. It opens on the workflow in `explore`; a workflow picked there takes over. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
+
+In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
 The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
 
@@ -704,9 +717,10 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard and reachable at
-`http://localhost:5174/kit.html` during `npm run web`. It renders actual primitives without app/client/
-feature imports or registered workflow IDs as specimen values. It is not an operator service surface.
+`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
+checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+without app/client/feature imports or registered workflow IDs as specimen values. It is not an
+operator service surface.
 
 ## Verification and wiring
 
