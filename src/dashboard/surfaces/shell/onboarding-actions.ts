@@ -3,7 +3,7 @@ import { DashboardClientError } from "../../client/errors.js";
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { authorityUnavailable, profileFailureSentence, signInSentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { authoritySentence, profileFailureSentence, signInSentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
 import { failedState, heldLogout } from "./onboarding-profile-state.js";
 import { clearedPasswords, type Cancellation, type CredentialForm, type FormStep, type OnboardingFocus, type SignInMessages, type Submission } from "./onboarding-page-model.js";
 
@@ -89,7 +89,7 @@ export function credentialActions({ port, onStep, onDashboard, messages, submiss
       await submission.run(async current => {
         try { const result = await port.submit(formStep, details); if (current()) apply(result); }
         finally { if (current()) messages.setDismissed(undefined); }
-      }, error => messages.setLoginError(error instanceof DashboardClientError && error.kind === "network" ? operatorFailureSentence("PROFILE_CONNECTION_FAILED") : authorityUnavailable()));
+      }, error => messages.setLoginError(error instanceof DashboardClientError && error.kind === "network" ? operatorFailureSentence("PROFILE_CONNECTION_FAILED") : authoritySentence()));
     },
   };
 }

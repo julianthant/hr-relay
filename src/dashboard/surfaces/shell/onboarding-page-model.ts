@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ProfileOnboardingBrowser } from "../../../models/profiles/public-profile.js";
-import { authorityUnavailable, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { authoritySentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useDuoBrowser, useStillWaiting } from "./onboarding-duo-model.js";
 
 export type FormStep = "login" | "signup";
@@ -69,7 +69,7 @@ export function useResume(resumable: boolean, port: ServedOnboardingPort, onStep
     if (!resumable || resumeStarted.current) return;
     resumeStarted.current = true;
     void port.resume().then(result => { if (result.state !== "active") onStep("login"); },
-      () => { setLoginError(authorityUnavailable()); onStep("login"); }).finally(() => setResuming(false));
+      () => { setLoginError(authoritySentence()); onStep("login"); }).finally(() => setResuming(false));
   }, [resumable, port, onStep, setLoginError]);
   return resuming;
 }

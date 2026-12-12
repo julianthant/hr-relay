@@ -33,7 +33,7 @@ export interface ServedOnboardingPort {
   submit(step: "login" | "signup", details: OnboardingDetails): Promise<PublicProfileState>;
 }
 
-export const authorityUnavailable = (): string => operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");
+export const authoritySentence = (): string => operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");
 export const scopeReplaced = (): Error => new Error("ONBOARDING_SCOPE_REPLACED");
 export const draftRequired = (): Error => new Error("ONBOARDING_DRAFT_REQUIRED");
 
@@ -134,7 +134,7 @@ const NO_PROBLEMS = Object.freeze({ problem: undefined, signInProblem: undefined
 
 export function signInProblems(state: PublicProfileState | undefined, authorityUnavailable: boolean,
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }>): { problem: string | undefined; signInProblem: string | undefined } {
-  if (authorityUnavailable) return { problem: authorityUnavailable(), signInProblem: undefined };
+  if (authorityUnavailable) return { problem: authoritySentence(), signInProblem: undefined };
   if (state === undefined) return { ...NO_PROBLEMS };
   const pending = heldLogout(state);
   if (pending) {
