@@ -18,22 +18,32 @@ function schemaName(schema: ZodType, input: object) {
   return Object.keys(shape).join(",");
 }
 
-function instrument(schema: ZodType, current: () => ReadCounts | undefined) {
+type Measurement = { counts: ReadCounts; normalized: Map<string, () => unknown> };
+
+function instrument(schema: ZodType, current: () => Measurement | undefined) {
+  let name: string | undefined;
   for (const method of ["parse", "safeParse"] as const) {
     const invoke = schema[method].bind(schema);
     Object.defineProperty(schema, method, { configurable: true, writable: true, enumerable: false,
       value(...args: Parameters<ZodType["parse"]>): unknown {
         const [input] = args;
-        const counts = current();
-        if (counts && rowInput(input)) addCount(counts[method], schemaName(schema, input));
-        return invoke(...args);
+        const measurement = current();
+        if (!measurement) return invoke(...args);
+        if (name === undefined && rowInput(input)) name = schemaName(schema, input);
+        if (name === undefined) return invoke(...args);
+        addCount(measurement.counts[method], name);
+        const result = invoke(...args);
+        if (method === "parse" && !measurement.normalized.has(name)) {
+          measurement.normalized.set(name, () => schema.parse(result));
+        }
+        return result;
       },
     });
   }
 }
 
 export function installRowValidations(z: typeof import("zod").z) {
-  let active: ReadCounts | undefined;
+  let active: Measurement | undefined;
   const previous = z.config().postProcessor;
   z.config({ postProcessor(instance: unknown) {
     previous?.(instance);
@@ -41,7 +51,12 @@ export function installRowValidations(z: typeof import("zod").z) {
     instrument(instance, () => active);
   } });
   return {
-    start(counts: ReadCounts) { assert.equal(active, undefined); active = counts; },
+    start(counts: ReadCounts) { assert.equal(active, undefined); active = { counts, normalized: new Map() }; },
+    repeatNormalized(name: string) {
+      const repeat = active?.normalized.get(name);
+      assert.ok(repeat);
+      repeat();
+    },
     stop() { active = undefined; },
     restore() {
       if (previous) z.config({ postProcessor: previous });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { constants, DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -11,7 +11,7 @@ import { startupBudget, startupValidations } from "./query-plan-audit-startup.js
 import { addCount, countStatement, emptyCounts, jsonColumns } from "../../../support/helpers/backend/sqlite-read-counts.js";
 import * as commands from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
-import { createReadPreparer, observeIndirectReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { countExecutions, createReadPreparer, observeIndirectReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
@@ -28,24 +28,34 @@ type Read = {
   lookups: () => number;
   executions: () => number;
   prepared: boolean;
-  restore?: () => void;
 };
 
-function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<typeof createReadPreparer>, repeat: boolean) {
-  const { statement, tables } = prepareRead(database, sql);
-  const execute = statement.all.bind(statement);
-  let executions = 0;
-  const all = vi.spyOn(statement, "all").mockImplementation((...parameters) => {
-    if (repeat && executions > 0) return database.prepare(sql).all(...parameters);
-    executions++;
-    return execute(...parameters);
-  });
-  const get = vi.spyOn(statement, "get");
-  const iterate = vi.spyOn(statement, "iterate");
-  const run = vi.spyOn(statement, "run");
-  return { statement, tables, lookups: () => get.mock.calls.length,
-    executions: () => executions + get.mock.calls.length + iterate.mock.calls.length + run.mock.calls.length,
-    restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); run.mockRestore(); } };
+function observeExecutions(repeat: boolean) {
+  const get = vi.spyOn(StatementSync.prototype, "get");
+  const readers = [get, vi.spyOn(StatementSync.prototype, "all"), vi.spyOn(StatementSync.prototype, "iterate"),
+    vi.spyOn(StatementSync.prototype, "run")];
+  const wrapped: StatementSync[] = [];
+  return {
+    readers,
+    track(database: DatabaseSync, sql: string, statement: StatementSync) {
+      if (repeat) {
+        const execute = statement.all.bind(statement);
+        let called = false;
+        statement.all = (...parameters) => {
+          if (called) return database.prepare(sql).all(...parameters);
+          called = true;
+          return execute(...parameters);
+        };
+        wrapped.push(statement);
+      }
+      return { lookups: () => get.mock.contexts.filter(receiver => receiver === statement).length,
+        executions: () => readers.reduce((sum, reader) => sum + reader.mock.contexts.filter(receiver => receiver === statement).length, 0) };
+    },
+    restore() {
+      for (const statement of wrapped) Reflect.deleteProperty(statement, "all");
+      for (const reader of readers) reader.mockRestore();
+    },
+  };
 }
 
 type StartupFault = { coverage?: boolean; scan?: string; name?: string; replace?: string; sql: string };
@@ -95,9 +105,11 @@ function startupChecks(reads: readonly Read[], decode: ReturnType<typeof observe
   };
 }
 
-function countReads(reads: readonly Read[], rows: ReturnType<typeof observeRowDecodes>, schemas: ReturnType<typeof emptyCounts>) {
+function countReads(reads: readonly Read[], rows: ReturnType<typeof observeRowDecodes>, schemas: ReturnType<typeof emptyCounts>,
+  executions: ReturnType<typeof observeExecutions>) {
   const result = emptyCounts();
-  for (const read of reads) countStatement(result, read.sql, read.tables, read.executions());
+  for (const read of reads) countStatement(result, read.sql, read.tables, read.prepared ? 0 : 1);
+  countExecutions(result.executions, executions.readers, StatementSync);
   result.json = rows.columns.counts();
   result.parse = schemas.parse;
   result.safeParse = schemas.safeParse;
@@ -109,6 +121,7 @@ function observeReads(validations: RowValidations, repeat = false, fault?: Start
   const reads: Read[] = [];
   const rows = observeRowDecodes(decodeRunRow);
   const schemas = emptyCounts();
+  const executions = observeExecutions(repeat);
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
@@ -129,13 +142,13 @@ function observeReads(validations: RowValidations, repeat = false, fault?: Start
     const injected = fault?.scan && sql === `SELECT * FROM ${fault.scan} ORDER BY id`
       ? sql.replace(" ORDER BY", fault.sql + " ORDER BY")
       : invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
-    const read = trackRead(this, injected, prepareRead, repeat);
-    reads.push({ sql: injected, ...read, invariant, prepared: true });
-    return read.statement;
+    const { statement, tables } = prepareRead(this, injected);
+    reads.push({ sql: injected, tables, ...executions.track(this, injected, statement), invariant, prepared: true });
+    return statement;
   });
   validations.start(schemas);
   return {
-    ...rows, counts: () => countReads(reads, rows, schemas),
+    ...rows, counts: () => countReads(reads, rows, schemas, executions),
     ...startupChecks(reads, rows.decode),
     restore() {
       spy.mockRestore();
@@ -143,7 +156,7 @@ function observeReads(validations: RowValidations, repeat = false, fault?: Start
       validation.mockRestore();
       rows.restore();
       tags.restore();
-      for (const read of reads) read.restore?.();
+      executions.restore();
     },
   };
 }

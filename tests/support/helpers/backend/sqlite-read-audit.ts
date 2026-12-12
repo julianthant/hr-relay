@@ -152,7 +152,7 @@ function checkCommands(reads: readonly IndirectRead[], pauseIds: ReadonlySet<str
 type Sources = Map<StatementSync, ReadonlyMap<string, number>>;
 type Readers = readonly { mock: { contexts: readonly unknown[] } }[];
 
-function countExecutions(counts: Record<string, number>, readers: Readers, Statement: SQLite["StatementSync"], offsets: number[] = []) {
+export function countExecutions(counts: Record<string, number>, readers: Readers, Statement: SQLite["StatementSync"], offsets: number[] = []) {
   for (const [index, reader] of readers.entries()) {
     for (const statement of reader.mock.contexts.slice(offsets[index])) {
       assert.ok(statement instanceof Statement);

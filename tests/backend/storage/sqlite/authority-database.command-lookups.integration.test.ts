@@ -2,7 +2,7 @@ import { recordHistoricalRecover } from "../../../support/helpers/backend/record
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import type { ZodType } from "zod";
-import { fixtureCommands, lookupBudget, lookupRead, observeJournalLookups } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
+import { fixtureCommands, fixtureOrigins, lookupBudget, lookupRead, observeJournalLookups } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
 import { observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -104,7 +104,6 @@ it("reads continuation issuance for several runs without rescanning the journal 
     } finally { control.restore(); }
   }
 });
-
 async function settledRetriedDelegation() {
   const world = createDelegationExecutionWorld(childSettledObservationModules);
   cleanups.push(world.cleanup);
@@ -142,8 +141,11 @@ it("loads no candidates for a missing run and one origin per requested run acros
   cleanups.push(h.dispose);
   const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, eid)).envelope.runId);
   const journal = h.database.authority.lifecycleJournal;
+  using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+  const keys = fixtureOrigins(raw, ids);
   const origins = ids.map(id => journal.findRunOrigin(id));
   assert.ok(origins.every(origin => origin !== undefined));
+  assert.deepEqual(origins.map(origin => origin.commandId), keys);
   h.database.dashboard.summaryWorkflows();
   const missing = randomUUID(), observed = observeLookups();
   try {
@@ -155,7 +157,7 @@ it("loads no candidates for a missing run and one origin per requested run acros
       for (const [index, id] of ids.entries()) {
         const origin: ReturnType<typeof journal.findRunOrigin> = origins[index];
         assert.ok(origin);
-        const selection: Parameters<typeof observed.read>[1] = { commands: [origin.commandId], audits: [], runs: 1, candidates: 1 };
+        const selection: Parameters<typeof observed.read>[1] = { commands: [keys[index]], audits: [], runs: 1, candidates: 1 };
         assert.deepEqual(observed.read(() => journal.findRunOrigin(id), selection), origin);
         assert.deepEqual(observed.read(() => journal.findRunOrigin(id), { ...selection, runs: 0, candidates: 0 }), origin);
         assert.equal(observed.projections.length, index + 1);
@@ -168,7 +170,6 @@ it("loads no candidates for a missing run and one origin per requested run acros
     assert.equal(projection.get(missing, missing), undefined);
     assert.throws(() => observed.checkBudget(), /projection executions/u);
   } finally { observed.restore(); }
-  using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   const origin = origins[0];
   assert.ok(origin);
   for (const fault of ["discard audit", "repeat validation", "unused prepare", "row validation", "cache decode"] as const) {
@@ -186,7 +187,7 @@ it("loads no candidates for a missing run and one origin per requested run acros
             schema.parse(control.commandRow());
           }
           return value;
-        }, { commands: [origin.commandId], audits: [], runs: 1, candidates: 1 });
+        }, { commands: [keys[0]], audits: [], runs: 1, candidates: 1 });
         if (fault === "cache decode") assert.throws(read, /selected command decoders/u);
         else if (fault === "unused prepare" || fault === "row validation") assert.throws(read, /journal counters/u);
         else {
@@ -220,7 +221,6 @@ it("loads no candidates for a missing run and one origin per requested run acros
     } finally { control.restore(); }
   }
 });
-
 function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelegation>>["f"]) {
   const runId = f.run.envelope.runId;
   const { runResults, evidenceReceipts } = f.database.authority;
@@ -264,7 +264,8 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
   const { f, runs, manifests, retryIds, fixture } = await settledRetriedDelegation();
   const journal = f.database.authority.lifecycleJournal;
   const expected = lookupRead(journal, runs, manifests, retryIds);
-  const reference = lookupBudget(expected, fixture);
+  const reference = lookupBudget(fixture);
+  assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
   f.database.dashboard.summaryWorkflows();
   const observed = observeLookups(2);
   try {
@@ -284,7 +285,7 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
   checkRefreshedReceipt(f);
   using raw = new DatabaseSync(f.path, { readOnly: true });
   for (const refresh of [false, true]) {
-    const command = refresh ? expected.runs[0].refreshes[0] : expected.invocations[0];
+    const command: typeof expected.invocations[number] = refresh ? expected.runs[0].refreshes[0] : expected.invocations[0];
     assert.ok(command);
     const row = raw.prepare("SELECT * FROM commands WHERE id=?").get(command.commandId);
     assert.ok(row);
@@ -301,7 +302,7 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
     try {
       f.database.withAuthorityReadSnapshot(() => {
         f.database.dashboard.summaryWorkflows();
-        assert.throws(() => control.read(repeated, lookupBudget(duplicate, fixture).first), /selected command decoders/u);
+        assert.throws(() => control.read(() => assert.deepEqual(repeated(), duplicate), reference.first), /selected command decoders/u);
       });
     } finally { control.restore(); }
   }
@@ -322,12 +323,14 @@ it("reads archived and current lifecycle commands through the attached history i
   copy.database.authority.runs.enqueue(native);
   const lifecycle = new RunRecordService({ database: copy.database, clock: f.clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   let current = requireLifecycleApplied(lifecycle.pause({ commandId: randomUUID(), runId: native.envelope.runId, expectedVersion: native.version }));
-  current = requireLifecycleApplied(lifecycle.resumePaused({ commandId: randomUUID(), runId: native.envelope.runId, expectedVersion: current.version }));
+  const resumeId = randomUUID();
+  current = requireLifecycleApplied(lifecycle.resumePaused({ commandId: resumeId, runId: native.envelope.runId, expectedVersion: current.version }));
   const history = copy.database.history.dashboardHistory();
   const runs = [...archivedRuns, current];
   const journal = history.authority.lifecycleJournal;
   const expected = lookupRead(journal, runs, manifests, retryIds);
-  const reference = lookupBudget(expected, fixture, true);
+  const reference = lookupBudget(fixture, resumeId);
+  assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
   assert.ok(expected.runs.some(run => run.refreshes.length > 0) && expected.invocations.every(command => command !== undefined));
   assert.ok(expected.runs.at(-1)?.resume !== undefined);
   history.dashboard.summaryWorkflows();
@@ -384,7 +387,6 @@ it("keeps recovery issuance on the new run and respects exact resume versions", 
     assert.deepEqual(journal.findContinuationIssue(id, 1), creation);
   });
 });
-
 it("retains a command snapshot and refuses a peer's changed physical command in the next read", async () => {
   const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
   cleanups.push(h.dispose);
@@ -413,7 +415,6 @@ it("retains a command snapshot and refuses a peer's changed physical command in 
     peer.close();
   }
 });
-
 it("preserves parked gate rows, version bounds and invalid input refusals", async () => {
   const h = await sourceBoundHarness(mappedReadDescriptor(undefined, { gate: true }), sourceBoundReadStores);
   cleanups.push(h.dispose);

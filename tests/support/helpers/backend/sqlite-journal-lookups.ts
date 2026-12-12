@@ -81,6 +81,52 @@ function fixtureCandidates(database: DatabaseSync, runs: readonly LookupRun[], m
   return count;
 }
 
+export function fixtureOrigins(database: DatabaseSync, ids: readonly string[]) {
+  const origins = database.prepare(`SELECT id FROM commands WHERE family='run-lifecycle'
+    AND json_extract(request_json,'$.operation')='create' AND json_extract(outcome_json,'$.result.runId')=?`);
+  return ids.map(id => {
+    const rows = origins.all(id);
+    assert.equal(rows.length, 1);
+    const command = rows[0].id;
+    assert.ok(typeof command === "string");
+    return command;
+  });
+}
+
+function fixtureSelections(database: DatabaseSync, runs: readonly LookupRun[]) {
+  const rows = database.prepare(`SELECT id, target_id, json_extract(request_json,'$.operation') AS operation,
+    json_extract(request_json,'$.request.runId') AS requested, json_extract(request_json,'$.request.claim.claimGeneration') AS generation,
+    json_extract(request_json,'$.request.lifecycle.state') AS state, json_type(request_json,'$.request.lifecycle.currentNodeId') AS node,
+    json_extract(outcome_json,'$.result.runId') AS result, json_extract(outcome_json,'$.result.kind') AS kind,
+    json_type(outcome_json,'$.result.continuation') AS continuation, json_extract(outcome_json,'$.result.appliedVersion') AS version
+    FROM commands WHERE family='run-lifecycle' ORDER BY version DESC`).all();
+  const repeated: string[] = [], cached: string[] = [], audits: string[] = [];
+  for (const run of runs) {
+    const id = run.envelope.runId;
+    const issued = rows.filter(row => row.result === id && row.kind === "run" && ["create", "retry", "recover"].includes(String(row.operation)));
+    const claim = rows.filter(row => row.target_id === id && row.generation === run.claimGeneration);
+    const owner = claim.find(row => row.operation === "worker-transition" && row.state === "running" && row.node === "text"
+      && typeof row.version === "number" && row.version <= run.version);
+    const admission = claim.filter(row => row.operation === "delegation-admission");
+    const requests = rows.filter(row => row.requested === id);
+    const refreshes = requests.filter(row => row.operation === "delegation-refresh");
+    for (const row of [...issued, ...admission, ...refreshes, ...(owner ? [owner] : [])]) {
+      assert.ok(typeof row.id === "string");
+      repeated.push(row.id);
+    }
+    const continuation = issued.find(row => row.continuation === "object");
+    if (continuation) {
+      assert.ok(typeof continuation.id === "string");
+      audits.push(continuation.id);
+    }
+    for (const row of requests.filter(entry => entry.operation === "delegation-invocation")) {
+      assert.ok(typeof row.id === "string");
+      cached.push(row.id);
+    }
+  }
+  return { repeated, cached, audits, runs: runs.length };
+}
+
 export function fixtureCommands(database: DatabaseSync, runs: readonly LookupRun[], retryIds: readonly string[],
   manifests: readonly { manifestId: string }[]) {
   const invocation = database.prepare(`SELECT id FROM commands WHERE family='run-lifecycle'
@@ -102,31 +148,22 @@ export function fixtureCommands(database: DatabaseSync, runs: readonly LookupRun
   });
   const pause = database.prepare("SELECT id FROM commands WHERE id=?");
   const pauses = commands.map(id => lifecycleCommandId("delegation-manual-pause", id)).filter(id => pause.get(id) !== undefined);
-  return { commands, pauses, invocations, candidates: fixtureCandidates(database, runs, manifests) };
+  return { ...fixtureSelections(database, runs), commands, pauses, invocations, candidates: fixtureCandidates(database, runs, manifests) };
 }
 
-export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: ReturnType<typeof fixtureCommands>, archive = false) {
-  const repeated = [...fixture.commands];
-  const cached = [...fixture.pauses, ...fixture.invocations];
-  const audits = new Set<string>(fixture.pauses);
-  let bindings = fixture.commands.length + fixture.pauses.length;
-  for (const run of expected.runs) {
-    for (const audit of [run.resume, run.continuation]) {
-      if (audit === undefined) continue;
-      bindings++;
-      repeated.push(audit.request.commandId);
-      audits.add(audit.request.commandId);
-    }
-    for (const command of [run.origin, run.gate, run.cancellation, run.owner, ...run.refreshes, ...run.admissions]) {
-      if (command !== undefined) repeated.push(command.commandId);
-    }
-    for (const command of run.invocations) cached.push(command.commandId);
+export function lookupBudget(fixture: ReturnType<typeof fixtureCommands>, resumeId?: string) {
+  const archive = resumeId !== undefined, resumes = Number(archive);
+  const auditLookups = [...fixture.audits, ...fixture.pauses];
+  const repeated = [...fixture.commands, ...fixture.repeated, ...fixture.audits];
+  if (resumeId !== undefined) {
+    repeated.push(resumeId, resumeId);
+    auditLookups.push(resumeId, resumeId);
   }
-  assert.deepEqual(expected.invocations.map(command => command?.commandId), fixture.invocations);
-  const resumes = expected.runs.filter(run => run.resume !== undefined).length;
+  const cached = [...fixture.pauses, ...fixture.invocations, ...fixture.cached];
+  const bindings = fixture.commands.length + auditLookups.length;
   return {
-    first: { commands: [...repeated, ...cached], audits: [...audits], bindings, archive, resumes, runs: expected.runs.length,
-      manifests: fixture.invocations.length, candidates: fixture.candidates + Number(archive), pauses: fixture.commands.length },
+    first: { commands: [...repeated, ...cached], audits: [...new Set(auditLookups)], bindings, archive, resumes, runs: fixture.runs + resumes,
+      manifests: fixture.invocations.length, candidates: fixture.candidates + resumes, pauses: fixture.commands.length },
     second: { commands: repeated, audits: [], bindings, runs: 0, candidates: 0, resumes, pauses: fixture.commands.length - fixture.pauses.length },
   };
 }
