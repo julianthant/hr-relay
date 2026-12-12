@@ -23,7 +23,6 @@ afterEach(cleanup);
 
 type FenceSpan = Extract<ExecutorSpanEvent, { t: "transaction.fenced" }>;
 
-/** A worker-claimed run whose UNKNOWN write was settled by an authenticated read-only recheck; `extra` spans join the timeline before it moves to schema 22. */
 async function recovered(extra: (fence: FenceSpan) => readonly unknown[] = () => []) {
   const h = await roundTrip(); await h.park();
   const intent = parkedIntent(h.database);
