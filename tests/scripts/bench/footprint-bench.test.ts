@@ -122,6 +122,13 @@ Auxiliary data:
     }],
   });
 
+  it("rejects incomplete trials before calculating spread", () => {
+    const trial = browserTrial(0, 0, 0, 0);
+    expect(footprintRepeatability([trial, trial, trial]).passed).toBe(true);
+    expect(() => footprintRepeatability([trial, trial, { ...trial, samples: [] }])).toThrow("footprint-sample-missing");
+    expect(() => footprintRepeatability([])).toThrow("footprint-sample-missing");
+  });
+
   it("passes repeatability when only RSS and startup drift", () => {
     const result = footprintRepeatability([browserTrial(100, 200, 100), browserTrial(120, 400, 100), browserTrial(140, 600, 100)]);
     expect(result.passed).toBe(true);

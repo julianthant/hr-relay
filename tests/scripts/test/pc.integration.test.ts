@@ -138,6 +138,38 @@ describe("full-suite run command", () => {
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
+  it("refuses an empty suite before a child can report success", async () => {
+    const f = fixture();
+    const run: PcHost["run"] = async (program, args, env) => {
+      const code = await f.host.run(program, args, env);
+      const listing = args.find(arg => arg.startsWith("--json="));
+      if (listing) writeFileSync(listing.slice("--json=".length), "[]");
+      return code;
+    };
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(2);
+    expect(existsSync(f.resultFile)).toBe(false);
+    expect(f.commands.flat()).not.toContain("--vitest-report");
+  });
+
+  it("refuses a nonzero child exit despite a green report", async () => {
+    const f = fixture();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const run: PcHost["run"] = async (program, args, env) => {
+      const code = await f.host.run(program, args, env);
+      return args.includes("--vitest-report") ? 7 : code;
+    };
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stderr.mock.calls.join("")).toContain("Vitest exited 7 with 0 red file(s)");
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("keeps a real Vitest collection error in the failed file receipt", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: 'throw new Error("collection failed before registration");' });
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files[0]).toMatchObject({ status: "fail", error: expect.stringContaining("collection failed before registration") });
+  });
+
   it("reports the original error from a real nested Vitest hook failure", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `describe("outer suite", () => {

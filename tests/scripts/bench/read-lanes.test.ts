@@ -168,6 +168,17 @@ const startupRun = {
   rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
 };
 
+it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and accepts measured zero", field => {
+  const run = { ...startupRun, readyMs: 0, addedRssBytes: 0 };
+  expect(summarizeShape("A", [run]).verdict).toBe("pass");
+  Reflect.deleteProperty(run, field);
+  expect(() => summarizeShape("A", [run])).toThrow(field);
+});
+
+it("rejects exhausted G2 sampling", () => {
+  expect(() => summarizeShape("A", [])).toThrow("read-lanes-startup-samples-missing");
+});
+
 it.each([
   { name: "at every limit", over: {}, limiters: [] },
   { name: "over ready time and added RSS", over: { readyMs: 5_001, addedRssBytes: 350 * 1024 * 1024 + 1 }, limiters: ["ready-time", "added-rss"] },

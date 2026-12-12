@@ -37,6 +37,15 @@ it("refuses a profile whose child node is missing", () => {
     .toThrow("checkpoint-profile-child-missing");
 });
 
+it("refuses a missing CPU time delta while retaining a measured zero", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, timeDeltas: [0] })).toThrow("checkpoint-profile-delta-missing");
+  expect(topInclusive(parseCpuProfile({ ...cpuProfile, samples: [2], timeDeltas: [0] }), { checkout })[0]?.ms).toBe(0);
+});
+
+it("refuses a trace that exhausted its chunks without samples", () => {
+  expect(() => parseTraceProfile([{ name: "Profile", args: { data: { startTime: 1 } } }])).toThrow("checkpoint-trace-profile-missing");
+});
+
 it("reads the busiest sampled thread from trace events", () => {
   const chunk = (id: string, samples: number[], timeDeltas: number[], named: string) => ({ name: "ProfileChunk", id, pid: 7, args: { data: {
     cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }, { id: 2, parent: 1, callFrame: frame(named, "http://127.0.0.1:4000/assets/app.js") }], samples },
