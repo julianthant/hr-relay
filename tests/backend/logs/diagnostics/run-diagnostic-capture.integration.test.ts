@@ -155,7 +155,7 @@ describe("diagnostic values at capture", () => {
 
 describe("the failure and its bundle land together", () => {
   for (const rollback of [false, true]) it(`settles diagnostic bundle with failure (rollback=${String(rollback)})`, async () => {
-    const { database, deps, artifacts, claimed } = await failureFixture();
+    const { database, deps, artifacts, claimed, workerId } = await failureFixture();
     assert.equal(claimed.state, "claimed");
     if (claimed.state !== "claimed") return;
 

@@ -578,7 +578,7 @@
       "rule": "account-email",
       "sha256": "3c5f3f82d622503ce5ac3b4358c11e40dc5b7399663e6c64693424d913b0f299",
       "paths": [
-        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"
+        "tests/backend/profiles/onboarding-recovery-fixture.ts"
       ]
     },
     {
@@ -800,7 +800,7 @@
       "rule": "account-email",
       "sha256": "bd5711e9d67509b5ca0ed774aeaa283b01873fd91023a3a2aad0246ba9d12a50",
       "paths": [
-        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"
+        "tests/backend/profiles/onboarding-recovery-fixture.ts"
       ]
     },
     {
@@ -972,6 +972,7 @@
         "tests/backend/systems/crm/driver/hire-operation.integration.test.ts",
         "tests/backend/systems/crm/driver/hire-operation.test.ts",
         "tests/backend/systems/crm/driver/idocs-operation.integration.test.ts",
+        "tests/backend/systems/crm/driver/interpreter-page.ts",
         "tests/backend/systems/crm/driver/interpreter.current.test.ts",
         "tests/backend/systems/crm/driver/interpreter.integration.test.ts",
         "tests/backend/systems/crm/driver/interpreter.test.ts",

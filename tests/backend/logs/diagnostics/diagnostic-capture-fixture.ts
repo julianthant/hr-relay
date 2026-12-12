@@ -142,5 +142,5 @@ export async function failureFixture() {
     workerId: workerId,
     now: clock.now().toISOString(),
   });
-  return { database, deps, artifacts, claimed };
+  return { database, deps, artifacts, claimed, workerId };
 }
