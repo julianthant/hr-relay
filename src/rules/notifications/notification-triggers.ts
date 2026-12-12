@@ -1,4 +1,3 @@
-/** The pure projection from a durable server-side event onto the ONE notification row it owns; the trigger set is closed, so a concern that is not on the list is a new decision. */
 import { z } from "zod";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import {
@@ -19,17 +18,15 @@ import { operatorFailureSentence } from "../../models/failures/error-catalog.js"
 import { NotificationRecordSchema, NotificationTriggerSchema, type NotificationPark, type NotificationStandingSources } from "../../models/notifications/notifications.js";
 import type { RunLifecycle } from "../../models/run/record.js";
 import { sha256Hex } from "../validation/sha256.js";
+export const StorageHealthStateSchema = z.enum(["degraded", "failed"]);
 
-/** The enumerated concerns — storage degradation, stalled lease/outbox, failed backup — and a concern that is not on this list is not a notification. */
 export const StorageHealthConcernSchema = z.enum([
   "disk-space",
   "wal-growth",
-  "integrity-check",
   "backup",
   "outbox-stalled",
   "lease-stalled",
 ]);
-
 export const BackfillGapTriggerEventSchema = z.strictObject({
   kind: z.literal("backfill-gap"),
   detector: z.literal("server-resume"),
@@ -90,7 +87,7 @@ export const NotificationTriggerEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("storage-degraded"),
     concern: StorageHealthConcernSchema,
-    state: z.enum(["degraded", "failed"]),
+    state: StorageHealthStateSchema,
     diagnosticFingerprint: FingerprintSchema,
   }),
   z.strictObject({
@@ -115,7 +112,6 @@ export const NotificationProjectionSchema = z.strictObject({
 });
 type NotificationProjection = z.infer<typeof NotificationProjectionSchema>;
 
-/** The identity two firings share when they are "the same trigger": domain separated and versioned, so a later identity change is a visible migration. */
 export function deriveNotificationDedupeFingerprint(input: unknown): string {
   const event = NotificationTriggerEventSchema.parse(input);
   const identity = ((): Record<string, string> => {
@@ -127,8 +123,6 @@ export function deriveNotificationDedupeFingerprint(input: unknown): string {
         return { kind: event.kind, runId: event.runId, gateId: event.gateId };
       case "write-parked":
         return { kind: event.kind, runId: event.runId, writeIntentId: event.writeIntentId };
-      // Class-level, deliberately NOT run-scoped: the alert is "this failure
-      // keeps happening", which is exactly one inbox item however many runs hit it.
       case "repeating-failure":
         return { kind: event.kind, failureFingerprint: event.failureFingerprint };
       case "storage-degraded":
@@ -155,7 +149,6 @@ export function deriveNotificationDedupeFingerprint(input: unknown): string {
   ));
 }
 
-/** The ratified routing, re-checked by the durable record, so a wrong channel here fails at the boundary too. */
 export function projectNotificationTrigger(input: unknown): NotificationProjection {
   const event = NotificationTriggerEventSchema.parse(input);
   const projection = ((): Omit<NotificationProjection, "dedupeFingerprint"> => {
@@ -264,7 +257,6 @@ export const NotificationDeliverabilitySchema = z.discriminatedUnion("state", [
 ]);
 type NotificationDeliverability = z.infer<typeof NotificationDeliverabilitySchema>;
 
-/** Snooze suppresses DELIVERY and nothing else; read state is not consulted, and there is no arm that could return "do not record it". */
 export function notificationDeliverability(recordInput: unknown, nowInput: unknown): NotificationDeliverability {
   const record = NotificationRecordSchema.parse(recordInput);
   const now = Date.parse(IsoInstantSchema.parse(nowInput));
@@ -275,20 +267,17 @@ export function notificationDeliverability(recordInput: unknown, nowInput: unkno
   return NotificationDeliverabilitySchema.parse({ state: "deliverable" });
 }
 
-/** The gate or parked write this lifecycle holds. */
 function lifecyclePark(lifecycle: RunLifecycle): NotificationPark | undefined {
   return lifecycle.state === "parked-gate" ? { trigger: "gate-waiting", id: lifecycle.gateId }
     : lifecycle.state === "parked-write" ? { trigger: "write-parked", id: lifecycle.writeIntentId } : undefined;
 }
 
-/** The gate or parked write a notice's latest publication names. */
 function publicationPark(source: { event: unknown } | undefined): NotificationPark | undefined {
   const event = source === undefined ? undefined : NotificationTriggerEventSchema.parse(source.event);
   return event?.kind === "gate-opened" ? { trigger: "gate-waiting", id: event.gateId }
     : event?.kind === "write-parked" ? { trigger: "write-parked", id: event.writeIntentId } : undefined;
 }
 
-/** Standing reads from authority: the linked run's lifecycle, the gate, write or storage concern of the row's latest publication and that concern's health. */
 export function notificationStandingSources(repositories: {
   runs: { get(runId: string): { lifecycle: RunLifecycle } | undefined };
   notificationPublications: { latest(notificationId: string): { event: unknown } | undefined };

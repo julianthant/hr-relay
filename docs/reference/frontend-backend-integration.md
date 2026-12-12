@@ -141,7 +141,7 @@ resolved at its owning contract before workflow execution.
 | --- | --- | --- | --- |
 | Choose and follow a workflow | Catalog capability → day/run snapshot → ordered events. Select exact run/attempt; issue only served action descriptors. | Authoritative run identity, status and revision come from the service. Local overlays must settle against the original command; refused/unknown results cannot invent success. | `tests/dashboard/surfaces/workflows/workflow-catalog-model.test.ts`, `tests/dashboard/app/commands/command-dispatch.test.ts`, and `tests/dashboard/client/subscriptions/subscription.test.ts`. |
 | Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; uncertain recovery reads the original operation. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-launch-recovery.integration.test.ts`. |
-| Inspect a log or act on a decision | Ordered steps, observations and evidence → Review/Resolve/View failure shortcut. Target the exact decision entry and visibly focus it inside Logs after clearing search. Served OCR Review opens the shared Records body through the route owner; served Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Shortcuts never approve or resolve. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `run-header-model.test.ts`, `log-panel-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
+| Inspect a log or act on a decision | Ordered steps, observations and evidence → the decision card in the log holds the actions; the run header carries none. Served OCR Review opens the shared Records body through the route owner; served Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `log-panel-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
 | Correct OCR and match a person | Immutable source/page identity + editable extracted fields + included records → approve the reviewed input. Spreadsheet bindings supply canonical fields for matching; unresolved identity needs Person Lookup or operator resolution. | Bind approval to exact source, corrected record set and revision. Multiple/no matches remain explicit; never select a plausible identity silently. Approved inputs are immutable; parent/child joins and independent outcomes remain visible. Match policy belongs to the intake owner. | `spreadsheet-fields-model.test.ts`; OCR record/toolbar browser specs. |
 | Replace extraction or a reading step with manual input | PDF `ocrMode` selects extraction or manual review and retains the delegated review gate. | Persist mode and declared manual values in the accepted plan with their schema and provenance. The review binds corrections and selected membership to its exact source and revision. | `start-plan-contract.test.ts`, `workflow.manual-entry.integration.test.ts` under `tests/workflows/emergency-contact/`, and `review.test.ts`. |
 | Import, read and update a roster | Worker import → choose header/columns → optional canonical field bindings → register copy. Workflow readers use field IDs, not display labels or column positions. | Preserve source/header/column provenance, mapping revision and stable row identity. Persist only selected data. Refuse duplicate bindings; show canonical value issues while retaining original library cells. Workflow execution validates rows through canonical coercers and the workflow schema; invalid typed patches refuse atomically. A workflow roster update needs the owning workflow's confirmed outcome and required approval; reconcile unknown outcomes before retry. Library changes and workflow writes use their respective backend owners. | `spreadsheet-mock-model.test.ts`, `spreadsheet-column-import-model.test.ts`, `spreadsheet-fields-model.test.ts`, `spreadsheet-editor-model.test.ts`. |
@@ -187,7 +187,7 @@ field membership and discriminated states. The client checks identity as well as
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
-| Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]` |
+| Day events | `subscriptions/subscription.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
 storage, and readiness. `DashboardDayWire` carries the selected day's queue,
@@ -240,6 +240,11 @@ the BFF serves them outside the tab's latest-wins read slots: a readback read or
 replaces a foreground read, and a foreground read never replaces a readback read. Any other read
 failure, a read past its deadline and a state that still does not match leave the command
 uncertain.
+
+Sessions, Account, Settings and person preferences give each command readback attempt three seconds.
+The attempt passes its cancellation signal to the client request. When it expires, the request is
+aborted and readback continues on its existing wait schedule. An expired read contributes no new
+value. Sessions applies the same deadline to direct day and worker command result reads.
 
 The review projection supplies edit availability and the current approval-gate target. The shared
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
@@ -411,8 +416,25 @@ Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
 Other stream transport reports name the `dashboard-day` and optional `run` topic kinds, with the HTTP status when one arrived.
 
+A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
+`monthCountsPending: true` and carries an empty `payload.monthCounts` while the counts are pending.
+Reading past that snapshot starts the full month-count proof. The stream sends the result in a
+later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
+reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
+the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
+subscription supplies month counts in its first snapshot.
+
+The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
+`onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
+`change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
+after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
+month counts, so the pending state has no visible placeholder.
+
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
-topics, never patched. A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
+topics, never patched. A Settings or notification list read still pending when the first day
+snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
+an unavailable row and retries while the connection is owed the value.
+A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
 error the route would have answered. The row rides every envelope that carries the run's queue row,

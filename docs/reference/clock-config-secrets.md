@@ -90,7 +90,7 @@ Every group except `paths` has contract defaults. `ConfigPathsSchema` requires n
 The browser-safe schema imports no Node filesystem implementation. Runtime defaults belong to
 `runtime-paths.ts`, rather than a browser stub or polyfill.
 
-`SETTINGS_CATALOG` is a parsed, recursively frozen 79-row registry. Each row names its `key`,
+`SETTINGS_CATALOG` is a parsed, recursively frozen 80-row registry. Each row names its `key`,
 `schema`, `defaultKind`, `editability`, `sensitivity`, `restartScope`, `sourceClass`, and consumers.
 The active source classes are `ordinary-settings`, `protected-store`, `derived-host`, and
 `runtime-isolation`. The catalog validates source and sensitivity pairings, unique keys, and the
@@ -506,11 +506,16 @@ state. For an admitted stopped seed, the backend copies the databases and their 
 private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
 Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
 The preview folds archived spans and retained timeline rows, and serves log search in its own
-process. It also serves profile state, shell bootstrap, the event stream and Preflight. It
-mounts no write route, so it cannot write the store, read a credential, start a browser or start a
-run. Preflight reports sign-in as missing.
+process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
+Account, the workbook library, Explorer, the assistant, notification status and rerun values. It
+reads the seed profile's test keychain, so Account shows UCPath fields as Not set and an empty
+Duo list, and ChatGPT as signed out. Pending Duo maintenance holds the Account read and stays
+pending on the seed. The preview refuses workbook imports before reading the request body.
+It mounts no route that writes the store, starts a browser or starts a run. Preflight reports
+sign-in as missing.
 
-The preview constructs no credential store, browser or worker.
+The preview section reads construct credential stores for that keychain. They construct no browser
+or worker.
 `tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
 code reached during startup. A plain call reaches the function in its own module, or the export of
 the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the
@@ -716,12 +721,12 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
-The supported READY bound-profile upgrade sources are schemas 8 through 60, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
+The supported READY bound-profile upgrade sources are schemas 8 through 62, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
 
 Each schema bump moves the previous current version into `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`
 and adds its forward migration. The version-list and migration tests check that these stay aligned.
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 61` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 63` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -750,9 +755,19 @@ version's promoted revision. Stores with the published schema 59 or 60 receive a
 An early layout containing `workbook_run_versions` at schema 59 or 60 fails native schema admission
 with `authority-native-schema-shape-mismatch`.
 
+Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
+notifications whose publication event carries that concern. Stopped upgrade and backup inspection
+validate the published predecessor records before cleanup. The dashboard health pass skips the
+active database integrity scan. Startup still repairs SQLite damage from the newest verified
+backup without a dashboard notice.
+
+Schema 63 adds the Open assistant keyboard binding to retained settings snapshots and moves
+settings initialization records to the new settings schema. The conversion preserves saved overrides
+and leaves Open assistant unassigned where another action already uses Command-J.
+
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
-Stopped inspection recognizes schemas 1 through 60 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
+Stopped inspection recognizes schemas 1 through 62 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.
 The native layout includes the pause scalar and its JSON-equality triggers, plus immutable OCR source uploads, review revisions and approved snapshots. The forward v18 migration adds library catalogue state, immutable named snapshots and action receipts under the same verified-backup upgrade boundary. The v19 guard checks every captured workbook reference in runs and retained start plans, including terminal runs and consumed plans, against the current derived output-schema hash. A mismatch refuses with `workbook_reference_schema_upgrade_unproved` before migration effects and preserves retained references, proofs and the source schema; it never rehashes or rebinds evidence. The v27 migration moves the assistant effort preference to light|medium|high|xhigh|max: a stored `low` becomes `light` in the preference, its commands (request digest recomputed) and their audits, with the audit and preference triggers dropped and recreated around the conversion. The v29 migration drops the empty `assistant_grants` table; a store that still holds a grant, an assistant action, or a command or audit carrying `assistantPermission` refuses the upgrade with `assistant-grant-history-unsupported` and keeps its version. The v30 migration marks every library state and recorded library action result unpinned with no manual tags, with the action-journal update trigger dropped and recreated around the conversion; stopped inspection of an earlier store reads its states as unpinned and untagged. The v31 migration adds the `authority_changes` log, the `run_references` link from JSON run ids to their source rows, their capture triggers and the indexes the scoped store check reads through; it backfills the links and rewrites no existing row. The v35 migration adds the assistant send shortcut (`preferences.sendShortcut`, `enter` by default) to every stored settings snapshot and moves settings rows, settings-initialization commands and their audits to the current settings schema, with the snapshot and audit triggers dropped and recreated around the conversion; stopped inspection of an earlier store reads its settings rows through the same conversion. The v36 migration adds a nullable `sync_json` column to `workbook_library_state` holding the last finished SharePoint sync of each entry (its link, finish time, result and failure catalog code); every existing row starts with no recorded sync, and stopped inspection of an earlier store validates no sync record.
 
@@ -829,6 +844,10 @@ purpose from that same exclusive machine and registered runtime claim. Issuance 
 source binding, anchored key/erasure-head evidence, fixed control and physical ancestry, and the
 shared all-stopped process/resource/copy inventory. The READY-only issuer defers its two exact
 storage readers and revalidates custody after each await; the setup issuer remains synchronous.
+The inventory proves retained backups by manifest membership: each manifest parses and binds this
+profile and source, and its backup and log files are private, single-link and of the recorded size.
+It does not re-read retained backup content. The new pre-migration backup and its readback are fully
+verified, and automatic repair verifies each candidate's content and restores the newest one that verifies.
 This purpose admits original-source inspection, its own verified authority backups, and the finite
 upgrade from that exact source to the current schema only. It cannot initialize a profile, read credentials, open ordinary runtime storage,
 grant generic writes/exclusive authority, delegate nested copies, or admit an in-memory database.
@@ -1255,7 +1274,7 @@ then uses current registry readers and sign-up creates a fresh private profile. 
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 
-Backups are automatic. After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. A new backup is inspected once, its final bytes are hashed once against that inspection, and its manifest is published last, so a backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Replay refuses changed bytes and accepts an already removed copy as a valid prefix. The record disappears only after copy deletion and directory sync.
+Backups are automatic. After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Replay refuses changed bytes and accepts an already removed copy as a valid prefix. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the sign-in-independent backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 

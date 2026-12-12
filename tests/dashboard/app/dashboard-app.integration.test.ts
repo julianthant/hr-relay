@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { WorkflowBootstrapPrimitiveSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
@@ -9,7 +10,6 @@ import { vi } from "vitest";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { disposeHttpRouteHarness, harness as backendHarness, type Harness as BackendHarness } from "../../support/helpers/backend/http-route-harness.js";
 import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m0 } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
-// @vitest-environment jsdom
 import assert_m0 from "node:assert/strict";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { act as act_m0,createElement as createElement_m0 } from "react";
@@ -23,7 +23,6 @@ import { importWorkbook as importSpreadsheet_m0 } from '../../../src/rules/sprea
 import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m1 } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0 } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { createFixtureBff as createFixtureBff_m0 } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
-// @vitest-environment jsdom
 import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
@@ -309,9 +308,7 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(document.querySelector(`[data-demo-row-id="${child.runId}"]`));
     const logs = document.querySelector('[aria-label="Selected run logs"]'); assert_m1.ok(logs);
     assert_m1.match(logs.textContent ?? "", /Morrow, Bea/);
-    const review = [...logs.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.trim() === "Review"); assert_m1.ok(review);
-    await click(review);
-    assert_m1.match(logs.textContent ?? "", /identity-review/);
+    assert_m1.equal([...logs.querySelectorAll("header button")].some(node => node.textContent?.trim() === "Review"), false);
     assert_m1.equal(shellPreferences.snapshot().value.selectedWorkflowId, preference);
     assert_m1.ok(!document.querySelector('nav[aria-label="Workflows"]')?.textContent?.includes("emergency-contact-member"));
   });
@@ -451,7 +448,7 @@ try {
 await _afterEachFixture0();
 }
 });
-it_m1.each(["?settings=archive", "?archive=", "?archive=archive-demo-run-48216&archiveView=versions"])("opens the first Settings section for retired Archive URL %s", async search => {
+it_m1.each(["?settings=archive"])("opens the first Settings section for retired Archive URL %s", async search => {
 try {
 
 

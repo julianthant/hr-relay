@@ -1,5 +1,5 @@
 import type { WorkerActivity } from "../../../../../src/backend/runtime/workers/worker-messages.js";
-import { runningWorkerView } from "../../backend/fake-worker-port.js";
+import { openWorkerBrowser, runningWorkerView } from "../../backend/fake-worker-port.js";
 import { createBoundProfileFixture } from '../../admission-fixture.js';
 import { retainAuthoritySourceClosure } from '../../../../../src/backend/storage/source-closure.js';
 
@@ -189,7 +189,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
         runStateFacts: database.authority.runStateFacts,
         listWorkerSlots: () => database.authority.workerSlots.list(),
         listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
-        workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity })]; }),
+        workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity, browsers: [openWorkerBrowser(slot)] })]; }),
         listWorkerPools: () => database.authority.workerPools.list(),
         listRunBatches: () => database.authority.runSessions.list(),
         getRunBatch: (id) => database.authority.runSessions.get(id),

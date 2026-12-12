@@ -1,4 +1,4 @@
-import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../../models/failures/error-catalog.js";
+import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
@@ -27,24 +27,18 @@ export type SessionWorker = Readonly<{
   timeline?: readonly SessionNode[];
   problem?: string;
   note?: string;
-  /** Shown in the browser area when no session row applies; the default is "No browser sessions open". */
   browsersNote?: string;
-  /** `name` is the full system name when `label` is a nickname. */
   browsers: readonly Readonly<{ id: string; label: string; name?: string; state: SessionBrowserState; reason?: string }>[];
 }>;
-/** `stale` marks workers held from the last loaded day while another day loads: shown, but no command or idle refresh may use them. */
 export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string; diagnostic?: unknown }>;
 export function sessionsUnavailable(diagnostic?: unknown): SessionsViewState {
   return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("SESSIONS_UNAVAILABLE", {})).text,
     ...(diagnostic === undefined ? {} : { diagnostic }) };
 }
-/** One plain sentence for why a worker is not running; a deliberate stop is not an error. */
-const SETTLED_LINE: Readonly<Record<NonNullable<WorkerCardWire["stopReason"]>, string>> = { operator: "You stopped this worker.", shutdown: "Relay shut down.", crashed: "Worker stopped unexpectedly.", "not-started": "Worker didn't start.", "setup-refused": "Worker setup stopped." };
 export const SESSION_STATE_LABELS: Readonly<Record<SessionWorkerState, string>> = {
   running: "Running", starting: "Starting", idle: "Idle", waiting: "Waiting", paused: "Paused", stopped: "Stopped", failed: "Failed", unavailable: "Unavailable",
 };
-/** Chips never wrap: a long system name gets a nickname. */
 const SYSTEM_NICKNAME: Readonly<Record<string, string>> = { servicenow: "SNow", sharepoint: "SP" };
 const systemLabel = (system: keyof typeof SYSTEM_NAME) => SYSTEM_NICKNAME[system] === undefined ? { label: SYSTEM_NAME[system] } : { label: SYSTEM_NICKNAME[system], name: SYSTEM_NAME[system] };
 const UNAVAILABLE_LINE: Readonly<Record<UnavailableWorkerCard["availability"]["reason"], string>> = {
@@ -52,7 +46,6 @@ const UNAVAILABLE_LINE: Readonly<Record<UnavailableWorkerCard["availability"]["r
   "worker-browser-closure-or-health-unavailable": "Relay can't confirm this worker's browsers.", "worker-current-run-authority-unavailable": "Relay can't read this worker's run.",
   "worker-lifetime-unavailable": "Relay can't read how long this worker ran.", "worker-current-phase-unavailable": "Relay can't read what this worker is doing.", "worker-card-unavailable": "Relay can't read this worker right now.",
 };
-/** The top line when no step or live message is served, so the step block always has one. */
 const RUNLESS_LINE: Readonly<Record<WorkerCardWire["state"], string>> = {
   idle: "Ready for the next run", starting: "Preparing worker", waiting: "Preparing worker", paused: "Paused between runs", running: "Run in progress", failed: "Last step unknown",
 };
@@ -87,9 +80,8 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
   for (const card of day.workerCards) {
     const registration = catalog.find(entry => entry.id === card.workflowId);
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.workflowId });
+    if (card.browsers.length === 0) continue;
     const currentRun = card.currentRun;
-    const settled = card.state === "failed";
-    if (settled && currentRun.state !== "present" && (card.stopReason === "operator" || card.stopReason === "shutdown" || card.stopReason === "crashed")) continue;
     const lastRun = card.lastRun?.state === "present" ? card.lastRun : undefined;
     const runId = currentRun.state === "present" ? currentRun.runId : undefined;
     const row = runId === undefined ? undefined : day.queueSurfaces.find(run => run.runId === runId && run.workflowId === card.workflowId);
@@ -100,28 +92,20 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
       : row.pipeline.some(step => step.state === "skipped" || step.state === "cancelled") ? TIMELINE_REASON["timeline-incompatible"] : undefined;
     const atStep = (step: QueueSurfaceWire["pipeline"][number]) => step.state === "active";
     const timeline: SessionNode[] | undefined = timelineUnavailable === undefined ? row?.pipeline.map(step => ({ id: step.id, label: step.label,
-      state: step.state === "done" ? "completed" : step.state === "blocked" ? "waiting" : atStep(step) && (card.state === "paused" || settled && card.stopReason !== "crashed") ? "paused"
-        : atStep(step) && settled ? "failed"
+      state: step.state === "done" ? "completed" : step.state === "blocked" ? "waiting" : atStep(step) && card.state === "paused" ? "paused"
         : atStep(step) ? "active" : step.state === "failed" ? "failed" : "pending" })) : undefined;
     const seconds = workerElapsedSeconds(card, nowIso);
     const browserView = workerBrowserView(card);
     const stepLabel = row?.pipeline.find(step => atStep(step) || step.state === "blocked" || step.state === "failed")?.label;
-    const failureLine = card.failureCode === undefined ? undefined : operatorFailureSentence(card.failureCode);
-    const setupProblem = card.stopReason === "setup-refused" ? failureLine : undefined;
-    const settledLine = card.stopReason === undefined ? undefined : failureLine ?? SETTLED_LINE[card.stopReason];
-    // A settled worker whose run left the day says what happened in the top line and why the step is unknown below the bar.
-    const recordGone = settled && row === undefined;
-    const problem = recordGone ? failureLine ?? "Its run is no longer on record." : settledLine ?? (card.state === "idle" && lastRun?.outcome !== undefined ? LAST_RUN_LINE[lastRun.outcome] : undefined);
-    const state = card.state === "failed" && (card.stopReason === "operator" || card.stopReason === "shutdown") ? "stopped" : card.state;
+    const problem = card.state === "idle" && lastRun?.outcome !== undefined ? LAST_RUN_LINE[lastRun.outcome] : undefined;
     const note = workerDirectiveNote(card) ?? (card.waitingActivity === undefined ? undefined : WAITING_LINE[card.waitingActivity]);
     workers.push({ id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.workflowId, workflow: registration.label,
-      authority: card, state,
+      authority: card, state: card.state,
       ...(row === undefined ? {} : { subject: row.title }),
-      action: recordGone ? card.stopReason === undefined ? RUNLESS_LINE.failed : SETTLED_LINE[card.stopReason] : settled ? stepLabel ?? "Last step unknown" : row?.liveMessage.state === "present" ? row.liveMessage.value : stepLabel
-        ?? RUNLESS_LINE[card.state],
+      action: row?.liveMessage.state === "present" ? row.liveMessage.value : stepLabel ?? RUNLESS_LINE[card.state],
       ...(card.state === "idle" ? {} : { elapsed: formatDuration(seconds) }),
       ...(timeline === undefined ? { timelineUnavailable } : { timeline }),
-      ...(setupProblem !== undefined ? { browsersNote: setupProblem } : problem === undefined ? {} : { problem }),
+      ...(problem === undefined ? {} : { problem }),
       ...(note === undefined ? {} : { note }),
       browsers: browserView.slots.map((slot, index) => slot.state !== "open"
         ? { id: `required:${card.workerId}:${index}:${slot.system}`, ...systemLabel(slot.system), state: slot.state === "closed" ? "closed" : "unopened" }
@@ -135,7 +119,6 @@ export function sessionsFromDay(day: DashboardDayWire, catalog: readonly Workflo
             : slot.browser.observation.health === "unknown" && card.state === "running" ? "active" : "unavailable" }),
     });
   }
-  // One card that could not be built never hides its siblings; it keeps its place in the member order.
   for (const card of day.unavailableWorkerCards ?? []) {
     const registration = catalog.find(entry => entry.id === card.member.workflowId);
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.member.workflowId });

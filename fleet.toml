@@ -7,7 +7,24 @@ staging_branch = "staging"
 production_branch = "main"
 size_ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json"
 
-# A relative checkout is relative to that host's home directory.
+[tickets]
+always_allowed = [
+  "docs/reference/",
+  "**/AGENTS.md",
+  "README.md",
+  "DESIGN.md",
+  "tests/architecture/tooling/helpers/dead-code-baseline.json",
+  "tests/architecture/tooling/helpers/duplication-baseline.json",
+  "tests/architecture/tooling/helpers/shape-baseline.json",
+  "tests/architecture/tooling/helpers/source-size-ceilings.json",
+]
+name_in_pr_body = [
+  "tests/architecture/tooling/helpers/dead-code-baseline.json",
+  "tests/architecture/tooling/helpers/duplication-baseline.json",
+  "tests/architecture/tooling/helpers/shape-baseline.json",
+  "tests/architecture/tooling/helpers/source-size-ceilings.json",
+]
+
 [hosts.mac]
 checkout = "Projects/hr-relay"
 

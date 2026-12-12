@@ -2,7 +2,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { formatDuration } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
-import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import {
   isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queueMemberRollup, STARTING_LABEL,
@@ -64,6 +64,7 @@ const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
 const SUBLINE_TONE: Record<ProposedStatus, string> = {
   waiting: "text-ui-info",
   failed: "text-ui-danger",
+  interrupted: "text-[color:var(--ds-status-parked-fg)]",
   parked: "text-[color:var(--ds-status-parked-fg)]",
   running: "text-[color:var(--ds-status-running-fg)]",
   cancelling: "text-[color:var(--ds-status-running-fg)]",
@@ -128,37 +129,40 @@ function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {
 
 export type RowView = ReturnType<typeof rowPresentation>;
 
+function batchCountPresentation(batch: QueueBatch) {
+  const { total, terminal, failed, cancelled = 0 } = queueMemberRollup(batch, []);
+  const done = terminal - failed - cancelled;
+  return { className: BATCH_COUNT_CHIP, text: cancelled > 0 ? `${done} of ${total} done` : `${done}/${total}` };
+}
+
 export function rowPresentation(surface: QueueSurfaceWire, {
   actions = surface.actions,
   batch,
+  bandStatus,
   membersVisible = false,
 }: {
   actions?: readonly Pick<ActionDescriptorWire, "key">[];
   batch?: QueueBatch;
+  bandStatus?: QueueStatus;
   membersVisible?: boolean;
 } = {}) {
-  const status = dsStatusOf(batch?.status ?? surface.status);
+  const status = dsStatusOf(batch?.status ?? bandStatus ?? surface.status);
   const starting = batch === undefined && isStarting(surface);
   const needsDuo = isNeedsDuo(surface);
   const progress = status === "running" && batch === undefined && surface.surfaceKind !== "operation";
   const moving = surface.pauseControl?.state !== "paused" && !needsDuo;
-  let batchCount;
-  if (batch !== undefined) {
-    const { terminal, failed } = queueMemberRollup(batch, []);
-    batchCount = { className: BATCH_COUNT_CHIP, text: `${terminal - failed}/${batch.members.length}` };
-  }
   return {
     badge: {
       status,
       pauseControl: surface.pauseControl,
       interrupt: surface.interrupt,
       cancelledBy: surface.cancelledBy,
-      hideIcon: status !== "running" && status !== "waiting" && status !== "failed",
+      hideIcon: status !== "running" && status !== "waiting" && status !== "failed" && status !== "interrupted",
       label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
       meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
     },
     chips: headerChips(surface, status, batch),
-    batchCount,
+    batchCount: batch === undefined ? undefined : batchCountPresentation(batch),
     steps: progress ? surface.pipeline.map(step => ({
       id: step.id,
       title: stepTitle(step),
