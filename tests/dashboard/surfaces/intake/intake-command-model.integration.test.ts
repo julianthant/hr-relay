@@ -176,6 +176,28 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.ok(!document.body.textContent?.includes("Recover exact command"));
   });
 
+  it("the workspace shows progress only on the mapping suggestion that was pressed", async () => {
+    const [suggestion] = FIXTURE_INTAKE_MAPPING.suggestions.filter(entry => entry.targetFieldId === "name");
+    const other = FIXTURE_INTAKE_MAPPING.columns.find(column => column.sourceColumnId !== suggestion?.sourceColumnId);
+    assert.ok(suggestion !== undefined && other !== undefined);
+    const session = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, bindings: [],
+      suggestions: [suggestion, { ...suggestion, sourceColumnId: other.sourceColumnId }] });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const client = clientFor(() => session, async command => { await held; return applied(command); });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
+        workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
+        sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
+      }) }) }) })); });
+    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
+    assert.equal(suggested().length, 2);
+    await act(async () => { suggested()[1].click(); });
+    assert.deepEqual(suggested().map(button => button.getAttribute("aria-busy")), [null, "true"]);
+    await act(async () => { release(); await held; });
+  });
+
   it("ordinary Intake commands dispatch and prove their effects without a subscribed workflow day", async () => {
     let session = FIXTURE_INTAKE_MAPPING;
     const sent: IntakeRequest[] = [];

@@ -8,7 +8,6 @@ import type { DashboardClient } from "../../../../src/dashboard/client/index.js"
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { intakeReadinessBlockers } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import { IntakeWorkspace } from "../../../../src/dashboard/surfaces/intake/intake.js";
-import { MappingGrid } from "../../../../src/dashboard/surfaces/intake/mapping.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import {
   FIXTURE_INTAKE_MANIFEST,
@@ -145,25 +144,5 @@ describe("Intake renders each stage through the workspace", () => {
     const host = await mountWorkspace(session);
     if (stage !== undefined) await openStage(host, stage);
     assert.match(host.textContent ?? "", expected);
-  });
-
-  it("mapping shows progress only on the suggestion that was pressed", async () => {
-    const [suggestion] = FIXTURE_INTAKE_MAPPING.suggestions.filter(entry => entry.targetFieldId === "name");
-    const other = FIXTURE_INTAKE_MAPPING.columns.find(column => column.sourceColumnId !== suggestion.sourceColumnId);
-    assert.ok(other !== undefined);
-    const session = { ...FIXTURE_INTAKE_MAPPING, bindings: [], suggestions: [suggestion, { ...suggestion, sourceColumnId: other.sourceColumnId }] };
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    mounted = root;
-    const show = (pending: string | null) => act(async () => {
-      root.render(createElement(MappingGrid, { session, busy: pending !== null, pending, onConfirm: () => undefined }));
-    });
-    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
-    await show(null);
-    assert.equal(suggested().length, 2);
-    await act(async () => { suggested()[1].click(); });
-    await show("bind:name");
-    assert.deepEqual(suggested().map(button => button.getAttribute("aria-busy")), [null, "true"]);
   });
 });
