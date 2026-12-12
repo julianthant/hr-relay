@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,31 +7,20 @@ import { describe, it } from "vitest";
 import { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-proof-modules.js";
 import { auditWorkflowModuleRoles, type WorkflowRoleView } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
-import { defineWorkflowRole, type WorkflowModuleRole } from "../../../src/workflow-kit/validation/module-role.js";
+import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
 import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
+import { cleanFixtureFiles, cleanFixtureModules, FIXTURES, type WorkflowLayoutModule } from "./workflow-layout-fixtures.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
 const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
 
-
-export interface WorkflowLayoutModule {
-  readonly id: string;
-  readonly role: WorkflowModuleRole;
-  readonly timelineDeclared: boolean;
-  readonly timelineKeys: readonly string[];
-}
-
-
 type SourceDeclaration = { readonly value: string } | { readonly unreadable: string };
 
 export interface WorkflowLayoutTree {
-  /** Every directory under `src/workflows/`, repo-relative, at any depth. */
   readonly directories: readonly string[];
-  /** Every file under `src/workflows/`, repo-relative, at any depth. */
   readonly files: readonly string[];
-  /** `<folder>/workflow.ts` → the workflow id that file declares. */
   readonly declaredIds: ReadonlyMap<string, SourceDeclaration>;
 }
 
@@ -40,12 +28,10 @@ function readDeclaration(read: () => string): SourceDeclaration {
   try {
     return { value: read() };
   } catch (error) {
-
     return { unreadable: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/** Read one `src/workflows/` tree — the repository's, or a fixture's. */
 export function collectWorkflowLayoutTree(root: string): WorkflowLayoutTree {
   const directories: string[] = [];
   const files: string[] = [];
@@ -78,7 +64,6 @@ function childrenOf(paths: readonly string[], parent: string): readonly string[]
   return paths.filter((path) => dirname(path) === parent).map((path) => path.slice(parent.length + 1));
 }
 
-
 export function auditWorkflowLayout(
   modules: readonly WorkflowLayoutModule[],
   tree: WorkflowLayoutTree,
@@ -87,7 +72,6 @@ export function auditWorkflowLayout(
   const directories = new Set(tree.directories);
   const files = new Set(tree.files);
 
-  // ---- arm (a): role ↔ path -------------------------------------------------
   const addressed = new Map<string, string>();
   for (const module of modules) {
     const folder = workflowSourceFolder(module.id, module.role);
@@ -144,7 +128,6 @@ export function auditWorkflowLayout(
     );
   }
 
-  // ---- arm (b): step folders ⊆ declared groups, and each holds a harness -----
   for (const module of modules) {
     if (module.role.kind === "chunk-harness") continue;
     const folder = workflowSourceFolder(module.id, module.role);
@@ -186,7 +169,6 @@ export function auditWorkflowLayout(
   return violations;
 }
 
-
 export const PATH_RULE_CONSUMERS = [
   "tests/architecture/workflow-kit/descriptor-coverage.test.ts",
 ] as const;
@@ -208,185 +190,6 @@ export function auditPathRuleSingleSource(sources: ReadonlyMap<string, string>):
   }
   return violations;
 }
-
-
-
-function fixtureDescriptor(id: string): string {
-  return `export const descriptor = defineWorkflowDescriptor({ id: "${id}", version: 1 });\n`;
-}
-function fixtureWorkflow(id: string): string {
-  return `export const workflow = defineWorkflow({ id: "${id}", version: 1 });\n`;
-}
-const FIXTURE_MODULE = "export const module = { role: \"fixture\" };\n";
-
-
-function cleanFixtureFiles(): Record<string, string> {
-  return {
-    "src/workflows/registry.ts": "export const PUBLIC_WORKFLOWS = [];\n",
-    "src/workflows/solo/workflow.ts": fixtureWorkflow("solo"),
-    "src/workflows/solo/index.ts": "export const registration = {};\n",
-    "src/workflows/combo/workflow.ts": fixtureWorkflow("combo"),
-    "src/workflows/combo/index.ts": "export const registration = {};\n",
-    "src/workflows/combo/steps/step-one/step.ts": fixtureWorkflow("combo-harness"),
-  };
-}
-
-function cleanFixtureModules(): WorkflowLayoutModule[] {
-  return [
-    {
-      id: "solo",
-      role: defineWorkflowRole({ kind: "standalone" }),
-      timelineDeclared: false,
-      timelineKeys: [],
-    },
-    {
-      id: "combo",
-      role: defineWorkflowRole({ kind: "composition" }),
-      timelineDeclared: true,
-      timelineKeys: ["step-one", "step-two"],
-    },
-    {
-      id: "combo-harness",
-      role: defineWorkflowRole({ kind: "chunk-harness", of: "combo", step: "step-one" }),
-      timelineDeclared: false,
-      timelineKeys: [],
-    },
-  ];
-}
-
-interface LayoutFixture {
-  readonly name: string;
-  readonly arm: "a" | "b";
-  readonly files: Record<string, string>;
-  readonly modules: readonly WorkflowLayoutModule[];
-  readonly expected: RegExp;
-}
-
-function withFiles(mutate: (files: Record<string, string>) => void): Record<string, string> {
-  const files = cleanFixtureFiles();
-  mutate(files);
-  return files;
-}
-
-const FIXTURES: readonly LayoutFixture[] = [
-  {
-    name: "stray-top-level-folder",
-    arm: "a",
-    files: withFiles((files) => { files["src/workflows/orphan/module.ts"] = FIXTURE_MODULE; }),
-    modules: cleanFixtureModules(),
-    expected: /src\/workflows\/orphan\/ sits at the top level .* no registered workflow is addressed there/s,
-  },
-  {
-    name: "stray-top-level-file",
-    arm: "a",
-    files: withFiles((files) => { files["src/workflows/helpers.ts"] = "export const HELP = 1;\n"; }),
-    modules: cleanFixtureModules(),
-    expected: /src\/workflows\/helpers\.ts sits directly under src\/workflows\//,
-  },
-  {
-    name: "missing-workflow-folder",
-    arm: "a",
-    files: withFiles((files) => {
-      delete files["src/workflows/solo/workflow.ts"];
-      delete files["src/workflows/solo/index.ts"];
-    }),
-    modules: cleanFixtureModules(),
-    expected: /workflow solo \(role standalone\) is addressed to src\/workflows\/solo\/, which does not exist/,
-  },
-  {
-    name: "folder-also-authors-descriptor",
-    arm: "a",
-    files: withFiles((files) => { files["src/workflows/solo/descriptor.ts"] = fixtureDescriptor("solo"); }),
-    modules: cleanFixtureModules(),
-    expected: /^workflow solo authors src\/workflows\/solo\/descriptor\.ts beside src\/workflows\/solo\/workflow\.ts; a workflow folder holds exactly its one workflow\.ts$/,
-  },
-  {
-    name: "folder-missing-workflow-ts",
-    arm: "a",
-    files: withFiles((files) => {
-      delete files["src/workflows/solo/workflow.ts"];
-      files["src/workflows/solo/descriptor.ts"] = fixtureDescriptor("solo");
-      files["src/workflows/solo/module.ts"] = FIXTURE_MODULE;
-    }),
-    modules: cleanFixtureModules(),
-    expected: /workflow solo must author src\/workflows\/solo\/workflow\.ts, which is missing/,
-  },
-  {
-    name: "harness-folder-authors-module-ts",
-    arm: "a",
-    files: withFiles((files) => { files["src/workflows/combo/steps/step-one/module.ts"] = FIXTURE_MODULE; }),
-    modules: cleanFixtureModules(),
-    expected: /workflow combo-harness authors src\/workflows\/combo\/steps\/step-one\/module\.ts beside src\/workflows\/combo\/steps\/step-one\/step\.ts/,
-  },
-  {
-    name: "step-identities-authored-beside-workflow-ts",
-    arm: "a",
-    files: withFiles((files) => {
-      files["src/workflows/combo/steps/step-one/nodes.ts"] = "export const NODES = [];\n";
-      files["src/workflows/combo/steps/step-one/omission.ts"] = "export const STEP = { key: \"step-one\" };\n";
-    }),
-    modules: cleanFixtureModules(),
-    expected: /workflow combo-harness authors src\/workflows\/combo\/steps\/step-one\/nodes\.ts beside .*\n.*authors src\/workflows\/combo\/steps\/step-one\/omission\.ts beside/,
-  },
-  {
-    name: "workflow-ts-declares-another-id",
-    arm: "a",
-    files: withFiles((files) => {
-      files["src/workflows/combo/steps/step-one/step.ts"] = fixtureWorkflow("somebody-else");
-    }),
-    modules: cleanFixtureModules(),
-    expected: /declares workflow id somebody-else, but the module addressed there is combo-harness/,
-  },
-  {
-    name: "unreadable-workflow-ts",
-    arm: "a",
-    files: withFiles((files) => {
-      files["src/workflows/combo/workflow.ts"] = "export const workflow = buildIt({ id: someId });\n";
-    }),
-    modules: cleanFixtureModules(),
-    expected: /workflow\.ts: workflow source needs exactly one string-literal descriptor id/,
-  },
-  {
-    name: "nested-below-a-step-folder",
-    arm: "a",
-    files: withFiles((files) => {
-      files["src/workflows/combo/steps/step-one/deeper/notes.ts"] = "export const NOTE = 1;\n";
-    }),
-    modules: cleanFixtureModules(),
-    expected: /src\/workflows\/combo\/steps\/step-one\/deeper\/ is nested below a step folder/,
-  },
-  {
-    name: "step-folder-without-a-group",
-    arm: "b",
-    files: withFiles((files) => {
-      files["src/workflows/combo/steps/step-three/step.ts"] = fixtureWorkflow("combo-harness-three");
-    }),
-    modules: [
-      ...cleanFixtureModules(),
-      {
-        id: "combo-harness-three",
-        role: defineWorkflowRole({ kind: "chunk-harness", of: "combo", step: "step-three" }),
-        timelineDeclared: false,
-        timelineKeys: [],
-      },
-    ],
-    expected: /src\/workflows\/combo\/steps\/step-three\/ is a step folder combo does not declare as a timeline group — it declares: step-one, step-two/,
-  },
-  {
-    name: "step-folder-without-a-harness",
-    arm: "b",
-    files: withFiles((files) => { files["src/workflows/combo/steps/step-two/nodes.ts"] = "export const NODES = [];\n"; }),
-    modules: cleanFixtureModules(),
-    expected: /src\/workflows\/combo\/steps\/step-two\/ holds no retained chunk-harness; a step folder exists only to hold the harness that proves the step/,
-  },
-  {
-    name: "undeclared-timeline-with-a-step-folder",
-    arm: "b",
-    files: withFiles((files) => { files["src/workflows/solo/steps/only-step/step.ts"] = fixtureWorkflow("solo-step"); }),
-    modules: cleanFixtureModules(),
-    expected: /workflow solo declares no timeline .* holds step folder\(s\) only-step/,
-  },
-];
 
 function writeFixtureTree(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "hrauto-workflow-layout-"));
@@ -440,6 +243,54 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     const root = writeFixtureTree(cleanFixtureFiles());
     try {
       assert.deepEqual(auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root)), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  const step = "src/workflows/combo/steps/step-one";
+  const helpers = {
+    ...cleanFixtureFiles(),
+    [step + "/step.ts"]: 'import "./read-input.js";\n' + cleanFixtureFiles()[step + "/step.ts"],
+    [step + "/read-input.ts"]: 'export { value } from "./parse.js";',
+    [step + "/parse.ts"]: "export const value = 1;",
+  };
+
+  it("allows private helpers reached directly and transitively from step.ts", () => {
+    const root = writeFixtureTree(helpers);
+    try {
+      assert.deepEqual(auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root)), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["BadName", "two--words", "name.test"])("rejects an imported non-kebab helper %s", name => {
+    const root = writeFixtureTree({
+      ...helpers,
+      [step + "/read-input.ts"]: `import "./${name}.js";`,
+      [step + "/" + name + ".ts"]: "export {};",
+    });
+    try {
+      const violations = auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root));
+      assert.ok(violations.some(message => message.includes(step + "/" + name + ".ts")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
+    ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
+    ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
+    ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
+    ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
+  ])("names the outside importer %s and the private step helper", (path, source) => {
+    const root = writeFixtureTree({ ...helpers, [path]: source + (cleanFixtureFiles()[path] ?? "") });
+    try {
+      const violations = auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root));
+      assert.ok(violations.some(message => message.includes(path) && message.includes("private step helper")
+        && message.includes(step + "/")), violations.join("\n"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -499,8 +350,6 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     assert.equal(sources.size, PATH_RULE_CONSUMERS.length);
     assert.deepEqual(auditPathRuleSingleSource(sources), []);
 
-    // The violating fixture for this arm: one consumer that imports nothing,
-    // one that rebuilt the rule inline.
     const violating = new Map([
       ["fixture/no-import.test.ts", "const path = descriptorPathFor(id);\n"],
       [
