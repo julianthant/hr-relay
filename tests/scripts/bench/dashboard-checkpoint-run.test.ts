@@ -43,16 +43,21 @@ function attach(session: Session, sessionId: string, workerId = sessionId) {
 function inspector(scenario: string) {
   const sessions: Session[] = [];
   let main = 0;
+  const reverse = reverseGrowth();
   vi.spyOn(Session.prototype, "connect").mockImplementation(function (this: Session) {
     sessions.push(this);
     const post = (method: string, params: Record<string, unknown> | ((error: Error | null, result: object) => void)) => {
       if (typeof params === "function") {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
+        if (scenario === "reverse" && (main === 2 || main === 3)) {
+          const profile = { head: { ...heap.head, selfSize: main * MiB } };
+          return reverse("main", () => { params(null, { profile }); });
+        }
         if (main === 2 && scenario.startsWith("unanswered")) return;
         params(main === 2 && scenario.startsWith("rejected") ? new Error("failed") : null, { profile: heap });
       } else if (method === "NodeWorker.sendMessageToWorker") {
-        reply(this, params, scenario);
+        reply(this, params, scenario, reverse);
       }
     };
     Object.defineProperty(this, "post", { value: post });
@@ -60,15 +65,32 @@ function inspector(scenario: string) {
   return sessions;
 }
 
-function reply(session: Session, params: Record<string, unknown>, scenario: string) {
+function reverseGrowth() {
+  const first = new Map<string, () => void>();
+  return (thread: string, send: () => void) => {
+    const earlier = first.get(thread);
+    if (!earlier) first.set(thread, send);
+    else {
+      send();
+      earlier();
+      first.delete(thread);
+    }
+  };
+}
+
+function reply(session: Session, params: Record<string, unknown>, scenario: string, reverse: ReturnType<typeof reverseGrowth>) {
   const sessionId = z.string().parse(params.sessionId);
   const { method, id } = z.object({ method: z.string(), id: z.int() }).parse(JSON.parse(z.string().parse(params.message)));
   if (method !== "Profiler.stop" && method !== "HeapProfiler.getSamplingProfile") return;
   if (method === "Profiler.stop" && sessionId === "2" && scenario === "lane") return;
   if (method === "HeapProfiler.getSamplingProfile" && scenario === "worker") return;
-  const allocation = { head: { ...heap.head, selfSize: sessionId === "first" ? MiB : 2 * MiB } };
+  const growth = scenario === "reverse" && method === "HeapProfiler.getSamplingProfile" && id > 3;
+  const size = growth ? id : sessionId === "first" ? 1 : 2;
+  const allocation = { head: { ...heap.head, selfSize: size * MiB } };
   const message = JSON.stringify({ id, result: { profile: method === "Profiler.stop" ? cpu : allocation } });
-  session.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker", params: { sessionId, message } });
+  const emit = () => { session.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker", params: { sessionId, message } }); };
+  if (growth) reverse(sessionId, emit);
+  else emit();
 }
 
 function read(scenario: string, captures: Capture[]) {
@@ -83,14 +105,14 @@ function read(scenario: string, captures: Capture[]) {
 function attachWorkers(sessions: Session[], scenario: string) {
   if (scenario !== "no lane") attach(sessions[0], "1");
   if (scenario === "lane") attach(sessions[0], "2");
-  if (scenario === "worker") attach(sessions[1], "3");
+  if (scenario === "worker" || scenario === "reverse") attach(sessions[1], "3");
   if (scenario === "same title") {
     attach(sessions[1], "first", "7");
     attach(sessions[1], "second", "8");
   }
 }
 
-async function reorderedReads(directory: string, profiled: boolean, captures: Capture[]) {
+async function reorderedReads(directory: string, profiled: boolean, captures: Capture[], scenario: string) {
   const breakdown = (rss: number, worker: number): HeapBreakdown => ({
     rssBytes: rss * MiB, heapUsedBytes: MiB, heapTotalBytes: 10 * MiB, externalBytes: 0, arrayBuffersBytes: 0,
     workers: [{ name: "test", heapUsedBytes: MiB, heapTotalBytes: worker * MiB, externalBytes: 0 }],
@@ -100,6 +122,7 @@ async function reorderedReads(directory: string, profiled: boolean, captures: Ca
   const probe = createHeapProbe({ directory, profiled, captures, read });
   const pending = probe.ready(100 * MiB);
   await probe.rss(120 * MiB);
+  if (scenario === "between") expect(probe.rss(128 * MiB)).toBeUndefined();
   ready.resolve(breakdown(100, 3));
   await pending;
   probe.quit();
@@ -110,8 +133,8 @@ async function sample(directory: string, scenario: string, captures: Capture[]) 
   const profiled = directory.includes("relay-checkpoint-profiled-");
   const sessions = profiled ? inspector(scenario) : [];
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
-  if (scenario === "ready last") {
-    const result = await reorderedReads(directory, profiled, captures);
+  if (["ready last", "between", "quit peak"].includes(scenario)) {
+    const result = await reorderedReads(directory, profiled, captures, scenario);
     profile?.stopLanes();
     profile?.write();
     return result;
@@ -119,12 +142,16 @@ async function sample(directory: string, scenario: string, captures: Capture[]) 
   let reading = scenario === "exited" ? "exited" : "ok";
   const probe = createHeapProbe({ directory, profiled, captures, read: () => read(reading, captures) });
   if (profiled) attachWorkers(sessions, scenario);
-  await probe.ready(1);
+  await probe.ready(100 * MiB);
+  if (scenario === "reverse") {
+    await probe.rss(164 * MiB);
+    await probe.rss(228 * MiB);
+  }
   if (profiled && scenario === "statistics") {
     reading = "statistics";
-    await expect(probe.rss(20_000_000)).rejects.toThrow("checkpoint-heap-worker-read-failed");
+    await expect(probe.rss(120 * MiB)).rejects.toThrow("checkpoint-heap-worker-read-failed");
   }
-  if (scenario.endsWith("peak")) await probe.rss(100_000_000);
+  if (scenario.endsWith("peak")) await probe.rss(164 * MiB);
   profile?.stopLanes();
   probe.quit();
   profile?.write();
@@ -134,13 +161,15 @@ async function sample(directory: string, scenario: string, captures: Capture[]) 
 async function launch(directory: string, scenario: string) {
   const captures: Capture[] = [];
   const stats = await sample(directory, scenario, captures);
-  const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1, rssReadyBytes: 1, rssPeakBytes: 2, rssQuitBytes: 1,
+  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228]]);
+  const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1,
+    rssReadyBytes: 100 * MiB, rssPeakBytes: (peak.get(scenario) ?? 100) * MiB, rssQuitBytes: (scenario === "quit peak" ? 132 : 100) * MiB,
     stalls: [], ...stats, profileStartEpochMs: 1 };
   const write = (file: string, data: unknown) => writeFileSync(join(directory, file), JSON.stringify(data));
   write(CHECKPOINT_PROBE_FILE, { captures, probe });
   write(CHECKPOINT_FINISHER_FILE, { pid: 2 ** 22 + 1, endEpochMs: 210, code: 0 });
   write("finisher.pid", 1);
-  write(CHECKPOINT_FINISHER_PROFILE_FILE, cpu);
+  write(CHECKPOINT_FINISHER_PROFILE_FILE, scenario === "empty finisher" ? { ...cpu, samples: [], timeDeltas: [] } : cpu);
   const reads = CHECKPOINT_SCREENS.flatMap(screen => ["first", "warm"].map(read => ({ screen, read, startEpochMs: 101, endEpochMs: 105, ms: 4 })));
   return { reads, longTasks: [], dayStream: { requestEpochMs: 102, responseEpochMs: 103 } };
 }
@@ -174,6 +203,7 @@ function traceBrowser(scenario: string) {
 function run(scenario: string) {
   const output = mkdtempSync(join(tmpdir(), "checkpoint-run-"));
   outputs.push(output);
+  if (scenario === "stale output") writeFileSync(join(output, "lane-search-99.cpuprofile"), JSON.stringify(cpu));
   const trace = traceBrowser(scenario);
   const stop = new AbortController();
   const result = runCheckpointCommand({ kind: "copy", profile: "development" }, {
@@ -181,6 +211,34 @@ function run(scenario: string) {
   });
   return { output, result, stop, ...trace };
 }
+
+it("attributes the last requested growth even when both replies arrive backwards", async () => {
+  const { output, result } = run("reverse");
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).toContain("Live heap at peak, main: 3.0 MiB sampled");
+  expect(report).toContain("Live heap at peak, worker-3-relay-dashboard-read-search: 5.0 MiB sampled");
+  expect(report).toContain("Allocation profiles requested at RSS 228.0 MiB");
+  expect(report).not.toContain("Live heap at peak, main: 2.0 MiB sampled");
+});
+
+it.each([["between", 128], ["quit peak", 132]] as const)("marks peak heap unmeasured for %s", async (scenario, rss) => {
+  const { output, result } = run(scenario);
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).toContain(`Backend memory at peak RSS, profiled launch: RSS ${String(rss)}.0 MiB, unmeasured`);
+  expect(report).toContain("Backend memory at last growth, profiled launch: RSS 120.0 MiB");
+  expect(report).toContain("| Backend worker heaps committed at peak RSS | MiB | n/a | n/a | n/a–n/a | 0 |  | unmeasured |");
+  expect(report).toContain("| Backend RSS outside V8 heaps at peak RSS | MiB | n/a | n/a | n/a–n/a | 0 |  | unmeasured |");
+});
+
+it.each([["empty finisher", "checkpoint-profile-samples-missing"], ["stale output", "checkpoint-output-not-empty"]])(
+  "refuses %s before publishing either report", async (scenario, error) => {
+    const { output, result } = run(scenario);
+    await expect(result).rejects.toThrow(error);
+    expect(existsSync(join(output, "report.json"))).toBe(false);
+    expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+  });
 
 it("reports both allocation profiles for workers with identical titles", async () => {
   const { output, result } = run("same title");
