@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ContractFieldPathSchema, defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { EidSchema, ObservationIdSchema, TaskIdSchema, taskId, type ScenarioId } from "../../../../src/rules/identity/ids.js";
 
-export function createFlowTaskFixtures(SCENARIO: ScenarioId) {
+function readTasks(SCENARIO: ScenarioId) {
   const INPUT = z.strictObject({ eid: EidSchema });
 
   const readOne = defineTaskContract({
@@ -39,6 +39,11 @@ export function createFlowTaskFixtures(SCENARIO: ScenarioId) {
     example: { eid: "10800000" },
   });
 
+  return { INPUT, readOne, readTwo };
+}
+
+export function createFlowTaskFixtures(SCENARIO: ScenarioId) {
+  const { INPUT, readOne, readTwo } = readTasks(SCENARIO);
   const preparePair = defineTaskContract({
     id: taskId("ucpath/fill-termination"),
     title: "Fill termination",
@@ -52,6 +57,11 @@ export function createFlowTaskFixtures(SCENARIO: ScenarioId) {
     example: { stagedRows: 1 },
   });
 
+  const { PROOF, commitPair } = commitTask(INPUT, SCENARIO);
+  return { INPUT, readOne, readTwo, preparePair, PROOF, commitPair };
+}
+
+function commitTask(INPUT: ReturnType<typeof readTasks>["INPUT"], SCENARIO: ScenarioId) {
   const PROOF = z.strictObject({ transactionId: z.string() });
   const commitPair = defineTaskContract({
     id: taskId("ucpath/submit-termination"),
@@ -90,5 +100,5 @@ export function createFlowTaskFixtures(SCENARIO: ScenarioId) {
     },
     example: { transactionId: "T1" },
   });
-  return { INPUT, readOne, readTwo, preparePair, PROOF, commitPair };
+  return { PROOF, commitPair };
 }

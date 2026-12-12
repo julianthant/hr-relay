@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { startupImageDigest } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { createReadonlyAuthoritySnapshot, createRestoreFenceIndex, withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, createRestoreFenceIndex, readonlyAuthorityImage, withReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 
 it("reads restore fence rows in JavaScript UTF-16 order across the BMP and supplementary planes", () => {
   const index = createRestoreFenceIndex();
@@ -106,5 +106,53 @@ it("shares the startup digest only between readers of the same private copy", as
         assert.equal(serialize.mock.calls.length, 2);
       });
     } finally { serialize.mockRestore(); }
+  } finally { fs.rmSync(root, { recursive: true }); }
+});
+
+it("publishes only the replacement when an older snapshot finishes last", async () => {
+  const root = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), "snapshot-order-"));
+  const path = join(root, "source.db");
+  const replace = (value: number) => {
+    const next = join(root, "next.db");
+    const db = new DatabaseSync(next);
+    try { db.exec(`PRAGMA user_version = ${value}`); } finally { db.close(); }
+    fs.chmodSync(next, 0o600);
+    fs.renameSync(next, path);
+  };
+  const observe = (db: DatabaseSync) => {
+    const image = readonlyAuthorityImage(db);
+    assert.ok(image);
+    return { key: image.marker, value: db.prepare("PRAGMA user_version").get()?.user_version };
+  };
+  try {
+    replace(1);
+    const currentPath = await withReusableReadonlyAuthoritySnapshots(async () => {
+      const old = createReadonlyAuthoritySnapshot(path);
+      const published: ReturnType<typeof observe>[] = [];
+      try {
+        const original = withReadonlyAuthoritySnapshot(path, observe);
+        assert.equal(original.value, 1);
+        assert.throws(() => published.push(withReadonlyAuthoritySnapshot(path, db => {
+          const pending = observe(db);
+          assert.deepEqual(pending, original);
+          replace(2);
+          published.push(withReadonlyAuthoritySnapshot(path, observe));
+          return pending;
+        })), /authority-readonly-source-changed/u);
+        assert.equal(published.length, 1);
+        assert.equal(published[0].value, 2);
+        assert.notEqual(published[0].key, original.key);
+        assert.throws(old.assertUnchanged, /source-changed/u);
+        assert.equal(fs.existsSync(old.path), true);
+        old.dispose();
+        assert.equal(fs.existsSync(old.path), false);
+        const current = createReadonlyAuthoritySnapshot(path);
+        try {
+          assert.deepEqual(withReadonlyAuthoritySnapshot(path, observe), published[0]);
+          return current.path;
+        } finally { current.dispose(); }
+      } finally { old.dispose(); }
+    });
+    assert.equal(fs.existsSync(currentPath), false);
   } finally { fs.rmSync(root, { recursive: true }); }
 });
