@@ -209,8 +209,10 @@ export const localHelperImports = [
   'void import(`./read-input.js`);',
 ];
 
+const forbiddenPackage = "playwright";
+
 export const unsafeHelperImports: [string, RegExp][] = [
   ['void import(`../../../../backend/systems/crm/driver.js`);', /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u],
-  ['void import("playwright");', /read-input\.ts: value-imports "playwright" outside zod/u],
-  ['void import((`playwright`));', /read-input\.ts: value-imports "playwright" outside zod/u],
+  [`void import("${forbiddenPackage}");`, /read-input\.ts: value-imports "playwright" outside zod/u],
+  [`void import((\`${forbiddenPackage}\`));`, /read-input\.ts: value-imports "playwright" outside zod/u],
 ];
