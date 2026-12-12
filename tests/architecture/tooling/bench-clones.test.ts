@@ -143,12 +143,12 @@ it.each([
 });
 
 it("requires settings preparation before opening the browser on a fresh clone", () => {
-  const control = "withBenchProfileClone(profile, async workspace => { await prepareBenchProfile(workspace); await withBenchBrowser(input, use); })";
+  const control = "withBenchProfileClone(profile, async workspace => { await prepareBenchProfile(workspace); await withBenchBrowser({ workspace }, use); })";
   expect(audit("logs-window", control)).toEqual([]);
   expect(audit("logs-window", control.replace("await prepare", "prepare"))).toEqual(["must await settings preparation"]);
   expect(audit("logs-window", control.replace("await prepareBenchProfile(workspace);", ""))).toHaveLength(1);
-  expect(audit("logs-window", control.replace("await prepareBenchProfile(workspace); await withBenchBrowser(input, use);",
-    "await withBenchBrowser(input, use); await prepareBenchProfile(workspace);"))).toHaveLength(1);
+  expect(audit("logs-window", control.replace("await prepareBenchProfile(workspace); await withBenchBrowser({ workspace }, use);",
+    "await withBenchBrowser({ workspace }, use); await prepareBenchProfile(workspace);"))).toHaveLength(1);
 });
 
 it("requires a private port even inside the dashboard owner", () => {
@@ -164,7 +164,7 @@ it.each([
   ["idle-three-tab", "await prepareBenchProfile(workspace)", "ready && await prepareBenchProfile(workspace)"],
   ["dashboard-checkpoint-store", "await prepareBenchProfile(workspace)", "await prepareBenchProfile(otherWorkspace)"],
   ["profile-clone", "await prepareBenchProfile(disposableProfileWorkspace)", "await prepareBenchProfile(otherWorkspace)"],
-  ["seeded-store", "env: seededStoreBuilderEnvironment(),", ""],
+  ["seeded-store", "cwd: build.checkout, env: seededStoreBuilderEnvironment(),", "cwd: build.checkout,"],
   ["clone-browser", "env: workerBootstrapEnvironment()", "env: other, unused: workerBootstrapEnvironment()"],
   ["read-lanes", 'encoding: "utf8", env', 'encoding: "utf8", env: other'],
   ["dashboard-checkpoint-pairs", "cwd: path, env:", "cwd: path, unused:"],
