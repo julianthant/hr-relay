@@ -85,19 +85,39 @@ it("fails loud when the screen never becomes ready or its control is missing", a
     .rejects.toThrow("checkpoint-screen-control-missing");
 });
 
-it("times the first day stream from its request to its response", () => {
-  const listeners = new Map<string, (url: string) => void>();
+function streamCapture() {
+  const listeners = new Map<string, (request: { url(): string }) => void>();
   let now = 100;
   const timing = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
-  listeners.get("request")?.("http://127.0.0.1:1/api/v1/bootstrap");
-  expect(timing()).toBeUndefined();
-  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
-  now = 350;
-  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
-  now = 900;
-  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
-  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
-  expect(timing()).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+  const first = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-07" };
+  const emit = (event: string, request: typeof first, at: number) => {
+    now = at;
+    listeners.get(event)?.(request);
+  };
+  return { emit, first, timing };
+}
+
+it("times the first day stream from its request to its response", () => {
+  const { emit, first, timing } = streamCapture();
+  emit("request", { url: () => "http://127.0.0.1:1/api/v1/bootstrap" }, 50);
+  expect(timing(50)).toBeUndefined();
+  emit("request", first, 100);
+  const retry = { ...first };
+  emit("request", retry, 200);
+  emit("response", retry, 250);
+  expect(timing(300)).toBeUndefined();
+  emit("response", first, 350);
+  const next = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-08" };
+  emit("request", next, 900);
+  emit("response", next, 900);
+  expect(timing(350)).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+});
+
+it("leaves stream windows unmeasured when the first response arrives after Queue paint", () => {
+  const { emit, first, timing } = streamCapture();
+  emit("request", first, 100);
+  emit("response", first, 351);
+  expect(timing(350)).toBeUndefined();
 });
 
 it("saves usable trace samples only after a loss-free completion", () => {
