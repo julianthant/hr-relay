@@ -28,7 +28,7 @@ export interface DaySession {
   readonly handle: (session: DaySession, envelope: DashboardStreamEnvelope) => void;
   phase: StreamPhase;
   baseline: Baseline;
-  monthCounts: MonthCountsState;
+  monthCountState: MonthCountsState;
   nextIdentity: number;
   run: string | undefined;
 }
@@ -53,7 +53,7 @@ export function createDaySession(deps: DashboardDaySubscriptionDeps, handle: Day
     handle,
     phase: { phase: "waiting", shown: "connecting", resume: false, cancel: (): void => undefined },
     baseline: {},
-    monthCounts: "ready",
+    monthCountState: "ready",
     nextIdentity: 0,
     run: runOf(deps.run),
   };

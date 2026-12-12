@@ -120,8 +120,8 @@ function applySnapshot(session: DaySession, envelope: EnvelopeOf<"snapshot">): v
     held: { snapshot: envelope.payload, cursorNumber: cursor, cursorId: envelope.cursor },
   };
   session.deps.rows?.apply(envelope.rows, revisionIn(envelope.payload));
-  session.monthCounts = snapshotMonthCounts(envelope);
-  session.deps.onDay(envelope.payload, envelope.cursor, session.monthCounts);
+  session.monthCountState = snapshotMonthCounts(envelope);
+  session.deps.onDay(envelope.payload, envelope.cursor, session.monthCountState);
 }
 
 function restart(session: DaySession): void {
@@ -131,23 +131,29 @@ function restart(session: DaySession): void {
 
 function patchedDay(session: DaySession, held: DashboardDayWire, envelope: EnvelopeOf<"change">): DashboardDayWire | undefined {
   if (envelope.day === undefined) return held;
+  let patched: DashboardDayWire | undefined;
   try {
-    return applyDashboardDayPatch(held, envelope.day);
+    patched = applyDashboardDayPatch(held, envelope.day);
   } catch (error) {
-    if (error instanceof DashboardClientError && error.kind === "protocol") {
-      restart(session);
-      return undefined;
-    }
-    throw error;
+    if (!(error instanceof DashboardClientError && error.kind === "protocol")) throw error;
+    restart(session);
   }
+  return patched;
+}
+
+function changeCursors(session: DaySession, envelope: EnvelopeOf<"change">): { cursor: number; after: number } | undefined {
+  const cursor = cursorNumber(session, envelope.cursor);
+  if (cursor === undefined || session.phase.phase !== "greeted") return undefined;
+  const after = cursorNumber(session, envelope.after);
+  if (after === undefined || session.phase.phase !== "greeted") return undefined;
+  return { cursor, after };
 }
 
 function applyChange(session: DaySession, envelope: EnvelopeOf<"change">): void {
   if (requireGreeted(session) === undefined) return;
-  const cursor = cursorNumber(session, envelope.cursor);
-  if (cursor === undefined || session.phase.phase !== "greeted") return;
-  const after = cursorNumber(session, envelope.after);
-  if (after === undefined || session.phase.phase !== "greeted") return;
+  const cursors = changeCursors(session, envelope);
+  if (cursors === undefined) return;
+  const { cursor, after } = cursors;
   const held = session.baseline.held;
   if (held !== undefined && cursor <= held.cursorNumber) return;
   if (held === undefined || after > held.cursorNumber) {
@@ -157,14 +163,14 @@ function applyChange(session: DaySession, envelope: EnvelopeOf<"change">): void 
   const patched = patchedDay(session, held.snapshot, envelope);
   if (patched === undefined) return;
   let next: DashboardDayWire = patched;
-  if (envelope.monthCountResult !== undefined) ({ day: next, state: session.monthCounts } = applyMonthCountResult(next, envelope.monthCountResult));
+  if (envelope.monthCountResult !== undefined) ({ day: next, state: session.monthCountState } = applyMonthCountResult(next, envelope.monthCountResult));
   const authority = session.baseline.authority;
   session.baseline = {
     ...(authority === undefined ? {} : { authority }),
     held: { snapshot: next, cursorNumber: cursor, cursorId: envelope.cursor },
   };
   session.deps.rows?.apply(envelope.rows, revisionIn(next));
-  if (envelope.day !== undefined || envelope.monthCountResult !== undefined) session.deps.onDay(next, envelope.cursor, session.monthCounts);
+  if (envelope.day !== undefined || envelope.monthCountResult !== undefined) session.deps.onDay(next, envelope.cursor, session.monthCountState);
 }
 
 function applyRunNotes(session: DaySession, envelope: EnvelopeOf<"run-notes">): void {
