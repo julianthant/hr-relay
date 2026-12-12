@@ -145,7 +145,8 @@ pausing parent serves no Resume, and its row, including an operation row with in
 message.
 
 `QueuePanel` accepts `QueueSurfaceWire[]`, `QueueViewState`, `QueueHandlers`, action descriptors,
-workflow labels and filter scope. Wire surfaces are single, preview or operation. Each carries one
+workflow labels, a `listing` group (sort, order, sort instant and filter scope) and a `panel` group (label, day, whether
+it is today and the Start run handler). Wire surfaces are single, preview or operation. Each carries one
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only

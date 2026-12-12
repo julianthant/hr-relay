@@ -700,6 +700,10 @@ export function LoadedApp({
     openWells, now: clock.now, sort, selectRun, openRelatedRun, selectedMember: route.view?.queueMember, openMember: openQueueMember, onWells,
     setBatchGrouping, runQueueAction, renameTitle: renameQueueTitle,
   });
+  const queueListing = useMemo(() => ({ sort, order, sortNowIso, filter: queueFilterScope }), [sort, order, sortNowIso, queueFilterScope]);
+  const queuePanelLabel = workflowLabelOf(activeWorkflowId);
+  const queueIsToday = day === today;
+  const queuePanel = useMemo(() => ({ panelLabel: queuePanelLabel, day, isToday: queueIsToday, onStartRun: openStart }), [queuePanelLabel, day, queueIsToday, openStart]);
 
   const keyboardEntries = useMemo(() => new Map(queueKeyboardEntries(surfaces, sort, sortNowIso, order).map(entry => [entry.key, entry])), [surfaces, sort, sortNowIso, order]);
   const selectQueueKey = useCallback((key: string) => {
@@ -1008,18 +1012,12 @@ export function LoadedApp({
                 surfaces={surfaces}
                 outcomes={outcomes}
                 state={viewState}
-                sortNowIso={sortNowIso}
                 handlers={queueHandlers}
                 actionsOf={actionsOf}
                 workflowLabelOf={workflowLabelOf}
-                panelLabel={workflowLabelOf(activeWorkflowId)}
-                day={day}
-                isToday={day === today}
-                onStartRun={openStart}
-                sort={sort}
-                order={order}
+                listing={queueListing}
+                panel={queuePanel}
                 renderBody={renderQueueBody}
-                {...(queueFilterScope === undefined ? {} : { filter: queueFilterScope })}
               />}
               </div>
               <div className="dashboard-log-column">

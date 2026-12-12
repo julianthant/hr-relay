@@ -1648,7 +1648,6 @@
     "src/dashboard/surfaces/notifications/notifications-popover.tsx": 1,
     "src/dashboard/surfaces/queue/queue-chips.tsx": 1,
     "src/dashboard/surfaces/queue/queue-header.tsx": 1,
-    "src/dashboard/surfaces/queue/queue.tsx": 1,
     "src/dashboard/surfaces/run-detail/log-panel.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/decision-card.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed.tsx": 1,
