@@ -555,8 +555,6 @@
     "tests/backend/transports/http/routes/api.retired-run-sweep.integration.test.ts": 1,
     "tests/backend/transports/http/routes/explorer.emergency-contact.integration.test.ts": 1,
     "tests/backend/transports/http/routes/run-detail.integration.test.ts": 1,
-    "tests/dashboard/app/dashboard-app.assistant-reply-links.test.ts": 1,
-    "tests/dashboard/app/dashboard-app.run-panel.test.ts": 2,
     "tests/dashboard/state/inbox-wiring-adapter.test.ts": 1,
     "tests/dashboard/surfaces/run-detail/logs/log-sample.test.ts": 1,
     "tests/dashboard/surfaces/sessions/session-panel.feedback.test.ts": 1,
