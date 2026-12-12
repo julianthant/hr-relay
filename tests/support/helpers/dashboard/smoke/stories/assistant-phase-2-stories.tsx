@@ -1,6 +1,3 @@
-/** Assistant phase 2 frames: the numbered plan, a chain on the session chip, a stopped chain, a result-dependent step,
- * skipped duplicates, a failed pre-flight, and Activity rows. The operator's picked variant of each, in the shipped panel's 480px, dark theme.
- * Reply parts are mounted directly with the real chip; nothing here is wired to a served assistant. */
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantInline, type AssistantPlanStepState } from "../../../../../../src/models/dashboard/assistant.js";
@@ -91,11 +88,10 @@ const PREFLIGHT = {
     say(FAILED, plain(": UCPath is not signed in, so nothing can run. Sign in from Sessions, then ask me again."))]),
 };
 
-/** Activity rows beside a run the assistant started: the real queue row, whose label shows who started it. */
 function activity(title: string, surfaces: ReturnType<typeof queueStoryRow>[]): Story {
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column"><h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={new Map()} day={QUEUE_STORY_DAY} isToday panelLabel={QUEUE_STORY_WORKFLOW_LABEL}
+      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: new Set(), nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup" }} handlers={{ onSelect: noop }}
         actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} /></div>
     <div className="dashboard-log-column" />

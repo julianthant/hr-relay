@@ -20,7 +20,7 @@ it("titles a failed card's chip with the served sentence alone", async () => {
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [failed()], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => "Onboarding", panelLabel: "Onboarding" } as never)));
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [failed()], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => "Onboarding", panel: { panelLabel: "Onboarding" } } as never)));
     const titles = [...host.querySelectorAll("[title]")].map(node => node.getAttribute("title") ?? "");
     assert.ok(titles.includes(SENTENCE));
     assert.ok(titles.every(title => !/[[\]]|[A-Z]{2,}_[A-Z_]+|write state/u.test(title)));

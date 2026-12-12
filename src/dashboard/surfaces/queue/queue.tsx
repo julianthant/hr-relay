@@ -14,19 +14,11 @@ import {
 } from "./queue-model.js";
 import { QueueRow } from "./queue-row.js";
 
-/** ── the queue's client-owned view state (ref frontend-backend-integration ) ─────────────────────── */
-
 export interface QueueViewState {
-  /** the row the detail panel is showing */
   selectedRunId?: string;
   selectedMember?: QueueMemberSelection;
-  /** Which member WELLS are open to their tall shape. */
   openWells: ReadonlySet<string>;
-  /** The workflow this queue is scoped to. A row of that workflow does not reprint its label —
- * the panel header already said it. */
   panelWorkflowId?: string;
-  /** The instant the rows arrived: sorting and row names measure against it. Elapsed texts tick
- * from the mounted served clock, and show this instant when none is mounted. */
   nowIso: string;
 }
 
@@ -34,29 +26,30 @@ export interface QueueHandlers {
   onSetBatchGrouping?: (batch: QueueBatch, grouped: boolean) => Promise<void>;
   onSelect: (runId: string) => void;
   onOpenMember?: (member: QueueRecordMember) => void;
-  /** every command control on a row goes through here — see `./actions.js` */
   onAction?: DashboardActionHandler;
-  /** grow this row's member well from 5 lines to 20, or back */
   onToggleWell?: (runId: string) => void;
-  /** The dedicated roster route. Rendered ONLY when supplied: the full-list
- * surface is a served People section, and a disclosure */
   onOpenRoster?: (runId: string) => void;
   onPreviewAction?: (action: 'retry' | 'delete', ids: readonly string[]) => void;
-  /** Mark a loaded member checked by you. This has no authority effect. */
-  /** Jump to the run that delegated this one — the panel switch AND the selection */
   onOpenParent?: (parent: NonNullable<QueueSurfaceWire["parent"]>) => void;
-  /** Jump to a run this row DELEGATED TO . Same shape as
- * `onOpenParent` and separate from it on purpose: the wire hands the whole */
   onOpenLinked?: (link: LinkedRunWire) => void;
-  /** Double-click renames the row title in place; an empty name restores the default. Offered only when a host supplies it. */
   onRenameTitle?: (runId: string, name: string) => void;
 }
 
-/** the band ordering and its sort vocabulary live in `queue-model.ts` — see the note there */
-export type { QueueActionsOf, QueueSortKey };
-
-/** Filter empty states use the status vocabulary, never raw wire keys. */
 export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: string };
+
+interface QueueListing {
+  sort?: QueueSortKey;
+  order?: QueueOrder;
+  sortNowIso?: string;
+  filter?: QueueFilterScope;
+}
+
+interface QueuePanelDay {
+  panelLabel: string;
+  day: string;
+  isToday?: boolean;
+  onStartRun?: () => void;
+}
 
 const MemoQueueRow = memo(QueueRow, (before, after) => {
   const shallowEqual = (left: object, right: object): boolean => {
@@ -86,10 +79,8 @@ const MemoQueueRow = memo(QueueRow, (before, after) => {
   return !belongs(beforeSelected) && !belongs(afterSelected);
 });
 
-/** Short days mount every row; longer ones mount only the rows near the viewport. */
 const QUEUE_WINDOW_FROM = 100;
 
-/** Keep memoized queue props stable between deliberate live-clock ticks. */
 export const QueuePanel = memo(function QueuePanel({
   outcomes,
   surfaces,
@@ -97,41 +88,18 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  panelLabel,
-  day,
-  isToday = false,
-  onStartRun,
-  filter,
-  sort = "attention",
-  order,
-  sortNowIso = state.nowIso,
-  header,
+  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter } = {},
+  panel: { panelLabel, day, isToday = false, onStartRun },
   renderBody,
 }: {
   outcomes?: ReadonlyMap<string, QueueBusinessOutcome>;
-  /** the day's flat queue projection, already scoped to this panel's workflow */
   surfaces: readonly QueueSurfaceWire[];
   state: QueueViewState;
   handlers: QueueHandlers;
   actionsOf?: QueueActionsOf;
   workflowLabelOf: (workflowId: string) => string;
-  /** the Workflow Panel entry this queue is scoped to — the header's one word */
-  panelLabel: string;
-  /** the day partition these rows came from, as `YYYY-MM-DD` */
-  day: string;
-  /** opens the Start run dialog from an empty day */
-  onStartRun?: () => void;
-  /** Finished today applies only to the live day partition. */
-  isToday?: boolean;
-  /** the active filter, absent when the scope is `All` */
-  filter?: QueueFilterScope;
-  /** the toolbar's ordering control; the default passes the projection through */
-  sort?: QueueSortKey;
-  /** the order inside each group while `sort` is Attention first */
-  order?: QueueOrder;
-  /** The instant the order measures against; the keyboard order reads the same one. */
-  sortNowIso?: string;
-  header?: ReactNode;
+  listing?: QueueListing;
+  panel: QueuePanelDay;
   renderBody?: (body: ReactNode) => ReactNode;
 }) {
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
@@ -139,7 +107,6 @@ export const QueuePanel = memo(function QueuePanel({
   const bands = queueDisplayGroups(displayTop, sort, sortNowIso, order);
   const grouped = displayTop.some(row => "kind" in row);
 
-  /** The digest counts drawn finished rows; it cannot replace authoritative day totals. */
   const finished = displayTop.filter((surface) => bandOf(dsStatusOf(surface.status)) === "finished");
   const digestOf = (status: ProposedStatus): number =>
     finished.filter((surface) => dsStatusOf(surface.status) === status).length;
@@ -153,7 +120,6 @@ export const QueuePanel = memo(function QueuePanel({
   type Line = { kind: "band"; band: (typeof bands)[number] } | { kind: "digest" } | { kind: "row"; surface: (typeof bands)[number]["rows"][number] };
   const lines: Line[] = bands.flatMap(band => band.rows.length === 0 ? [] : [
     ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
-    // Day-finished outcomes show only under All; a filtered subset cannot claim day totals.
     ...(band.key === "finished" && filter === undefined ? [{ kind: "digest" as const }] : []),
     ...band.rows.map(surface => ({ kind: "row" as const, surface })),
   ]);
@@ -170,7 +136,6 @@ export const QueuePanel = memo(function QueuePanel({
   useEffect(() => {
     if (selectedRunId === undefined) return;
     const index = lines.findIndex(line => line.kind === "row" && holds(line.surface, selectedRunId));
-    // Keyboard selection can land on a row outside the window; bring it in without moving a visible one.
     if (index >= 0) list.current?.scrollIntoView({ index, behavior: "auto" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
@@ -204,9 +169,7 @@ export const QueuePanel = memo(function QueuePanel({
             : "!text-[color:var(--ds-fg-muted)]",
         )}
       >
-        {/* `Finished today` is only true on today's partition. */}
         {band.key === "finished" && !isToday ? "Finished" : band.label}
-        {/* Band counts describe visible rows; day totals belong to the served status projection. */}
         <span
           title={grouped ? "Displayed rows; each Lookup batch counts once." : undefined}
           className={cn(
@@ -260,12 +223,11 @@ export const QueuePanel = memo(function QueuePanel({
         {windowed
           ? scroller !== null && <Virtuoso ref={list} customScrollParent={scroller} data={lines} increaseViewportBy={400}
             computeItemKey={(_, line) => line.kind === "band" ? `band:${line.band.key}` : line.kind === "digest" ? "digest" : "kind" in line.surface ? line.surface.key : itemByRunId.get(String(line.surface.runId))?.key ?? String(line.surface.runId)}
-            // flow-root keeps a band label's margin inside the measured item
             itemContent={(_, line) => <div className="flow-root">{renderLine(line)}</div>} />
           : lines.map(renderLine)}
       </div>
   );
   return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
-    {renderBody ? renderBody(body) : <>{header ?? <div className={cn("flex shrink-0 items-center border-b px-3", dsSize.hBar, dsBorder.subtle)}><h2 className={cn(dsText.title, "truncate font-medium")}>{panelLabel}</h2></div>}{body}</>}
+    {renderBody ? renderBody(body) : <><div className={cn("flex shrink-0 items-center border-b px-3", dsSize.hBar, dsBorder.subtle)}><h2 className={cn(dsText.title, "truncate font-medium")}>{panelLabel}</h2></div>{body}</>}
   </section>;
 });
