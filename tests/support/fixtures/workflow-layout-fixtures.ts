@@ -7,7 +7,6 @@ export interface WorkflowLayoutModule {
   readonly timelineKeys: readonly string[];
 }
 
-
 function fixtureDescriptor(id: string): string {
   return `export const descriptor = defineWorkflowDescriptor({ id: "${id}", version: 1 });\n`;
 }
@@ -15,7 +14,6 @@ function fixtureWorkflow(id: string): string {
   return `export const workflow = defineWorkflow({ id: "${id}", version: 1 });\n`;
 }
 const FIXTURE_MODULE = "export const module = { role: \"fixture\" };\n";
-
 
 export function cleanFixtureFiles(): Record<string, string> {
   return {
@@ -193,7 +191,7 @@ export const stepHelperFiles = {
   [step + "/parse.ts"]: "export const value = 1;",
 };
 
-export const outsideHelperImports = [
+export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/tasks/input.ts", 'type Input = import("../steps/step-one/read-input.js").Input;'],
   ["src/workflows/combo/index.ts", 'void import(`./steps/step-one/read-input.js`);'],
   ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
@@ -202,7 +200,7 @@ export const outsideHelperImports = [
   ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
   ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
   ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
-  ] as const;
+];
 
 export const localHelperImports = [
   'type Input = import("./read-input.js").Input;',

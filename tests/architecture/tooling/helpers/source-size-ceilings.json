@@ -256,7 +256,7 @@
     "tests/architecture/tooling/module-interface-lock.test.ts": 425,
     "tests/architecture/tooling/test-data-ownership.test.ts": 604,
     "tests/architecture/workflow-kit/boundary-schema-fixtures.ts": 750,
-    "tests/architecture/workflow-kit/descriptor-coverage.test.ts": 531,
+    "tests/architecture/workflow-kit/descriptor-coverage.test.ts": 528,
     "tests/architecture/workflow-kit/step-omission-invariants.test.ts": 626,
     "tests/architecture/workflow-kit/strict-boundary-schemas.test.ts": 545,
     "tests/architecture/workflow-kit/task-contract-sealing.test.ts": 414,

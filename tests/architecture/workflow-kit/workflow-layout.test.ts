@@ -10,7 +10,7 @@ import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-pro
 import { auditWorkflowModuleRoles, type WorkflowRoleView } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
-import { collectSourceClosure, declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
+import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 import {
   cleanFixtureFiles, cleanFixtureModules, FIXTURES, localHelperImports, outsideHelperImports,
@@ -59,16 +59,7 @@ export function collectWorkflowLayoutTree(root: string): WorkflowLayoutTree {
   }
 
   if (existsSync(join(root, WORKFLOWS_ROOT))) walk(WORKFLOWS_ROOT);
-  const candidates = new Set(files.filter(isStepHelperPath));
-  const helpers = new Set<string>();
-  for (const folder of new Set([...candidates].map(path => dirname(path)))) {
-    const entry = folder + "/step.ts";
-    if (!declaredIds.has(entry)) continue;
-    for (const { path } of collectSourceClosure(root, join(root, entry))) {
-      if (dirname(path) === folder && candidates.has(path)) helpers.add(path);
-    }
-  }
-  return { directories, files, declaredIds, helpers, privateImports: outsideImports(root, candidates) };
+  return { directories, files, declaredIds, ...stepImports(root, new Set(files.filter(isStepHelperPath))) };
 }
 
 function moduleSpecifier(node: ts.Node): ts.Expression | undefined {
@@ -88,31 +79,54 @@ function importPath(path: string, specifier: string): string | undefined {
   return undefined;
 }
 
-function outsideImports(root: string, helpers: ReadonlySet<string>): string[] {
-  if (!helpers.size) return [];
-  const folders = [...new Set([...helpers].map(path => posix.basename(dirname(path))))];
+function importedHelpers(path: string, content: string, candidates: ReadonlySet<string>): string[] {
+  const targets: string[] = [];
+  function visit(node: ts.Node): void {
+    const specifier = moduleSpecifier(node);
+    const base = specifier && ts.isStringLiteralLike(specifier) ? importPath(path, specifier.text) : undefined;
+    if (base !== undefined) {
+      const target = base.replace(/\.[jt]s$/u, "") + ".ts";
+      const helper = candidates.has(target) ? target : base + "/index.ts";
+      if (candidates.has(helper)) targets.push(helper);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile(path, content, ts.ScriptTarget.Latest));
+  return targets;
+}
+
+function stepImports(root: string, candidates: ReadonlySet<string>) {
+  const privateImports: string[] = [];
+  if (!candidates.size) return { helpers: new Set<string>(), privateImports };
+  const folders = new Set([...candidates].map(path => dirname(path)));
+  const names = [...folders].map(folder => "/" + posix.basename(folder));
   const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root).map(path => relative(root, path));
-  const violations: string[] = [];
+  const imports = new Map<string, string[]>();
   for (const path of paths) {
     if (!/\.[cm]?[jt]sx?$/u.test(path)) continue;
     const content = readFileSync(join(root, path), "utf8");
-    if (!content.includes("\\") && !folders.some(folder => content.includes("/" + folder))) continue;
-    const source = ts.createSourceFile(path, content, ts.ScriptTarget.Latest);
-    function visit(node: ts.Node): void {
-      const specifier = moduleSpecifier(node);
-      const base = specifier && ts.isStringLiteralLike(specifier) ? importPath(path, specifier.text) : undefined;
-      if (base !== undefined) {
-        const target = base.replace(/\.[jt]s$/u, "") + ".ts";
-        const helper = helpers.has(target) ? target : base + "/index.ts";
-        if (helpers.has(helper) && dirname(helper) !== dirname(path)) {
-          violations.push(`${path} imports private step helper ${helper} from outside its step folder`);
-        }
-      }
-      ts.forEachChild(node, visit);
+    if (!folders.has(dirname(path)) && !content.includes("\\") && !names.some(name => content.includes(name))) continue;
+    const local: string[] = [];
+    for (const helper of importedHelpers(path, content, candidates)) {
+      if (dirname(helper) === dirname(path)) local.push(helper);
+      else privateImports.push(`${path} imports private step helper ${helper} from outside its step folder`);
     }
-    visit(source);
+    if (local.length) imports.set(path, local);
   }
-  return violations;
+  return { helpers: reachableHelpers(folders, imports), privateImports };
+}
+
+function reachableHelpers(folders: ReadonlySet<string>, imports: ReadonlyMap<string, string[]>) {
+  const helpers = new Set<string>();
+  const pending = [...folders].map(folder => folder + "/step.ts");
+  for (const path of pending) {
+    for (const helper of imports.get(path) ?? []) {
+      if (helpers.has(helper)) continue;
+      helpers.add(helper);
+      pending.push(helper);
+    }
+  }
+  return helpers;
 }
 
 function depth(path: string): number {
@@ -327,7 +341,7 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
   it.each(outsideHelperImports)("names the outside importer %s and the private step helper", (path, source) => {
     const violations = fixtureViolations({ ...helpers, [path]: source + (cleanFixtureFiles()[path] ?? "") });
     assert.ok(violations.some(message => message.includes(path) && message.includes("private step helper")
-        && message.includes(step + "/")), violations.join("\n"));
+      && message.includes(step + "/")), violations.join("\n"));
   });
 
   for (const fixture of FIXTURES) {

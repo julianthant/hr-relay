@@ -54,11 +54,10 @@ import {
   intakeFixtureDescriptor,
   intakeFixtureProjection,
 } from "../../support/fixtures/intake-workflow-fixture.js";
-import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
+import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { isStepHelperPath, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
 
 const ALL: readonly AnyWorkflowDescriptor[] = [...DESCRIPTORS, ...CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor), fixtureDescriptor];
-
 
 const BUNDLE_SAFE_ROOTS = ["src/models/", "src/rules/", "src/workflow-kit/", "src/workflows/"];
 
@@ -123,7 +122,6 @@ describe("descriptor coverage", () => {
     assert.equal(WORKFLOW_MODULES.length, DESCRIPTORS.length);
     assert.deepEqual(Object.keys(SERVER_REGISTRY).sort(), descriptorIds);
   });
-
 
   it("declares one role per module, every chunk harness naming a registered composition", () => {
     const roleSpecimens = [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES];
@@ -198,7 +196,6 @@ describe("descriptor coverage", () => {
     assert.match(unknownStep.join("\n"), /no-such-step/);
     assert.match(unknownStep.join("\n"), new RegExp(declaredKeys[0] ?? "unreachable"));
 
-
     const original = WORKFLOW_MODULES[0];
     if (original === undefined) throw new Error("the no-timeline fixture requires one registered workflow");
     const standalone = { ...original, role: defineWorkflowRole({ kind: "standalone" }), descriptor: { ...original.descriptor, timelineDeclared: false } };
@@ -232,7 +229,6 @@ describe("descriptor coverage", () => {
       /no-such-step/,
     );
   });
-
 
   it("declares one unique short code per workflow, and every code composes a legal trace id", () => {
     assert.deepEqual(auditWorkflowCodes(DESCRIPTORS), []);
@@ -318,9 +314,11 @@ describe("descriptor coverage", () => {
   it("keeps every descriptor module's value-import closure bundle-safe", () => {
     const importsByHash = new Map<string, readonly string[]>();
     for (const module of [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES]) {
-
       const entry = workflowSourcePath(String(module.descriptor.id), module.role);
       assert.deepEqual(bundleViolations(entry, REPO_ROOT, importsByHash), [], entry);
+    }
+    for (const helper of gitVisibleFiles(["src/workflows"]).filter(isStepHelperPath)) {
+      assert.deepEqual(bundleViolations(helper, REPO_ROOT, importsByHash), [], helper);
     }
     const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts", REPO_ROOT, importsByHash);
     assert.ok(breach.length > 0, "a module reaching outside the bundle-safe roots must be caught");
@@ -438,7 +436,6 @@ describe("descriptor coverage", () => {
       /must reuse the descriptor's own schema/,
     );
   });
-
 
   it("registers the production intake projections over the canonical registry's own fields", () => {
     const registered = Object.entries(INTAKE_PROJECTIONS);
