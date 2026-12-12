@@ -111,6 +111,7 @@ it("captures the Duo cutoff before a Queue render crosses the lease expiry", asy
     });
     const result = render({ entities, key: `queue-day:${day}`, seq: 1 });
     assert.equal(result.validUntil, expiry);
+    expect(result).toMatchObject({ builtAt: expiry - 1 });
     assert.equal(f.db.custody.nextDuoLeaseExpiry(expiry), Infinity);
   } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
 });

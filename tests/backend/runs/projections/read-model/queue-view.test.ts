@@ -50,25 +50,28 @@ it("reuses a pushed day until worker facts change and rejects the old generation
   expect(fresh.current()).toBe(false);
 });
 
-it("reopens a cached expired card and discards a replacement that expires during rendering", async () => {
+it.each([
+  { boundary: "expiry", cached: 100, during: 101, fresh: 102, invalid: 102 },
+  { boundary: "rollback", cached: 101, during: 102, fresh: 101, invalid: 100 },
+])("rejects a card outside its lease window on a cache hit, open and stamp after $boundary", async ({ boundary, cached, during, fresh, invalid }) => {
   const send = vi.fn();
   const host = createReadModel(send);
-  const publish = (body: string, acknowledged: number, validUntil: number) => host.publish({ state: "live", seq: 1, acknowledged,
-    views: [{ key, body, pinned: false, processRevision: 1, validUntil }], removed: [] });
+  const publish = (body: string, acknowledged: number, time: number) => host.publish({ state: "live", seq: 1, acknowledged,
+    views: [{ key, body, pinned: false, processRevision: 1, ...(boundary === "expiry" ? { validUntil: time } : { builtAt: time }) }], removed: [] });
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     vi.setSystemTime(100);
-    publish("expired", 0, 100);
+    publish("stale", 0, cached);
     const read = readQueueDay(host.readModel, day, {}, workers);
     vi.setSystemTime(101);
-    publish("expired during render", 1, 101);
+    publish("stale during render", 1, during);
     await Promise.resolve();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "model-open", request: 2 }));
-    publish("fresh", 2, 102);
+    publish("fresh", 2, fresh);
     const result = await read;
     expect(result.body).toBe("fresh");
     expect(result.current()).toBe(true);
-    vi.setSystemTime(102);
+    vi.setSystemTime(invalid);
     expect(result.current()).toBe(false);
   } finally { vi.useRealTimers(); }
 });

@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { createQueueView } from "../../../../../src/backend/app/composition/dashboard/queue.js";
+import { readQueueDay } from "../../../../../src/backend/runs/projections/read-model/queue-view.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { runClaim } from "../../../../../src/models/run/record.js";
@@ -447,4 +449,64 @@ it("retries a changed authority snapshot before publishing the Queue view", asyn
   expect(attempts).toBe(2);
   owner.abort();
   settle();
+});
+
+const queueDay = "2026-09-09";
+const queueKey = "queue-day:2026-09-09";
+const processInput = { revision: 1, facts: { workers: [], startupPending: [] } };
+
+it("keeps the Queue body position through release after an unrelated commit and refreshes for the newer minimum", async () => {
+  const f = await fixture("read-model-day-position");
+  const { host: { readModel }, settle } = lane(f.database, { queueView: createQueueView(f.database, f.stateRoot) });
+  const owner = new AbortController();
+  const opened = readModel.open(queueKey, owner.signal, { revision: 1, facts: JSON.stringify(processInput.facts) });
+  settle();
+  const first = readModel.position().seq;
+  expect(JSON.parse(await opened)).toMatchObject({ f: { position: first } });
+  const at = systemClock.now().toISOString();
+  f.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+    occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
+  settle();
+  const next = readModel.position().seq;
+  expect(next).toBeGreaterThan(first);
+  owner.abort();
+  settle();
+  expect(readModel.body(queueKey)?.seq).toBe(first);
+  const followup = readQueueDay(readModel, queueDay, { minimumSeq: next, monthCountsFollowup: true }, processInput);
+  settle();
+  expect(JSON.parse((await followup).body)).toMatchObject({ f: { position: next } });
+  expect(readModel.body(queueKey)?.seq).toBe(next);
+  settle();
+});
+
+it("retries a failed worker card beside a healthy sibling without a commit or process change", async () => {
+  const f = await fixture("read-model-day-card");
+  const at = systemClock.now().toISOString();
+  const [one, two] = f.database.withAuthorityTransaction(repos => [
+    admitFixtureSlot(repos, "person-lookup", 1, at), admitFixtureSlot(repos, "person-lookup", 2, at),
+  ] as const);
+  const { host: { readModel }, settle } = lane(f.database, { queueView: createQueueView(f.database, f.stateRoot) });
+  const leases = vi.spyOn(f.database.custody, "heldDuoLeases").mockImplementation(id => {
+    if (id === one.workerId) throw new Error("worker-card-unavailable");
+    return [];
+  });
+  const read = async () => {
+    const pending = readQueueDay(readModel, queueDay, {}, processInput);
+    settle();
+    const result = await pending;
+    settle();
+    expect(result.current()).toBe(true);
+    expect(result.processRevision).toBe(processInput.revision);
+    return z.object({ d: z.object({ workerCards: z.array(z.object({ workerId: z.string() })),
+      unavailableWorkerCards: z.array(z.object({ workerId: z.string() })).optional() }) }).parse(JSON.parse(result.body)).d;
+  };
+  const partial = await read();
+  expect(partial.workerCards).toEqual([{ workerId: two.workerId }]);
+  expect(partial.unavailableWorkerCards).toEqual([{ workerId: one.workerId }]);
+  const before = readModel.position();
+  leases.mockRestore();
+  const complete = await read();
+  expect(complete.unavailableWorkerCards).toBeUndefined();
+  expect(complete.workerCards.map(card => card.workerId).sort()).toEqual([one.workerId, two.workerId].sort());
+  expect(readModel.position()).toEqual(before);
 });
