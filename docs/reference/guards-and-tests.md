@@ -551,8 +551,9 @@ Review still checks changes to assertion helpers, computed titles and expected v
 Record an operator-approved exception in
 [`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
 using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
-`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
-violation leaves the comparison, because unused entries fail the check.
+`ruling`. Each entry applies to one violation in the current comparison. An unused entry fails
+the check only when its test file appears in the diff against the base. Follow the
+[cleanup rule](../../tests/architecture/AGENTS.md#baselines) for consumed entries.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema

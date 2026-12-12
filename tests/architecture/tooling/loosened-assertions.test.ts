@@ -28,12 +28,13 @@ function formatViolation({ path, title, line, lineNumber }: Violation): string {
   return `${path}:${lineNumber} [${title}] removed or weakened: ${line}`;
 }
 
-function applyRulingLedger(violations: readonly Violation[], text: string): string[] {
+function checkRulings(changedPaths: ReadonlySet<string>, violations: readonly Violation[], text: string): string[] {
   const ledger = rulingLedger.safeParse(JSON.parse(text));
   if (!ledger.success) throw new Error(`Invalid loosened-assertion ruling ledger: ${ledger.error.message}`);
   const remaining = [...violations];
   const problems: string[] = [];
   for (const { path, title, line, ruling } of ledger.data) {
+    if (!changedPaths.has(path)) continue;
     const index = remaining.findIndex(violation =>
       violation.path === path && violation.title === title && violation.line === line);
     if (index === -1) problems.push(`Unused assertion ruling for ${path} [${title}] ${line} (${ruling})`);
@@ -47,6 +48,9 @@ const removed = { path: testFile, title: testTitle, line: countAssertion, lineNu
 describe("loosened assertions", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("preserves assertions in changed test cases", () => {
     const base = developmentRatchetBase(git);
+    const changedPaths = git(["diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--", "tests/"])
+      .toString("utf8").split("\0");
+    const applyRulingLedger = checkRulings.bind(null, new Set(changedPaths));
     const violations = changedTypeScriptFiles(git, base)
       .filter(({ path, status }) => status !== "A" && /^tests\/.+\.test\.tsx?$/u.test(path))
       .flatMap(({ path }) => findLoosenedAssertions(
@@ -141,6 +145,8 @@ describe("loosened assertions", () => {
     expect(findLoosenedAssertions(testFile, before, after)).toEqual([]);
   });
 
+  const applyRulingLedger = checkRulings.bind(null, new Set([testFile]));
+
   it("accepts an exact ruling for one violation without suppressing a second", () => {
     const before = caseSource([exactAssertion, countAssertion]);
     const violations = findLoosenedAssertions(testFile, before, caseSource([]));
@@ -159,7 +165,7 @@ describe("loosened assertions", () => {
   it("reports only unused rulings for files in the diff even when no assertions changed", () => {
     const entry = { path: testFile, title: testTitle, line: countAssertion, ruling: rulingUrl };
     const ledgerText = JSON.stringify([entry, { ...entry, path: "tests/backend/other.test.ts" }]);
-    expect(applyRulingLedger([], ledgerText, new Set([testFile]))).toEqual([
+    expect(applyRulingLedger([], ledgerText)).toEqual([
       `Unused assertion ruling for ${testFile} [${testTitle}] ${countAssertion} (${rulingUrl})`,
     ]);
   });
