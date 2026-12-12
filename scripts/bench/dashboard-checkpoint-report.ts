@@ -5,20 +5,23 @@ import type { DayStreamTiming, ScreenRead } from "./dashboard-checkpoint-screens
 import type { CheckpointProbe } from "./dashboard-checkpoint-serve.js";
 export { checkpointMeasures, checkpointTable, SEEDED_BUNDLE_RSS_TARGETS, summarizeMeasure } from "./dashboard-checkpoint-measures.js";
 
-const CallFrameSchema = z.object({ functionName: z.string().default(""), url: z.string().default(""), lineNumber: z.number().optional(), columnNumber: z.number().optional() });
-const CpuProfileSchema = z.object({
-  nodes: z.array(z.object({ id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional() })),
+const frameFields = { functionName: z.string(), url: z.string(), lineNumber: z.int(), columnNumber: z.int() };
+const CallFrameSchema = z.strictObject({ ...frameFields, scriptId: z.string().optional() });
+const CpuProfileSchema = z.strictObject({
+  nodes: z.array(z.strictObject({
+    id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional(), hitCount: z.int().optional(), deoptReason: z.string().optional(),
+    positionTicks: z.array(z.strictObject({ line: z.int(), ticks: z.int() })).optional(),
+  })),
   startTime: z.number().nonnegative(), endTime: z.number().nonnegative(), samples: z.array(z.int()), timeDeltas: z.array(z.int().nonnegative()),
 });
-const TraceEventSchema = z.object({ name: z.string(), id: z.union([z.string(), z.number()]).optional(), pid: z.number().optional(), args: z.unknown().optional() });
-const TraceIdentitySchema = z.object({ pid: z.int().nonnegative(), id: z.union([z.string().regex(/^\S+$/u), z.int().nonnegative()]) });
-const TraceStartSchema = z.object({ data: z.object({ startTime: z.number().nonnegative() }) });
+const TraceEventSchema = z.strictObject({
+  name: z.enum(["Profile", "ProfileChunk"]), pid: z.int().nonnegative(), id: z.union([z.string().regex(/^\S+$/u), z.int().nonnegative()]),
+  args: z.unknown(), cat: z.string().optional(), ph: z.string().optional(), tid: z.int().optional(), ts: z.number().optional(), tts: z.number().optional(),
+});
+const TraceStartSchema = z.strictObject({ data: z.strictObject({ startTime: z.number().nonnegative(), source: z.string().optional() }) });
 const TraceNodeSchema = z.strictObject({
   id: z.int().positive(), parent: z.int().positive().optional(), deoptReason: z.string().optional(),
-  callFrame: z.strictObject({
-    functionName: z.string(), url: z.string().optional(), scriptId: z.int().optional(), codeType: z.string().optional(),
-    lineNumber: z.int().optional(), columnNumber: z.int().optional(),
-  }),
+  callFrame: z.strictObject({ ...frameFields, scriptId: z.int().optional(), codeType: z.string().optional() }),
 });
 const TraceChunkSchema = z.strictObject({ data: z.union([
   z.strictObject({
@@ -33,7 +36,7 @@ const TraceChunkSchema = z.strictObject({ data: z.union([
   z.strictObject({ source: z.string() }),
 ]) });
 
-type CallFrame = z.infer<typeof CallFrameSchema>;
+type CallFrame = Pick<z.infer<typeof CallFrameSchema>, keyof typeof frameFields>;
 type ProfileNode = { parent?: number; callFrame: CallFrame };
 type Stack = { callFrame: CallFrame; parent?: Stack };
 type SampledProfile = { startUs: number; samples: { stack: Stack; delta: number }[] };
@@ -138,20 +141,22 @@ function appendChunk(profile: RawProfile, args: unknown): void {
   appendTraceSamples(profile, samples, data.timeDeltas);
   if (!nodes?.length && !samples?.length) throw new Error("checkpoint-trace-chunk-empty");
   nodes?.forEach(({ id, parent, callFrame }) => {
-    defineNode(profile.nodes, id, { parent, callFrame: { ...callFrame, url: callFrame.url ?? "" } });
+    defineNode(profile.nodes, id, { parent, callFrame });
   });
+}
+
+function isProfileEvent(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object" || !("name" in raw) || typeof raw.name !== "string") throw new Error("checkpoint-trace-event-invalid");
+  return raw.name === "Profile" || raw.name === "ProfileChunk";
 }
 
 export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
   const profiles = new Map<string, RawProfile>();
   for (const raw of events) {
+    if (!isProfileEvent(raw)) continue;
     const event = TraceEventSchema.safeParse(raw);
-    if (!event.success) throw new Error("checkpoint-trace-event-invalid", { cause: event.error });
-    const { name, args } = event.data;
-    if (name !== "Profile" && name !== "ProfileChunk") continue;
-    const identity = TraceIdentitySchema.safeParse(event.data);
-    if (!identity.success) throw new Error("checkpoint-profile-identity-invalid", { cause: identity.error });
-    const { pid, id } = identity.data;
+    if (!event.success) throw new Error("checkpoint-profile-identity-invalid", { cause: event.error });
+    const { name, args, pid, id } = event.data;
     const key = JSON.stringify([pid, id]);
     const profile: RawProfile = profiles.get(key) ?? { nodes: new Map<number, ProfileNode>(), samples: [] };
     profiles.set(key, profile);
@@ -172,7 +177,7 @@ export function frameLabel(frame: CallFrame, checkout: string): string | undefin
   if (idleFrames.has(frame.functionName)) return undefined;
   const name = frame.functionName === "" ? "(anonymous)" : frame.functionName;
   if (frame.url === "") return name;
-  const { lineNumber = 0, columnNumber = 0 } = frame;
+  const { lineNumber, columnNumber } = frame;
   const position = `:${String(lineNumber + 1)}:${String(columnNumber + 1)}`;
   const modules = frame.url.lastIndexOf("/node_modules/");
   if (modules >= 0) return `${name} (${frame.url.slice(modules + 1)}${position})`;

@@ -118,7 +118,9 @@ also profiles each read lane from its start and lists its top inclusive function
 day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
 unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
 The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
-ending at the V8 `(root)` frame. Backend and read-lane CPU profiles require an end time. Browser traces can
+ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
+must supply a function name, URL, line and column. Names and URLs may be empty strings.
+Backend and read-lane CPU profiles require an end time. Browser traces can
 omit the end marker. When present, it closes the profile once. Sample intervals are nonnegative whole microseconds
 and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main

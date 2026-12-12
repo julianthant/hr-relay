@@ -39,7 +39,7 @@ function attribution(profiled: CheckpointLaunch, output: string, skipped: readon
   const lanes = readdirSync(output).filter(file => CHECKPOINT_LANE_PROFILE.test(file)).sort().map(file => laneAttribution(profiled,
     { name: file.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""), profile: read(file) }, { backendStartUs: backendProfile.startUs, checkout }));
   const browser = CHECKPOINT_SCREENS.filter(screen => !skipped.includes(screen)).map(screen => {
-    const trace = z.object({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
+    const trace = z.strictObject({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
   return [backend, ...lanes, ...browser, heapSection(profiled, output)].join("\n\n");
