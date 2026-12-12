@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
-import { createSettingsRead, SETTINGS_READS_LIMIT, settingsReadResource } from "../../../src/dashboard/state/settings-read-model.js";
+import { createSettingsRead, SettingsReadSuperseded, SETTINGS_READS_LIMIT, settingsReadResource } from "../../../src/dashboard/state/settings-read-model.js";
 import { dropKeptResults } from "../../../src/dashboard/state/async-resource.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 
@@ -87,4 +87,24 @@ it("a stream reset forgets kept reads nothing shows, and reads the one on screen
   assert.equal(shown.stale(), stale + 1);
   await vi.waitFor(() => assert.deepEqual(shown.snapshot(), { state: "loaded", value: 3 }));
   unsubscribe();
+});
+
+it.each(["before", "during", "after"])("keeps a failed refresh visible when cancelled %s a read", async timing => {
+  const resource = createSettingsRead<number>();
+  resource.accept(7);
+  const failure = new Error("refresh refused");
+  const controller = new AbortController();
+  const code = "SETTINGS_INITIAL_READ_UNAVAILABLE";
+  await assert.rejects(resource.read(async () => { throw failure; }, code, undefined,
+    timing === "after" ? controller.signal : undefined), failure);
+  if (timing === "before") controller.abort();
+  if (timing !== "after") {
+    const reader = vi.fn(async () => 8);
+    const attempt = resource.read(reader, code, undefined, controller.signal);
+    controller.abort();
+    await assert.rejects(attempt, SettingsReadSuperseded);
+    assert.equal(reader.mock.calls.length, timing === "before" ? 0 : 1);
+  } else controller.abort();
+  assert.deepEqual(resource.snapshot(), { state: "failed", value: 7, error: failure });
+  assert.equal(await resource.read(async () => 9, code), 9);
 });
