@@ -14,7 +14,7 @@ const cpuProfile = {
     { id: 4, callFrame: frame("step", "file:///checkout/node_modules/zod/index.js") },
     { id: 5, callFrame: frame("(idle)") },
   ],
-  startTime: 1_000_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
+  startTime: 1_000_000, endTime: 3_700_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
 };
 
 it("credits each sample once to every distinct function on its stack", () => {
@@ -40,6 +40,16 @@ it("refuses a profile whose child node is missing", () => {
 it("refuses a missing CPU time delta while retaining a measured zero", () => {
   expect(() => parseCpuProfile({ ...cpuProfile, timeDeltas: [0] })).toThrow("checkpoint-profile-delta-missing");
   expect(topInclusive(parseCpuProfile({ ...cpuProfile, samples: [2], timeDeltas: [0] }), { checkout })[0]?.ms).toBe(0);
+});
+
+it.each([
+  ["missing end", undefined, [1000, 1000], "invalid"],
+  ["negative delta", 1_002_000, [1000, -1000], "invalid"],
+  ["fractional delta", 1_002_000, [1000, 0.5], "invalid"],
+  ["reversed interval", 999_999, [0, 0], "end-before-start"],
+  ["cumulative overrun", 1_001_999, [1000, 1000], "sample-after-end"],
+] as const)("refuses an Inspector profile with a %s", (_reason, endTime, timeDeltas, error) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [2, 2], endTime, timeDeltas })).toThrow(`checkpoint-profile-${error}`);
 });
 
 it("refuses an empty backend CPU capture", () => {
@@ -68,6 +78,25 @@ it.each([
   ["truncated stack", [header, sampleChunk, traceChunk({ cpuProfile: { nodes: [traceNode] } })], "root-invalid"],
 ] as const)("refuses a trace with %s", (_reason, events, error) => {
   expect(() => parseTraceProfile(events)).toThrow(`checkpoint-profile-${error}`);
+});
+
+const timedTrace = [{ ...header, args: { data: { startTime: 50 } } }, root, render,
+  traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [100] })];
+
+it("accepts a completed trace through its exact end and refuses a sample past it", () => {
+  const complete = parseTraceProfile([...timedTrace, traceChunk({ endTime: 150 })]);
+  expect(topInclusive(complete, { checkout })).toEqual([{ name: "render", ms: 0.1 }]);
+  expect(() => parseTraceProfile([...timedTrace, traceChunk({ endTime: 60 })])).toThrow("checkpoint-profile-sample-after-end");
+});
+
+it.each([
+  ["reversed interval", [traceChunk({ endTime: 49 })], "end-before-start"],
+  ["duplicate end", [traceChunk({ endTime: 150 }), traceChunk({ endTime: 150 })], "end-duplicate"],
+  ["conflicting end", [traceChunk({ endTime: 150 }), traceChunk({ endTime: 151 })], "end-duplicate"],
+  ["chunk after finalization", [traceChunk({ endTime: 1200 }), sampleChunk], "chunk-after-end"],
+  ["cumulative overrun", [sampleChunk, traceChunk({ endTime: 1149 })], "sample-after-end"],
+] as const)("refuses a trace with a %s", (_reason, chunks, error) => {
+  expect(() => parseTraceProfile([...timedTrace, ...chunks])).toThrow(`checkpoint-profile-${error}`);
 });
 
 it("resolves trace samples across chunks before ranking threads", () => {
