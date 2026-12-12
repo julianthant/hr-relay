@@ -25,16 +25,7 @@ import {
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
-import {
-  correctionEditorLabel,
-  correctionText,
-  exclusionEditorLabel,
-  INTAKE_REVIEW_CONTROL_NAMES,
-  INTAKE_REVIEW_COPY,
-  REJECT_KIND_LABEL,
-  rejectionReviewLabel,
-  rejectRawText,
-} from "./intake-model.js";
+import { correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY, REJECT_KIND_LABEL, rejectionReviewLabel, rejectRawText } from "./intake-review-model.js";
 
 type RowReject = z.infer<typeof RowRejectSchema>;
 

@@ -1642,6 +1642,50 @@
       "frozenImports": []
     },
     {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/intake-command-effects.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake-command-model.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/intake-list-page-model.ts",
+        "src/dashboard/surfaces/intake/intake-rerun-model.ts",
+        "src/dashboard/surfaces/intake/intake-review-model.ts",
+        "src/dashboard/surfaces/intake/intake-stage-model.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake-rerun-model.ts",
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/manifest.tsx",
+        "src/dashboard/surfaces/intake/outcome.tsx",
+        "src/dashboard/surfaces/intake/rerun.tsx",
+        "src/dashboard/surfaces/intake/validation.tsx",
+        "tests/dashboard/state/intake-wiring-adapter.test.ts",
+        "tests/dashboard/surfaces/intake/intake-model.test.ts",
+        "tests/dashboard/surfaces/intake/intake-model.text.test.ts",
+        "tests/support/helpers/dashboard/smoke/stories/intake-stories.tsx"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/surfaces/run-start",
       "interfaces": [
         "src/dashboard/surfaces/run-start/run-launch.tsx",

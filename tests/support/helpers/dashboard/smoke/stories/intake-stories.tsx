@@ -5,7 +5,9 @@ import type { IntakeResource } from "../../../../../../src/dashboard/state/intak
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../../../src/dashboard/surfaces/intake/intake.js";
 import type { CommandProblem } from "../../../../../../src/dashboard/surfaces/intake/intake-command-model.js";
-import type { IntakeTab, ManifestStage, RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
+import type { IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
+import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
+import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
 import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";

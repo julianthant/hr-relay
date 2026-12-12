@@ -20,15 +20,8 @@ import {
   TR,
 } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
-import {
-  abbreviated,
-  manifestIdentifierFacts,
-  manifestRowDetailFacts,
-  manifestStage,
-  useIntakeListPage,
-  type IntakeListPageController,
-  type ManifestStageRow,
-} from "./intake-model.js";
+import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
+import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
 
 /* ── manifest + rerun stages ─────────────────────────────────────────────── */
 

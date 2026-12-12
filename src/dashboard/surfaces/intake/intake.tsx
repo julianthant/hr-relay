@@ -21,7 +21,8 @@ import {
 } from "../../ds/ui.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import type { CommandProblem } from "./intake-command-model.js";
-import { intakeTab, rejectionReviewEligibility, type IntakeTab } from "./intake-model.js";
+import { intakeTab, type IntakeTab } from "./intake-model.js";
+import { rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
 import { OutcomeBand } from "./outcome.js";

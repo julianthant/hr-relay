@@ -9,7 +9,7 @@ import { useIntakeWiringAdapter } from "../../../src/dashboard/state/intake-wiri
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
-import { intakeReadinessBlockers, rejectionReviewEligibility } from "../../../src/dashboard/surfaces/intake/intake-model.js";
+import { intakeReadinessBlockers, rejectionReviewEligibility } from "../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import type { IntakeSessionWire } from "../../../src/models/intake/wire.js";
 import type { IntakeCommand } from "../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/intake-workflow-fixture.js";

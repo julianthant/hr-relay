@@ -1,32 +1,11 @@
 
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
-import {
-correctionEditorLabel,
-correctionText,
-exclusionEditorLabel,
-headerCandidateOptionLabel,
-INTAKE_REVIEW_CONTROL_NAMES,
-INTAKE_REVIEW_COPY,
-intakeListPage,
-intakeListPageForSelection,
-layoutFingerprint,
-abbreviated,
-layoutMetaItems,
-manifestFacts,
-manifestIdentifierFacts,
-manifestRowDetailFacts,
-manifestStage,
-REJECT_KIND_LABEL,
-rejectionReviewEligibility,
-rejectionReviewLabel,
-rerunIdentifierFacts,
-rerunMembershipDetailFacts,
-rerunStage,
-sourceLabel,
-startRunsLabel,
-suggestionProposalText,
-} from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { headerCandidateOptionLabel, layoutFingerprint, layoutMetaItems, sourceLabel, suggestionProposalText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY, REJECT_KIND_LABEL, rejectionReviewEligibility, rejectionReviewLabel, startRunsLabel } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
+import { abbreviated, manifestFacts, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage } from "../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
+import { rerunIdentifierFacts, rerunMembershipDetailFacts, rerunStage } from "../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
+import { intakeListPage, intakeListPageForSelection } from "../../../../src/dashboard/surfaces/intake/intake-list-page-model.js";
 import { RowRejectSchema } from "../../../../src/models/intake/manifest.js";
 import { IntakeRowCorrectionSchema } from "../../../../src/models/intake/session.js";
 import { SuggestionSchema } from "../../../../src/models/intake/suggestions.js";
