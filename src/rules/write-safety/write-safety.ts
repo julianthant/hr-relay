@@ -1,26 +1,6 @@
-import { sha256Hex } from "../validation/sha256.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../models/run/rerun.js";
 import { z } from "zod";
-import { canonicalJsonStringify } from "../validation/canonical-json.js";
-import {
-  CommandIdSchema,
-  CommandAuditIdSchema,
-  BrowserSystemIdSchema,
-  FingerprintSchema,
-  IsoInstantSchema,
-  ItemIdSchema,
-  LeaseIdSchema,
-  ObservationIdSchema,
-  NodeIdSchema,
-  PageStateIdSchema,
-  PositiveIntSchema,
-  RunIdSchema,
-  TaskIdSchema,
-  WorkflowIdSchema,
-  WriteAttemptIdSchema,
-  WriteBindingProofIdSchema,
-  WriteIntentIdSchema,
-} from "../identity/ids.js";
+import { CommandIdSchema, CommandAuditIdSchema, BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, LeaseIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../identity/ids.js";
 import { SchemaBoundCanonicalValueSchema } from "../../models/validation/schema-bound-value.js";
 import { WriteAuthorityReasonSchema } from "./write-authority-reason.js";
 export {
@@ -32,11 +12,9 @@ export type {
   WriteAuthorityReason,
   WriteAuthorityReasonCode,
 } from "./write-authority-reason.js";
-import { UnscopedCommitReasonIdSchema } from "../../models/write-safety/unscoped-commit.js";
 import { WriteRetrySettlementSchema } from "./negative-settlement.js";
 import {
   AbsentEvidenceSchema,
-  SubjectEvidenceSchema,
   WriteParkCodeSchema,
 } from "./write-safety-primitives.js";
 export {
@@ -47,71 +25,8 @@ export {
 } from "./write-safety-primitives.js";
 export type { TransactionOutcome } from "./write-safety-primitives.js";
 
-const SpanPathSchema = z.string().regex(
-  /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/,
-  "span path must be slash-delimited kebab-case",
-);
-
-export const SubjectProofSchema = z.strictObject({
-  kind: z.literal("subject-match"),
-  version: z.literal(1),
-  proofId: WriteBindingProofIdSchema,
-  runId: RunIdSchema,
-  attempt: PositiveIntSchema,
-  leaseId: LeaseIdSchema,
-  taskId: TaskIdSchema,
-  observationId: ObservationIdSchema,
-  pageStateId: PageStateIdSchema,
-  expected: SubjectEvidenceSchema,
-  observed: SubjectEvidenceSchema,
-  match: z.literal("match"),
-  observedAt: IsoInstantSchema,
-  afterPrepareSpanPath: SpanPathSchema,
-}).superRefine((proof, context) => {
-  if (canonicalJsonStringify(proof.expected) !== canonicalJsonStringify(proof.observed)) {
-    context.addIssue({ code: "custom", path: ["observed"], message: "subject-match proof requires identical expected and observed binding evidence" });
-  }
-});
-
-export const UnscopedBindingProofSchema = z.strictObject({
-  kind: z.literal("unscoped"),
-  version: z.literal(1),
-  proofId: WriteBindingProofIdSchema,
-  runId: RunIdSchema,
-  attempt: PositiveIntSchema,
-  leaseId: LeaseIdSchema,
-  taskId: TaskIdSchema,
-  pageStateId: PageStateIdSchema,
-  reviewedReasonId: UnscopedCommitReasonIdSchema,
-  observedAt: IsoInstantSchema,
-  afterPrepareSpanPath: SpanPathSchema,
-});
-
-export const WriteBindingProofSchema = z.discriminatedUnion("kind", [
-  SubjectProofSchema,
-  UnscopedBindingProofSchema,
-]);
-
-export const IdempotencyKeySchema = z.string().min(1).max(512).superRefine((key, context) => {
-  if (key !== key.trim()) context.addIssue({ code: "custom", message: "idempotency key may not have leading or trailing whitespace" });
-  if ([...key].some((character) => {
-    const codePoint = character.codePointAt(0);
-    return codePoint !== undefined && (codePoint <= 31 || codePoint === 127);
-  })) {
-    context.addIssue({ code: "custom", message: "idempotency key may not contain control characters" });
-  }
-});
-
-export function deriveIdempotencyKeyDigest(systemInput: unknown, keyInput: unknown): string {
-  const system = BrowserSystemIdSchema.parse(systemInput);
-  const key = IdempotencyKeySchema.parse(keyInput);
-  return FingerprintSchema.parse(sha256Hex(`hrauto:permanent-write-key:v1\0${system}\0${key}`));
-}
-
-export function deriveWriteBindingProofDigest(proofInput: unknown): string {
-  const proof = WriteBindingProofSchema.parse(proofInput);
-  return FingerprintSchema.parse(sha256Hex(`hrauto:write-binding-proof:v1\0${canonicalJsonStringify(proof)}`));
-}
+import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, IdempotencyKeySchema, WriteBindingProofSchema } from "./write-binding-proof.js";
+export { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, IdempotencyKeySchema, SubjectProofSchema, UnscopedBindingProofSchema, WriteBindingProofSchema } from "./write-binding-proof.js";
 
 const WriteIntentIdentityFields = {
   writeIntentId: WriteIntentIdSchema,
@@ -199,13 +114,7 @@ const ParkedWriteIntentRecordSchema = z.strictObject({
   authorityReason: WriteAuthorityReasonSchema,
 });
 
-export const WriteIntentRecordSchema = z.discriminatedUnion("status", [
-  ObservedPresentWriteIntentRecordSchema,
-  AttemptingWriteIntentRecordSchema,
-  CommittedWriteIntentRecordSchema,
-  RetryableWriteIntentRecordSchema,
-  ParkedWriteIntentRecordSchema,
-]).superRefine((record, context) => {
+function validateResolution(record: WriteIntentRecord, context: z.RefinementCtx): void {
   if ((record.status === "committed" || record.status === "retryable") && record.resolution !== undefined) {
     const binding = record.resolution;
     if (binding.writeIntentId !== record.writeIntentId || binding.writeAttemptId !== record.currentAttemptId
@@ -216,6 +125,16 @@ export const WriteIntentRecordSchema = z.discriminatedUnion("status", [
       context.addIssue({code:"custom",path:["resolution"],message:"parked write resolution must bind the exact original attempt, proof and settlement"});
     }
   }
+}
+
+export const WriteIntentRecordSchema = z.discriminatedUnion("status", [
+  ObservedPresentWriteIntentRecordSchema,
+  AttemptingWriteIntentRecordSchema,
+  CommittedWriteIntentRecordSchema,
+  RetryableWriteIntentRecordSchema,
+  ParkedWriteIntentRecordSchema,
+]).superRefine((record, context) => {
+  validateResolution(record, context);
   const expectedDigest = deriveIdempotencyKeyDigest(record.system, record.idempotencyKey);
   if (record.idempotencyKeyDigest !== expectedDigest) {
     context.addIssue({ code: "custom", path: ["idempotencyKeyDigest"], message: "idempotency key digest does not match the exact system and natural key" });
