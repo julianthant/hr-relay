@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { expression, job } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
-const gate = workflow.split("\n  development:\n")[1];
+const gate = job(workflow, "development").split("      - name: Require every fast proof\n")[1];
 assert.ok(gate, "Missing Development gate");
 const mac = workflow.match(/^ {2}mac-package:\n([\s\S]+?)^ {2}mac-update-pair:\n/mu)?.[1];
 assert.ok(mac, "Missing macOS package job");
@@ -39,6 +39,9 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   const windows = job(workflow, "windows");
   expect(windows).toContain("needs: package-paths");
   expect(windows).toContain("runs-on: windows-latest");
+  for (const variable of ["TEMP", "TMP", "TMPDIR"]) {
+    expect(windows).toContain(variable + ": ${{ runner.temp }}");
+  }
   expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
   const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
   assert.ok(condition);
