@@ -1,3 +1,4 @@
+import { normalizeXlsxArchiveTimestamps } from "./operator-xlsx-archive.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import writeXlsxFile, { type Cell, type Sheet } from "write-excel-file/node";
 import {
@@ -15,36 +16,13 @@ import type {
 export { OPERATOR_XLSX_MEDIA_TYPE } from "../../../models/dashboard/xlsx-export.js";
 
 export const OPERATOR_XLSX_SEARCH_COLUMNS = Object.freeze([
-  "Run number",
-  "Workflow",
-  "Workflow code",
-  "Category",
-  "Partition day",
-  "State",
-  "Shape",
-  "Dry run",
-  "Priority",
-  "Systems",
-  "Enqueued at",
-  "Ended at",
-  "End note",
-  "Retry",
-  "Match field",
-  "Match strength",
+  "Run number", "Workflow", "Workflow code", "Category", "Partition day", "State", "Shape", "Dry run", "Priority", "Systems", "Enqueued at", "Ended at", "End note", "Retry", "Match field", "Match strength",
   "Version", "Failure code", "Subject coverage", "Actor coverage", "Receipt", "Failure", "Diagnostic", "Run id", "Trace id", "Subject", "Actor",
   "Workflow id", "Registration state", "Registration reason", "Run number state", "Ended at state", "Retry state", "Subject state", "Actor state",
 ] as const);
 
 export const OPERATOR_XLSX_ACTIVITY_SHEETS = Object.freeze([
-  "Read Me",
-  "Summary",
-  "By Day",
-  "By Workflow",
-  "By Category",
-  "By Status",
-  "By Outcome",
-  "Failures",
-  "Ledger",
+  "Read Me", "Summary", "By Day", "By Workflow", "By Category", "By Status", "By Outcome", "Failures", "Ledger",
 ] as const);
 
 const HEADER_STYLE = Object.freeze({
@@ -76,67 +54,6 @@ const TALL_WRAPPED_BODY_STYLE = Object.freeze({
   wrap: true,
   height: 36,
 });
-
-const ZIP_LOCAL_FILE_HEADER = 0x0403_4b50;
-const ZIP_CENTRAL_DIRECTORY_HEADER = 0x0201_4b50;
-const ZIP_END_OF_CENTRAL_DIRECTORY = 0x0605_4b50;
-const ZIP_FIXED_DOS_TIME = 0;
-const ZIP_FIXED_DOS_DATE = 0x0021; // 1980-01-01, the earliest ordinary ZIP date.
-
-// fflate defaults ZIP timestamps to the wall clock; pin them for byte-identical workbooks.
-function normalizeXlsxArchiveTimestamps(input: Buffer): Buffer {
-  const output = Buffer.from(input);
-  const minimumEnd = 22;
-  const maximumComment = 65_535;
-  let endOffset = -1;
-  for (
-    let candidate = output.byteLength - minimumEnd;
-    candidate >= Math.max(0, output.byteLength - minimumEnd - maximumComment);
-    candidate -= 1
-  ) {
-    if (output.readUInt32LE(candidate) === ZIP_END_OF_CENTRAL_DIRECTORY
-      && candidate + minimumEnd + output.readUInt16LE(candidate + 20) === output.byteLength) {
-      endOffset = candidate;
-      break;
-    }
-  }
-  if (endOffset < 0) throw new Error("operator XLSX writer returned bytes without one ZIP directory end");
-  if (output.readUInt16LE(endOffset + 4) !== 0 || output.readUInt16LE(endOffset + 6) !== 0) {
-    throw new Error("operator XLSX writer returned an unsupported multidisk ZIP archive");
-  }
-  const entryCount = output.readUInt16LE(endOffset + 10);
-  const directorySize = output.readUInt32LE(endOffset + 12);
-  const directoryOffset = output.readUInt32LE(endOffset + 16);
-  if (entryCount === 0xffff || directorySize === 0xffff_ffff || directoryOffset === 0xffff_ffff) {
-    throw new Error("operator XLSX writer returned an unsupported ZIP64 archive");
-  }
-
-  let centralOffset = directoryOffset;
-  for (let index = 0; index < entryCount; index += 1) {
-    if (centralOffset + 46 > endOffset
-      || output.readUInt32LE(centralOffset) !== ZIP_CENTRAL_DIRECTORY_HEADER) {
-      throw new Error(`operator XLSX ZIP central entry ${String(index)} is malformed`);
-    }
-    const nameLength = output.readUInt16LE(centralOffset + 28);
-    const extraLength = output.readUInt16LE(centralOffset + 30);
-    const commentLength = output.readUInt16LE(centralOffset + 32);
-    const localOffset = output.readUInt32LE(centralOffset + 42);
-    if (localOffset === 0xffff_ffff
-      || localOffset + 30 > directoryOffset
-      || output.readUInt32LE(localOffset) !== ZIP_LOCAL_FILE_HEADER) {
-      throw new Error(`operator XLSX ZIP local entry ${String(index)} is malformed`);
-    }
-    output.writeUInt16LE(ZIP_FIXED_DOS_TIME, centralOffset + 12);
-    output.writeUInt16LE(ZIP_FIXED_DOS_DATE, centralOffset + 14);
-    output.writeUInt16LE(ZIP_FIXED_DOS_TIME, localOffset + 10);
-    output.writeUInt16LE(ZIP_FIXED_DOS_DATE, localOffset + 12);
-    centralOffset += 46 + nameLength + extraLength + commentLength;
-  }
-  if (centralOffset !== directoryOffset + directorySize || centralOffset !== endOffset) {
-    throw new Error("operator XLSX ZIP central directory size does not match its entries");
-  }
-  return output;
-}
 
 function cell(value: string | number | boolean | Date | undefined, style = BODY_STYLE): Cell {
   return value === undefined ? null : { value, ...style };
@@ -189,6 +106,43 @@ function searchReadMeSheet(document: OperatorXlsxSearchDocument): Sheet<Buffer> 
   };
 }
 
+function searchRow(result: OperatorXlsxSearchDocument["results"][number]): Cell[] {
+  return [
+    cell(
+      result.runNumber.state === "present" ? result.runNumber.value : result.runNumber.reason,
+      result.runNumber.state === "absent" ? TALL_WRAPPED_BODY_STYLE : BODY_STYLE,
+    ),
+    cell(result.registration.state==="registered"?result.registration.label:""),
+    cell(result.registration.state==="registered"?result.registration.code:""),
+    cell(result.registration.state==="registered"?result.registration.categoryId:""),
+    typedDate(`${result.partitionDay}T00:00:00.000Z`, "yyyy-mm-dd"),
+    cell(result.state),
+    cell(result.shape),
+    cell(result.dryRun),
+    cell(result.priority),
+    cell(result.systems.join(", ")),
+    typedDate(result.enqueuedAt, "yyyy-mm-dd hh:mm:ss"),
+    result.endedAt.state === "present"
+      ? typedDate(result.endedAt.value, "yyyy-mm-dd hh:mm:ss")
+      : cell(undefined),
+    cell(result.endedAt.state === "absent" ? result.endedAt.reason : ""),
+    cell(result.retryOf.state === "present" ? result.retryOf.value : result.retryOf.reason),
+    cell(result.match.field),
+    cell(result.match.strength),
+    cell(result.metadata.version),cell(result.metadata.failureCode??""),
+    cell(result.metadata.subject.state==="available"?"Available":result.metadata.subject.reason),
+    cell(result.metadata.actor.state==="available"?"Available":result.metadata.actor.reason),
+    cell(result.metadata.evidence.receipt),cell(result.metadata.evidence.failure),cell(result.metadata.evidence.diagnostic),
+    cell(result.runId),cell(result.traceId),
+    cell(result.metadata.subject.state === "available" ? result.metadata.subject.value : `Unavailable: ${result.metadata.subject.reason}`),
+    cell(result.metadata.actor.state === "available" ? result.metadata.actor.value : `Unavailable: ${result.metadata.actor.reason}`),
+    cell(result.workflowId),cell(result.registration.state),
+    cell(result.registration.state === "unregistered" ? result.registration.reason : ""),
+    cell(result.runNumber.state),cell(result.endedAt.state),cell(result.retryOf.state),
+    cell(result.metadata.subject.state),cell(result.metadata.actor.state),
+  ];
+}
+
 function runsSheet(document: OperatorXlsxSearchDocument): Sheet<Buffer> {
   return {
     sheet: "Runs",
@@ -205,40 +159,7 @@ function runsSheet(document: OperatorXlsxSearchDocument): Sheet<Buffer> {
     ],
     data: [
       headerRow(OPERATOR_XLSX_SEARCH_COLUMNS),
-      ...document.results.map((result) => [
-        cell(
-          result.runNumber.state === "present" ? result.runNumber.value : result.runNumber.reason,
-          result.runNumber.state === "absent" ? TALL_WRAPPED_BODY_STYLE : BODY_STYLE,
-        ),
-        cell(result.registration.state==="registered"?result.registration.label:""),
-        cell(result.registration.state==="registered"?result.registration.code:""),
-        cell(result.registration.state==="registered"?result.registration.categoryId:""),
-        typedDate(`${result.partitionDay}T00:00:00.000Z`, "yyyy-mm-dd"),
-        cell(result.state),
-        cell(result.shape),
-        cell(result.dryRun),
-        cell(result.priority),
-        cell(result.systems.join(", ")),
-        typedDate(result.enqueuedAt, "yyyy-mm-dd hh:mm:ss"),
-        result.endedAt.state === "present"
-          ? typedDate(result.endedAt.value, "yyyy-mm-dd hh:mm:ss")
-          : cell(undefined),
-        cell(result.endedAt.state === "absent" ? result.endedAt.reason : ""),
-        cell(result.retryOf.state === "present" ? result.retryOf.value : result.retryOf.reason),
-        cell(result.match.field),
-        cell(result.match.strength),
-        cell(result.metadata.version),cell(result.metadata.failureCode??""),
-        cell(result.metadata.subject.state==="available"?"Available":result.metadata.subject.reason),
-        cell(result.metadata.actor.state==="available"?"Available":result.metadata.actor.reason),
-        cell(result.metadata.evidence.receipt),cell(result.metadata.evidence.failure),cell(result.metadata.evidence.diagnostic),
-        cell(result.runId),cell(result.traceId),
-        cell(result.metadata.subject.state === "available" ? result.metadata.subject.value : `Unavailable: ${result.metadata.subject.reason}`),
-        cell(result.metadata.actor.state === "available" ? result.metadata.actor.value : `Unavailable: ${result.metadata.actor.reason}`),
-        cell(result.workflowId),cell(result.registration.state),
-        cell(result.registration.state === "unregistered" ? result.registration.reason : ""),
-        cell(result.runNumber.state),cell(result.endedAt.state),cell(result.retryOf.state),
-        cell(result.metadata.subject.state),cell(result.metadata.actor.state),
-      ]),
+      ...document.results.map(searchRow),
     ],
   };
 }
@@ -282,11 +203,10 @@ function numericCell(value: number | undefined, format = "#,##0"): Cell {
   return value === undefined ? null : { value, type: Number, format, ...BODY_STYLE };
 }
 
-function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<Buffer>[] {
-  const { report } = document;
+function summarySheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
   const median = report.durations.medianMs;
   const longest = report.durations.longestMs;
-  const summary: Sheet<Buffer> = {
+  return {
     sheet: "Summary",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -310,7 +230,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       [cell("Total duration"), numericCell(report.durations.totalMs), cell("milliseconds"), cell("")],
     ],
   };
-  const byDay: Sheet<Buffer> = {
+}
+
+function byDaySheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "By Day",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -320,7 +243,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ...report.days.map((day) => [typedDate(`${day.day}T00:00:00.000Z`, "yyyy-mm-dd"), numericCell(day.runs)]),
     ],
   };
-  const byWorkflow: Sheet<Buffer> = {
+}
+
+function byWorkflowSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "By Workflow",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -351,7 +277,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ]),
     ],
   };
-  const byCategory: Sheet<Buffer> = {
+}
+
+function byCategorySheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "By Category",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -365,7 +294,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ]),
     ],
   };
-  const byStatus: Sheet<Buffer> = {
+}
+
+function byStatusSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "By Status",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -375,7 +307,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ...report.statuses.map((entry) => [cell(entry.status), numericCell(entry.runs), cell(entry.sample.join("\n"))]),
     ],
   };
-  const byOutcome: Sheet<Buffer> = {
+}
+
+function byOutcomeSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "By Outcome",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -385,7 +320,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ...report.outcomes.map((entry) => [cell(entry.outcome), numericCell(entry.runs)]),
     ],
   };
-  const failures: Sheet<Buffer> = {
+}
+
+function failuresSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "Failures",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -398,7 +336,10 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ]),
     ],
   };
-  const ledger: Sheet<Buffer> = {
+}
+
+function ledgerSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buffer> {
+  return {
     sheet: "Ledger",
     showGridLines: false,
     stickyRowsCount: 1,
@@ -410,7 +351,12 @@ function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<
       ]),
     ],
   };
-  return [activityReadMeSheet(document), summary, byDay, byWorkflow, byCategory, byStatus, byOutcome, failures, ledger];
+}
+
+function activitySheets(document: OperatorXlsxActivityDocument): readonly Sheet<Buffer>[] {
+  const { report } = document;
+  return [activityReadMeSheet(document), summarySheet(report), byDaySheet(report), byWorkflowSheet(report),
+    byCategorySheet(report), byStatusSheet(report), byOutcomeSheet(report), failuresSheet(report), ledgerSheet(report)];
 }
 
 export interface ComposedOperatorXlsxWorkbook {

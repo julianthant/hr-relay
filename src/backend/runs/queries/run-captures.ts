@@ -11,10 +11,7 @@ import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../models/t
 import { ArtifactRefWireSchema, type ArtifactRefWire } from "../../../models/dashboard/artifacts.js";
 import { ErrorCodeSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import {
-  DiagnosticBundleBytesMissingError,
-  DiagnosticBundleCorruptError,
-} from "../commands/refusals.js";
+import { DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError } from "../commands/refusals.js";
 import { readDiagnosticBundle } from "./diagnostic-bundle.js";
 import { createArtifactVerificationPass } from "./artifact-bytes.js";
 import { VerifiedArtifactOperationalError } from "../../storage/artifacts/server-verified-artifact-reader.js";
@@ -142,35 +139,17 @@ async function verifyRunCaptures(
     }
     verified.push(bundle);
   }
+  return retainedArtifacts(captures, runId, verified, withReadProof);
+}
+
+async function retainedArtifacts(captures: NonNullable<RunCaptureQueryDeps["captures"]>, runId: string,
+  verified: readonly DiagnosticBundle[], withReadProof: <T>(read: () => T) => Promise<T>): Promise<RunCaptureInspection> {
   const artifacts = new Map<string, RunCaptureAccumulator>();
   for (const bundle of verified) {
     const current = await withReadProof(() => checkListedBundle(captures, runId, bundle));
     if (current === "purged") continue;
     if (current !== "retained") captureCorrupt(runId, `bundle ${bundle.bundleId} changed after verification`);
-    const field = (key: string): unknown => {
-      const fields = bundle.redaction.fields.filter(field => field.key === key);
-      if (fields.length !== 1 || fields[0]?.transform !== "allow") return undefined;
-      return fields[0].value;
-    };
-    const taskPoint = field("captureStage") === "task-point";
-    const anchored = taskPoint ? RunCaptureOriginWireSchema.safeParse({ bundleId: bundle.bundleId, originKind: bundle.origin.kind,
-      capturedAt: bundle.createdAt, browserCapture: { nodeId: field("nodeId"), attempt: field("runAttempt"), sessionId: field("browserSessionId"),
-        ...(field("captureBoundary") === undefined ? {} : { boundary: field("captureBoundary") }) },
-    }) : undefined;
-    if (anchored?.success === false) captureCorrupt(runId, "task screenshot capture identity is invalid", anchored.error);
-    for (const attachment of bundle.attachments) {
-      const candidate = captureArtifactRef(runId, attachment);
-      const existing = artifacts.get(candidate.artifactId);
-      if (existing !== undefined && canonicalJsonStringify(existing.artifact) !== canonicalJsonStringify(candidate)) {
-        captureCorrupt(runId, `artifact ${candidate.artifactId} has conflicting verified metadata`);
-      }
-      const origin = anchored?.success === true ? anchored.data : { bundleId: bundle.bundleId, originKind: bundle.origin.kind, ...(bundle.operation === undefined ? {} : { operation: bundle.operation, capturedAt: bundle.createdAt }) };
-      if (existing === undefined) {
-        artifacts.set(candidate.artifactId, { artifact: candidate, origins: [origin] });
-      } else {
-        existing.origins.push(origin);
-      }
-    }
+    collectArtifacts(runId, bundle, artifacts);
   }
   if (artifacts.size === 0) {
     return { state: "absent", reason: "this run has no indexed diagnostic capture artifacts" };
@@ -178,6 +157,33 @@ async function verifyRunCaptures(
   const projected = [...artifacts.values()].map((capture) =>
     deepFreeze(RunCaptureArtifactWireSchema.parse(capture)));
   return { state: "available", artifacts: Object.freeze(projected) };
+}
+
+function collectArtifacts(runId: string, bundle: DiagnosticBundle, artifacts: Map<string, RunCaptureAccumulator>) {
+  const field = (key: string): unknown => {
+    const fields = bundle.redaction.fields.filter(field => field.key === key);
+    if (fields.length !== 1 || fields[0]?.transform !== "allow") return undefined;
+    return fields[0].value;
+  };
+  const taskPoint = field("captureStage") === "task-point";
+  const anchored = taskPoint ? RunCaptureOriginWireSchema.safeParse({ bundleId: bundle.bundleId, originKind: bundle.origin.kind,
+    capturedAt: bundle.createdAt, browserCapture: { nodeId: field("nodeId"), attempt: field("runAttempt"), sessionId: field("browserSessionId"),
+      ...(field("captureBoundary") === undefined ? {} : { boundary: field("captureBoundary") }) },
+  }) : undefined;
+  if (anchored?.success === false) captureCorrupt(runId, "task screenshot capture identity is invalid", anchored.error);
+  for (const attachment of bundle.attachments) {
+    const candidate = captureArtifactRef(runId, attachment);
+    const existing = artifacts.get(candidate.artifactId);
+    if (existing !== undefined && canonicalJsonStringify(existing.artifact) !== canonicalJsonStringify(candidate)) {
+      captureCorrupt(runId, `artifact ${candidate.artifactId} has conflicting verified metadata`);
+    }
+    const origin = anchored?.success === true ? anchored.data : { bundleId: bundle.bundleId, originKind: bundle.origin.kind, ...(bundle.operation === undefined ? {} : { operation: bundle.operation, capturedAt: bundle.createdAt }) };
+    if (existing === undefined) {
+      artifacts.set(candidate.artifactId, { artifact: candidate, origins: [origin] });
+    } else {
+      existing.origins.push(origin);
+    }
+  }
 }
 
 export async function readRunCaptureAvailability(
