@@ -1,4 +1,4 @@
-import { runClaim } from "../../../../models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { LaneReadContext } from "../dashboard-read-host.js";
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
 
@@ -41,17 +41,22 @@ function ancestors(id: string, model: ModelEntities, affected: Set<string>) {
 
 type Changes = ReturnType<typeof readModelChanges>;
 
+function claimedWorkerId(run: RunRecord | undefined) {
+  return run && runClaim(run)?.workerId;
+}
+
 function parkedCheckDependencies(model: ModelEntities, changes: Changes) {
   if (changes.tables.has("command_audits") || changes.tables.has("worker_slots")) return () => true;
   const workflows = new Set<string>();
   for (const [id, next] of changes.changed) {
     const previous = model.runs.get(id)?.run;
-    if (previous === next?.run) continue;
-    const before = previous && runClaim(previous)?.workerId;
-    const after = next && runClaim(next.run)?.workerId;
+    const current = next?.run;
+    if (previous === current) continue;
+    const before = claimedWorkerId(previous);
+    const after = claimedWorkerId(current);
     if (before === after) continue;
     if (previous && before) workflows.add(previous.envelope.workflow);
-    if (next && after) workflows.add(next.run.envelope.workflow);
+    if (current && after) workflows.add(current.envelope.workflow);
   }
   return (workflow: string) => workflows.has(workflow);
 }
