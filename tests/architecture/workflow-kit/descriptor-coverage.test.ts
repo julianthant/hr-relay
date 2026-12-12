@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import { bundleViolations, stepBundleViolations, withBundleBreach } from "./descriptor-bundle.js";
+import { detailFixture, harnessFixture, noTimelineFixture, pendingTask } from "./descriptor-specimens.js";
 import { describe, it } from "vitest";
 import { z } from "zod";
 import {
@@ -25,30 +25,16 @@ import {
   workflowRoleRegistry,
 } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-proof-modules.js";
-import { flow } from "../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { CANONICAL_FIELDS } from "../../../src/models/fields/registry.js";
-import {
-  BrowserSystemIdSchema,
-  FingerprintSchema,
-  TaskIdSchema,
-  TraceIdSchema,
-} from "../../../src/rules/identity/ids.js";
+import { BrowserSystemIdSchema, TraceIdSchema } from "../../../src/rules/identity/ids.js";
 import { defineIntakeProjection } from "../../../src/models/intake/projection.js";
-import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
-import {
-  ICON_NAMES,
-  STANDARD_WORKFLOW_ACTIONS,
-  WorkflowCodeSchema,
-} from "../../../src/models/workflow/presentation.js";
-import {
-  WorkflowModuleRoleSchema,
-  defineWorkflowRole,
-} from "../../../src/workflow-kit/validation/module-role.js";
+import { ICON_NAMES, WorkflowCodeSchema } from "../../../src/models/workflow/presentation.js";
+import { WorkflowModuleRoleSchema, defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { collectSourceClosure } from "../../../scripts/build/workflow-source.js";
 import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
-import { FixtureReadReceipt, fixtureDescriptor } from "../../support/fixtures/descriptor-fixtures.js";
+import { fixtureDescriptor } from "../../support/fixtures/descriptor-fixtures.js";
 import {
   INTAKE_FIXTURE_WORKFLOW_ID,
   intakeFixtureDescriptor,
@@ -58,47 +44,6 @@ import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { isStepHelperPath, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
 
 const ALL: readonly AnyWorkflowDescriptor[] = [...DESCRIPTORS, ...CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor), fixtureDescriptor];
-
-const BUNDLE_SAFE_ROOTS = ["src/models/", "src/rules/", "src/workflow-kit/", "src/workflows/"];
-
-function valueImportSpecifiers(path: string, content: string): readonly string[] {
-  const source = ts.createSourceFile(path, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const specifiers: string[] = [];
-  function visit(node: ts.Node): void {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      if (clause?.isTypeOnly !== true) specifiers.push(node.moduleSpecifier.text);
-    }
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined
-      && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
-      specifiers.push(node.moduleSpecifier.text);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  return specifiers;
-}
-
-function bundleViolations(entry: string, root = REPO_ROOT, importsByHash = new Map<string, readonly string[]>()): readonly string[] {
-  const violations: string[] = [];
-  for (const source of collectSourceClosure(root, join(root, entry))) {
-    const isEntry = source.path === entry;
-    const inBundleRoot = BUNDLE_SAFE_ROOTS.some((root) => source.path.startsWith(root));
-    if (!isEntry && !inBundleRoot) {
-      violations.push(`${entry}: reaches ${source.path}, which is outside the bundle-safe roots`);
-    }
-    let specifiers = importsByHash.get(source.sha256);
-    if (specifiers === undefined) {
-      specifiers = valueImportSpecifiers(source.path, readFileSync(join(root, source.path), "utf8"));
-      importsByHash.set(source.sha256, specifiers);
-    }
-    for (const specifier of specifiers) {
-      if (specifier.startsWith(".") || specifier === "zod") continue;
-      violations.push(`${source.path}: value-imports "${specifier}" outside zod`);
-    }
-  }
-  return violations;
-}
 
 describe("descriptor coverage", () => {
   it("keeps ids, codes, and icons unique and closed across every registered descriptor", () => {
@@ -137,11 +82,7 @@ describe("descriptor coverage", () => {
       WORKFLOW_MODULES.map((module) => String(module.descriptor.id)).sort(),
     );
 
-    const harness = STEP_PROOF_MODULES[0];
-    const composition = WORKFLOW_MODULES.find((module) => harness?.role.kind === "chunk-harness" && module.descriptor.id === harness.role.of);
-    if (harness === undefined || composition === undefined) {
-      throw new Error("the role fixtures require one retained step proof and one composition");
-    }
+    const { harness, composition } = harnessFixture();
 
     const dangling = auditWorkflowModuleRoles(
       roleSpecimens.filter((module) => module !== composition),
@@ -164,11 +105,7 @@ describe("descriptor coverage", () => {
 
   it("refuses a chunk harness whose step its composition does not declare", () => {
     const roleSpecimens = [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES];
-    const harness = STEP_PROOF_MODULES[0];
-    const composition = WORKFLOW_MODULES.find((module) => harness?.role.kind === "chunk-harness" && module.descriptor.id === harness.role.of);
-    if (harness === undefined || composition === undefined) {
-      throw new Error("the role fixtures require one retained step proof and one composition");
-    }
+    const { harness, composition } = harnessFixture();
     const compositionId = String(composition.descriptor.id);
     const declaredKeys = composition.descriptor.timeline.map((category) => category.key);
 
@@ -196,11 +133,7 @@ describe("descriptor coverage", () => {
     assert.match(unknownStep.join("\n"), /no-such-step/);
     assert.match(unknownStep.join("\n"), new RegExp(declaredKeys[0] ?? "unreachable"));
 
-    const original = WORKFLOW_MODULES[0];
-    if (original === undefined) throw new Error("the no-timeline fixture requires one registered workflow");
-    const standalone = { ...original, role: defineWorkflowRole({ kind: "standalone" }), descriptor: { ...original.descriptor, timelineDeclared: false } };
-    const standaloneNodeIds = standalone.descriptor.nodes.map((node) => String(node.id));
-    const derivedKey = standalone.descriptor.timeline.find(({ key }) => standaloneNodeIds.includes(key))?.key;
+    const { standalone, standaloneNodeIds, derivedKey } = noTimelineFixture();
     assert.ok(
       derivedKey !== undefined && standaloneNodeIds.includes(derivedKey),
       "the no-timeline specimen's derived category keys ARE its node ids",
@@ -325,51 +258,26 @@ describe("descriptor coverage", () => {
   });
 
   it("rejects a workflow value closure reaching backend runtime", () => {
-    const root = mkdtempSync(join(tmpdir(), "hrauto-backend-bundle-"));
-    try {
-      mkdirSync(join(root, "src/workflows/probe"), { recursive: true });
-      mkdirSync(join(root, "src/backend/runtime"), { recursive: true });
-      writeFileSync(join(root, "src/backend/runtime/engine.ts"), "export const engine = true;\n");
-      writeFileSync(join(root, "src/workflows/probe/workflow.ts"), 'import { engine } from "../../backend/runtime/engine.js"; export const value = engine;\n');
+    withBundleBreach("backend", root => {
       assert.match(
         bundleViolations("src/workflows/probe/workflow.ts", root).join("\n"),
         /reaches src\/backend\/runtime\/engine\.ts, which is outside the bundle-safe roots/u,
       );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   it("rejects a workflow value closure reaching a browser-system task", () => {
-    const root = mkdtempSync(join(tmpdir(), "hrauto-system-bundle-"));
-    try {
-      mkdirSync(join(root, "src/workflows/probe"), { recursive: true });
-      mkdirSync(join(root, "src/backend/systems/crm/tasks"), { recursive: true });
-      writeFileSync(join(root, "src/backend/systems/crm/tasks/read.ts"), "export const read = true;\n");
-      writeFileSync(join(root, "src/workflows/probe/workflow.ts"), 'import { read } from "../../backend/systems/crm/tasks/read.js"; export const value = read;\n');
+    withBundleBreach("system", root => {
       assert.match(
         bundleViolations("src/workflows/probe/workflow.ts", root).join("\n"),
         /reaches src\/backend\/systems\/crm\/tasks\/read\.ts, which is outside the bundle-safe roots/u,
       );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   it("rejects a step that reaches a browser driver through a private helper", () => {
-    const root = mkdtempSync(join(tmpdir(), "relay-step-bundle-"));
-    const folder = "src/workflows/probe/steps/read";
-    try {
-      mkdirSync(join(root, folder), { recursive: true });
-      mkdirSync(join(root, "src/backend/systems/crm"), { recursive: true });
-      writeFileSync(join(root, "src/backend/systems/crm/driver.ts"), "export const read = true;");
-      writeFileSync(join(root, folder, "step.ts"), 'import "./read-input.js";');
-      writeFileSync(join(root, folder, "read-input.ts"), 'import "../../../../backend/systems/crm/driver.js";');
-      assert.match(bundleViolations(folder + "/step.ts", root).join("\n"),
-        /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.match(stepBundleViolations('import "../../../../backend/systems/crm/driver.js";'),
+      /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u);
   });
 
   it("tracks every unbound contract explicitly, in both directions", () => {
@@ -378,21 +286,13 @@ describe("descriptor coverage", () => {
     assert.deepEqual(bindings.tasks, [], "1f binds every registered Phase-1 contract");
     const stale = auditImplBindings({
       ...bindings,
-      tasks: [...bindings.tasks, {
-        taskId: TaskIdSchema.parse("kuali/read-requisition"),
-        workflowId: "person-lookup",
-        note: "fixture — no descriptor uses this contract",
-      }],
+      tasks: [...bindings.tasks, pendingTask("kuali/read-requisition", "fixture — no descriptor uses this contract")],
     });
     assert.match(stale.join("\n"), /no registered descriptor uses/);
 
     const nowBound = auditImplBindings({
       ...bindings,
-      tasks: [...bindings.tasks, {
-        taskId: TaskIdSchema.parse("ucpath/search-person-org"),
-        workflowId: "person-lookup",
-        note: "fixture — a registered store implements this contract today",
-      }],
+      tasks: [...bindings.tasks, pendingTask("ucpath/search-person-org", "fixture — a registered store implements this contract today")],
     });
     assert.match(nowBound.join("\n"), /which a store now implements — delete the entry/);
 
@@ -460,38 +360,7 @@ describe("descriptor coverage", () => {
   });
 
   it("rejects a descriptor whose detail path is not in the producing node's output", () => {
-    const input = z.strictObject({ eid: z.string().min(1) });
-    const canonical = defineCanonicalInput(input, z.strictObject({ eid: z.string().min(1) }), [{ eid: "1" }]);
-    const built = flow(input)
-      .step("probe", FixtureReadReceipt, {
-        dependsOn: [],
-        replay: "checkpoint",
-        bind: () => ({ eid: "10800000" }),
-      })
-      .build({
-        schema: z.strictObject({ present: z.boolean() }),
-        dependsOn: ["probe"],
-        derive: ({ outputs }) => ({ present: outputs.probe.present }),
-      });
-    const spec = {
-      id: "detail-fixture",
-      version: 1,
-      contractFingerprint: FingerprintSchema.parse("e".repeat(64)),
-      code: "df",
-      label: "Detail Fixture",
-      icon: "ShieldCheck" as const,
-      category: "operations" as const,
-      canonicalInput: canonical,
-      inputSubject: "eid" as const,
-      surface: { shape: "single" as const },
-      enqueue: "reject-active" as const,
-      actions: STANDARD_WORKFLOW_ACTIONS,
-      surfaces: {},
-      identity: { matchKey: (value: { eid: string }) => value.eid },
-      presentation: { title: (value: { eid: string }) => value.eid },
-      scenarios: ["detail-fixture/happy"] as const,
-      flow: built,
-    };
+    const spec = detailFixture();
     assert.throws(() => defineWorkflowDescriptor({
       ...spec,
       details: [{
