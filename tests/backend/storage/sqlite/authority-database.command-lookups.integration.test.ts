@@ -243,7 +243,8 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
     assert.deepEqual(batch(), receipt);
     receiptQuery = observed.check(runId, version);
     using raw = new DatabaseSync(f.path, { readOnly: true });
-    raw.createTagStore().get`SELECT terminal_run_json FROM run_results WHERE run_id = ${runId} AND settlement_version = ${version}`;
+    const duplicate = raw.createTagStore().get`SELECT terminal_run_json FROM run_results WHERE run_id = ${runId} AND settlement_version = ${version}`;
+    assert.equal(typeof duplicate?.terminal_run_json, "string");
     assert.throws(() => observed.check(runId, version), /tagged settlement read/u);
   } finally { observed.restore(); }
   const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);

@@ -186,7 +186,7 @@ function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pa
   const batchControl = reopenForAudit(fixture);
   try {
     assert.throws(() => auditBatchReads(batchControl, pages, false, () => {
-      store.get`SELECT id FROM run_receipts WHERE run_id = ${"missing"}`;
+      assert.equal(store.get`SELECT id FROM run_receipts WHERE run_id = ${"missing"}`, undefined);
     }), /run_receipts page budget/u);
   } finally { batchControl.close(); }
   for (const table of ["run_failures", "run_receipts"]) {
@@ -215,7 +215,7 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     }
     auditStartupReads(fixture.profile.path, ids.length);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
-      raw.createTagStore().all`SELECT id FROM runs`;
+      assert.equal(raw.createTagStore().all`SELECT id FROM runs`.length, ids.length);
     }), /runs scan budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
       sql: "SELECT r.id FROM runs AS r ORDER BY r.id",
