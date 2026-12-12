@@ -31,7 +31,6 @@ it("refuses unknown, expired and wrong-kind references and bounds the table", ()
 it("never resolves an old token to a record issued after a restart or owner change", () => {
   const before = createAssistantReferences().table("chat", owner, 3);
   const old = before.issue("P", "Person A", "Person A");
-  // A new process (or owner) starts a strictly later generation for the same conversation.
   const restarted = createAssistantReferences(), after = restarted.table("chat", owner, 7);
   assert.equal(after.issue("P", "Person B", "Person B"), "[[P1.g7]]");
   assert.throws(() => after.resolve(old, ["P"]), (error: unknown) => error instanceof AssistantReferenceError && error.reason === "reference-expired");
@@ -96,4 +95,17 @@ it("splits strict current reference segments without treating model wording as m
   assert.deepEqual(table.segments(`**literal** ${token} and ${token}`), [{ kind: "text", text: "**literal** " },
     { kind: "reference", token, entry: table.resolve(token, ["T"]) }, { kind: "text", text: " and " }, { kind: "reference", token, entry: table.resolve(token, ["T"]) }]);
   for (const text of ["[[T1.g7]]", "[[T8.g8]]", "[[X1.g8]]"]) assert.throws(() => table.segments(text), AssistantReferenceError);
+});
+
+it("withdraws references and restores numbering when assembly is rejected or throws", () => {
+  const table = createAssistantReferenceTable(2);
+  const original = table.issue("R", "first", "First");
+  const rejected = table.assemble(() => table.issue("R", "second", "Second"), () => false);
+  assert.throws(() => table.resolve(rejected, ["R"]), AssistantReferenceError);
+  assert.throws(() => table.assemble(() => {
+    table.issue("R", "third", "Third");
+    throw new Error("assembly failed");
+  }), /assembly failed/u);
+  assert.equal(table.resolve(original, ["R"]).target, "first");
+  assert.equal(table.issue("R", "fourth", "Fourth"), "[[R2.g2]]");
 });
