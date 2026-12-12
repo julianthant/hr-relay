@@ -67,12 +67,10 @@ export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: numb
 
 export function collectFirstReads(results: Readonly<Record<string, readonly { firstReads: Readonly<Record<string, number>> }[]>>): Record<string, number[]> {
   const samples: Record<string, number[]> = {};
-  for (const runs of Object.values(results)) {
-    for (const run of runs) {
-      for (const [id, ms] of Object.entries(run.firstReads)) {
-        if (Object.hasOwn(samples, id)) samples[id].push(ms);
-        else samples[id] = [ms];
-      }
+  for (const run of Object.values(results).flat()) {
+    for (const [id, ms] of Object.entries(run.firstReads)) {
+      if (Object.hasOwn(samples, id)) samples[id].push(ms);
+      else samples[id] = [ms];
     }
   }
   return samples;
