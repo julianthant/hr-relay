@@ -34,20 +34,25 @@ export function withDayStreamPrestart(transport: DashboardTransport, predictDay:
     pending = undefined;
     prestart.handle.close();
   };
-  const start = (bootstrap: Promise<unknown>): void => {
+  const start = (bootstrap: Promise<unknown>, signal?: AbortSignal | null): void => {
     started = true;
     const day = predictDay();
     if (day === undefined) return;
     const prestart = openPrestart(transport, dayStreamPath(day));
     pending = prestart;
-    prestart.handle.done.catch(() => { drop(prestart); });
-    bootstrap.catch(() => { drop(prestart); });
+    const discard = () => drop(prestart);
+    signal?.addEventListener("abort", discard, { once: true });
+    void prestart.handle.done.then(discard, discard);
+    void bootstrap.catch(discard);
   };
   return Object.freeze({
     ...transport,
     requestJson: (path, init, options) => {
       const read = transport.requestJson(path, init, options);
-      if (!started && path === BOOTSTRAP_PATH) start(read);
+      if (path === BOOTSTRAP_PATH) {
+        if (started) drop(pending);
+        else start(read, init?.signal);
+      }
       return read;
     },
     openStream: (path, options) => {
