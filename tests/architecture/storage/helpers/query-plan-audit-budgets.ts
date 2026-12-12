@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { constants, DatabaseSync, StatementSync } from "node:sqlite";
+import { constants, DatabaseSync, type SQLInputValue, StatementSync } from "node:sqlite";
 import { vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -30,6 +30,10 @@ type Read = {
   prepared: boolean;
 };
 
+function namedBindings(value: SQLInputValue | Record<string, SQLInputValue>): value is Record<string, SQLInputValue> {
+  return value !== null && typeof value === "object" && !ArrayBuffer.isView(value);
+}
+
 function observeExecutions(repeat: boolean) {
   const get = vi.spyOn(StatementSync.prototype, "get");
   const readers = [get, vi.spyOn(StatementSync.prototype, "all"), vi.spyOn(StatementSync.prototype, "iterate"),
@@ -41,10 +45,12 @@ function observeExecutions(repeat: boolean) {
       if (repeat) {
         const execute = statement.all.bind(statement);
         let called = false;
-        statement.all = (...parameters) => {
-          if (called) return database.prepare(sql).all(...parameters);
+        statement.all = (first?: SQLInputValue | Record<string, SQLInputValue>, ...rest: SQLInputValue[]) => {
+          const fresh = called ? database.prepare(sql) : undefined;
           called = true;
-          return execute(...parameters);
+          const read = fresh ? fresh.all.bind(fresh) : execute;
+          if (first !== undefined && namedBindings(first)) return read(first, ...rest);
+          return first === undefined ? read() : read(first, ...rest);
         };
         wrapped.push(statement);
       }
