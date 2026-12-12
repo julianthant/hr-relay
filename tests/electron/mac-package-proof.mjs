@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, readlinkSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync, readlinkSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 
@@ -12,33 +12,39 @@ const app = realpathSync(appPath);
 const resources = join(app, "Contents", "Resources");
 const runtime = join(resources, "relay");
 
-async function bundleDigest() {
+function bundleDigest() {
+  const buffer = Buffer.alloc(256 * 1024);
   const hash = createHash("sha256");
-  async function visit(file) {
+  function visit(file) {
     const path = join(app, file);
     const info = lstatSync(path, { bigint: true });
     hash.update(JSON.stringify([file, String(info.mode), String(info.size), String(info.mtimeNs), String(info.ctimeNs)]));
     if (info.isDirectory()) {
-      for (const name of readdirSync(path).sort()) await visit(join(file, name));
+      for (const name of readdirSync(path).sort()) visit(join(file, name));
     } else if (info.isSymbolicLink()) {
       hash.update(readlinkSync(path));
     } else {
       assert.ok(info.isFile(), `Unexpected bundle entry: ${file}`);
       const contents = createHash("sha256");
       let bytes = 0;
-      for await (const chunk of createReadStream(path)) {
-        contents.update(chunk);
-        bytes += chunk.length;
+      const fd = openSync(path, "r");
+      try {
+        for (let count = readSync(fd, buffer); count > 0; count = readSync(fd, buffer)) {
+          contents.update(buffer.subarray(0, count));
+          bytes += count;
+        }
+      } finally {
+        closeSync(fd);
       }
       assert.equal(BigInt(bytes), info.size, `Incomplete bundle read: ${file}`);
       hash.update(contents.digest());
     }
   }
-  await visit("");
+  visit("");
   return hash.digest("hex");
 }
 
-const before = await bundleDigest();
+const before = bundleDigest();
 if (previousDigest !== undefined) assert.equal(before, previousDigest, "The app bundle changed during the runtime session");
 execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
 const signature = spawnSync("codesign", ["-d", "--verbose=4", app], { encoding: "utf8" });
@@ -106,5 +112,5 @@ const probe = `
 execFileSync(join(resources, "node", "bin", "node"), ["--input-type=module", "-"], {
   cwd: runtime, env, input: probe, stdio: ["pipe", "inherit", "inherit"], timeout: 120_000,
 });
-assert.equal(await bundleDigest(), before, "Native operations changed the app bundle");
+assert.equal(bundleDigest(), before, "Native operations changed the app bundle");
 process.stdout.write(`${architecture} bundle digest ${before}\n`);
