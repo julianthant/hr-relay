@@ -128,22 +128,25 @@ it("binds three records to two native queued lookups and retains their shared fa
   const queuedLookupIds = new Set(f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "person-lookup").map(run => run.envelope.runId));
   assert.equal(assertMemberLogsServed(memberDeps(f), presentation.members), 3);
   assert.ok(presentation.members.every(member => queuedLookupIds.has(member.target.runId)), "lookup members open their own lookup child's log");
-  assert.equal(new Set(source.bindings.map(binding => binding.currentChildRunId)).size, 2);
-  assert.deepEqual(source.bindings.map(binding => binding.record), source.seed.records.map(record => ({
-    runId: f.run.envelope.runId, recordId: record.recordId,
-  })));
-  for (const binding of source.bindings) {
-    assert.deepEqual(binding.childRunIds, [binding.currentChildRunId]);
-    assert.equal(f.database.authority.runs.get(binding.currentChildRunId)?.lifecycle.state, "queued");
-  }
-  assert.equal(source.bindings[0]?.currentChildRunId, source.bindings[2]?.currentChildRunId);
-  assert.notEqual(source.bindings[0]?.currentChildRunId, source.bindings[1]?.currentChildRunId);
-  for (const [index, name] of ["Example, Avery", "Example, Robin", "Example, Avery"].entries()) {
-    const binding: DelegatedRecordBinding | undefined = source.bindings[index]; assert.ok(binding);
-    const child = f.database.authority.runs.get(binding.currentChildRunId); assert.ok(child);
-    const input = PersonLookupInput.parse(child.input.parsed.value);
-    assert.ok("name" in input); assert.equal(input.name, name);
-  }
+  const assertQueuedBindings = () => {
+    assert.equal(new Set(source.bindings.map(binding => binding.currentChildRunId)).size, 2);
+    assert.deepEqual(source.bindings.map(binding => binding.record), source.seed.records.map(record => ({
+      runId: f.run.envelope.runId, recordId: record.recordId,
+    })));
+    for (const binding of source.bindings) {
+      assert.deepEqual(binding.childRunIds, [binding.currentChildRunId]);
+      assert.equal(f.database.authority.runs.get(binding.currentChildRunId)?.lifecycle.state, "queued");
+    }
+    assert.equal(source.bindings[0]?.currentChildRunId, source.bindings[2]?.currentChildRunId);
+    assert.notEqual(source.bindings[0]?.currentChildRunId, source.bindings[1]?.currentChildRunId);
+    for (const [index, name] of ["Example, Avery", "Example, Robin", "Example, Avery"].entries()) {
+      const binding: DelegatedRecordBinding | undefined = source.bindings[index]; assert.ok(binding);
+      const child = f.database.authority.runs.get(binding.currentChildRunId); assert.ok(child);
+      const input = PersonLookupInput.parse(child.input.parsed.value);
+      assert.ok("name" in input); assert.equal(input.name, name);
+    }
+  };
+  assertQueuedBindings();
   const generation = f.database.getMeta().authorityGeneration;
   const checkpoints = f.database.authority.runCheckpoints;
   assert.throws(() => f.database.withAuthorityReadSnapshot(() => readOcrRecordBindings({ ...f.database.authority,
@@ -176,7 +179,6 @@ it("binds three records to two native queued lookups and retains their shared fa
   assert.notEqual(replacement.currentChildRunId, original.currentChildRunId);
   assert.deepEqual(replacement.childRunIds, [original.currentChildRunId, replacement.currentChildRunId]);
   assert.deepEqual(retried.bindings[1], source.bindings[1]);
-
   const queued = f.database.authority.runs.get(replacement.currentChildRunId); assert.ok(queued);
   assert.equal(queued.lifecycle.state, "queued");
   assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
@@ -222,7 +224,6 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   const generation = database.getMeta().authorityGeneration;
   projection.onChange(change => database.withAuthorityTransaction(() => { publications.push(change.kind); }));
   projection.ingestFromTimeline();
-  // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
   assert.deepEqual(publications, ["runs"]);
   assert.equal(database.getMeta().authorityGeneration, generation);
   const wire = projection.buildDashboardDayWire(clock.todayLocal());
@@ -240,18 +241,21 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   assert.equal(isQueueTopLevel(childRow), false);
   assert.deepEqual(parentRow.linkedRuns, []);
   assert.equal(parentRow.panelKind, "review");
-  // The waiting OCR child's records open its review from the host row.
-  assert.ok(parentRow.recordMembers?.members.every(member => member.kind === "record" && member.record.runId === childRow.runId
-    && member.target.runId === childRow.runId && member.target.section === "review"));
-  const hostRecords = parentRow.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind);
-  const refs = childRow.recordMembers?.members.map(member => {
-    assert.equal(member.kind, "record");
-    if (member.kind !== "record") assert.fail("Expected a person record");
-    assert.equal(member.target.section, "review");
-    return member.record;
-  });
-  assert.equal(refs?.length, 2);
-  assert.deepEqual(hostRecords, refs?.map(ref => ref.recordId));
+  const hostedRecords = () => {
+    assert.ok(parentRow.recordMembers?.members.every(member => member.kind === "record" && member.record.runId === childRow.runId
+      && member.target.runId === childRow.runId && member.target.section === "review"));
+    const hostRecords = parentRow.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind);
+    const refs = childRow.recordMembers?.members.map(member => {
+      assert.equal(member.kind, "record");
+      if (member.kind !== "record") assert.fail("Expected a person record");
+      assert.equal(member.target.section, "review");
+      return member.record;
+    });
+    assert.equal(refs?.length, 2);
+    assert.deepEqual(hostRecords, refs?.map(ref => ref.recordId));
+    return refs;
+  };
+  const refs = hostedRecords();
   assert.ok(wire.workflowCounts.every(count => count.workflowId !== "ocr"));
   const deps = createOperatorRunDetail({ database, stateRoot: f.harness.authority.stateRoot, projection, runReader: f.canonical.lifecycle,
     canonical: { database, reader: f.canonical.lifecycle, descriptors } });

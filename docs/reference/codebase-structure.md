@@ -443,6 +443,8 @@ launch imports and content-addressed loading; `guards-and-tests.md` owns its cac
 `tests/support/helpers/backend/public-profile-shell.ts` owns fresh public-profile roots and the canonical signup/Duo request sequence shared by shell and first-run completion proofs.
 `tests/support/helpers/backend/served-assistant.ts` owns the signed-in dashboard fixture shared by the Assistant composition suites. `compose.assistant-ucpath-check.integration.test.ts` proves the served Assistant reads the settled job row. `compose.assistant.integration.test.ts` covers served read tools, stale revisions, model preference, readiness refusals and the scoped DOM globals; `compose.assistant-watch`, `compose.assistant-session`, `compose.assistant-edits` and `compose.assistant-workbook-undo` hold the run watch and chain, session and card, applied edit and undo suites. `compose.assistant-harness.ts` seeds the read run and measures provider budgets for them, and `compose.assistant-dom.ts` mounts React in a JSDOM that restores the globals it saved.
 `tests/backend/runs/lifecycle/run-record-service.write-parking.integration.test.ts` owns write-park journal and event atomicity.
+In `tests/backend/runs/queries/`, `explorer.delegation.test.ts` covers module roles and child calls.
+`queue-summaries.integration.test.ts` owns the database fixtures and calls `queue-summary-calendar.ts` for Pacific day boundaries and daylight saving time.
 `tests/backend/runs/queries/intake-command-result.integration.test.ts` owns settled intake command readback. It shares the intake surface harness,
 `tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
 

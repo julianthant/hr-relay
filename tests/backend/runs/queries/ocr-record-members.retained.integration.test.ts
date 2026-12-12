@@ -45,7 +45,7 @@ const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
-// Both the historical and the current OCR definitions are compiled here; only the registered current one authorizes.
+
 const currentRegistry = (id: string) => id === "ocr" ? ocrModule.descriptor : undefined;
 const historicalParent = composeWorkflowModule(compileWorkflow(defineWorkflow({ ...emergencyContactWorkflow,
   steps: author => {
@@ -159,22 +159,25 @@ for (const dryRun of [false, true]) {
     projection.ingestFromTimeline();
     const wire = projection.buildDashboardDayWire(f.clock.todayLocal());
     assert.ok(wire.queueSurfaces.some(row => row.runId === unrelated.envelope.runId));
-    const row = wire.queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId); assert.ok(row);
-    assert.equal(row.surfaceKind, "operation"); if (row.surfaceKind !== "operation") assert.fail("Missing retained parent");
-    const records = row.recordMembers; assert.ok(records); assert.equal(records.members.length, 1);
-    const record = records.members[0]; assert.ok(record?.kind === "record");
-    assert.equal(record.record.recordId, input.record.recordId);
-    assert.equal(record.statusLabel, dryRun ? "Previewed" : "Done");
-    assert.equal(record.target.runId, member.child.envelope.runId);
-    assert.deepEqual(record.childRunIds.filter(id => member.history.includes(id)), member.history);
-    assert.ok(record.childRunIds.some(id => f.database.authority.runs.get(id)?.envelope.workflow === "ocr-page"));
-    assert.ok(!["Verified", "Saved"].includes(record.statusLabel));
-    const exactRows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(f.database.authority, f.canonical.lifecycle,
-      settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), f.resolve));
-    assert.deepEqual(exactRows?.members.map(member => member.statusLabel), [dryRun ? "Previewed" : "Saved"]);
-    assert.deepEqual(exactRows?.members.map(member => member.childRunIds), records.members.map(member => member.childRunIds));
-    assert.deepEqual(projection.buildDashboardDayWire(f.clock.todayLocal()), wire);
-    assert.throws(() => f.database.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
+    const assertRetainedPresentation = () => {
+      const row = wire.queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId); assert.ok(row);
+      assert.equal(row.surfaceKind, "operation"); if (row.surfaceKind !== "operation") assert.fail("Missing retained parent");
+      const records = row.recordMembers; assert.ok(records); assert.equal(records.members.length, 1);
+      const record = records.members[0]; assert.ok(record?.kind === "record");
+      assert.equal(record.record.recordId, input.record.recordId);
+      assert.equal(record.statusLabel, dryRun ? "Previewed" : "Done");
+      assert.equal(record.target.runId, member.child.envelope.runId);
+      assert.deepEqual(record.childRunIds.filter(id => member.history.includes(id)), member.history);
+      assert.ok(record.childRunIds.some(id => f.database.authority.runs.get(id)?.envelope.workflow === "ocr-page"));
+      assert.ok(!["Verified", "Saved"].includes(record.statusLabel));
+      const exactRows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(f.database.authority, f.canonical.lifecycle,
+        settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), f.resolve));
+      assert.deepEqual(exactRows?.members.map(member => member.statusLabel), [dryRun ? "Previewed" : "Saved"]);
+      assert.deepEqual(exactRows?.members.map(member => member.childRunIds), records.members.map(member => member.childRunIds));
+      assert.deepEqual(projection.buildDashboardDayWire(f.clock.todayLocal()), wire);
+      assert.throws(() => f.database.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
+    };
+    assertRetainedPresentation();
     const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories,
       f.canonical.lifecycle, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
     const readWith = (groups: typeof authorityBefore.groups) => readQuery({ ...f.database.authority,

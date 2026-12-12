@@ -35,9 +35,11 @@ it("reads retained predecessor Separations values, warnings and fresh plans with
     for (const defect of ["missing", "changed-source", "foreign-owner", "future-selector"] as const) {
       const entries = admissions.map(entry => ({ ...entry }));
       if (defect === "missing") entries.splice(0);
-      else if (defect === "changed-source") for (const entry of entries) entry.sourceDigest = "f".repeat(64) as typeof entry.sourceDigest;
-      else if (defect === "foreign-owner") for (const entry of entries) entry.owner = { kind: "run-input", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
-      else for (const entry of entries) entry.currentSchemaHash = "f".repeat(64) as typeof entry.currentSchemaHash;
+      entries.forEach(entry => {
+        if (defect === "changed-source") entry.sourceDigest = "f".repeat(64) as typeof entry.sourceDigest;
+        else if (defect === "foreign-owner") entry.owner = { kind: "run-input", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+        else entry.currentSchemaHash = "f".repeat(64) as typeof entry.currentSchemaHash;
+      });
       const invalidReader: typeof schemaReader = (owner, source, oldHash, currentHash) => {
         if (oldHash === currentHash) return oldHash;
         const proof = entries.find(entry => canonicalJsonStringify(entry.owner) === canonicalJsonStringify(owner));

@@ -34,13 +34,15 @@ it("serves every readable definition with its ordered steps and every declared t
     assert.deepEqual(review.steps.map(step => [step.id, step.title]), entry.timeline.map(group => [group.key, group.label]));
     for (const [index, group] of entry.timeline.entries()) for (const node of entry.nodes.filter(candidate => group.nodes.includes(candidate.id))) {
       const declaration = READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === entry.id)?.definition.steps.find(([step]) => step.key === group.key)?.[0];
-      for (const task of node.tasks) for (const code of task.errorCodes) {
-        if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
-        const outcomes = review.steps[index]?.blocks.flatMap(block => block.kind === "decision" ? block.outcomes : []).filter(outcome => outcome.value === code) ?? [];
-        assert.ok(outcomes.length > 0, `${entry.id}/${node.id}/${code}`);
-        for (const outcome of outcomes) assert.deepEqual([outcome.label, outcome.then, outcome.stops],
-          [operatorFailureLabel(failureCodeFromTaskCode(code)), `${operatorFailureSentence(failureCodeFromTaskCode(code))} ${declaration?.review?.outcomes?.find(outcome => outcome.value === code)?.then ?? "The run stops with a failure card."}`, true], `${entry.id}/${node.id}/${code}`);
-      }
+      node.tasks.forEach(task => {
+        for (const code of task.errorCodes) {
+          if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
+          const outcomes = review.steps[index]?.blocks.flatMap(block => block.kind === "decision" ? block.outcomes : []).filter(outcome => outcome.value === code) ?? [];
+          assert.ok(outcomes.length > 0, `${entry.id}/${node.id}/${code}`);
+          for (const outcome of outcomes) assert.deepEqual([outcome.label, outcome.then, outcome.stops],
+            [operatorFailureLabel(failureCodeFromTaskCode(code)), `${operatorFailureSentence(failureCodeFromTaskCode(code))} ${declaration?.review?.outcomes?.find(outcome => outcome.value === code)?.then ?? "The run stops with a failure card."}`, true], `${entry.id}/${node.id}/${code}`);
+        }
+      });
     }
     assert.ok(decisions(review).every(block => block.outcomes.every(outcome => outcome.label !== "Anything else")), entry.id);
   }
@@ -116,7 +118,7 @@ it("rejects forged gates, values, initial outcomes and missing failures without 
   assert.equal(ExplorerReviewSpecSchema.safeParse(withFirst({ ...first, when: [{ mode: ["sideways"] }] })).success, false);
   assert.equal(ExplorerReviewSpecSchema.safeParse(withFirst({ ...first, when: [{ "search-result": ["resolved"] }] })).success, false);
   const withBlocks = (blocks: typeof first.blocks) => withFirst({ ...first, blocks });
-  // A step's cards may follow its own decision; a decision may not follow itself.
+
   assert.equal(ExplorerReviewSpecSchema.safeParse(withBlocks(first.blocks.map(block => block.kind === "card" ? { ...block, when: [{ "search-result": ["not-found"] }] } : block))).success, true);
   assert.equal(ExplorerReviewSpecSchema.safeParse(withBlocks(first.blocks.map(block => block.kind === "decision" ? { ...block, when: [{ "search-result": ["not-found"] }] } : block))).success, false);
   assert.equal(ExplorerReviewSpecSchema.safeParse(withBlocks(first.blocks.map(block => block.kind === "decision" ? { ...block, initial: "PERSON_LOOKUP_UCPATH_SEARCH_FAILED" } : block))).success, false);
@@ -172,7 +174,6 @@ it("applies a task's outcome explanation to every decision that owns it", () => 
 
 const GENERATOR = "src/backend/runs/queries/explorer-review-spec.ts";
 
-/** Every string the generator spells, template literal text included. */
 function generatorStrings(): readonly string[] {
   const source = ts.createSourceFile(GENERATOR, readFileSync(GENERATOR, "utf8"), ts.ScriptTarget.Latest, true);
   const strings: string[] = [];
@@ -185,7 +186,6 @@ function generatorStrings(): readonly string[] {
   return strings.filter(text => text.trim().length > 0);
 }
 
-/** The names workflows declare: ids, step keys, node ids, input fields, operator fields and review decisions. */
 function declaredNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const { definition, descriptor } of READABLE_WORKFLOW_MODULES) {

@@ -140,14 +140,17 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.deepEqual(rerun.snapshot.sourceInput, protectedRun ? { state: "unavailable", reason: "protected" }
       : { state: "available", value: { firstName, lastName } });
     const logs = await readRunSection(deps, runId, "logs");
-    assert.ok(logs.section === "logs");
-    const logged = logs.payload.notes.find(entry => entry.message === note);
-    assert.deepEqual(logged?.fields, [{ key: "subject", kind: "text", value: protectedRun ? "Protected test subject" : subject }]);
-    assert.deepEqual(logs.payload.notes.find(entry => entry.message === "Lookup evidence")?.fields, [
-      { key: "attachment", kind: "basename", value: protectedRun ? "Protected test subject" : attachment },
-      { key: "splitAttachment", kind: "basename", value: protectedRun ? "Protected test subject" : splitAttachment },
-    ]);
-    if (protectedRun) assert.doesNotMatch(JSON.stringify({ detail, rerun, logs }), /saffrin|zinnel/iu);
+    const assertLookupLogs = () => {
+      assert.ok(logs.section === "logs");
+      const logged = logs.payload.notes.find(entry => entry.message === note);
+      assert.deepEqual(logged?.fields, [{ key: "subject", kind: "text", value: protectedRun ? "Protected test subject" : subject }]);
+      assert.deepEqual(logs.payload.notes.find(entry => entry.message === "Lookup evidence")?.fields, [
+        { key: "attachment", kind: "basename", value: protectedRun ? "Protected test subject" : attachment },
+        { key: "splitAttachment", kind: "basename", value: protectedRun ? "Protected test subject" : splitAttachment },
+      ]);
+      if (protectedRun) assert.doesNotMatch(JSON.stringify({ detail, rerun, logs }), /saffrin|zinnel/iu);
+    };
+    assertLookupLogs();
   });
 
   it("serves a new hire whose every UCPath hit is dropped under another name with its decision packet and name parts", async () => {
@@ -172,7 +175,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
       [["new-hire", "File as a new hire", undefined]]);
     assert.equal(detail.gate.decision.context, "Legal: last Hire, first Fixture, middle Marie · Preferred: last Hire, first Fix · UCPath: 3 matches, 0 confirmed · Searched: name, DOB · "
       + "Other name: Other, Person (••••0001, Last name does not match) · Other name: Other, Person (••••0002, Last name does not match) · Other name: Other, Person (••••0003, Last name does not match) · If one is this person, cancel and file the rehire by hand in UCPath");
-    // The dashboard draws the packet on the gate's own blocked timeline line.
+
     assert.deepEqual(detail.timeline.events.filter(event => event.native?.nodeId === "hire-review").map(event => [event.label, event.state]), [["gate:hire-review", "blocked"]]);
   });
 
@@ -209,21 +212,24 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const deps = createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader, trust,
       canonical: { database: f.database, reader, descriptors } });
     const detail = await readRunDetail(deps, runId);
-    assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined);
-    const [existing] = detail.gate.decision.options;
-    assert.ok(existing?.id === "existing-person" && existing.input?.kind === "candidate" && existing.send?.via === "gate-arm");
-    assert.equal(detail.gate.decision.options.length, 1);
-    const [row] = existing.input.table.rows;
-    assert.ok(row);
-    assert.equal(row.name, "Candidate 1");
-    const answer = resolveGateArmAnswer(deps, GateArmAnswerRequestSchema.parse({
-      commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-      family: "gate", type: "answer-gate-arm",
-      target: { runId, gateId: existing.send.gateNodeId, expectedVersion: existing.send.expectedVersion },
-      payload: { arm: existing.send.arm, rowId: row.id },
-    }), undefined);
-    assert.ok(answer.state === "accepted" && answer.request.family === "gate" && answer.request.type === "resolve-gate");
-    assert.deepEqual(answer.request.payload.result.value, { decision: "existing-person", emplId: sameName.emplId, confirmedBy: "operator" });
+    const assertCandidateAnswer = () => {
+      assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined);
+      const [existing] = detail.gate.decision.options;
+      assert.ok(existing?.id === "existing-person" && existing.input?.kind === "candidate" && existing.send?.via === "gate-arm");
+      assert.equal(detail.gate.decision.options.length, 1);
+      const [row] = existing.input.table.rows;
+      assert.ok(row);
+      assert.equal(row.name, "Candidate 1");
+      const answer = resolveGateArmAnswer(deps, GateArmAnswerRequestSchema.parse({
+        commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+        family: "gate", type: "answer-gate-arm",
+        target: { runId, gateId: existing.send.gateNodeId, expectedVersion: existing.send.expectedVersion },
+        payload: { arm: existing.send.arm, rowId: row.id },
+      }), undefined);
+      assert.ok(answer.state === "accepted" && answer.request.family === "gate" && answer.request.type === "resolve-gate");
+      assert.deepEqual(answer.request.payload.result.value, { decision: "existing-person", emplId: sameName.emplId, confirmedBy: "operator" });
+    };
+    assertCandidateAnswer();
 
     const explain = explainRunFrom(f.database, runId);
     assert.equal(explain.openGate.state, "present");

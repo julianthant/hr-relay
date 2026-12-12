@@ -281,8 +281,6 @@
     "tests/backend/runs/lifecycle/run-record-service.claims-and-terminalization.integration.test.ts": 749,
     "tests/backend/runs/lifecycle/run-result.test.ts": 480,
     "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts": 724,
-    "tests/backend/runs/queries/explorer.test.ts": 751,
-    "tests/backend/runs/queries/queue-summaries.integration.test.ts": 677,
     "tests/backend/runs/queries/run-detail.identity-gate-section.integration.test.ts": 798,
     "tests/backend/runs/queries/run-detail.timeline-evidence.integration.test.ts": 800,
     "tests/backend/runs/queries/search.authority-corpus.integration.test.ts": 730,

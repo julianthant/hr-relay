@@ -64,7 +64,7 @@ it("projects editable native records, persists corrections/exclusions and freeze
     new URL(url).pathname.endsWith("/review") ? { section: "review", payload: read() } : f.sources.commandResult(f.run.envelope.runId, request.commandId)) });
   assert.equal((await verifyOcrReviewEffect(client, request)).state, "matched");
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "conflict");
-  let current = read(); assert.ok(current.ocr?.editing?.state === "available");
+  const current = read(); assert.ok(current.ocr?.editing?.state === "available");
   assert.ok(current.ocr.editing.runVersion > initial.ocr.editing.runVersion);
   assert.equal(current.ocr.revision.revision, 2);
   assert.deepEqual(current.ocr.revision.seed, evidence);
@@ -81,15 +81,17 @@ it("projects editable native records, persists corrections/exclusions and freeze
   const refused = kernel.execute({ ...start, commandId: randomUUID() });
   assert.equal(refused.state, "rejected"); if (refused.state === "rejected") assert.equal(refused.code, "target-not-found");
   assert.equal(kernel.execute(f.approval([record.recordId])).state, "applied");
-  current = read();
-  assert.deepEqual(current.ocr?.editing, { state: "unavailable", reason: "approved" });
-  assert.equal(current.ocr?.approval, undefined);
-  assert.deepEqual(current.ocr?.revision.seed, evidence);
-  assert.deepEqual(current.ocr?.approvedSnapshots[0].selectedRecordIds, [record.recordId]);
-  const approved = current.ocr?.approvedSnapshots[0].records[0]; assert.ok(approved);
-  const contact = approved.fields.answers.find(answer => answer.path === "contact.name"); assert.ok(contact?.state === "read");
-  assert.equal(contact.value, "Served Contact");
-  assert.equal(approved.assertedEid, "10800000");
+  const assertApproved = (current: ReturnType<typeof read>) => {
+    assert.deepEqual(current.ocr?.editing, { state: "unavailable", reason: "approved" });
+    assert.equal(current.ocr?.approval, undefined);
+    assert.deepEqual(current.ocr?.revision.seed, evidence);
+    assert.deepEqual(current.ocr?.approvedSnapshots[0].selectedRecordIds, [record.recordId]);
+    const approved = current.ocr?.approvedSnapshots[0].records[0]; assert.ok(approved);
+    const contact = approved.fields.answers.find(answer => answer.path === "contact.name"); assert.ok(contact?.state === "read");
+    assert.equal(contact.value, "Served Contact");
+    assert.equal(approved.assertedEid, "10800000");
+  };
+  assertApproved(read());
 });
 
 it("authenticates an original correction after a later native revision replaces its value", async () => {

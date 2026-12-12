@@ -130,23 +130,23 @@ function served(f: Fixture, database = f.database, reader = f.canonical.lifecycl
     const review = buildOcrReviewSection(deps, ocr.runId); assert.equal(review.section, "review");
     if (review.section !== "review") assert.fail("Missing OCR review");
     assert.ok(review.payload.ocr);
-    const logsChecked: number[] = [];
-    if (verifyMemberTargets) {
-      for (const row of [parent, ocr]) {
-        logsChecked.push(assertMemberLogsServed(deps, row.recordMembers?.members ?? []));
-        for (const member of row.recordMembers?.members ?? []) {
-          const detail = buildRunDetail(deps, member.target.runId);
-          assert.equal(detail.runId, member.target.runId);
-          assert.equal(detail.header.workflowId, member.target.workflowId);
-          assert.equal(detail.panelKind, member.target.panelKind);
-          if (member.target.section === "review") {
-            const target = member.target;
-            const section = buildOcrReviewSection(deps, target.runId); assert.ok(section.section === "review");
-            assert.ok(section.payload.ocr?.revision.records.some(record => record.recordId === target.record.recordId));
-          }
+    const verifyTargets = (row: typeof parent) => {
+      const members = row.recordMembers?.members ?? [];
+      const count = assertMemberLogsServed(deps, members);
+      for (const member of members) {
+        const detail = buildRunDetail(deps, member.target.runId);
+        assert.equal(detail.runId, member.target.runId);
+        assert.equal(detail.header.workflowId, member.target.workflowId);
+        assert.equal(detail.panelKind, member.target.panelKind);
+        if (member.target.section === "review") {
+          const target = member.target;
+          const section = buildOcrReviewSection(deps, target.runId); assert.ok(section.section === "review");
+          assert.ok(section.payload.ocr?.revision.records.some(record => record.recordId === target.record.recordId));
         }
       }
-    }
+      return count;
+    };
+    const logsChecked = verifyMemberTargets ? [parent, ocr].map(verifyTargets) : [];
     assert.deepEqual(projection.buildDashboardDayWire(f.clock.todayLocal()).queueSurfaces, wire.queueSurfaces);
     assert.deepEqual(authorityState(f, database), before);
     return { projection, wire, parent, ocr, parentDetail, ocrDetail, review: review.payload, logsChecked };
@@ -233,22 +233,24 @@ for (const dryRun of [true, false]) {
     };
 
     const before = served(f), identity = displayIdentity(before.parent);
-    assertOtherDay(before);
-    assert.equal(before.parent.status, "running");
-    assert.equal(before.ocr.status, "awaiting-approval");
-    assert.equal(before.parentDetail.gate.state, "absent");
-    assert.equal(before.ocrDetail.gate.state, "open");
-    assert.equal(before.review.ocr?.approval?.runId, f.run.envelope.runId);
-    // The parent's row opens the review OCR offers through its record lines.
-    assert.deepEqual(before.parent.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
-    assert.deepEqual(new Set(before.parent.recordMembers?.members.filter(member => member.status !== "failed" && member.status !== "blocked")
-      .map(member => `${member.target.runId}:${member.target.section}:${member.target.panelKind}`)), new Set([`${f.run.envelope.runId}:review:review`]));
-    assert.deepEqual(before.ocr.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
-    assert.equal(before.ocr.recordMembers?.members.some(member => member.kind === "page-failure"), false);
-    assert.equal(repositories.runs.listChildren(f.parentRun.envelope.runId).length, 1);
-    assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 0);
-    assert.deepEqual(before.parent.linkedRuns, []);
-    assert.equal(before.parentDetail.panelKind, "review");
+    const assertPendingReview = () => {
+      assertOtherDay(before);
+      assert.equal(before.parent.status, "running");
+      assert.equal(before.ocr.status, "awaiting-approval");
+      assert.equal(before.parentDetail.gate.state, "absent");
+      assert.equal(before.ocrDetail.gate.state, "open");
+      assert.equal(before.review.ocr?.approval?.runId, f.run.envelope.runId);
+      assert.deepEqual(before.parent.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
+      assert.deepEqual(new Set(before.parent.recordMembers?.members.filter(member => member.status !== "failed" && member.status !== "blocked")
+        .map(member => `${member.target.runId}:${member.target.section}:${member.target.panelKind}`)), new Set([`${f.run.envelope.runId}:review:review`]));
+      assert.deepEqual(before.ocr.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
+      assert.equal(before.ocr.recordMembers?.members.some(member => member.kind === "page-failure"), false);
+      assert.equal(repositories.runs.listChildren(f.parentRun.envelope.runId).length, 1);
+      assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 0);
+      assert.deepEqual(before.parent.linkedRuns, []);
+      assert.equal(before.parentDetail.panelKind, "review");
+    };
+    assertPendingReview();
 
     assert.equal(f.canonical.kernel.execute(f.approval(selected)).state, "applied");
     const approved = repositories.ocrReviews.snapshots(f.run.envelope.runId); assert.equal(approved.length, 1);
@@ -313,40 +315,44 @@ for (const dryRun of [true, false]) {
     assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 2);
     const settled = served(f); assertPhase(settled, [terminal, "Not approved", "Not approved", terminal]);
     assertOtherDay(settled);
-    assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
-    for (const member of members) {
-      const result = repositories.runResults.get(member.child.envelope.runId); assert.ok(result);
-      if (dryRun) {
-        // The member previews its Save and then its OnBase filing.
-        const preview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);
-        assert.equal(preview.externalCommit, "none");
-        assert.equal(preview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
-        assert.equal(preview.steps.find(step => step.nodeId === "onbase-filing")?.state, "delegation-preview");
-        assert.deepEqual(repositories.writeIntents.listByRun(member.child.envelope.runId), []);
-      } else {
-        const output = EmergencyContactMemberResultSchema.parse(result.result.value);
-        assert.ok(output.disposition === "committed" || output.disposition === "already-present");
-        assert.equal(output.proof.effect.name, "Released Contact");
+    const assertMemberResults = () => {
+      assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
+      for (const member of members) {
+        const result = repositories.runResults.get(member.child.envelope.runId); assert.ok(result);
+        if (dryRun) {
+          const preview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);
+          assert.equal(preview.externalCommit, "none");
+          assert.equal(preview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
+          assert.equal(preview.steps.find(step => step.nodeId === "onbase-filing")?.state, "delegation-preview");
+          assert.deepEqual(repositories.writeIntents.listByRun(member.child.envelope.runId), []);
+        } else {
+          const output = EmergencyContactMemberResultSchema.parse(result.result.value);
+          assert.ok(output.disposition === "committed" || output.disposition === "already-present");
+          assert.equal(output.proof.effect.name, "Released Contact");
+        }
       }
-    }
-    const filings = members.flatMap(member => repositories.runs.listChildren(member.child.envelope.runId));
-    // The two approved records come from different pages, so each member files its own page.
-    assert.equal(filings.length, 2);
-    assert.ok(filings.every(run => run.envelope.workflow === "onbase" && run.envelope.dryRun === dryRun
-      && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"));
-    for (const run of filings) if (dryRun) assert.deepEqual(repositories.writeIntents.listByRun(run.envelope.runId), []);
-    assert.equal(filing.imports(), dryRun ? 0 : filings.length, "each live filing clicks Import once; a dry run never does");
-    assert.deepEqual(repositories.ocrExtractions.findBySource(f.reading.input.image.sha256), extractions);
-    const mismatch = (id: string) => {
-      const descriptor = f.resolve(id);
-      return id === "emergency-contact-member" && descriptor !== undefined ? { ...descriptor, version: descriptor.version + 1 } : descriptor;
+      const filings = members.flatMap(member => repositories.runs.listChildren(member.child.envelope.runId));
+      assert.equal(filings.length, 2);
+      assert.ok(filings.every(run => run.envelope.workflow === "onbase" && run.envelope.dryRun === dryRun
+        && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"));
+      for (const run of filings) if (dryRun) assert.deepEqual(repositories.writeIntents.listByRun(run.envelope.runId), []);
+      assert.equal(filing.imports(), dryRun ? 0 : filings.length, "each live filing clicks Import once; a dry run never does");
+      assert.deepEqual(repositories.ocrExtractions.findBySource(f.reading.input.image.sha256), extractions);
     };
+    assertMemberResults();
     const nativeBefore = authorityState(f);
-    const retained = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories, f.canonical.lifecycle,
-      settledParent, repositories.runs.listChildren(f.parentRun.envelope.runId), mismatch));
-    assert.deepEqual(retained?.members.map(member => member.statusLabel),
-      [dryRun ? "Previewed" : "Done", "Not approved", "Not approved", dryRun ? "Previewed" : "Done"]);
-    assert.deepEqual(authorityState(f), nativeBefore);
+    const assertRetainedLabels = () => {
+      const mismatch = (id: string) => {
+        const descriptor = f.resolve(id);
+        return id === "emergency-contact-member" && descriptor !== undefined ? { ...descriptor, version: descriptor.version + 1 } : descriptor;
+      };
+      const retained = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories, f.canonical.lifecycle,
+        settledParent, repositories.runs.listChildren(f.parentRun.envelope.runId), mismatch));
+      assert.deepEqual(retained?.members.map(member => member.statusLabel),
+        [dryRun ? "Previewed" : "Done", "Not approved", "Not approved", dryRun ? "Previewed" : "Done"]);
+      assert.deepEqual(authorityState(f), nativeBefore);
+    };
+    assertRetainedLabels();
 
     await f.harness.manager.closeAll("worker-stop"); f.database.close();
     const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-approval-phase-proof" }, f.clock,
