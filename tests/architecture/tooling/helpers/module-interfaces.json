@@ -1625,6 +1625,45 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-onboarding.ts"],
+      "private": ["src/backend/profiles/onboarding-attempts.ts"],
+      "privateImporters": ["src/backend/profiles/profile-onboarding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-session.ts"],
+      "private": [
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
+      "privateImporters": [
+        "src/backend/profiles/profile-session.ts",
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/systems/kuali/driver",
       "interfaces": ["src/backend/systems/kuali/driver/ui-registry.ts"],
       "private": [
