@@ -82,3 +82,15 @@ export const stale = `\`${upgrade}\` keeps each run's workbook version in \`work
 export const corrected = `\`${upgrade}\` captures versions before migration 59 and stores them in migration 61.`;
 export const linked = "docs/reference/storage.md";
 export const linkedText = "[Upgrade](../../src/backend/storage/sqlite/workbook-library-upgrade.ts#carry) stores versions.";
+
+export const compose = "src/backend/app/composition/dashboard/compose.ts";
+export const dashboardMap = backendRow("`app/composition/dashboard/`", "`compose.ts` retains the public exports.");
+const declaration = `Docs unaffected: ${MAP_PAGE} — `;
+export const explanation = `${declaration}The dashboard exports stay unchanged.`;
+export const invalidDrafts = [
+  { label: "the diagnostic placeholder", body: `${declaration}<specific reason of at least three words>` },
+  { label: "numbers alone", body: `${declaration}1 2 3` },
+  { label: "a fenced example", body: ["```text", explanation, "```"].join("\n") },
+  { label: "a tilde fence", body: ["~~~~", explanation, "~~~~"].join("\n") },
+  { label: "an HTML comment", body: ["<!--", explanation, "-->"].join("\n") },
+];

@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { corrected, git, initRepo, linked, linkedText, MAP_PAGE, stale, upgrade } from "../../support/fixtures/docs-existence.js";
+import {
+  compose, corrected, dashboardMap, explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, stale, upgrade,
+} from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
 function snapshot(root: string): { branches: string; worktrees: string; status: string } {
@@ -85,11 +87,11 @@ describe("names:check", () => {
 });
 
 describe("names:check draft documentation impact", () => {
-  function prepare(root: string, page: string, withLink = false): void {
+  function prepare(root: string, page: string, withLink = false, source = upgrade): void {
     initRepo(root);
-    mkdirSync(join(root, dirname(upgrade)), { recursive: true });
+    mkdirSync(join(root, dirname(source)), { recursive: true });
     mkdirSync(join(root, "docs/reference"), { recursive: true });
-    writeFileSync(join(root, upgrade), "store(59)\n");
+    writeFileSync(join(root, source), "store(59)\n");
     writeFileSync(join(root, MAP_PAGE), page);
     if (withLink) writeFileSync(join(root, linked), linkedText);
     git(root, ["add", "."]);
@@ -102,6 +104,36 @@ describe("names:check draft documentation impact", () => {
     writeFileSync(join(root, "pr-body.md"), body);
     return runNamesCheck(["--base", "development", "--draft", "pr-body.md"], root);
   }
+
+  it.each(["edit", "rename", "delete"])("resolves a dashboard row member on %s", (change) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-row-"));
+    try {
+      prepare(root, dashboardMap, false, compose);
+      if (change === "edit") writeFileSync(join(root, compose), "export {};");
+      else git(root, change === "rename" ? ["mv", compose, "src/new.ts"] : ["rm", compose]);
+      git(root, ["commit", "-qam", change]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:7: ${compose} changed`);
+      expect(checkDraft(root, explanation).status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(invalidDrafts)("does not exempt a page with $label", ({ body }) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-reason-"));
+    try {
+      prepare(root, stale);
+      git(root, ["rm", upgrade]);
+      git(root, ["commit", "-qm", "remove upgrade"]);
+      const result = checkDraft(root, body);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(MAP_PAGE);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("rejects #2593 at 49b967df2d until the workbook migration passage changes", () => {
     const root = mkdtempSync(join(tmpdir(), "docs-impact-"));
