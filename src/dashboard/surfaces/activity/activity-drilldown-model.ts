@@ -18,7 +18,7 @@ export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'a
 export type ActivityBrowse = Readonly<{ metric: 'completed' | 'outstanding' | 'failed' | 'timed'; workflow?: string; page: number; run?: string; sort?: ActivitySort; query?: string }>;
 export type ActivitySelectionHandler = (next: ActivityBrowse | null, mode?: 'push' | 'replace') => void;
 export const ACTIVITY_RUN_PAGE_SIZE = 20;
-export const ACTIVITY_RUN_LABELS = { completed: 'Completed runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Timed completed runs' } as const;
+const ACTIVITY_RUN_LABELS = { completed: 'Completed runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Timed completed runs' } as const;
 
 export function activityDrilldownTitle(selection: ActivityBrowse, workflowLabel?: string): string {
   if (!workflowLabel) return ACTIVITY_RUN_LABELS[selection.metric];
@@ -55,12 +55,16 @@ function compareRuns(a: ActivityRunRecord, b: ActivityRunRecord, sort: ActivityS
   return (sort.direction === 'ascending' ? order : -order) || nameOrder.compare(a.id, b.id);
 }
 
-export function activityDrilldown(records: readonly ActivityRunRecord[], selection: ActivityBrowse) {
+function assertUniqueRunIds(records: readonly ActivityRunRecord[]): void {
   const ids = new Set<string>();
   for (const row of records) {
     if (!row.id || ids.has(row.id)) throw new Error('ACTIVITY_RUN_ID_INVALID');
     ids.add(row.id);
   }
+}
+
+export function activityDrilldown(records: readonly ActivityRunRecord[], selection: ActivityBrowse) {
+  assertUniqueRunIds(records);
   if (selection.workflow && !records.some(row => row.workflowId === selection.workflow)) return { state: 'unavailable' as const, reason: 'This workflow has no runs in the selected period.' };
   const population = records.filter(row => (!selection.workflow || row.workflowId === selection.workflow) &&
     (selection.metric === 'outstanding' ? row.status === 'running' || row.status === 'waiting' : selection.metric === 'timed' ? row.status === 'completed' && row.seconds !== null : row.status === selection.metric));

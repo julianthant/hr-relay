@@ -21,8 +21,63 @@ export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: 
   return <PageBreadcrumbs label="Analytics breadcrumbs" items={breadcrumbs} />;
 }
 
+type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;
+type RunsTableProps = Readonly<{ result: LoadedDrilldown; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; title: string; locked: boolean }>;
+
+function RunName({ run, selection, onSelection, locked }: Readonly<{ run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
+  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined} className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-info hover:underline" onClick={event => { event.preventDefault(); if (!locked) onSelection({ ...selection, run: run.id }); }}><span className="flex min-w-0 flex-col"><span className="text-control">{run.subject}</span><span className="text-caption tabular-nums text-ui-muted">{run.displayId}</span></span></ButtonLink>;
+}
+
+function RunsTable({ result, selection, onSelection, title, locked }: RunsTableProps) {
+  const showWorkflow = !selection.workflow;
+  const showStatus = selection.metric === 'outstanding';
+  return <Table label={title} layout="fixed">
+    <colgroup><col />{showWorkflow && <col className="w-[27%]" />}{showStatus && <col className="w-[20%]" />}<col className="w-[18%]" /></colgroup>
+    <THead><TR>{['Name', ...(showWorkflow ? ['Workflow'] : []), ...(showStatus ? ['Status'] : []), 'Duration'].map(label => <TH key={label} align={label === 'Duration' ? 'right' : 'left'}>{label}</TH>)}</TR></THead>
+    <TBody>{result.rows.map(run => <TR key={run.id}>
+      <TD><RunName run={run} selection={selection} onSelection={onSelection} locked={locked} /></TD>
+      {showWorkflow && <TD>{run.workflowLabel}</TD>}{showStatus && <TD><RunStatus run={run} /></TD>}<TD align="right" className="tabular-nums">{activityDuration(run.seconds)}</TD>
+    </TR>)}</TBody>
+  </Table>;
+}
+
+function RunsList({ result, selection, onSelection, title, locked }: RunsTableProps) {
+  const searching = !!selection.query?.trim();
+  const noun = result.total === 1 ? 'run' : 'runs';
+  return <>
+    <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{searching ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `completed ${noun} with recorded duration` : noun}</p>
+    <div role="group" aria-label="Run filters" className="mb-3 flex min-w-0 items-center gap-3">
+      <SearchInput aria-label="Search runs" placeholder="Search name or run ID" className="min-w-0 flex-1" maxLength={500}
+        value={selection.query ?? ''} onChange={event => onSelection({ ...selection, query: event.target.value, page: 0, run: undefined }, 'replace')}
+        onClear={() => onSelection({ ...selection, query: undefined, page: 0, run: undefined })} />
+      <Select aria-label="Run order" variant="toolbar" value={activityOrderValue(selection)}
+        icon={<ArrowDownUp aria-hidden className={dsIcon.sm} />} onChange={event => onSelection(setActivityOrder(selection, event.target.value))}>
+        {ACTIVITY_RUN_ORDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </Select>
+    </div>
+    <div className="overflow-hidden rounded-[var(--ds-radius-body-group)] border border-ui-stroke bg-ui-panel">
+      <RunsTable result={result} selection={selection} onSelection={onSelection} title={title} locked={locked} />
+      {!result.rows.length && <p className="m-0 px-4 py-6 text-center text-body text-ui-secondary">{searching ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ui-stroke px-4 py-2 text-caption text-ui-muted">
+        <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
+        <span className="flex gap-2"><Button size="sm" variant="ghost" disabled={locked || selection.page === 0} onClick={() => onSelection({ ...selection, page: selection.page - 1 })}>Previous</Button><Button size="sm" variant="ghost" disabled={locked || result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches} onClick={() => onSelection({ ...selection, page: selection.page + 1 })}>Next</Button></span>
+      </div>
+    </div>
+  </>;
+}
+
+function DrilldownBody({ result, missing, onRetry, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{ result: ActivityDrilldownData; missing: boolean; onRetry?: () => void }>) {
+  if (missing) return <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>;
+  const action = onRetry ? { label: 'Retry', onClick: onRetry } : undefined;
+  if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
+  const { run } = result;
+  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
+  if (run?.steps !== undefined && run.timeline !== undefined) return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col"><LogPanel key={run.id} title={run.subject}
+    steps={run.steps} timeline={run.timeline} /></div>;
+  return <RunsList result={result} {...list} />;
+}
+
 export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, onRetry }: { report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData; pending?: boolean; blocked?: boolean; onRetry?: () => void }) {
-  const missing = pending && browse === undefined;
   const heading = useRef<HTMLHeadingElement>(null);
   const filterKey = JSON.stringify([selection.sort, selection.query]);
   const focusContext = `${selection.metric}:${selection.workflow ?? ''}:${selection.run ?? ''}`;
@@ -35,41 +90,9 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
   }, [focusContext, filterKey, selection.page]);
   const result = useMemo(() => browse ?? (report.runs ? activityDrilldown(report.runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, report.runs, selection]);
   const title = activityDrilldownTitle(selection, result.state === 'loaded' ? result.workflowLabel : undefined);
-  const steps = result.state === "loaded" ? result.run?.steps : undefined;
-  const timeline = result.state === "loaded" ? result.run?.timeline : undefined;
-  const showWorkflow = !selection.workflow;
-  const showStatus = selection.metric === 'outstanding';
+  const openRun = result.state === 'loaded' ? result.run : undefined;
   return <section aria-label="Analytics runs" className="min-w-0">
-    <h2 ref={heading} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section outline-none ${result.state === 'loaded' && result.run ? 'sr-only' : ''}`}>{result.state === 'loaded' && result.run ? `${result.run.subject} logs` : title}</h2>
-    {missing ? <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion> : result.state === 'unavailable' || result.run && (result.run.steps === undefined || result.run.timeline === undefined) ? <FailureNotice sentence={result.state === 'unavailable' ? result.reason : 'Run details are unavailable for this report.'} action={onRetry ? { label: 'Retry', onClick: onRetry } : undefined} /> : result.run && steps !== undefined && timeline !== undefined ?
-      <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col"><LogPanel key={result.run.id} title={result.run.subject}
-        steps={steps} timeline={timeline} /></div>
-      : <>
-        <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{selection.query?.trim() ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `completed ${result.total === 1 ? 'run' : 'runs'} with recorded duration` : result.total === 1 ? 'run' : 'runs'}</p>
-        <div role="group" aria-label="Run filters" className="mb-3 flex min-w-0 items-center gap-3">
-          <SearchInput aria-label="Search runs" placeholder="Search name or run ID" className="min-w-0 flex-1" maxLength={500}
-            value={selection.query ?? ''} onChange={event => onSelection({ ...selection, query: event.target.value, page: 0, run: undefined }, 'replace')}
-            onClear={() => onSelection({ ...selection, query: undefined, page: 0, run: undefined })} />
-          <Select aria-label="Run order" variant="toolbar" value={activityOrderValue(selection)}
-            icon={<ArrowDownUp aria-hidden className={dsIcon.sm} />} onChange={event => onSelection(setActivityOrder(selection, event.target.value))}>
-            {ACTIVITY_RUN_ORDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </Select>
-        </div>
-        <div className="overflow-hidden rounded-[var(--ds-radius-body-group)] border border-ui-stroke bg-ui-panel">
-          <Table label={title} layout="fixed">
-            <colgroup><col />{showWorkflow && <col className="w-[27%]" />}{showStatus && <col className="w-[20%]" />}<col className="w-[18%]" /></colgroup>
-            <THead><TR>{['Name', ...(showWorkflow ? ['Workflow'] : []), ...(showStatus ? ['Status'] : []), 'Duration'].map(label => <TH key={label} align={label === 'Duration' ? 'right' : 'left'}>{label}</TH>)}</TR></THead>
-            <TBody>{result.rows.map(run => <TR key={run.id}>
-              <TD><ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={pending || blocked || undefined} className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-info hover:underline" onClick={event => { event.preventDefault(); if (!pending && !blocked) onSelection({ ...selection, run: run.id }); }}><span className="flex min-w-0 flex-col"><span className="text-control">{run.subject}</span><span className="text-caption tabular-nums text-ui-muted">{run.displayId}</span></span></ButtonLink></TD>
-              {showWorkflow && <TD>{run.workflowLabel}</TD>}{showStatus && <TD><RunStatus run={run} /></TD>}<TD align="right" className="tabular-nums">{activityDuration(run.seconds)}</TD>
-            </TR>)}</TBody>
-          </Table>
-          {!result.rows.length && <p className="m-0 px-4 py-6 text-center text-body text-ui-secondary">{selection.query?.trim() ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ui-stroke px-4 py-2 text-caption text-ui-muted">
-            <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
-            <span className="flex gap-2"><Button size="sm" variant="ghost" disabled={pending || blocked || selection.page === 0} onClick={() => onSelection({ ...selection, page: selection.page - 1 })}>Previous</Button><Button size="sm" variant="ghost" disabled={pending || blocked || result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches} onClick={() => onSelection({ ...selection, page: selection.page + 1 })}>Next</Button></span>
-          </div>
-        </div>
-      </>}
+    <h2 ref={heading} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section outline-none ${openRun ? 'sr-only' : ''}`}>{openRun ? `${openRun.subject} logs` : title}</h2>
+    <DrilldownBody result={result} missing={pending && browse === undefined} onRetry={onRetry} selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
   </section>;
 }

@@ -6,16 +6,14 @@ import { PageHeading } from "../../ds/ui.js";
 import { activityRangeValue, parseActivityRange } from "./activity-model.js";
 import { ActivityView } from "./activity-view.js";
 import { useViewNavigation, useViewState } from '../../app/navigation/view-route-model.js';
-import type { ActivityBrowse, ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
+import type { ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
 import type { ActivityViewState } from './activity-view-model.js';
-import type { ActivityDateRange } from "./activity-model.js";
 
-/** What the report reads; the product passes useActivityWiring and a harness may pass a hook with the same shape. */
 export interface ActivityReportWiring {
   readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
   readonly exportCsv: (signal?: AbortSignal) => ReturnType<ActivityClient["exportActivityPopulationCsv"]>;
 }
-export type ActivityReportHook = (client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, enabled: boolean) => ActivityReportWiring;
+export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
 
 export function ActivityReport(props: Omit<Parameters<typeof ActivityReportBody>[0], "onRetry">) {
   const [attempt, setAttempt] = useState(0);
