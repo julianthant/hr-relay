@@ -209,6 +209,15 @@ it.each(["missing", "stale", "tampered"] as const)("refuses writable admission w
   } finally { await fixture.close(); }
 });
 
+function removeCheckpointedStore(path: string) {
+  {
+    using checkpoint = new DatabaseSync(path);
+    expect(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()).toMatchObject({ busy: 0 });
+  }
+  for (const suffix of ["-wal", "-shm", "-journal"]) expect(existsSync(path + suffix)).toBe(false);
+  rmSync(path);
+}
+
 it.each(["intact", "lost"] as const)("reconciles an interrupted commit only with the %s database present", async kind => {
   const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
   try {
@@ -230,14 +239,7 @@ it.each(["intact", "lost"] as const)("reconciles an interrupted commit only with
     expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow("stopped-store-witness-stale");
     fixture.admission.release();
     fixture.machine.release();
-    if (kind === "lost") {
-      {
-        using checkpoint = new DatabaseSync(fixture.path);
-        expect(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()).toMatchObject({ busy: 0 });
-      }
-      for (const suffix of ["-wal", "-shm", "-journal"]) expect(existsSync(fixture.path + suffix)).toBe(false);
-      rmSync(fixture.path);
-    }
+    if (kind === "lost") removeCheckpointedStore(fixture.path);
     expect(await bootAndCountRestores(fixture)).toBe(0);
     const standing = startupStandingForProfile(fixture.lifetime, profileId);
     if (kind === "lost") {
@@ -281,7 +283,7 @@ it.each(["absent", "malformed", "foreign"] as const)("holds writable admission a
     expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow(expect.objectContaining(refusal));
     fixture.admission.release();
     fixture.machine.release();
-    rmSync(fixture.path);
+    removeCheckpointedStore(fixture.path);
     expect(await bootAndCountRestores(fixture)).toBe(0);
     expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({ standing: "held", code: refusal.code, cause: refusal });
     expect(existsSync(fixture.path)).toBe(false);

@@ -115,7 +115,8 @@ it.each(["unchanged", "changed", "lost"] as const)("retries a pre-COMMIT upgrade
   try {
     prepareUnenrolledPredecessor(machine, profileId);
     plantPredecessor(profile, clock.now().toISOString());
-    const exec = DatabaseSync.prototype.exec;
+    const { value: exec } = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).exec;
+    assert.ok(exec);
     const fault = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
       if (sql === "COMMIT" && existsSync(pin)) throw new Error("fixture-upgrade-before-commit");
       exec.call(this, sql);
