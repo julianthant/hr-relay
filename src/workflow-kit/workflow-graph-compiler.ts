@@ -171,6 +171,12 @@ export function compileFlow<InputSchema extends z.ZodType, ResultSchema extends 
   }) as CompiledFlow<InputSchema, ResultSchema>;
 }
 
+function entryDependencies(referenceDependencies: ReadonlyMap<string, string>, entry: RuntimeEntry) {
+  const reference = referenceDependencies.get(entry.id);
+  const authored = entry.references.map(({ id }) => id);
+  return reference === undefined ? authored : [...authored, reference];
+}
+
 export function referenceBindings(steps: readonly WorkflowTimelineTuple[], referenceCheck: WorkflowDefinition["referenceCheck"]) {
   const writeReview = referenceCheck?.writeReview;
   const referenceDependencies = new Map<string, string>();
@@ -187,12 +193,7 @@ export function referenceBindings(steps: readonly WorkflowTimelineTuple[], refer
       referenceDependencies.set(reader, gate);
     }
   }
-  const dependencies = (entry: RuntimeEntry) => {
-    const reference = referenceDependencies.get(entry.id);
-    const authored = entry.references.map(({ id }) => id);
-    return reference === undefined ? authored : [...authored, reference];
-  };
-  return dependencies;
+  return entryDependencies.bind(undefined, referenceDependencies);
 }
 
 function defaultEntryLabel(entry: RuntimeEntry): string | undefined {
