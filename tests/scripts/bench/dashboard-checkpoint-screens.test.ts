@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
   data: "copy" as const,
@@ -42,8 +42,8 @@ function page(visibleAfterFrames: number) {
   };
 }
 
-it("opens every screen once per pass and ends on the Queue", () => {
-  const steps = checkpointSteps(targets);
+it.each(["copy", "seeded"] as const)("opens every %s screen once per pass and ends on the Queue", data => {
+  const steps = checkpointSteps({ ...targets, data });
   expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
   expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/" } } });
   expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
@@ -57,11 +57,6 @@ it.each([
   const logs = checkpointSteps({ ...targets, data }).find(entry => entry.screen === "Run Detail with Logs");
   expect(logs?.step.ready).toBe(selector);
   expect(RUN_DETAIL_READY[data].endpoint).toBe(endpoint);
-});
-
-it("skips the OCR review screen when no review run is seeded", () => {
-  expect(checkpointSteps({ data: "seeded", logs: targets.logs }).map(entry => entry.screen)).not.toContain("OCR review");
-  expect(SEEDED_SKIPPED_SCREENS).toEqual(["OCR review"]);
 });
 
 it("times a route change in the page without the TypeScript loader's helpers", async () => {

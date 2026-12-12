@@ -11,7 +11,7 @@ import { buildEmergencyContactRecords } from "../read-document/step.js";
 
 const resultSchema = z.union([EmergencyContactResultSchema, z.strictObject({ state: z.literal("stopped"), reason: z.literal("existing-contacts-not-read") })]);
 
-export const MEMBERS_STEP = Object.freeze({ key: "members", label: "Preview approved Emergency Contacts", system: "ucpath" as const,
+export const MEMBERS_STEP = Object.freeze({ key: "members", label: "Save approved emergency contacts in UCPath", system: "ucpath" as const,
   manual: { off: "values", stop: "Stops without reading the existing contacts.", form: { fields: [] }, produces: {}, skips: ["members", "read-result"] } satisfies StepManualDeclaration,
   review: { pages: [{ id: "approved-people", title: "Approved people", mode: "Read only", nodeIds: ["members", "read-result"],
     lines: [

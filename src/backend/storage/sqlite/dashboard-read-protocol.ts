@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
+import { ModelFrameSchema } from "./read-model/model-protocol.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -123,6 +124,7 @@ type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
 
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
+  z.strictObject({ kind: z.literal("model"), frame: ModelFrameSchema }),
   z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
     beginSeq: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),

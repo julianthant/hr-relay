@@ -3,6 +3,10 @@ import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 
+export function isStartupReceiptFile(name: string): boolean {
+  return /^(?:\.startup-inspection\.json|\.startup-inspection-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp)$/u.test(name);
+}
+
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const fileSchema = z.strictObject({ identity: z.string().min(1), main: hashSchema, wal: hashSchema.nullable() });
 export type StartupFile = z.infer<typeof fileSchema>;
