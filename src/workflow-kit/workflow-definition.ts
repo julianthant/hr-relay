@@ -170,6 +170,15 @@ function referenceRows(rows: WorkflowDefinition["rows"], referenceCheck: Workflo
     ? [{ ...REFERENCE_CHECK_STEP, members: [{ step: REFERENCE_CHECK_STEP.key }] }, ...rows] : rows;
 }
 
+function referenceNodePurposes(purposes: WorkflowDefinition["nodePurposes"], reference: WorkflowTimelineTuple | undefined) {
+  if (purposes === undefined || reference === undefined) return {};
+  return { nodePurposes: Object.freeze([...purposes, ...reference[1].map(node => ({
+    nodeId: node.id, purpose: node.kind === "gate"
+      ? "Review the differences between the resolved values and the captured worksheets."
+      : "Compare newly resolved values against the selected worksheets.",
+  }))]) };
+}
+
 export function defineWorkflow<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -197,13 +206,7 @@ export function defineWorkflow<
   Object.freeze(result.references);
   return Object.freeze({
     ...presentation,
-    ...(spec.nodePurposes === undefined || reference === undefined ? {} : {
-      nodePurposes: Object.freeze([...spec.nodePurposes, ...reference[1].map(node => ({
-        nodeId: node.id, purpose: node.kind === "gate"
-          ? "Review the differences between the resolved values and the captured worksheets."
-          : "Compare newly resolved values against the selected worksheets.",
-      }))]),
-    }),
+    ...referenceNodePurposes(spec.nodePurposes, reference),
     ...(rows === undefined ? {} : { rows }),
     requiredWorkbookFields,
     ...(workbookReference === undefined ? {} : { workbookReference }),

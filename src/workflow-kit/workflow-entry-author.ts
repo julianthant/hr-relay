@@ -9,6 +9,7 @@ import type { ChildRunIdentityContext } from "../models/workflow/graph.js";
 import type { NodeConditionSpec } from "../models/workflow/node-condition.js";
 import type { ItemId } from "../rules/identity/ids.js";
 import { DelegationEdgeIdSchema } from "../rules/identity/ids.js";
+import type { ParallelEntryIdentity, ParallelEntryOutput, DelegateEntryIdentity, DelegateEntryOutput } from "./workflow-definition.js";
 import {
   GROUP_OWNER,
   type WorkflowTimelineGroup,
@@ -19,9 +20,7 @@ import {
   type BranchEntryIdentity,
   type GateEntryIdentity,
   type TransactionEntryIdentity,
-  type ParallelEntryIdentity,
   type ParallelBranchDeclaration,
-  type DelegateEntryIdentity,
   type TaskEntry,
   type TransactionEntry,
   type GateEntry,
@@ -164,9 +163,9 @@ function transaction(
   return Object.freeze(entry);
 }
 
-function parallel(
+function parallel<const Branches extends readonly ParallelBranchDeclaration[]>(
   identity: ParallelEntryIdentity,
-  branches: readonly ParallelBranchDeclaration[],
+  branches: Branches,
 ) {
   if (!PARALLEL_JOINS.has(identity.join)) {
     throw new Error(`parallel entry "${identity.id}" declares unknown join "${String(identity.join)}"`);
@@ -187,7 +186,7 @@ function parallel(
     throw new Error(`parallel entry "${identity.id}" requires at least two branches`);
   }
   const { compiledBranches, references } = parallelBranches(identity, branches);
-  const entry: ParallelEntry<string, unknown> = {
+  const entry: ParallelEntry<string, ParallelEntryOutput<Branches>> = {
     entryKind: "workflow-entry",
     kind: "parallel",
     id: identity.id,
@@ -202,8 +201,9 @@ function parallel(
   return Object.freeze(entry);
 }
 
-function delegate(delegationDisplay: ChildVisibility,
-  identity: DelegateEntryIdentity,
+function delegate<const Identity extends DelegateEntryIdentity>(
+  delegationDisplay: ChildVisibility,
+  identity: Identity,
   references: readonly AnyWorkflowEntry[],
   binds: Readonly<{
     bind: (scope: never) => unknown;
@@ -227,7 +227,7 @@ function delegate(delegationDisplay: ChildVisibility,
     );
   }
   const sourceRecordIds = binds.sourceRecordIds;
-  const entry: DelegateEntry<string, unknown> = {
+  const entry: DelegateEntry<string, DelegateEntryOutput<Identity["target"], Identity>> = {
     entryKind: "workflow-entry",
     kind: "delegate",
     id: identity.id,
