@@ -38,16 +38,34 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
-function previewExit(child: ChildProcess): Promise<number> {
-  return new Promise((resolve, reject) => {
+function monitorPreview(child: ChildProcess, release: () => void) {
+  let timer: NodeJS.Timeout | undefined;
+  const stopped = new Promise<number>((resolve, reject) => {
     let failure: Error | undefined;
     child.once("error", error => { failure = error; });
     child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === null) failure ??= new Error(`preview terminated by signal ${String(signal)}`);
+      else if (code !== 0) failure ??= new Error(`preview exited with code ${String(code)}`);
+      try { release(); }
+      catch (cleanup) {
+        reject(failure === undefined ? thrown(cleanup) : new AggregateError([failure, cleanup], "preview exit and folder release failed", { cause: cleanup }));
+        return;
+      }
       if (failure !== undefined) reject(failure);
-      else if (code === null) reject(new Error(`preview terminated by signal ${String(signal)}`));
-      else resolve(code);
+      else resolve(0);
     });
   });
+  const stop = () => {
+    if (timer === undefined && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      timer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 5_000);
+      if (child.connected) child.send("stop");
+    }
+    return stopped;
+  };
+  return { stopped, stop };
 }
 
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
@@ -61,8 +79,7 @@ function launchPreview(directory: string, entry = previewEntry, reserve = reserv
         ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) },
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
-    const stopped = previewExit(child).finally(release);
-    const stop = () => { if (child.connected) child.send("stop"); return stopped; };
+    const { stopped, stop } = monitorPreview(child, release);
     const ready = Promise.race([
       once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
       stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
@@ -112,10 +129,8 @@ async function startPreview(directory: string, entry?: string, reserve?: typeof 
     }
     throw thrown(last);
   } catch (error) {
-    try {
-      const code = await stop();
-      if (code !== 0) throw new Error(`preview cleanup exited with code ${String(code)}`, { cause: error });
-    } catch (cleanup) {
+    try { await stop(); }
+    catch (cleanup) {
       if (cleanup !== error) throw new AggregateError([error, cleanup], "preview startup and cleanup failed", { cause: cleanup });
     }
     throw error;
