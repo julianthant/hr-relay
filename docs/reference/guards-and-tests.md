@@ -451,8 +451,9 @@ Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
 one standalone `Closes #<issue>` line. Copy each missing declaration on its own line, optionally
-as a bullet. Keep declarations outside code fences and HTML comments. Each declaration
-includes its file path, so listing the path again is unnecessary.
+as a bullet or wrapped in backticks on one line. Keep the closing line and declarations
+outside code blocks, multiline code spans and HTML comments. Each declaration includes its
+file path, so listing the path again is unnecessary.
 
 - Baselines require the rule, entry and exact counts, such as
   `tests/architecture/tooling/helpers/source-size-ceilings.json files src/example.ts 735 -> 731`.
@@ -461,12 +462,15 @@ includes its file path, so listing the path again is unnecessary.
   in the surrounding prose.
 - JSON inventories require each changed row, even in owned files. Use the action and guard
   name for guard records. For required guards, follow the inventory path with a declaration
-  such as `added rebuildRatchetActivation.requiredGuardNames import-cycles`.
+  such as `added rebuildRatchetActivation.requiredGuardNames import-cycles`. For coverage
+  and ratchet settings, use the action and dotted field path, such as
+  `docs/guard-inventory.json changed coveragePolicy.minimumFloors.global`.
 - Name every changed file under `tests/architecture/`, including owned helpers and fixtures.
   A JSON row declaration names its file. For TypeScript, list the filename alone. The reviewer
   checks the changed rows in the diff.
-- Explain each implied path in plain words on the line after its filename or one of its row
-  declarations. One reason per file suffices, even when several rows change.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its row
+  declarations. For example, use `Reason: Update the import after moving the module.`
+  One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
 
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks

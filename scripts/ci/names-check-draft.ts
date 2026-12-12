@@ -43,6 +43,14 @@ function baselineEntries(data: unknown): Entries {
   return entries;
 }
 
+function addSettings(entries: Entries, prefix: string, settings: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(settings)) {
+    const name = `${prefix}.${key}`;
+    if (isRecord(value)) addSettings(entries, name, value);
+    else entries.set(name, JSON.stringify(value));
+  }
+}
+
 function inventoryEntries(data: unknown): Entries {
   const entries: Entries = new Map();
   const inventory = record(data);
@@ -52,8 +60,12 @@ function inventoryEntries(data: unknown): Entries {
     if (!Array.isArray(rows)) throw new Error(`Invalid ${group}`);
     for (const row of rows) entries.set(field(row, "name"), JSON.stringify(row));
   }
+  if (inventory.coveragePolicy !== undefined) {
+    addSettings(entries, "coveragePolicy", record(inventory.coveragePolicy));
+  }
   if (inventory.rebuildRatchetActivation !== undefined) {
-    const names = record(inventory.rebuildRatchetActivation).requiredGuardNames;
+    const { requiredGuardNames: names, ...settings } = record(inventory.rebuildRatchetActivation);
+    addSettings(entries, "rebuildRatchetActivation", settings);
     if (!Array.isArray(names)) throw new Error("Invalid requiredGuardNames");
     for (const name of names) {
       if (typeof name !== "string" || !name) throw new Error("Invalid required guard name");
@@ -133,7 +145,9 @@ function visibleLines(body: string): string[] {
   const hidden = new Set(["codeFenced", "codeIndented", "htmlFlow", "htmlText"]);
   const events = postprocess(parse().document().write(preprocess()(body, "utf8", true)));
   for (const [action, token] of events) {
-    if (action === "enter" && hidden.has(token.type)) lines.fill("", token.start.line - 1, token.end.line);
+    if (action !== "enter") continue;
+    const multilineSpan = token.type === "codeText" && token.start.line !== token.end.line;
+    if (hidden.has(token.type) || multilineSpan) lines.fill("", token.start.line - 1, token.end.line);
   }
   return lines;
 }
@@ -141,9 +155,7 @@ function visibleLines(body: string): string[] {
 function hasReason(lines: string[], path: string, required: Map<string, string>): boolean {
   return lines.some((line, index) => {
     if (line !== path && required.get(line) !== path) return false;
-    const reason = lines[index + 1] ?? "";
-    if (required.has(reason) || /^(?:Closes #|#|Title:)/u.test(reason)) return false;
-    return reason.split(/\s+/u).filter(word => /\p{L}/u.test(word)).length >= 2;
+    return /^Reason:[ \t]+\S/u.test(lines[index + 1] ?? "");
   });
 }
 
