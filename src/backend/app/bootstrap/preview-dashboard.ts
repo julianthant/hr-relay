@@ -72,6 +72,7 @@ export async function runEphemeralPreview(storeDirectory: string): Promise<void>
   const shutdown = handleShutdown(stop);
   if (!process.connected) return shutdown();
   process.once("disconnect", shutdown);
+  process.on("message", (message: unknown) => { if (message === "stop") shutdown(); });
   process.send?.({ type: "hrauto-dashboard-ready", backendPort, lockPort });
 }
 

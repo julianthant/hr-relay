@@ -62,7 +62,7 @@ function launchPreview(directory: string, entry = previewEntry) {
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     const stopped = previewExit(child).finally(release);
-    const stop = () => { if (child.connected) child.disconnect(); return stopped; };
+    const stop = () => { if (child.connected) child.send("stop"); return stopped; };
     const ready = Promise.race([
       once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
       stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
@@ -114,9 +114,9 @@ async function startPreview(directory: string, entry?: string) {
   } catch (error) {
     try {
       const code = await stop();
-      if (code !== 0) throw new Error(`preview cleanup exited with code ${String(code)}`);
+      if (code !== 0) throw new Error(`preview cleanup exited with code ${String(code)}`, { cause: error });
     } catch (cleanup) {
-      if (cleanup !== error) throw new AggregateError([error, cleanup], "preview startup and cleanup failed");
+      if (cleanup !== error) throw new AggregateError([error, cleanup], "preview startup and cleanup failed", { cause: cleanup });
     }
     throw error;
   }
