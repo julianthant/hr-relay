@@ -264,3 +264,27 @@ it("keeps an enrolled person held after both proof files disappear while another
     expect(existsSync(witness)).toBe(false);
   } finally { await first.close(); }
 });
+
+it.each(["absent", "malformed", "foreign"] as const)("holds writable admission and lost-store recovery with an %s enrollment marker", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  const marker = join(fixture.workspace, ".tracker", "control", `stopped-store-${profileId}.enrolled`);
+  try {
+    {
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      await backup(fixture, writer);
+    }
+    const bytes = kind === "foreign" ? randomUUID() : profileId + "\n";
+    if (kind === "absent") rmSync(marker);
+    else writeFileSync(marker, bytes);
+    const refusal = { code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED", message: "stopped-store-witness-enrollment" };
+    expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow(expect.objectContaining(refusal));
+    fixture.admission.release();
+    fixture.machine.release();
+    rmSync(fixture.path);
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({ standing: "held", code: refusal.code, cause: refusal });
+    expect(existsSync(fixture.path)).toBe(false);
+    if (kind === "absent") expect(existsSync(marker)).toBe(false);
+    else expect(readFileSync(marker, "utf8")).toBe(bytes);
+  } finally { await fixture.close(); }
+});
