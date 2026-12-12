@@ -18,6 +18,19 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
+async function waitForStartup(lanes: Promise<void>, model: Promise<void>, signal: AbortSignal) {
+  await Promise.all([lanes, model]);
+  signal.throwIfAborted();
+}
+
+it("rejects stalled navigation when the model is live and the startup deadline expires", async () => {
+  const deadline = new AbortController();
+  const navigation = Promise.withResolvers<void>();
+  const startup = waitForStartup(navigation.promise, Promise.resolve(), deadline.signal);
+  deadline.abort();
+  await expect(startup).rejects.toBe(deadline.signal.reason);
+});
+
 async function start() {
   const f = await openBoundDatabaseFixture("read-model");
   cleanups.push(() => f.close());
@@ -29,8 +42,7 @@ async function start() {
   const model = lanes.model;
   if (model === undefined) throw new Error("fixture missing model lane");
   const ready = AbortSignal.timeout(5_000);
-  await Promise.all([lanes.ready, model.whenAt(0, ready)]);
-  ready.throwIfAborted();
+  await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
   expect(model.position().state).toBe("live");
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
