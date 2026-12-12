@@ -1,15 +1,13 @@
+import { benchDirectory, buildBenchStore, spawnSeededBench } from "./profile-launch.js";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
 import { readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/types.js";
 import { NotificationRecordSchema } from "../../src/models/notifications/notifications.js";
@@ -215,14 +213,8 @@ export async function bindSeededStore(values: SeededValues): Promise<string | un
   return await bindSeededWorkspace(directory);
 }
 
-function seededStoreBuilderEnvironment(): NodeJS.ProcessEnv {
-  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development" };
-}
-
 async function spawnOnStore(entry: string, directory: string): Promise<void> {
-  const child = spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2), "--seeded-workspace", directory], {
-    env: seededStoreBuilderEnvironment(), stdio: "inherit",
-  });
+  const child = spawnSeededBench(entry, directory);
   const stop = () => { child.kill("SIGTERM"); };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -248,11 +240,10 @@ export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize,
 }
 
 export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), SEEDED_STORE_PREFIX));
+  const directory = benchDirectory(SEEDED_STORE_PREFIX);
   let retained = false;
   try {
-    execFileSync(process.execPath, seededStoreBuilderArgs(directory, size, build),
-      { cwd: build.checkout, env: seededStoreBuilderEnvironment(), stdio: ["ignore", "inherit", "inherit"] });
+    buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
     return await run(directory, () => { retained = true; });
   } finally {
     if (retained) process.stderr.write(`Seeded store retained for closure verification at ${directory}\n`);

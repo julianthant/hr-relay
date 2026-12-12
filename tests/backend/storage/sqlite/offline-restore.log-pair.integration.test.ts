@@ -3,6 +3,8 @@ import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, renameS
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireRecoveryRuntimeRestore } from "../../../../src/backend/storage/admission/admission.js";
@@ -15,7 +17,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { OfflineAuthorityRestoreService, OfflineRestoreFailure, resumeAutomaticAuthorityRestore } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { RUN_PAUSE_ORIGIN_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 const SOURCE_VERSION = RUN_PAUSE_ORIGIN_SCHEMA_VERSION;
@@ -61,6 +63,7 @@ it.each(["direct restore", "interrupted replay"] as const)("upgrades a schema-60
   const profileId = admission.profileBinding.profileId;
   const upgrade = (machine: Profile["machine"]) => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { primaryDisplay: null }, clock);
   try {
+    prepareUnenrolledPredecessor(profile.machine, profileId);
     plantPredecessor(profile, clock.now().toISOString());
     assert.equal((await upgrade(profile.machine)).state, "upgraded");
     const directory = join(stateRoot, "backups", "authority");
@@ -102,5 +105,46 @@ it.each(["direct restore", "interrupted replay"] as const)("upgrades a schema-60
       assert.equal(report.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       assert.deepEqual(restoredLogs, expectedLogs);
     } finally { if (machine !== profile.machine) machine.release(); }
+  } finally { await profile.close(); }
+});
+
+it.each(["unchanged", "changed", "lost"] as const)("retries a pre-COMMIT upgrade only for the authenticated predecessor (%s)", async kind => {
+  const profile = await createBoundProfileFixture(), clock = manualClock(new Date("2026-12-07T00:00:00Z"));
+  const { workspace, lifetime, path, machine } = profile, { profileId } = profile.admission.profileBinding;
+  const pin = join(workspace, ".tracker", "control", `stopped-store-${profileId}.pin`);
+  try {
+    prepareUnenrolledPredecessor(machine, profileId);
+    plantPredecessor(profile, clock.now().toISOString());
+    const { value: exec } = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).exec;
+    assert.ok(exec);
+    const fault = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql === "COMMIT" && existsSync(pin)) throw new Error("fixture-upgrade-before-commit");
+      exec.call(this, sql);
+    });
+    try {
+      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { primaryDisplay: null }, clock),
+        /fixture-upgrade-before-commit/u);
+    } finally { fault.mockRestore(); }
+    const pending = readFileSync(pin);
+    profile.admission.release();
+    machine.release();
+    {
+      using source = new DatabaseSync(path);
+      assert.equal(source.prepare("PRAGMA user_version").get()?.user_version, SOURCE_VERSION);
+      if (kind === "changed") source.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run("2026-12-06T23:59:59.000Z");
+    }
+    if (kind === "lost") rmSync(path);
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
+    const standing = startupStandingForProfile(lifetime, profileId);
+    if (kind === "unchanged") {
+      assert.equal(standing?.standing, "open");
+      using upgraded = new DatabaseSync(path, { readOnly: true });
+      assert.equal(upgraded.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+      assert.notDeepEqual(readFileSync(pin), pending);
+    } else {
+      assert.equal(standing?.standing, "held");
+      assert.deepEqual(readFileSync(pin), pending);
+      assert.equal(existsSync(path), kind === "changed");
+    }
   } finally { await profile.close(); }
 });
