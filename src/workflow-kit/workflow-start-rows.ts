@@ -101,7 +101,8 @@ function assertCoverage({ timeline, nodes, id, covered, switchable, targeted }: 
     for (const { id: nodeId } of step.nodes) {
       const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(nodeId), "start rows");
       const units = node.kind === "transaction" ? [`the prepare phase of node "${nodeId}"`, `the commit phase of node "${nodeId}"`] : [`node "${nodeId}"`];
-      for (const unit of units) if (!covered.has(unit)) throw new Error(`${id}: no start row shows ${unit} of step "${step.key}"`);
+      const missing = units.find(unit => !covered.has(unit));
+      if (missing !== undefined) throw new Error(`${id}: no start row shows ${missing} of step "${step.key}"`);
     }
     if (switchable.has(step.key) && !targeted.has(`step "${step.key}"`)) throw new Error(`${id}: step "${step.key}" can be switched off, but no start row targets it`);
   }

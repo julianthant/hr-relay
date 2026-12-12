@@ -6,7 +6,7 @@ import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "./workflow.j
 type Definition = Pick<AnyWorkflowDefinition, "id" | "input" | "steps">;
 type Group = Definition["steps"][number][0];
 type Review = ReturnType<typeof WorkflowStepReviewSchema.parse>;
-type Page = Review["pages"][number];
+type ReviewPage = Review["pages"][number];
 type ReviewContext = ReturnType<typeof reviewContext>;
 
 export function assertCompiledWorkflowReview(descriptor: AnyWorkflowDescriptor, definition: Definition): void {
@@ -63,7 +63,7 @@ function assertPages(context: ReviewContext, review: Review): void {
   }
 }
 
-function assertField(context: ReviewContext, page: Page, field: Page["fields"][number]): void {
+function assertField(context: ReviewContext, page: ReviewPage, field: ReviewPage["fields"][number]): void {
   const { definition, group, assertOwnNode, ownNodes } = context;
   if ("operatorField" in field) {
     const matches = (group.operatorFields ?? []).filter(candidate => candidate.label === field.operatorField);
@@ -90,8 +90,8 @@ function assertField(context: ReviewContext, page: Page, field: Page["fields"][n
 }
 
 function assertTransactionField(
-  { definition, assertOwnNode, ownNodes }: ReviewContext, page: Page,
-  field: Extract<Page["fields"][number], { transactionFields: unknown } | { constant: unknown }>,
+  { definition, assertOwnNode, ownNodes }: ReviewContext, page: ReviewPage,
+  field: Extract<ReviewPage["fields"][number], { transactionFields: unknown } | { constant: unknown }>,
 ): void {
   const transactionSource = (nodeId: string) => {
     assertOwnNode(nodeId);
@@ -192,7 +192,7 @@ function assertInitials(ownNodes: ReviewContext["ownNodes"], decision: Decision,
   }
 }
 
-function assertLines({ definition, assertOwnNode }: ReviewContext, page: Page): void {
+function assertLines({ definition, assertOwnNode }: ReviewContext, page: ReviewPage): void {
   for (const line of page.lines) for (const nodeId of line.nodeIds) {
     assertOwnNode(nodeId);
     if (!page.nodeIds.includes(nodeId)) throw new Error(`workflow ${definition.id} review line ${line.id} is outside page ${page.id}`);

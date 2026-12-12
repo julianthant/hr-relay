@@ -21,14 +21,16 @@ import {
 import { assertContractBoundarySchema } from "../models/validation/contract-boundary.js";
 import type { AnyNodeEntry } from "./flow.js";
 import { assertUnique, contractsOf, deriveGates, deriveSteps, isPreviewBoundary, runtimeNodes } from "./workflow-projections.js";
-import type { WorkflowDescriptorSpec, WorkflowDryRunSupport } from "./workflow.js";
+import type { AnyWorkflowDescriptor, WorkflowDescriptorSpec, WorkflowDryRunSupport } from "./workflow.js";
 import { assertWorkflowInputs } from "./workflow-inputs.js";
 import { assertProjectionSources } from "./workflow-sources.js";
 import type { parseWorkbookRequirement } from "./workflow-authoring.js";
 
+type ProjectionKeys = "details" | "subjectProjection" | "artifactProjections";
+
 export type Declaration<I extends z.ZodType> = Omit<WorkflowDescriptorSpec<
   I, z.ZodType, readonly GraphNodeBase[], CompletionProgram | undefined, Readonly<Record<string, AnyNodeEntry>>, readonly string[]
->, "flow" | "completion"> & {
+>, "flow" | "completion" | ProjectionKeys> & Pick<AnyWorkflowDescriptor, ProjectionKeys> & {
   readonly flow: { readonly input: I; readonly nodes: readonly GraphNodeBase[]; readonly result: { readonly schema: z.ZodType } };
 };
 
