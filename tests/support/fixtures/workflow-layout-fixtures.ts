@@ -196,12 +196,14 @@ export function stepHelperFiles(source = 'import "./read-input.js";') {
 const privatePath = '"../workflows/combo/steps/step-one/read-input.js"';
 
 export const outsideNonTargets = [
+  `class Loader { #target = ${privatePath}; load() { return import(this.#target); } }`,
   'void import("../workflows/combo/workflow.js");',
   'void import(flag ? "./public.js" : externalPath);',
   'const directory = "workflows/"; void import(target);',
 ];
 
 export const outsideNonLiteralImports = [
+  'class Loader { #parse = "./public.js"; load() { return import(this.#parse); } }',
   `void import((target ??= "") && ${privatePath});`,
   `void import(0n && ${privatePath});`,
   `function load(undefined) { return import(undefined && ${privatePath}); }`,
