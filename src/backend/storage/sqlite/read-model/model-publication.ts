@@ -25,14 +25,19 @@ function sourceFailure(error: unknown): boolean {
   return false;
 }
 
+export function withViewFallback<Value>(read: () => Value, fallback: (error: unknown) => Value): Value {
+  try { return read(); }
+  catch (error) {
+    if (sourceFailure(error)) throw error;
+    return fallback(error);
+  }
+}
+
 export function renderPublication(key: ViewKey, render: () => Body): Publication {
-  try {
+  return withViewFallback(() => {
     const view = render();
     return typeof view.body === "string" ? publication(view) : refused(key);
-  } catch (error) {
-    if (sourceFailure(error)) throw error;
-    return refused(key);
-  }
+  }, () => refused(key));
 }
 
 type ActiveRun = (key: ViewKey) => boolean;
