@@ -1,7 +1,6 @@
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
-import { createNotificationCompositionTestWorld } from "../../../support/helpers/backend/notification-composition-world.js";
+import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../support/helpers/backend/notification-composition-world.js";
 import { describe, expect, it } from "vitest";
-import { createTrustNotifications } from "../../../../src/backend/app/composition/dashboard/notifications.js";
 import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";

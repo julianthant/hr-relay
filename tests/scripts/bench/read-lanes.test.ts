@@ -1,4 +1,6 @@
-import { instrumentModelLaunch, instrumentNotificationRefresh } from "../../../scripts/bench/read-lanes-notification-probe.js";
+import { BroadcastChannel } from "node:worker_threads";
+import { collectNotificationRefreshes } from "../../../scripts/bench/read-lanes-g4-backend.js";
+import { instrumentModelLaunch, instrumentNotificationRefresh, instrumentModelStep } from "../../../scripts/bench/read-lanes-notification-probe.js";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
@@ -104,6 +106,9 @@ it("installs worker exit diagnostics in the compiled G4 worker launch and bootst
   const refresh = instrumentNotificationRefresh(compiled("../../../src/backend/runs/projections/read-model/notification-view.ts"));
   expect(refresh).toContain('globalThis[Symbol.for("relay.g4.refresh")]');
   expect(() => transformSync(refresh, { loader: "js", format: "esm" })).not.toThrow();
+  const step = instrumentModelStep(compiled("../../../src/backend/storage/sqlite/read-model/model-lane.ts"));
+  expect(step).toContain('.step(provedModelStep,');
+  expect(() => transformSync(step, { loader: "js", format: "esm" })).not.toThrow();
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
@@ -120,6 +125,25 @@ it("refuses overlap counts contributed by different clicks", () => {
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "inconclusive",
       summaries: [{ overlap: { search: 1, calendar: 1, settings: 2, sse: 2 }, scanOverlap: 2, workloadOverlap: 0 }] });
+});
+
+it("drains a failed model refresh queued at the finish boundary before deciding G4", async () => {
+  const worker = new BroadcastChannel("notification-refresh-finish");
+  const events = new BroadcastChannel(worker.name);
+  try {
+    const probe = collectNotificationRefreshes(events);
+    worker.onmessage = ({ data }) => {
+      if (data !== "drain") return;
+      worker.postMessage(scan);
+      worker.postMessage("failed");
+      worker.postMessage("drained");
+    };
+    probe.start();
+    const measured = await probe.finish();
+    expect(measured).toEqual({ scans: [scan], scanFailures: 1 });
+    const metrics = { ...run.metrics, ...measured };
+    expect(summarizeG4("A", [{ ...run, metrics }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
+  } finally { worker.close(); events.close(); }
 });
 
 it("requires a notification model refresh to run during the shared workload interval", () => {

@@ -6,14 +6,13 @@ import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
-import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { describe, expect, it, vi } from "vitest";
 import { createNotificationHealthObserver, readNotificationHealth, type NotificationHealthReading } from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import { nativeOrdinaryRecordFromRow } from "../../../../../src/backend/storage/sqlite/native-record-row.js";
 import * as backupInspectionWorker from "../../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
-import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
+import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-write-fixture.js";
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();

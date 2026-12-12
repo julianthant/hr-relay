@@ -1,12 +1,14 @@
+import { notificationView } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
+import { startColdModel, readModelChanges } from "../../../../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
+import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createModelNotificationSourceReader, readNotificationSources, collectNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
-import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
+import { readNotificationSources, collectNotificationSources } from "../../../../support/helpers/backend/notification-source-oracle.js";
+import { createModelNotificationSourceReader } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createNotificationObserver, type NotificationObservation } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
 import type { FailureRecord } from "../../../../../src/models/trust/failure.js";
@@ -205,6 +207,9 @@ describe("canonical notification producers", () => {
       expect(sample.observations).toBe(1);
       expect(sample.diagnostics).toBe(0);
       expect(sample.startupMs).toBeGreaterThan(0);
+      expect(sample.candidates).toBe(2);
+      expect(sample.seq).toBe(f.db.changes.capturedChangeKey().changeLogSeq);
+      expect(sample.warmMs).toBeGreaterThan(0);
       expect(sample.scanMs).toBeGreaterThan(0);
       expect(sample.clickMs).toBeGreaterThan(0);
     } finally { await f.close(); }
@@ -528,3 +533,35 @@ it("publishes through the real app lane entry in built-bundle dashboard composit
     } finally { await dashboard.stop(); }
   } finally { await world.cleanup(); }
 }, scaledMs(20_000));
+
+it("reuses inbox projections across a pool change and refreshes them after a notification update", async () => {
+  const f = await fixture();
+  try {
+    await f.inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
+    const model = f.db.withAuthorityReadSnapshot(() => startColdModel(f.db));
+    let seq = f.db.changes.capturedChangeKey().changeLogSeq;
+    const render = () => f.db.withAuthorityReadSnapshot(() => notificationView.render(model, f.db, f.db));
+    const refresh = () => f.db.withAuthorityReadSnapshot(() => {
+      const entries = f.db.changes.readChangePage(seq);
+      expect(entries.length).toBeGreaterThan(0);
+      const changes = readModelChanges(f.db, model, entries);
+      notificationView.update(model, changes);
+      model.globals = changes.globals;
+      seq = f.db.changes.capturedChangeKey().changeLogSeq;
+    });
+    const first = render();
+    const workflow = "person-lookup";
+    f.db.withAuthorityTransaction(({ workerPools }) => workerPools.plan({ workflow, expectedVersion: workerPools.get(workflow)?.version ?? 0,
+      desiredWorkers: 2, requestedBy: "local-operator", now: f.clock.now().toISOString() }));
+    refresh();
+    const unchanged = render();
+    expect(unchanged.list).toBe(first.list);
+    expect(unchanged.targets).toBe(first.targets);
+    expect(unchanged.collections).toBe(first.collections);
+    f.inbox.markRead(f.inbox.list("local-operator")[0].notificationId, 1);
+    refresh();
+    const changed = render();
+    expect(changed.list).not.toEqual(first.list);
+    expect(changed.targets).not.toBe(first.targets);
+  } finally { await f.close(); }
+});

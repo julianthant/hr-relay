@@ -1,3 +1,6 @@
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { notificationReadsOnModel } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { afterAll, afterEach, it, vi } from "vitest";
@@ -125,4 +128,36 @@ it("serves notification reads and stream refreshes on a lane with the main read 
 it("serves observation status only through the dashboard stream", async () => {
   const { app } = await harness({ notifications: () => notificationReads });
   assert.equal((await app.request("/api/v1/notifications/status")).status, 404);
+});
+
+it.each(["/api/v1/notifications", `${collectionPath}?operation=read`, `/api/v1/notifications/${uuidOf(1)}/target`])(
+  "returns a retryable model error when rebuilding exceeds the deadline on %s", async path => {
+    const deadline = new AbortController();
+    const { readModel, publish } = createReadModel(request => {
+      if (request.kind === "model-open") deadline.abort();
+    });
+    publish({ state: "rebuilding" });
+    const { app } = await harness({ notifications: () => ({ ...notificationReads, collection: notificationReads.target,
+      lane: notificationReadsOnModel(readModel, () => {}) }) });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    try {
+      const response = await app.request(path);
+      assert.equal(response.status, 503);
+      const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
+      assert.deepEqual(await response.json(), { state: "error", code, message: ERROR_CATALOG[code].text, retryable: true });
+    } finally { timeout.mockRestore(); }
+  });
+
+it("distinguishes a model refusal from a plain error with the same message", async () => {
+  const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
+  const message = ERROR_CATALOG[code].text;
+  const error = new Error(message);
+  const { app } = await harness({ notifications: () => ({ ...notificationReads, snapshot: () => { throw error; } }) });
+  const response = await app.request("/api/v1/notifications");
+  assert.equal(response.status, 500);
+  assert.equal(WireErrorSchema.parse(await response.json()).code, "INTERNAL_FAILURE");
+  Object.assign(error, { name: "DashboardReadModelError", code });
+  const refused = await app.request("/api/v1/notifications");
+  assert.equal(refused.status, 503);
+  assert.equal(WireErrorSchema.parse(await refused.json()).code, code);
 });

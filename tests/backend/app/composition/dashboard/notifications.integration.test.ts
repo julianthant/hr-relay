@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
+import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { describe, expect, it, vi } from "vitest";
-import { createTrustNotifications, startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
+import { createTrustNotifications as createLiveNotifications, startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import * as notificationHealth from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
-import * as sources from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import * as sources from "../../../../support/helpers/backend/notification-source-oracle.js";
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { NOTIFICATION_SCAN_BENCH_ENTRY, notificationScanClick } from "../../../../../scripts/bench/notification-scan.js";
@@ -127,7 +127,7 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
     if (scan === 2) scansDone.resolve();
     return body;
   };
-  const { observer, inbox } = createTrustNotifications({ database: f.db, clock: f.clock,
+  const { observer, inbox } = createLiveNotifications({ database: f.db, clock: f.clock,
     ids: sequentialIdFactory("b"), reader: f.reader, readLanes: { model: { ...model, open } } });
   const expected: string[] = [];
   const published: string[] = [];
@@ -182,4 +182,12 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
     await lanes.close();
     await f.close();
   }
+});
+
+it("refuses live observer construction without model lanes", async () => {
+  const f = await fixture();
+  try {
+    const input = { database: f.db, clock: f.clock, ids: sequentialIdFactory("b"), reader: f.reader };
+    expect(() => Reflect.apply(createLiveNotifications, undefined, [input])).toThrow("notification-model-missing");
+  } finally { await f.close(); }
 });

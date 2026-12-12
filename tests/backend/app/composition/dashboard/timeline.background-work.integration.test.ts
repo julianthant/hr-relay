@@ -12,7 +12,7 @@ import { searchPartitionDay } from "../../../../../src/models/dashboard/search-c
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { composeDashboardTimeline } from "../../../../../src/backend/app/composition/dashboard/timeline.js";
 import { startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
-import { readNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { readNotificationSources } from "../../../../support/helpers/backend/notification-source-oracle.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";

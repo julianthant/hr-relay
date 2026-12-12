@@ -1,3 +1,5 @@
+import { composeTrustNotifications } from "../../../../src/backend/app/composition/dashboard/notifications.js";
+import { readNotificationSources } from "./notification-source-oracle.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createNotificationInbox } from "../../../../src/backend/runs/notifications/inbox.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
@@ -8,9 +10,9 @@ import { openBoundDatabaseFixture, createBoundProfileFixture, type BoundProfileS
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { type RunRecord } from "../../../../src/models/run/record.js";
 
-
-
-
+export function createTestTrustNotifications(input: Parameters<typeof composeTrustNotifications>[0]) {
+  return composeTrustNotifications(input, () => () => readNotificationSources(input.database), false);
+}
 
 export function createNotificationCompositionTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   async function fixture() {
