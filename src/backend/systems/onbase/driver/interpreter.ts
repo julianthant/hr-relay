@@ -20,9 +20,7 @@ const KEYWORDS = [
 ] as const;
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock: Clock): OnbaseDriver {
-  let payload: Readonly<{ key: string; bytes: Uint8Array }> | undefined;
-  let prepared: Readonly<{ key: string; keywords: z.output<typeof OnbaseKeywordsSchema> }> | undefined;
+function onbaseControls(assertCurrent: () => void, page: Page) {
   let dialogFailure: unknown;
   const current = () => { assertCurrent(); if (dialogFailure !== undefined) throw new OnbaseImportError("dialog-closure-unproved", { cause: dialogFailure }); };
   page.on("dialog", dialog => { void (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(error => { dialogFailure = error; }); });
@@ -59,6 +57,148 @@ export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock:
     await run(() => rows.filter({ hasText: fileName(target) }).waitFor({ state: "visible", timeout: CONTROL_MS }));
     if (await run(() => rows.count()) !== 1 || await run(() => ui.queueRemove(ui.viewer(page)).count()) !== 1) throw new OnbaseImportError("upload-queue-not-single-page");
   };
+  return { page, current, run, requireApp, open, fileName, selection, importSelections, keywords, queue };
+}
+
+type Controls = ReturnType<typeof onbaseControls>;
+
+async function stageImport(controls: Controls, target: OnbaseTarget, source: { bytes: Uint8Array }) {
+  const { page, run, open, fileName, queue, keywords, importSelections } = controls;
+  await open("import");
+  const form = ui.form(page), viewer = ui.viewer(page), remove = ui.queueRemove(viewer);
+  const leftovers = await run(() => remove.count());
+  for (let index = 0; index < leftovers; index++) {
+    await run(() => remove.first().click({ timeout: CONTROL_MS }));
+    await run(() => remove.nth(leftovers - index - 1).waitFor({ state: "hidden", timeout: CONTROL_MS }));
+  }
+  if (await run(() => remove.count()) !== 0) throw new OnbaseImportError("upload-queue-not-empty");
+  await run(() => ui.documentType(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
+  await run(() => ui.fileType(form).selectOption({ label: "PDF (.pdf)" }, { timeout: CONTROL_MS }));
+  await run(() => ui.keyset(form).selectOption({ label: "Employee Lookup" }, { timeout: CONTROL_MS }));
+  await run(() => ui.clearKeywords(form).click({ timeout: CONTROL_MS }));
+  for (const [, label, combo] of KEYWORDS) if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== "") throw new OnbaseImportError("keywords-not-cleared");
+  await run(() => ui.fileInput(form).setInputFiles({ name: fileName(target), mimeType: "application/pdf", buffer: Buffer.from(source.bytes) }));
+  await queue(target);
+  await run(() => ui.lookup(form).click({ timeout: CONTROL_MS }));
+  const dialog = ui.lookupDialog(page), lookup = ui.lookupForm(page);
+  await run(() => dialog.waitFor({ state: "visible", timeout: CONTROL_MS }));
+  await run(() => ui.keyword(lookup, "UCPath ID").fill(target.ucpathId, { timeout: CONTROL_MS }));
+  await run(() => ui.findEmployee(lookup).click({ timeout: CONTROL_MS }));
+  const select = ui.selectEmployee(page);
+  await run(() => select.and(ui.enabled(page)).or(ui.noEmployee(page)).first().waitFor({ state: "visible", timeout: 20_000 }));
+  if (await run(() => ui.noEmployee(page).isVisible())) throw new OnbaseImportError("employee-keyset-no-match");
+  await run(() => select.click({ timeout: CONTROL_MS }));
+  await run(() => dialog.waitFor({ state: "hidden", timeout: CONTROL_MS }));
+  const lastName = await run(() => ui.keyword(form, "Last Name").elementHandle());
+  if (lastName === null) throw new OnbaseImportError("keyset-autofill-unproved");
+  try {
+    const frame = await run(() => lastName.ownerFrame());
+    if (frame === null) throw new OnbaseImportError("keyset-autofill-unproved");
+    await run(() => frame.waitForFunction(element => element instanceof HTMLInputElement && element.value.trim().length > 0, lastName, { timeout: CONTROL_MS }));
+  } finally { await lastName.dispose(); }
+  await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
+  const values = await keywords();
+  if (values.ucpathId !== target.ucpathId) throw new OnbaseImportError("selected-employee-mismatch");
+  await importSelections();
+  await queue(target);
+  await run(() => ui.importButton(form).and(ui.enabled(form)).waitFor({ state: "visible", timeout: CONTROL_MS }));
+  return values;
+}
+
+async function searchSaved({ page, run, open, selection }: Controls, target: OnbaseTarget) {
+  await open("retrieval");
+  const form = ui.form(page), viewer = ui.viewer(page);
+  await run(() => ui.retrievalTypes(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
+  await run(() => ui.clearKeywords(form).click({ timeout: CONTROL_MS }));
+  for (const [, label, combo] of KEYWORDS) if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== "") throw new OnbaseImportError("retrieval-keywords-not-cleared");
+  await run(() => ui.keyword(form, "UCPath ID").fill(target.ucpathId, { timeout: CONTROL_MS }));
+  await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
+  const filters = async () => {
+    await selection(ui.retrievalTypes(form), ONBASE_DOCUMENT_TYPE);
+    for (const [key, label, combo] of KEYWORDS) {
+      const expected = key === "ucpathId" ? target.ucpathId : key === "documentName" ? ONBASE_DOCUMENT_NAME : "";
+      if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== expected) throw new OnbaseImportError("retrieval-filter-mismatch");
+    }
+  };
+  await filters();
+  await run(() => ui.resultCount(viewer).waitFor({ state: "hidden", timeout: CONTROL_MS }));
+  await run(() => ui.search(form).click({ timeout: CONTROL_MS }));
+  await run(() => ui.resultCount(viewer).waitFor({ state: "visible", timeout: CONTROL_MS }));
+  await filters();
+  return { viewer, filters };
+}
+
+async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, target: OnbaseTarget) {
+  const href = await run(() => ui.download(row).getAttribute("href"));
+  if (href === null) throw new OnbaseImportError("saved-pdf-link-missing");
+  const base = requireApp(), url = new URL(href, base);
+  if (url.origin !== base.origin || !url.pathname.startsWith("/251ids/") || url.username !== "" || url.password !== "") throw new OnbaseImportError("saved-pdf-link-foreign");
+  const response = await run(() => page.context().request.get(url.href, { maxRedirects: 0, timeout: CONTROL_MS }));
+  try {
+    if (!response.ok() || response.headers()["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
+    const bytes = await run(() => response.body());
+    return digest(bytes) === target.pageSha256;
+  } finally { await response.dispose(); }
+}
+
+async function unchangedResults({ run }: Controls, viewer: ReturnType<typeof ui.viewer>, rows: Locator,
+  previous: { count: number; status: string; headers: string[]; census: string[][] }) {
+  const { count, status, headers, census } = previous;
+  if (await run(() => rows.count()) !== count || (await run(() => ui.resultCount(viewer).innerText())).trim() !== status
+    || canonicalJsonStringify((await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim())) !== canonicalJsonStringify(headers)) return false;
+  for (let index = 0; index < count; index++) if (canonicalJsonStringify((await run(() => ui.resultCells(rows.nth(index)).allTextContents())).map(value => value.trim())) !== canonicalJsonStringify(census[index])) return false;
+  return true;
+}
+
+function savedDocument(fields: string[], headers: string[], cells: string[], target: OnbaseTarget) {
+  const [documentId, documentType, ucpathId, documentName] = fields.map(field => cells[headers.indexOf(field)]);
+  if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
+  return { documentId, documentType, ucpathId, documentName };
+}
+
+function savedImportReader(controls: Controls, clock: Clock): OnbaseDriver["readSavedImport"] {
+  const { run } = controls;
+  return async input => {
+    const target = OnbaseTargetSchema.parse(input);
+    const unknown = (reason: string) => OnbaseImportVerdictSchema.parse({ state: "unknown", reason, observedAt: clock.now().toISOString() });
+    const queryDigest = sha256Hex(canonicalJsonStringify({ type: ONBASE_DOCUMENT_TYPE, name: ONBASE_DOCUMENT_NAME, ucpathId: target.ucpathId, pageSha256: target.pageSha256 }));
+    const { viewer, filters } = await searchSaved(controls, target);
+    const status = (await run(() => ui.resultCount(viewer).innerText())).trim();
+    const total = /^(\d+) documents? found\.?$/iu.exec(status);
+    if (total === null || !Number.isSafeInteger(Number(total[1]))) return unknown("retrieval-completeness-unproved");
+    const rows = ui.resultRows(viewer);
+    const count = await run(() => rows.count());
+    if (count !== Number(total[1])) return unknown("retrieval-incomplete");
+    const headers = (await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim());
+    const fields = ["Document ID", "Document Type", "UCPath ID", "Document Name"];
+    if (fields.some(field => headers.filter(header => header === field).length !== 1)) return unknown("retrieval-columns-unproved");
+    const proofs = [];
+    const census: string[][] = [], documentIds = new Set<string>();
+    for (let index = 0; index < count; index++) {
+      const row = rows.nth(index), cells = (await run(() => ui.resultCells(row).allTextContents())).map(value => value.trim());
+      census.push(cells);
+      const { documentId, documentType, ucpathId, documentName } = savedDocument(fields, headers, cells, target);
+      if (documentId === undefined || documentIds.has(documentId)) return unknown("retrieval-document-id-duplicated");
+      documentIds.add(documentId);
+      if (await matchesPdf(controls, row, target)) proofs.push({ documentId, documentType, documentName, ucpathId, pageSha256: target.pageSha256, source: "retrieval-pdf-read-back" });
+    }
+    await filters();
+    if (!await unchangedResults(controls, viewer, rows, { count, status, headers, census })) return unknown("retrieval-changed");
+    const observedAt = clock.now().toISOString();
+    if (proofs.length > 1) return OnbaseImportVerdictSchema.parse({ state: "ambiguous", matches: proofs.length, observedAt, queryDigest,
+      evidence: proofs.map(() => `observation:${randomUUID()}`) });
+    if (proofs.length === 1) return OnbaseImportVerdictSchema.parse({ state: "present", proof: proofs[0] });
+    recordBrowserAction("read", "onbase.retrieval.pdf");
+    return OnbaseImportVerdictSchema.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", onbaseImportKey(target)),
+      source: "onbase.retrieval.saved-document", sourceState: "onbase.retrieval.complete", observedAt, queryDigest, evidenceRef: `observation:${randomUUID()}` } });
+  };
+}
+
+export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock: Clock): OnbaseDriver {
+  let payload: Readonly<{ key: string; bytes: Uint8Array }> | undefined;
+  let prepared: Readonly<{ key: string; keywords: z.output<typeof OnbaseKeywordsSchema> }> | undefined;
+  const controls = onbaseControls(assertCurrent, page);
+  const { current, run, requireApp, importSelections, queue, keywords } = controls;
   const driver: OnbaseDriver = {
     system: "onbase",
     bindSourcePage(input, bytes) {
@@ -75,44 +215,7 @@ export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock:
       const target = OnbaseTargetSchema.parse(input), source = payload;
       prepared = undefined;
       if (source === undefined || source.key !== onbaseImportKey(target) || digest(source.bytes) !== target.pageSha256) throw new OnbaseImportError("page-payload-unavailable");
-      await open("import");
-      const form = ui.form(page), viewer = ui.viewer(page), remove = ui.queueRemove(viewer);
-      const leftovers = await run(() => remove.count());
-      for (let index = 0; index < leftovers; index++) {
-        await run(() => remove.first().click({ timeout: CONTROL_MS }));
-        await run(() => remove.nth(leftovers - index - 1).waitFor({ state: "hidden", timeout: CONTROL_MS }));
-      }
-      if (await run(() => remove.count()) !== 0) throw new OnbaseImportError("upload-queue-not-empty");
-      await run(() => ui.documentType(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
-      await run(() => ui.fileType(form).selectOption({ label: "PDF (.pdf)" }, { timeout: CONTROL_MS }));
-      await run(() => ui.keyset(form).selectOption({ label: "Employee Lookup" }, { timeout: CONTROL_MS }));
-      await run(() => ui.clearKeywords(form).click({ timeout: CONTROL_MS }));
-      for (const [, label, combo] of KEYWORDS) if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== "") throw new OnbaseImportError("keywords-not-cleared");
-      await run(() => ui.fileInput(form).setInputFiles({ name: fileName(target), mimeType: "application/pdf", buffer: Buffer.from(source.bytes) }));
-      await queue(target);
-      await run(() => ui.lookup(form).click({ timeout: CONTROL_MS }));
-      const dialog = ui.lookupDialog(page), lookup = ui.lookupForm(page);
-      await run(() => dialog.waitFor({ state: "visible", timeout: CONTROL_MS }));
-      await run(() => ui.keyword(lookup, "UCPath ID").fill(target.ucpathId, { timeout: CONTROL_MS }));
-      await run(() => ui.findEmployee(lookup).click({ timeout: CONTROL_MS }));
-      const select = ui.selectEmployee(page);
-      await run(() => select.and(ui.enabled(page)).or(ui.noEmployee(page)).first().waitFor({ state: "visible", timeout: 20_000 }));
-      if (await run(() => ui.noEmployee(page).isVisible())) throw new OnbaseImportError("employee-keyset-no-match");
-      await run(() => select.click({ timeout: CONTROL_MS }));
-      await run(() => dialog.waitFor({ state: "hidden", timeout: CONTROL_MS }));
-      const lastName = await run(() => ui.keyword(form, "Last Name").elementHandle());
-      if (lastName === null) throw new OnbaseImportError("keyset-autofill-unproved");
-      try {
-        const frame = await run(() => lastName.ownerFrame());
-        if (frame === null) throw new OnbaseImportError("keyset-autofill-unproved");
-        await run(() => frame.waitForFunction(element => element instanceof HTMLInputElement && element.value.trim().length > 0, lastName, { timeout: CONTROL_MS }));
-      } finally { await lastName.dispose(); }
-      await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
-      const values = await keywords();
-      if (values.ucpathId !== target.ucpathId) throw new OnbaseImportError("selected-employee-mismatch");
-      await importSelections();
-      await queue(target);
-      await run(() => ui.importButton(form).and(ui.enabled(form)).waitFor({ state: "visible", timeout: CONTROL_MS }));
+      const values = await stageImport(controls, target, source);
       prepared = { key: onbaseImportKey(target), keywords: values };
       recordBrowserAction("typed", "onbase.import.keywords");
       return OnbasePreparedSchema.parse({ stagedPageState: ONBASE_IMPORT_STAGED, observedEid: values.ucpathId, pageSha256: target.pageSha256, keywords: values });
@@ -128,70 +231,7 @@ export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock:
       recordBrowserAction("clicked", "onbase.import.save");
       return { elementId: ONBASE_IMPORT_BUTTON, effect: "external-commit", performed: true };
     },
-    async readSavedImport(input) {
-      const target = OnbaseTargetSchema.parse(input);
-      const unknown = (reason: string) => OnbaseImportVerdictSchema.parse({ state: "unknown", reason, observedAt: clock.now().toISOString() });
-      const queryDigest = sha256Hex(canonicalJsonStringify({ type: ONBASE_DOCUMENT_TYPE, name: ONBASE_DOCUMENT_NAME, ucpathId: target.ucpathId, pageSha256: target.pageSha256 }));
-      await open("retrieval");
-      const form = ui.form(page), viewer = ui.viewer(page);
-      await run(() => ui.retrievalTypes(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
-      await run(() => ui.clearKeywords(form).click({ timeout: CONTROL_MS }));
-      for (const [, label, combo] of KEYWORDS) if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== "") throw new OnbaseImportError("retrieval-keywords-not-cleared");
-      await run(() => ui.keyword(form, "UCPath ID").fill(target.ucpathId, { timeout: CONTROL_MS }));
-      await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
-      const filters = async () => {
-        await selection(ui.retrievalTypes(form), ONBASE_DOCUMENT_TYPE);
-        for (const [key, label, combo] of KEYWORDS) {
-          const expected = key === "ucpathId" ? target.ucpathId : key === "documentName" ? ONBASE_DOCUMENT_NAME : "";
-          if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== expected) throw new OnbaseImportError("retrieval-filter-mismatch");
-        }
-      };
-      await filters();
-      await run(() => ui.resultCount(viewer).waitFor({ state: "hidden", timeout: CONTROL_MS }));
-      await run(() => ui.search(form).click({ timeout: CONTROL_MS }));
-      await run(() => ui.resultCount(viewer).waitFor({ state: "visible", timeout: CONTROL_MS }));
-      await filters();
-      const status = (await run(() => ui.resultCount(viewer).innerText())).trim();
-      const total = /^(\d+) documents? found\.?$/iu.exec(status);
-      if (total === null || !Number.isSafeInteger(Number(total[1]))) return unknown("retrieval-completeness-unproved");
-      const rows = ui.resultRows(viewer);
-      const count = await run(() => rows.count());
-      if (count !== Number(total[1])) return unknown("retrieval-incomplete");
-      const headers = (await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim());
-      const fields = ["Document ID", "Document Type", "UCPath ID", "Document Name"];
-      if (fields.some(field => headers.filter(header => header === field).length !== 1)) return unknown("retrieval-columns-unproved");
-      const proofs = [];
-      const census: string[][] = [], documentIds = new Set<string>();
-      for (let index = 0; index < count; index++) {
-        const row = rows.nth(index), cells = (await run(() => ui.resultCells(row).allTextContents())).map(value => value.trim());
-        census.push(cells);
-        const [documentId, documentType, ucpathId, documentName] = fields.map(field => cells[headers.indexOf(field)]);
-        if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
-        if (documentId === undefined || documentIds.has(documentId)) return unknown("retrieval-document-id-duplicated");
-        documentIds.add(documentId);
-        const href = await run(() => ui.download(row).getAttribute("href"));
-        if (href === null) throw new OnbaseImportError("saved-pdf-link-missing");
-        const base = requireApp(), url = new URL(href, base);
-        if (url.origin !== base.origin || !url.pathname.startsWith("/251ids/") || url.username !== "" || url.password !== "") throw new OnbaseImportError("saved-pdf-link-foreign");
-        const response = await run(() => page.context().request.get(url.href, { maxRedirects: 0, timeout: CONTROL_MS }));
-        try {
-          if (!response.ok() || response.headers()["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
-          const bytes = await run(() => response.body());
-          if (digest(bytes) === target.pageSha256) proofs.push({ documentId, documentType, documentName, ucpathId, pageSha256: target.pageSha256, source: "retrieval-pdf-read-back" });
-        } finally { await response.dispose(); }
-      }
-      await filters();
-      if (await run(() => rows.count()) !== count || (await run(() => ui.resultCount(viewer).innerText())).trim() !== status
-        || canonicalJsonStringify((await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim())) !== canonicalJsonStringify(headers)) return unknown("retrieval-changed");
-      for (let index = 0; index < count; index++) if (canonicalJsonStringify((await run(() => ui.resultCells(rows.nth(index)).allTextContents())).map(value => value.trim())) !== canonicalJsonStringify(census[index])) return unknown("retrieval-changed");
-      const observedAt = clock.now().toISOString();
-      if (proofs.length > 1) return OnbaseImportVerdictSchema.parse({ state: "ambiguous", matches: proofs.length, observedAt, queryDigest,
-        evidence: proofs.map(() => `observation:${randomUUID()}`) });
-      if (proofs.length === 1) return OnbaseImportVerdictSchema.parse({ state: "present", proof: proofs[0] });
-      recordBrowserAction("read", "onbase.retrieval.pdf");
-      return OnbaseImportVerdictSchema.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", onbaseImportKey(target)),
-        source: "onbase.retrieval.saved-document", sourceState: "onbase.retrieval.complete", observedAt, queryDigest, evidenceRef: `observation:${randomUUID()}` } });
-    },
+    readSavedImport: savedImportReader(controls, clock),
   };
   return Object.freeze(driver);
 }
