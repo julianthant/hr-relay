@@ -9,7 +9,7 @@ import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { branchProfilePorts, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import { branchProfilePorts, BranchProfileSchema, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 
 vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -110,10 +110,10 @@ it("refuses an overflowing allocation without rewriting the full registry", asyn
     const port = first + index * 4;
     return {
       id: randomUUID(),
-      binding: {
+      binding: BranchProfileSchema.parse({
         branch: String(index), folder: `branch-${String(index)}`, profile: "development",
         backendPort: port, lockPort: port + 1, launcherLockPort: port + 2, frontendPort: port + 3,
-      },
+      }),
     };
   });
   mkdirSync(root);
