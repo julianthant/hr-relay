@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ceilings, commitFiles, draftArgs, draftResult, explorer, git, initRepo, nameCases, runNamesCheck, withTask,
@@ -314,7 +315,7 @@ describe("pre-review draft boundaries", () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("expected only Closes #2706");
       expect(result.stderr).toContain(`missing ${path}`);
-      const draft = `Closes #2706\n${path}\n${label}(/url "Title\nReason: Hidden.\n")`;
+      const draft = `Closes #2706\n${path}\n${label}(/url "Title\n${path}\nReason: Hidden.\n")`;
       expect(draftResult(root, draft).stderr.trim()).toBe(`PR_BODY: missing reason for ${path}`);
       expect(draftResult(root, `${hidden}\n\nCloses #2706\n${path}\nReason: Visible.`).status).toBe(0);
     });
