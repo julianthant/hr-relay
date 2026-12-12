@@ -159,6 +159,8 @@ jobs:
         run: |
           test "$CHECKS_RESULT" = success
           node --import tsx scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"
+          jq -e '."red-on-base".result == "success"' <<< "$RESULTS" > /dev/null \
+            || { echo "::error::The red-on-base proof did not succeed"; exit 1; }
           test "$PACKAGE_PATHS_RESULT" = success
           case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT:$MAC_UPDATE_PAIR_RESULT" in
             true:success:success | false:skipped:skipped) ;;

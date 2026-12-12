@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import ts from "typescript";
+import { proveRedOnBase } from "./red-on-base-proof.js";
+import type { ProofCase, ProofFile } from "./red-on-base-proof.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 
@@ -8,6 +10,7 @@ const exclusions = [
   ["NATIVE_FILES", NATIVE_FILES],
   ["SERIAL_FILES", SERIAL_FILES],
 ] as const;
+const testFile = /\.test\.[cm]?[jt]sx?$/u;
 const caseModifiers = new Set(["concurrent", "fails", "only", "sequential", "skip", "todo"]);
 const caseFactories = new Set(["each", "extend", "for", "runIf", "skipIf"]);
 
@@ -16,7 +19,7 @@ type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
 };
-type TestCase = { title: string; syntax: string };
+type TestCase = ProofCase & { syntax: string };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
 type Git = (...args: string[]) => string;
 
@@ -74,7 +77,7 @@ function caseTitle(title: ts.Expression, source: ts.SourceFile): string {
   return ts.isTemplateExpression(title) ? text.slice(1, -1) : text;
 }
 
-function readCases(file: string, text: string): TestCase[] {
+function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cases: TestCase[] } {
   const source = readSource(file, text);
   const cases: TestCase[] = [];
   function visit(node: ts.Node): void {
@@ -82,25 +85,28 @@ function readCases(file: string, text: string): TestCase[] {
       const title = node.arguments[0];
       if (title) cases.push({
         title: caseTitle(title, source),
+        start: node.getStart(source),
+        end: title.getStart(source),
         syntax: JSON.stringify(caseSyntax(node, source)),
       });
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return cases;
+  return { file, lines: source.getLineStarts(), cases };
 }
 
-function changedCases(before: TestCase[], after: TestCase[]): string[] {
+function changedCases(before: TestCase[], after: TestCase[]): TestCase[] {
   const remaining = new Map<string, number>();
   for (const { syntax } of before) remaining.set(syntax, (remaining.get(syntax) ?? 0) + 1);
-  const changed: string[] = [];
-  for (const { title, syntax } of after) {
+  const changed: TestCase[] = [];
+  for (const test of after) {
+    const { syntax } = test;
     const count = remaining.get(syntax) ?? 0;
     if (count > 0) {
       remaining.set(syntax, count - 1);
     } else {
-      changed.push(title);
+      changed.push(test);
     }
   }
   return changed;
@@ -108,35 +114,54 @@ function changedCases(before: TestCase[], after: TestCase[]): string[] {
 
 function changedPaths(git: Git, base: string, head: string): { file: string; previous: string | undefined }[] {
   const fields = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-filter=AMR",
-    "--name-status", "-z", base, head, "--", ":(glob)tests/**/*.test.ts", ":(glob)tests/**/*.test.tsx").split("\0");
+    "--name-status", "-z", base, head, "--", ":(glob)tests/**/*.test.*").split("\0");
   const files: { file: string; previous: string | undefined }[] = [];
   for (let index = 0; index < fields.length - 1;) {
     const status = fields[index++];
     const from = fields[index++];
     const file = status.startsWith("R") ? fields[index++] : from;
-    files.push({ file, previous: status === "A" ? undefined : from });
+    if (testFile.test(file)) files.push({ file, previous: status === "A" ? undefined : from });
   }
   return files.sort((left, right) => left.file.localeCompare(right.file, "en"));
 }
 
-export function planRedOnBase(root: string, base: string, head: string): RedOnBasePlan {
-  const git: Git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  const before = resolveCommit(git, base);
-  const after = resolveCommit(git, head);
-  const plan: RedOnBasePlan = { run: [], excluded: [] };
+function gitAt(root: string): Git {
+  return (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+}
+
+function proofPlan(git: Git, before: string, after: string) {
+  const run: ProofFile[] = [];
+  const excluded: RedOnBasePlan["excluded"] = [];
+  const changed: string[] = [];
   for (const { file, previous } of changedPaths(git, before, after)) {
-    const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`));
-    const cases = changedCases(prior, readCases(file, git("show", `${after}:${file}`)));
-    if (cases.length === 0) continue;
     const reason = exclusions.find(([, files]) => files.includes(file))?.[0];
-    if (reason === undefined) plan.run.push({ file, cases });
-    else plan.excluded.push({ file, reason });
+    if (reason === undefined) changed.push(file);
+    const prior = previous === undefined ? [] : readCases(previous, git("show", `${before}:${previous}`)).cases;
+    const current = readCases(file, git("show", `${after}:${file}`));
+    const cases = changedCases(prior, current.cases);
+    if (cases.length === 0) continue;
+    if (reason === undefined) run.push({ ...current, cases });
+    else excluded.push({ file, reason });
   }
-  return plan;
+  return { run, excluded, changed };
+}
+
+export function planRedOnBase(root: string, base: string, head: string): RedOnBasePlan {
+  const git = gitAt(root);
+  const { run, excluded } = proofPlan(git, resolveCommit(git, base), resolveCommit(git, head));
+  return { run: run.map(({ file, cases }) => ({ file, cases: cases.map(test => test.title) })), excluded };
 }
 
 if (isDirectExecution(import.meta.url)) {
   const [base, head, ...extra] = process.argv.slice(2);
-  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref>");
-  process.stdout.write(JSON.stringify(planRedOnBase(process.cwd(), base, head)) + "\n");
+  const root = process.cwd();
+  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref> | --prove <summary-path>");
+  if (base === "--prove") {
+    const git = gitAt(root);
+    const after = resolveCommit(git, "HEAD");
+    const before = git("merge-base", "origin/development", after).trim();
+    process.exitCode = await proveRedOnBase({ root, summaryPath: head, git, before, after, ...proofPlan(git, before, after) });
+  } else {
+    process.stdout.write(JSON.stringify(planRedOnBase(root, base, head)) + "\n");
+  }
 }
