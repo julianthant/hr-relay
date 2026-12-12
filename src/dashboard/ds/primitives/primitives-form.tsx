@@ -18,7 +18,7 @@ import {
 } from "react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { Check, Eye, EyeOff, Lock, Minus, Pencil, Trash2, TriangleAlert, Upload, X } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { Select as BaseSelect, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "./base-select.js";
 import { Button, IconButton } from "./primitives-core.js";
 import { dsBorder, dsFocus, dsFocusWithin, dsIcon, dsMotion, dsRadius, dsText } from "../theme/tokens.js";

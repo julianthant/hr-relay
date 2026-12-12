@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, Circle, Clock, LoaderCircle, Minus, Unplug, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 

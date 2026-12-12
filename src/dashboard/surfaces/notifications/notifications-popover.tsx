@@ -1,7 +1,7 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip, dsFocus, dsIcon } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import { itemClearable, itemSweepable, notificationAge, notificationLead, type NotificationControl, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";

@@ -12,7 +12,7 @@ import {
   TriangleAlert,
   UserRoundSearch,
 } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
 import { dsClip, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
 import { DISPLAY_STATUS_LABELS } from "../../../models/dashboard/status-vocabulary.js";

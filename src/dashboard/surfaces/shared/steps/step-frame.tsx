@@ -1,5 +1,5 @@
 import type { ReactNode, Ref } from "react";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 /** The step's left column, title and system. `leading` is the time in Logs or a step number elsewhere. */
 export function StepFrame({ leading, title, system, titleId, titleRef, headerHidden = false, className, children, after }: {

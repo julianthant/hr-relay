@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
-import { cn } from "../../lib/utils.js"
+import { cn } from "../../lib/class-names.js"
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { OverlayLayerPresence } from "./primitives-overlay.js"

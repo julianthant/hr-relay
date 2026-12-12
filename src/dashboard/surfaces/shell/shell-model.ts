@@ -8,7 +8,7 @@ WorkflowCountWireSchema
 } from "../../../models/dashboard/projection.js";
 import { dsFocus,dsMotion,dsRadius,dsText } from "../../ds/ui.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { NEEDS_YOU_STATUSES, type QueueStatus } from "../shared/status/status-model.js";
 import {
 groupWorkflowsByCategory,

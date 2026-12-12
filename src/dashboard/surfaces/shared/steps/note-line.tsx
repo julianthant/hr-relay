@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Info } from "lucide-react";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 export type NoteTone = "positive" | "danger" | "info";
 

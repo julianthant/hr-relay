@@ -792,7 +792,7 @@
   "tests/dashboard/ds/theme/tokens.test.ts": 0,
   "tests/dashboard/ds/ui.test.ts": 0.1,
   "tests/dashboard/lib/date-format.test.ts": 0,
-  "tests/dashboard/lib/utils.test.ts": 0,
+  "tests/dashboard/lib/class-names.test.ts": 0,
   "tests/dashboard/state/activity-wiring-adapter.test.ts": 1.5,
   "tests/dashboard/state/application-lifecycle-model.test.ts": 0,
   "tests/dashboard/state/async-resource.test.ts": 0,

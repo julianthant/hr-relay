@@ -2,7 +2,7 @@
  * https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/bases/radix/ui/button.tsx */
 import { Slot } from "@radix-ui/react-slot";
 import { forwardRef, type ButtonHTMLAttributes } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 
 export const ShadcnButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }>(
   function ShadcnButton({ asChild = false, className, type = "button", ...props }, ref) {

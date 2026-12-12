@@ -2,7 +2,7 @@ import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   DateInput,
   IconButton,

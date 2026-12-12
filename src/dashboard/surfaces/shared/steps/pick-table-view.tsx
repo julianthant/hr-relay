@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Circle, CircleCheck } from "lucide-react";
 import { Input, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { PageCard } from "./page-card.js";
 
 export type PickColumn = Readonly<{ id: string; label: string }>;

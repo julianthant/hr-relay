@@ -1,6 +1,6 @@
 import { Card as HeroCard } from "@heroui/react";
 import type { HTMLAttributes, ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { ShadcnCard, ShadcnCardContent, ShadcnCardFooter, ShadcnCardHeader } from "./shadcn-card.js";
 import { dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 

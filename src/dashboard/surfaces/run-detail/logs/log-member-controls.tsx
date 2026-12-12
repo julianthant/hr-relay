@@ -2,7 +2,7 @@ import { History, Pause, Square } from "lucide-react";
 import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { Popover, PopoverContent, PopoverTrigger, dsFocus } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { queueRowTitle } from "../../queue/queue-model.js";
 import { LogActionButton, LogHeaderButton } from "./log-action-button.js";

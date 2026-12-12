@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { cn } from '../../lib/utils.js';
+import { cn } from '../../lib/class-names.js';
 
 export function InputGroup({ className, ...props }: ComponentProps<'form'>) {
   return <form data-slot="input-group" role="group" className={cn('hub-composer', className)} {...props} />;

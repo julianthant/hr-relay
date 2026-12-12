@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Form } from "@heroui/react";
 import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner, dsText, Notice } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
 import { settingsSectionGroups, formatSetting } from "./settings-draft-model.js";
 import { SavingMark, SettingsValueControl } from "./settings-controls.js";

@@ -19,7 +19,7 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   abbreviated,
   manifestIdentifierFacts,

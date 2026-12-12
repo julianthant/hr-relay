@@ -1,6 +1,6 @@
 import { TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { Button, IconButton } from "./primitives-core.js";
 
 /** The one failure notice: a dark strip with a triangle, the first sentence on one line (full text on hover) and at most one secondary button. */

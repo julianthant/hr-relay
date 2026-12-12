@@ -2009,10 +2009,8 @@
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 2
   },
   "shape/generic-file-name": {
-    "src/dashboard/lib/utils.ts": 1,
     "src/models/dashboard/assistant/shared.ts": 1,
     "src/models/events/types.ts": 1,
-    "tests/dashboard/lib/utils.test.ts": 1,
     "tests/models/events/types.integration.test.ts": 1,
     "tests/models/events/types.test.ts": 1
   },

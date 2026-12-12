@@ -5,7 +5,7 @@ import { Fragment } from "react";
 import { Server } from "lucide-react";
 import { Form } from "@heroui/react";
 import { BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, dsIcon, dsText, Notice, FailureNotice } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
 import { SettingsSaveFeedback } from "./settings-feedback.js";
 import { ProtectedSettingField } from "../providers/settings-protected-field.js";

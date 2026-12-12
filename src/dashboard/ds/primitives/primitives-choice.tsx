@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsIcon, dsText } from "../theme/tokens.js";
 import { Button } from "./primitives-core.js";
 import { useTabIndicator } from "./tab-indicator-model.js";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { type Root } from "react-dom/client";
 import { afterEach,describe,it,vi } from "vitest";
-import { cn } from "../../../src/dashboard/lib/utils.js";
+import { cn } from "../../../src/dashboard/lib/class-names.js";
 
 describe("approved Explorer presentation", () => {
   it("keeps shared semantic font roles mutually exclusive", () => {

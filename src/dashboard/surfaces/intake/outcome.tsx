@@ -1,7 +1,7 @@
 import { Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Button, CountBadge, dsIcon, dsText, MetaLine, Switch } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { shortHash } from "../shared/status/format.js";
 import {
   INTAKE_REVIEW_COPY,

@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
 import { BareButton, dsBorder, dsFocus, dsIcon, dsMotion, dsRadius, dsSurface, dsText } from "../../ds/ui.js";

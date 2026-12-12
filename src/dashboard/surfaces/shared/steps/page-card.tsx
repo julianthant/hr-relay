@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Check, PanelsTopLeft } from "lucide-react";
 import { Panel } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 /** The page card: icon, title and an optional mode word on the right. Rows go inside as children. */
 export function PageCard({ title, mode, bare = false, className, children }: { title?: string; mode?: string; bare?: boolean; className?: string; children: ReactNode }) {

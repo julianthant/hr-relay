@@ -10,7 +10,7 @@ import { Button as HeroButton, Chip as HeroChip, Kbd as HeroKbd, Separator as He
 import { Root as RadixVisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2, X } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { ShadcnButton } from "./shadcn-button.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
 import { useSkeletonWait } from "./skeleton-wait-model.js";

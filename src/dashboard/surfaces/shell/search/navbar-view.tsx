@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { Search } from "lucide-react";
 import { Tooltip, dsFocus } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
