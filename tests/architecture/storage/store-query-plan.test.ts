@@ -180,6 +180,20 @@ describe("list index plans", () => {
   }, 120_000);
 });
 
+function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
+  for (const table of ["run_failures", "run_receipts"]) {
+    for (const sql of [`SELECT id FROM main.${table}`, `SELECT f.id FROM runs AS r JOIN ${table} AS f ON f.run_id=r.id`]) {
+      const batch = reopenForAudit(fixture);
+      try {
+        using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+        assert.throws(() => auditBatchReads(batch, pages, false, () => {
+          raw.prepare(sql).all();
+        }), new RegExp(table + " page budget", "u"));
+      } finally { batch.close(); }
+    }
+  }
+}
+
 it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
   const fixture = await trustWorld();
   try {
@@ -197,22 +211,12 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     }), /runs scan budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
       name: "extra-run-count", sql: "SELECT count(*) AS count FROM runs",
-    }), /runs scan budget/u);
+    }), /runs invariant budget/u);
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
-      name: "run-owner-exclusivity", sql: " AND (SELECT count(*) FROM runs WHERE outcome IS NOT NULL) >= 0",
+      replace: "run-owner-exclusivity", sql: " AND (SELECT count(*) FROM runs WHERE outcome IS NOT NULL) >= 0",
     }), /runs invariant budget/u);
     const pages = [[], ids.slice(0, 1), ids.slice(1), []];
-    for (const table of ["run_failures", "run_receipts"]) {
-      for (const sql of [`SELECT id FROM main.${table}`, `SELECT f.id FROM runs AS r JOIN ${table} AS f ON f.run_id=r.id`]) {
-        const batch = reopenForAudit(fixture);
-        try {
-          using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
-          assert.throws(() => auditBatchReads(batch, pages, false, () => {
-            raw.prepare(sql).all();
-          }), new RegExp(table + " page budget", "u"));
-        } finally { batch.close(); }
-      }
-    }
+    checkExtraPageReads(fixture, pages);
     const repeated = reopenForAudit(fixture);
     try {
       assert.throws(() => auditBatchReads(repeated, pages, true), /expected one prepare per connection, got failures=2 receipts=2/u);

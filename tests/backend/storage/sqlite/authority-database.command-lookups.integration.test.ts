@@ -2,7 +2,8 @@ import { recordHistoricalRecover } from "../../../support/helpers/backend/record
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
+import { observeHydration, observeReceiptReads, prepareRead } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
@@ -46,8 +47,8 @@ it("reads continuation issuance for several runs without rescanning the journal 
   const original = DatabaseSync.prototype.prepare;
   const scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const statement = original.call(this, sql);
-    if (/^(?:SELECT|WITH candidates)\b/u.test(sql.trim()) && /\bcommands\b/u.test(sql)) {
+    const { statement, tables } = prepareRead(this, sql);
+    if (tables.has("commands")) {
       const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
       if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
     }
@@ -122,50 +123,6 @@ function unseekedTableReads(plan: readonly string[]): string[] {
   return plan.filter(line => table.test(line) && !/^SEARCH .*\([^)]*(?:\bid|run_id|row_key|<expr>)=\?/u.test(line));
 }
 
-function isTagPrototype(value: object | null): value is SQLTagStore {
-  return value !== null && ["all", "get", "iterate"].every(name => typeof Reflect.get(value, name) === "function");
-}
-
-function observeHydration(passes: number) {
-  using probe = new DatabaseSync(":memory:");
-  const prototype = Reflect.getPrototypeOf(probe.createTagStore());
-  assert.ok(isTagPrototype(prototype));
-  const tags = [vi.spyOn(prototype, "get"), vi.spyOn(prototype, "all"), vi.spyOn(prototype, "iterate")];
-  const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
-  const auditIds = new Set<string>(), pauseIds = new Set<string>();
-  const journal = /(?:\bFROM\b|\bJOIN\b|,)\s*(?:["`[]?\w+["`\]]?\s*\.\s*)?["`[]?(?:commands|command_audits)\b/iu;
-  return { auditIds, pauseIds, check() {
-    const audits = new Set<string>();
-    for (const reader of readers) {
-      for (const [index, statement] of reader.mock.contexts.entries()) {
-        assert.ok(statement instanceof StatementSync);
-        const sql = statement.sourceSQL.trim();
-        if (!journal.test(sql) || /^EXPLAIN /iu.test(sql) || /\bAS lookup_json\b/u.test(sql)) continue;
-        assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
-        const key: unknown = reader.mock.calls[index]?.[0];
-        assert.ok(typeof key === "string" && auditIds.has(key) && !audits.has(key), "one audit per matching command");
-        audits.add(key);
-      }
-    }
-    checkCommands();
-  }, restore() { for (const spy of [...tags, ...readers]) spy.mockRestore(); } };
-
-  function checkCommands() {
-    const commands = new Map<string, number>();
-    for (const tag of tags) {
-      for (const [parts, key] of tag.mock.calls) {
-        const sql = parts.join("?");
-        if (!journal.test(sql)) continue;
-        assert.equal(sql, "SELECT * FROM commands WHERE id = ?", "unprojected journal read");
-        assert.ok(typeof key === "string" && pauseIds.has(key), "only retry pause commands need hydration");
-        const count = (commands.get(key) ?? 0) + 1;
-        commands.set(key, count);
-        assert.ok(count <= passes, "at most one missing pause lookup per pass");
-      }
-    }
-  }
-}
-
 function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
@@ -174,7 +131,7 @@ function observeLookups(passes = 1) {
   const decoded = vi.spyOn(JSON, "parse");
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const statement = prepare.call(this, sql);
+    const statement = hydration.prepare(this, sql);
     if (/\bAS lookup_json\b/u.test(sql)) {
       statements.push(sql);
       const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
@@ -268,20 +225,18 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
   });
   const batch = () => evidenceReceipts.findByRuns([runId]).get(runId);
   const observed = observeReceiptReads();
+  let receiptQuery: StatementSync;
   try {
     assert.deepEqual(batch(), receipt);
-    observed.check(runId, version);
+    receiptQuery = observed.check(runId, version);
   } finally { observed.restore(); }
   const different = receipt.configFingerprint === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-  const all = StatementSync.prototype.all;
-  const fault = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function(this: StatementSync, ...args) {
-    const rows = all.apply(this, args);
-    if (/FROM run_receipts\b/u.test(this.sourceSQL)) {
-      for (const row of rows) {
-        assert.ok(typeof row.payload_json === "string");
-        row.payload_json = row.payload_json.replace(receipt.configFingerprint, different);
-      }
+  const all = receiptQuery.all.bind(receiptQuery);
+  const fault = vi.spyOn(receiptQuery, "all").mockImplementation((...args) => {
+    const rows = all(...args);
+    for (const row of rows) {
+      assert.ok(typeof row.payload_json === "string");
+      row.payload_json = row.payload_json.replace(receipt.configFingerprint, different);
     }
     return rows;
   });
