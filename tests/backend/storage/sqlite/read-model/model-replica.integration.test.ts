@@ -3,7 +3,7 @@ import { singleAppliedRunId } from "../../../../support/fixtures/operator-comman
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica, type QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -62,6 +62,47 @@ it("keeps the second partial open pinned across a delayed refusal, stale release
   b.abort();
   expect(replica.step()).toBe(false);
   expect(deliver().removed).toContain(key);
+  expect(host.readModel.body(key)).toBeUndefined();
+});
+
+it("refuses only the first replay of two pending Queue opens and releases the second on abort", async () => {
+  const database = await databaseFor("model-replay-refusal");
+  const key = "queue-day:2026-09-09";
+  const requests: ModelRequest[] = [];
+  const host = createReadModel(message => { if (message.kind !== "model-touch") requests.push(message); });
+  const a = new AbortController(), b = new AbortController();
+  const first = expect(host.readModel.open(key, a.signal)).rejects.toMatchObject(unavailable);
+  const second = host.readModel.open(key, b.signal);
+  host.publish({ state: "rebuilding" });
+  requests.length = 0;
+  host.reopen();
+  const frames: ModelFrame[] = [];
+  let broken = true;
+  const replica = createModelReplica({ database, history: database, emit: frame => { frames.push(frame); host.publish(frame); },
+    queueView: () => {
+      if (broken) throw new Error("day unavailable");
+      return { value: "recovered", partial: true };
+    } });
+  const deliver = () => {
+    const request = requests.shift();
+    if (!request) throw new Error("expected a model request");
+    replica.request(request);
+    return request;
+  };
+  expect(deliver()).toMatchObject({ kind: "model-open", key, reopen: 1, request: 3 });
+  expect(replica.step()).toBe(true);
+  expect(replica.step()).toBe(false);
+  expect(frames.at(-1)).toMatchObject({ acknowledged: 3, failed: [{ key, state: "refused" }] });
+  await first;
+  broken = false;
+  expect(deliver()).toMatchObject({ kind: "model-open", key, reopen: 2, request: 4 });
+  expect(replica.step()).toBe(false);
+  await expect(second).resolves.toBe('"recovered"');
+  expect(frames.at(-1)).toMatchObject({ views: expect.arrayContaining([expect.objectContaining({ key, pinned: true })]) });
+  b.abort();
+  expect(deliver()).toMatchObject({ kind: "model-release", key, openId: 2 });
+  expect(replica.step()).toBe(false);
+  expect(frames.at(-1)).toMatchObject({ removed: [key] });
   expect(host.readModel.body(key)).toBeUndefined();
 });
 
