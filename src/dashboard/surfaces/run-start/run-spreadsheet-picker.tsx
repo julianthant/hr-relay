@@ -70,7 +70,7 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   </DropdownMenu>;
 }
 
-export interface WorksheetChoice {
+interface WorksheetChoice {
   readonly worksheets: readonly SheetWorksheet[];
   readonly picked: readonly string[];
   readonly mode: "one" | "many";
