@@ -239,7 +239,6 @@ for (const dryRun of [true, false]) {
     assert.equal(before.parentDetail.gate.state, "absent");
     assert.equal(before.ocrDetail.gate.state, "open");
     assert.equal(before.review.ocr?.approval?.runId, f.run.envelope.runId);
-    // The parent's row opens the review OCR offers through its record lines.
     assert.deepEqual(before.parent.recordMembers?.members.map(member => member.kind === "record" ? member.record.recordId : member.kind), ids);
     assert.deepEqual(new Set(before.parent.recordMembers?.members.filter(member => member.status !== "failed" && member.status !== "blocked")
       .map(member => `${member.target.runId}:${member.target.section}:${member.target.panelKind}`)), new Set([`${f.run.envelope.runId}:review:review`]));
@@ -317,7 +316,6 @@ for (const dryRun of [true, false]) {
     for (const member of members) {
       const result = repositories.runResults.get(member.child.envelope.runId); assert.ok(result);
       if (dryRun) {
-        // The member previews its Save and then its OnBase filing.
         const preview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);
         assert.equal(preview.externalCommit, "none");
         assert.equal(preview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
@@ -330,7 +328,6 @@ for (const dryRun of [true, false]) {
       }
     }
     const filings = members.flatMap(member => repositories.runs.listChildren(member.child.envelope.runId));
-    // The two approved records come from different pages, so each member files its own page.
     assert.equal(filings.length, 2);
     assert.ok(filings.every(run => run.envelope.workflow === "onbase" && run.envelope.dryRun === dryRun
       && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"));
@@ -342,7 +339,7 @@ for (const dryRun of [true, false]) {
       return id === "emergency-contact-member" && descriptor !== undefined ? { ...descriptor, version: descriptor.version + 1 } : descriptor;
     };
     const nativeBefore = authorityState(f);
-    const retained = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(repositories, f.canonical.lifecycle,
+    const retained = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: repositories, reader: f.canonical.lifecycle },
       settledParent, repositories.runs.listChildren(f.parentRun.envelope.runId), mismatch));
     assert.deepEqual(retained?.members.map(member => member.statusLabel),
       [dryRun ? "Previewed" : "Done", "Not approved", "Not approved", dryRun ? "Previewed" : "Done"]);
