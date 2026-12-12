@@ -1,4 +1,11 @@
 import assert from "node:assert/strict";
+import { z } from "zod";
+import { createAssistantChains } from "../../../src/backend/assistant/chains.js";
+import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
+import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { it } from "vitest";
 import { assertScenarioBudget, runAssistantScenario } from "../../support/helpers/assistant-scenario.js";
 import { activity, busyActivity } from "./scenarios/activity.js";
@@ -33,4 +40,36 @@ it("fails either budget below the measured conversation and names its biggest co
       return true;
     });
   }
+});
+
+it("stops the next lookup when cancellation follows the first completion", async () => {
+  const at = "2026-10-12T12:00:00.000Z";
+  const history = assistantM1HistoryFixture({ now: at, acceptedAt: at });
+  using database = history.database;
+  const { sessions } = history.proposals();
+  for (const statement of [...ASSISTANT_CHAIN_STATEMENTS, ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements]) database.exec(statement);
+  const repository = createAssistantChainRepository({ database, profileId: history.profileId, read: history.outer,
+    mutate: (_table, work) => history.outer(work).result });
+  const controller = new AbortController(), conversationId = history.create();
+  const accepted = history.history.accept(history.input(conversationId));
+  assert.ok(accepted.state === "accepted");
+  const { clock, owner } = typedProposalFixture(history, at);
+  const chains = createAssistantChains({
+    store: { ...repository, recordProgress(input) {
+      const chain = repository.recordProgress(input);
+      if (input.step?.state === "done") queueMicrotask(() => controller.abort());
+      return chain;
+    } },
+    clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
+    attachment: () => undefined, label: () => assert.fail(),
+    plugins: () => [{ domain: "people", tools: [{ kind: "read", tier: "read", name: "find_people", description: "Lookup",
+      parameters: z.strictObject({ query: z.string() }), output: z.strictObject({ people: z.array(z.never()), morePeople: z.boolean() }),
+      privacy: [], invoke: async () => ({ people: [], morePeople: false }) }] }],
+  });
+  const result = await chains.propose({ steps: ["first", "second"].map(query => ({ kind: "lookup", query })) }, accepted,
+    { signal: controller.signal, conversationId, operatorText: "Look up both", actorId: LOCAL_OPERATOR_ACTOR_ID,
+      references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, () => assert.fail());
+  assert.equal(result.modelText, "Chain stopped.");
+  assert.deepEqual(chains.latest(conversationId)?.steps.map(step => step.state), ["done", "stopped"]);
 });
