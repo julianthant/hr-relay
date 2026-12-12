@@ -109,6 +109,8 @@ describe("touched-file comments", () => {
   it("matches a kept comment by path and exact text", () => {
     const text = "// The vendor rejects empty requests.";
     const kept = [{ path: sourcePath, text, ...proof }];
+    const unapproved = [{ path: sourcePath, text, source: proof.source }];
+    expect(auditTouchedFile({ path: sourcePath, after: text }, unapproved)).toEqual([`${sourcePath}:1: ${text}`]);
     expect(auditTouchedFile({ path: sourcePath, after: `${text}\n${statement}` }, kept)).toEqual([]);
     expect(auditTouchedFile({ path: "src/other.ts", after: `${text}\n${statement}` }, kept))
       .toEqual([`src/other.ts:1: ${text}`]);
