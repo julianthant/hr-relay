@@ -145,6 +145,7 @@
   "src/dashboard/surfaces/shell/hub-shell.tsx",
   "src/dashboard/surfaces/shell/onboarding-setup.css",
   "src/dashboard/surfaces/shell/onboarding-setup.tsx",
+  "src/dashboard/surfaces/shell/onboarding-steps.tsx",
   "src/dashboard/surfaces/shell/onboarding.css",
   "src/dashboard/surfaces/shell/onboarding.tsx",
   "src/dashboard/surfaces/shell/permanent-shell.css",

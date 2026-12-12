@@ -16,11 +16,11 @@ import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
-export type WorkspaceRailWorkflows = Readonly<{
+type WorkspaceRailWorkflows = Readonly<{
   workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[] | undefined; active: string;
   onSelect: (id: string) => void; onStartRun: (id: string) => void; canStartRun: (id: string) => boolean;
 }>;
-export type WorkspaceRailProfile = Readonly<{
+type WorkspaceRailProfile = Readonly<{
   account?: { name: string; initials: string; email?: string | undefined } | undefined; onSettings: () => void; onLogout: () => void; sessionControls: ReactNode;
 }>;
 

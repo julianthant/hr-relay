@@ -21,8 +21,8 @@ function RowIcon({ row }: { row: PaletteRow }) {
   return <FileSpreadsheet aria-hidden />;
 }
 
-export type SearchPaletteResults = Readonly<{ runs: readonly NavbarSearchResult[]; runsMatched?: boolean; loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string | undefined }>;
-export type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void; onMoreRuns?: (() => void) | undefined }>;
+type SearchPaletteResults = Readonly<{ runs: readonly NavbarSearchResult[]; runsMatched?: boolean; loading?: boolean; workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[]; startKey?: string | undefined }>;
+type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void; onMoreRuns?: (() => void) | undefined }>;
 
 function watchSelection(root: HTMLElement | null) {
   if (!root) return;
