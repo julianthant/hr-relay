@@ -1,4 +1,3 @@
-import { createBoundProfileFixture, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { withBrowserActionSession } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
@@ -27,13 +26,9 @@ import { z } from "zod";
 import { testRunLifecycle,testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 import assert from "node:assert/strict";
-import { Readable } from "node:stream";
 import { afterEach,describe,it } from "vitest";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
-import {
-createDiagnosticCaptureService,
-type DiagnosticCaptureService,
-} from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
+import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createDiagnosticRetentionSweep } from "../../../../src/backend/logs/diagnostics/diagnostic-retention.js";
 import {
 createRunBrowserScreenshotCapture,
@@ -43,11 +38,8 @@ operatorRequestedCapture,
 } from "../../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
-import { ArtifactRefSchema } from "../../../../src/models/artifacts/artifacts.js";
-import { CrmReadOnboardingRecord } from "../../../../src/models/systems/crm/read-onboarding-record.js";
 import { BrowserSessionIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import type { DiagnosticArtifactWriter } from "../../../../src/workflow-kit/artifacts.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { HASH_A,HASH_B,NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID,sequentialIdFactory,WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -67,77 +59,11 @@ sessionFactoryHarness,
 sessionManagerFor,
 } from "../../../support/helpers/phase1f-executor-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { captureService, disposers, failureFixture, openDatabase, recordingArtifacts } from "./diagnostic-capture-fixture.js";
 
-const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose();
 });
-
-function recordingArtifacts(): DiagnosticArtifactWriter & { readonly puts: () => readonly string[] } {
-  const puts: string[] = [];
-  const stored = new Map<string, Uint8Array>();
-  let sequence = 0;
-  return Object.freeze({
-    put: (source: Uint8Array | Readable, metadata: { mediaType: string }) => {
-      if (!(source instanceof Uint8Array)) throw new Error("fixture writer takes bytes");
-      sequence += 1;
-      const sha256 = String(sequence).padStart(64, "0");
-      stored.set(sha256, source);
-      puts.push(metadata.mediaType);
-      return Promise.resolve(ArtifactRefSchema.parse({
-        id: `0000000${sequence}-0000-4000-8000-000000000000`,
-        sha256,
-        bytes: source.byteLength,
-        mediaType: metadata.mediaType,
-      }));
-    },
-    stageDiagnostic: (source: Uint8Array, metadata: { mediaType: string }) => {
-      sequence += 1;
-      const ref = ArtifactRefSchema.parse({ id: `0000000${sequence}-0000-4000-8000-000000000000`,
-        sha256: String(sequence).padStart(64, "0"), bytes: source.byteLength, mediaType: metadata.mediaType });
-      let published = false;
-      return Promise.resolve({ ref, get published() { return published; },
-        publish: () => { published = true; stored.set(ref.sha256, source); puts.push(metadata.mediaType); return ref; },
-        dispose: () => {},
-      });
-    },
-    open: () => Promise.resolve(Readable.from([new Uint8Array()])),
-    puts: () => Object.freeze([...puts]),
-  });
-}
-
-async function openDatabase(now = NOW): Promise<AuthorityDatabase> {
-  const profile = await createBoundProfileFixture();
-  let database: AuthorityDatabase;
-  try {
-    database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "diagnostic-capture-test" },
-      manualClock(new Date(now)), undefined, undefined, undefined, boundProfileCredentials(profile.admission));
-  } catch (error) {
-    const failures: unknown[] = [error];
-    try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }
-    if (failures.length > 1) throw new AggregateError(failures, "diagnostic fixture opening cleanup failed", { cause: error });
-    throw error;
-  }
-  disposers.push(async () => { database.close(); await profile.close(); });
-  return database;
-}
-
-function captureService(database: AuthorityDatabase, now = NOW): {
-  readonly service: DiagnosticCaptureService;
-  readonly artifacts: ReturnType<typeof recordingArtifacts>;
-} {
-  const artifacts = recordingArtifacts();
-  return {
-    artifacts,
-    service: createDiagnosticCaptureService({
-      artifacts,
-      authority: database.authority,
-      clock: manualClock(new Date(now)),
-      ids: sequentialIdFactory("d"),
-    }),
-  };
-}
 
 describe("diagnostic values at capture", () => {
   it("captures only the count of causes when failure text contains HR details", async () => {
@@ -229,59 +155,7 @@ describe("diagnostic values at capture", () => {
 
 describe("the failure and its bundle land together", () => {
   for (const rollback of [false, true]) it(`settles diagnostic bundle with failure (rollback=${String(rollback)})`, async () => {
-    const authority = await openAuthorityHarness();
-    disposers.push(authority.dispose);
-    const { database, clock } = authority;
-    const sessions = sessionFactoryHarness({
-      ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg: () => Promise.reject(new TaskError(CrmReadOnboardingRecord.id, "crm-unavailable", "CRM returned an unexpected page SSN 902481357", { cause: new Error("nested SSN 902-48-1357", { cause: new Error("deep SSN 902 48 1357") }) })) }),
-      crm: () => Object.freeze({
-        system: "crm" as const,
-        verifyOnboardingRecord: () => Promise.reject(new TaskError(
-          CrmReadOnboardingRecord.id,
-          "crm-unavailable",
-          "CRM returned an unexpected page",
-        )),
-        readOnboardingDates: () => Promise.reject(new Error("unused")),
-      }),
-    });
-    const artifacts = recordingArtifacts();
-    const service = createDiagnosticCaptureService({
-      artifacts,
-      authority: database.authority,
-      clock,
-      ids: sequentialIdFactory("d"),
-    });
-    const deps: RunExecutorDependencies = {
-      lifecycle: testRunLifecycle(database, clock),
-      descriptor: personLookupDescriptor,
-      stores: taskStoreRegistry,
-      authority: database,
-      sessions: await sessionManagerFor(sessions, clock),
-      emitter: recordingEmitter().emitter,
-      clock,
-      ids: sequentialIdFactory("b"),
-      scheduler: new ManualScheduler(clock, 0),
-      taskDeadlineMs: 60_000,
-      log: recordingLogger().log,
-      diagnostics: createRunDiagnosticCapture({
-        service,
-        attachmentsFor: () => Promise.resolve([{
-          kind: "accessibility-excerpt" as const,
-          mediaType: "text/yaml",
-          bytes: new TextEncoder().encode("- heading: Person Org Summary\n"),
-          sensitivity: "redacted" as const,
-        }]),
-      }),
-    };
-
-    database.authority.runs.enqueue(personLookupQueuedRun());
-    const { workerId } = testAdmittedWorker(database, clock, { path: authority.path,
-      workflow: WORKFLOW_ID, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
-    const claimed = database.authority.runs.claimNext({
-      workflow: WORKFLOW_ID,
-      workerId: workerId,
-      now: clock.now().toISOString(),
-    });
+    const { database, deps, artifacts, claimed } = await failureFixture();
     assert.equal(claimed.state, "claimed");
     if (claimed.state !== "claimed") return;
 
@@ -543,6 +417,16 @@ describe("task screenshot persistence before checkpoint", () => {
         assert.ok(timeline.page({ runId: claimed.run.envelope.runId }).some(row => row.payload.kind === "note" && row.payload.note.action?.kind === "screenshot"));
       } else if (failure === "unavailable" || failure === "capture" || failure === "persist") {
         assert.equal(result.state, "failed");
+        assertCaptureFailure();
+      } else {
+        assert.equal(result.state, "failed");
+        const failures = database.authority.failures.listByRun(claimed.run.envelope.runId);
+        assert.equal(failures[0]?.code, "BROWSER_SCREENSHOT_CAPTURE_FAILED");
+        assert.equal(database.authority.runCheckpoints.latest(claimed.run.envelope.workflow, claimed.run.envelope.itemId, "searching"), undefined);
+        if (failure === "note") assert.ok(database.authority.diagnosticBundles.listByRun(claimed.run.envelope.runId).length > 0, "image persisted before note failure");
+      }
+
+      function assertCaptureFailure() {
         const settledRun = database.authority.runs.get(claimed.run.envelope.runId);
         assert.ok(settledRun);
         const lifecycle = settledRun.lifecycle;
@@ -565,12 +449,6 @@ describe("task screenshot persistence before checkpoint", () => {
         assert.equal(warningRows?.length, 1);
         assert.match(JSON.stringify(warningRows), failure === "unavailable" ? /secret-controls-present/ : failure === "persist" ? /TypeError/ : /Error/);
         assert.doesNotMatch(JSON.stringify(warningRows), /private/);
-      } else {
-        assert.equal(result.state, "failed");
-        const failures = database.authority.failures.listByRun(claimed.run.envelope.runId);
-        assert.equal(failures[0]?.code, "BROWSER_SCREENSHOT_CAPTURE_FAILED");
-        assert.equal(database.authority.runCheckpoints.latest(claimed.run.envelope.workflow, claimed.run.envelope.itemId, "searching"), undefined);
-        if (failure === "note") assert.ok(database.authority.diagnosticBundles.listByRun(claimed.run.envelope.runId).length > 0, "image persisted before note failure");
       }
     } finally { await world.cleanup(); }
   });

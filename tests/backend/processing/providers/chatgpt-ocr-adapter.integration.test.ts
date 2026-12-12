@@ -200,6 +200,10 @@ for (const [formType, pageKind, control] of [
         }), [5]);
       }
     } else {
+      assertAdmittedCheckpoint();
+    }
+
+    function assertAdmittedCheckpoint() {
       assert.equal(outcome.state, "done", failure?.summary ?? "composed extraction must finish");
       assert.equal(failure, undefined);
       assert.ok(checkpoint);

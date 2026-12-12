@@ -387,7 +387,9 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
-| `tests/backend/profiles/` | `profile-session.integration.test.ts` covers the profile lifecycle and exact file reads. `profile-session.authority.integration.test.ts` covers restart, operation locks and cross-process authority. Both suites use the native logout fixture in `profile-session-fixture.ts`. |
+| `tests/backend/logs/diagnostics/` | `diagnostic-capture-fixture.ts` sets up artifact recording, storage and failed runs for the capture suite. |
+| `tests/backend/systems/crm/driver/` | `interpreter-page.ts` simulates CRM navigation and locators for the interpreter suite. |
+| `tests/backend/profiles/` | `profile-session.integration.test.ts` covers the profile lifecycle and exact file reads. `profile-session.authority.integration.test.ts` covers restart, operation locks and cross-process authority. Both suites use the native logout fixture in `profile-session-fixture.ts`. `onboarding-recovery-fixture.ts` prepares drafts and interrupts Finish publication for native recovery tests. |
 | `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.

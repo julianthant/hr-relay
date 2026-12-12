@@ -336,43 +336,49 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
   });
   assert.equal(ports.size, 2);
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
-  for (const member of members) {
-    const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value), desired = contactEffect(approvedEmergencyContact(input.record));
-    assert.ok(desired.address.kind === "explicit");
-    desired.address.fields.country = "United States";
-    assert.ok(input.record.assertedEid);
-    const pages = ports.get(input.record.assertedEid) ?? [], port = pages[0]; assert.ok(port);
-    assert.ok(port.actions.includes("demote-primary:0") && port.actions.includes("fill-fields:1") && port.actions.includes("fill-name:1"));
-    assert.ok(port.actions.indexOf("demote-primary:0") < port.actions.indexOf("fill-fields:1"));
-    assert.ok(port.actions.indexOf("fill-fields:1") < port.actions.indexOf("fill-name:1"));
-    const pair = captures.get(member.envelope.runId); assert.ok(pair && pair.length >= 2);
-    const original = pair[0], final = pair.at(-1); assert.ok(original && final);
-    assert.equal(original.observation, "persisted"); assert.equal(original.rows[0]?.primary, true);
-    assert.equal(final.observation, "staged"); assert.equal(final.rows[0]?.primary, false);
-    const primaries = interpretContactPage(final, approvedEmergencyContact(input.record)).rows.filter(row => row.kind === "contact" && row.effect.primary);
-    assert.equal(primaries.length, 1); assert.ok(primaries[0]?.kind === "contact"); assert.deepEqual(primaries[0].effect, desired);
-    assert.ok(pages.every(page => !("save" in page) && !("commit" in page)));
+  function assertStagedContacts() {
+    for (const member of members) {
+      const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value), desired = contactEffect(approvedEmergencyContact(input.record));
+      assert.ok(desired.address.kind === "explicit");
+      desired.address.fields.country = "United States";
+      assert.ok(input.record.assertedEid);
+      const pages = ports.get(input.record.assertedEid) ?? [], port = pages[0]; assert.ok(port);
+      assert.ok(port.actions.includes("demote-primary:0") && port.actions.includes("fill-fields:1") && port.actions.includes("fill-name:1"));
+      assert.ok(port.actions.indexOf("demote-primary:0") < port.actions.indexOf("fill-fields:1"));
+      assert.ok(port.actions.indexOf("fill-fields:1") < port.actions.indexOf("fill-name:1"));
+      const pair = captures.get(member.envelope.runId); assert.ok(pair && pair.length >= 2);
+      const original = pair[0], final = pair.at(-1); assert.ok(original && final);
+      assert.equal(original.observation, "persisted"); assert.equal(original.rows[0]?.primary, true);
+      assert.equal(final.observation, "staged"); assert.equal(final.rows[0]?.primary, false);
+      const primaries = interpretContactPage(final, approvedEmergencyContact(input.record)).rows.filter(row => row.kind === "contact" && row.effect.primary);
+      assert.equal(primaries.length, 1); assert.ok(primaries[0]?.kind === "contact"); assert.deepEqual(primaries[0].effect, desired);
+      assert.ok(pages.every(page => !("save" in page) && !("commit" in page)));
+    }
   }
 
-  const currentParent = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(currentParent?.appVersion);
-  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle, stateRoot: f.harness.authority.stateRoot,
-    clock: f.clock, appVersion: currentParent.appVersion, descriptorSetHash: FingerprintSchema.parse(sha256Hex(f.root.descriptor.contractFingerprint)),
-    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
-  projection.rebuildFromTimeline();
-  const surface = projection.queueSurface(f.parentRun.envelope.runId); assert.ok(surface?.surfaceKind === "operation");
-  assert.deepEqual([...surface.memberRunIds].sort(), members.map(member => member.envelope.runId).sort());
-  assert.deepEqual(surface.memberRollup, { total: 2, terminal: 2, failed: 0 });
-  assert.deepEqual(surface.linkedRuns, []);
-  assert.deepEqual(surface.recordMembers?.members.map(row => row.kind === "record" ? row.record.recordId : row.kind), review.records.map(record => record.recordId));
-  assert.deepEqual(surface.recordMembers?.members.map(row => row.statusLabel), ["Previewed", "Not approved", "Previewed"]);
-  assert.ok(surface.recordMembers?.members.every(row => row.statusLabel !== "Saved"));
-  const ocrSurface = projection.queueSurface(f.run.envelope.runId); assert.ok(ocrSurface);
-  assert.equal(ocrSurface.parent?.runId, f.parentRun.envelope.runId);
-  assert.equal(ocrSurface.parent?.visibility, "hidden-unless-failed");
-  for (const member of members) {
-    const memberSurface = projection.queueSurface(member.envelope.runId); assert.ok(memberSurface);
-    assert.equal(memberSurface.parent?.runId, f.parentRun.envelope.runId);
-  }
+  const assertQueueProjection = () => {
+    const currentParent = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(currentParent?.appVersion);
+    const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle, stateRoot: f.harness.authority.stateRoot,
+      clock: f.clock, appVersion: currentParent.appVersion, descriptorSetHash: FingerprintSchema.parse(sha256Hex(f.root.descriptor.contractFingerprint)),
+      ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+    projection.rebuildFromTimeline();
+    const surface = projection.queueSurface(f.parentRun.envelope.runId); assert.ok(surface?.surfaceKind === "operation");
+    assert.deepEqual([...surface.memberRunIds].sort(), members.map(member => member.envelope.runId).sort());
+    assert.deepEqual(surface.memberRollup, { total: 2, terminal: 2, failed: 0 });
+    assert.deepEqual(surface.linkedRuns, []);
+    assert.deepEqual(surface.recordMembers?.members.map(row => row.kind === "record" ? row.record.recordId : row.kind), review.records.map(record => record.recordId));
+    assert.deepEqual(surface.recordMembers?.members.map(row => row.statusLabel), ["Previewed", "Not approved", "Previewed"]);
+    assert.ok(surface.recordMembers?.members.every(row => row.statusLabel !== "Saved"));
+    const ocrSurface = projection.queueSurface(f.run.envelope.runId); assert.ok(ocrSurface);
+    assert.equal(ocrSurface.parent?.runId, f.parentRun.envelope.runId);
+    assert.equal(ocrSurface.parent?.visibility, "hidden-unless-failed");
+    for (const member of members) {
+      const memberSurface = projection.queueSurface(member.envelope.runId); assert.ok(memberSurface);
+      assert.equal(memberSurface.parent?.runId, f.parentRun.envelope.runId);
+    }
+  };
+  assertStagedContacts();
+  assertQueueProjection();
   let cursor = 0;
   for (;;) {
     const events = f.database.authority.timelineEvents.page({ after: cursor, limit: 1000 });
