@@ -44,6 +44,18 @@ describe("past-cap run Bug", () => {
     expect(bug.body).not.toMatch(/\/work|\/dev\/shm|relay-tmp|\/tmp\//u);
   });
 
+  it.each(["/dev/shm/relay-tmp.Ab1234", "/home/runner/work/_temp", "/tmp"])(
+    "masks %s in file URLs and before punctuation without changing relative names", temp => {
+      const message = `at load (file://${temp}/module.mjs:1:2)
+Directories: ${temp}, ${temp}. See tests/tmp/a.ts and ./tmp/b.ts`;
+      const { bug } = pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/tmp/a.integration.test.ts", "failed", message])] });
+      expect(bug.body).toContain("tests/tmp/a.integration.test.ts ([shard 1](https://example.test/job/1))");
+      expect(bug.body).toContain("at load (file://<tmp>/module.mjs:1:2)");
+      expect(bug.body).toContain("Directories: <tmp>, <tmp>. See tests/tmp/a.ts and ./tmp/b.ts");
+      expect(bug.body).not.toContain(`file://${temp}`);
+    },
+  );
+
   it("names no file when every test passed", () => {
     expect(pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/ok.integration.test.ts", "passed"])] }).files).toEqual([]);
   });
