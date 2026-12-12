@@ -1879,6 +1879,39 @@
     },
     {
       "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/flow.ts"],
+      "private": ["src/workflow-kit/flow-builder.ts"],
+      "privateImporters": ["src/workflow-kit/flow.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit/validation",
+      "interfaces": ["src/workflow-kit/validation/scenario-execution.ts"],
+      "private": ["src/workflow-kit/validation/scenario-manifest.ts"],
+      "privateImporters": ["src/workflow-kit/validation/scenario-execution.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/workflow-definition.ts"],
+      "private": [
+        "src/workflow-kit/workflow-entries.ts",
+        "src/workflow-kit/workflow-entry-author.ts",
+        "src/workflow-kit/workflow-entry-graph.ts",
+        "src/workflow-kit/workflow-graph-compiler.ts",
+        "src/workflow-kit/workflow-reference-stages.ts"
+      ],
+      "privateImporters": [
+        "src/workflow-kit/workflow-definition.ts",
+        "src/workflow-kit/workflow-entry-author.ts",
+        "src/workflow-kit/workflow-entry-graph.ts",
+        "src/workflow-kit/workflow-graph-compiler.ts",
+        "src/workflow-kit/workflow-reference-stages.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow-definition.ts"],
       "private": ["src/workflow-kit/workflow-review-validation.ts"],
       "privateImporters": ["src/workflow-kit/workflow-definition.ts"],
