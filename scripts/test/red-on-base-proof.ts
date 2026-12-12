@@ -92,8 +92,12 @@ function findDeclaration(file: ProofFile, test: TestCase): ProofCase | undefined
   return file.cases.find(testCase => offset >= testCase.start && offset <= testCase.end);
 }
 
+function caseKey(test: TestCase): string {
+  return JSON.stringify([test.id, test.module.moduleId, test.location?.line, test.location?.column, test.fullName]);
+}
+
 function selectedSpecs(modules: ReturnType<typeof modulesOf>, files: Map<string, ProofFile>) {
-  const byId = new Map<string, ProofCase>();
+  const selectedCases = new Map<string, { id: string; declaration: ProofCase }>();
   const specs: TestSpecification[] = [];
   for (const { module, tests, error } of modules) {
     if (error !== undefined) continue;
@@ -103,32 +107,35 @@ function selectedSpecs(modules: ReturnType<typeof modulesOf>, files: Map<string,
     for (const test of tests) {
       const declaration = findDeclaration(file, test);
       if (!declaration) continue;
-      byId.set(test.id, declaration);
+      selectedCases.set(caseKey(test), { id: test.id, declaration });
       selected.push(test);
     }
     if (selected.length > 0) specs.push(module.toTestSpecification(selected));
   }
-  return { specs, byId };
+  return { specs, selectedCases };
 }
 
 function firstLine(message: string): string {
   return message.split("\n")[0].trim();
 }
 
-function recordResults(result: TestRunResult, stateOf: (test: TestCase) => string, byId: Map<string, ProofCase>, { results: states, missing }: ProofOutcome): void {
+function recordResults(
+  result: TestRunResult, stateOf: (test: TestCase) => string,
+  selectedCases: ReturnType<typeof selectedSpecs>["selectedCases"], { results: states, missing }: ProofOutcome,
+): void {
   const observed = new Map<string, BaseOutcome>();
   for (const { tests } of modulesOf(result)) {
     for (const test of tests) {
-      observed.set(test.id, stateOf(test));
+      observed.set(caseKey(test), stateOf(test));
     }
   }
-  for (const [id, declaration] of byId) {
+  for (const [key, { id, declaration }] of selectedCases) {
     const statuses = states.get(declaration) ?? [];
-    if (!observed.has(id)) {
+    if (!observed.has(key)) {
       process.stderr.write(`Missing base result for ${id} (${declaration.title})\n`);
       missing.set(declaration, [...(missing.get(declaration) ?? []), id]);
     }
-    statuses.push(observed.get(id) ?? "pending");
+    statuses.push(observed.get(key) ?? "pending");
     states.set(declaration, statuses);
   }
   requireNoUnhandledErrors(result);
@@ -140,10 +147,11 @@ function requireNoUnhandledErrors(result: TestRunResult): void {
 }
 
 async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome): Promise<void> {
-  const { createVitest, stateOf } = await loadVitest(baseRoot);
+  const { createVitest, installProofRunner, stateOf } = await loadVitest(baseRoot);
   const runner = await createVitest({ root: baseRoot, run: true, watch: false, includeTaskLocation: true,
     maxWorkers: 3, reporters: [], update: false });
   try {
+    installProofRunner(runner, baseRoot);
     const projectOf = (file: string) => projectFor(runner, join(baseRoot, file));
     for (const file of plan.changed) {
       if (!projectOf(file)) proof.uncollected.push(file);
@@ -159,7 +167,7 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
     if (planned.length === 0) return;
     const collected = await runner.collectTests(planned);
     const modules = modulesOf(collected);
-    const { specs, byId } = selectedSpecs(modules, files);
+    const { specs, selectedCases } = selectedSpecs(modules, files);
     requireNoUnhandledErrors(collected);
     for (const { module, error } of modules) {
       const file = files.get(module.moduleId);
@@ -167,7 +175,7 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
       const outcome = `collect-failed: ${firstLine(error)}`;
       for (const test of file.cases) proof.results.set(test, [...(proof.results.get(test) ?? []), outcome]);
     }
-    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), stateOf, byId, proof);
+    if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), stateOf, selectedCases, proof);
   } finally {
     await runner.close();
   }

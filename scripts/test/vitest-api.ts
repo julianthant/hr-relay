@@ -17,6 +17,27 @@ const reportSchema = z.strictObject({
 const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
 export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
+function installProofRunner(runner: Vitest, baseRoot: string): void {
+  const path = join(baseRoot, ".red-on-base-runner.mjs");
+  writeFileSync(path, `import { TestRunner } from "vitest";
+    export default class ProofRunner extends TestRunner {
+      async runTask(test) {
+        const callback = TestRunner.getTestFn(test);
+        if (!callback) throw new Error("Missing Vitest callback");
+        test.meta.relayCleanStart = !test.result.errors?.length;
+        await callback();
+      }
+      onTaskFinished(test) {
+        test.meta.relayCallbackErrors = test.meta.relayCleanStart ? test.result.errors?.length : undefined;
+        test.meta.relayCleanStart = false;
+      }
+    }`, { flag: "wx" });
+  for (const project of runner.projects) {
+    if (project.config.runner) throw new Error(`Cannot observe callbacks in custom runner ${project.config.runner}`);
+    project.config.runner = path;
+  }
+}
+
 export async function loadVitest(baseRoot: string) {
   const parentURL = pathToFileURL(join(baseRoot, "package.json")).href;
   const hooks = registerHooks({
@@ -26,7 +47,7 @@ export async function loadVitest(baseRoot: string) {
   });
   try {
     const { createVitest, experimental_getRunnerTask } = await import("vitest/node");
-    return { createVitest, stateOf: (test: TestCase) => observedState(test, experimental_getRunnerTask) };
+    return { createVitest, installProofRunner, stateOf: (test: TestCase) => observedState(test, experimental_getRunnerTask) };
   } finally {
     hooks.deregister();
   }
@@ -75,7 +96,10 @@ function observedState(test: TestCase, task: RunnerTask): string {
   }
   if (broken.length) return `hook-failed (${broken.join(", ")})`;
   if (error) return error;
-  if (result.state === "failed" && !result.errors.length) return "failed without an error";
+  if (result.state === "failed") {
+    if (!result.errors.length) return "failed without an error";
+    if (Reflect.get(test.meta(), "relayCallbackErrors") !== result.errors.length) return "hook-failed (setup or teardown)";
+  }
   return result.state;
 }
 

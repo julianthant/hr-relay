@@ -246,7 +246,8 @@ each path to a single project and run exact specifications. Confirmation rejects
 missing results and files with no completed cases. A skipped or pending case prevents a green
 receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
-report parsing there. Existing duration and past-cap artifact readers retain their current fields.
+report parsing there, including summary counts and the JSON success flag. Existing duration and
+past-cap artifact readers retain their current fields.
 
 The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
@@ -315,9 +316,11 @@ classifies every changed test path, including a path with no case change, with
 matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
 prefix. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
-A case is red when Vitest records a failure with an error and every recorded hook on the case,
-its enclosing suites and its module has passed. Suite and module errors invalidate callback proof. A failed hook is not proof, even when the callback also fails, and the summary
-names the hook (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
+The result must match the collected ID, module, declaration line and column, and full case name.
+The proof runner records the error count after the callback and before teardown. A failed case
+counts as red only if it started clean, produced errors in the callback phase and added none
+during teardown. Suite and module errors also invalidate proof. The summary names failed hooks
+(`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
 counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
 needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
 with its reason.
