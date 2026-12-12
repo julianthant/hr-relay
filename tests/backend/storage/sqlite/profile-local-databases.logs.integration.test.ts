@@ -495,3 +495,23 @@ it("delivers queued logs across failed commit callbacks and reports every failur
     assert.deepEqual(delivered, ["append", "last"]);
   } finally { await dispose(); }
 });
+
+it("releases writer ownership without letting old cleanup detach a rebound log publisher", async () => {
+  const { database, clock, dispose } = await openAuthorityHarness();
+  try {
+    const published: LogMutation[] = [];
+    const publish = (mutation: LogMutation) => { published.push(mutation); };
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    const append = () => writer.emit({ category: "worker", phase: "settled", correlationId: "publisher-rebind" });
+    const release = database.bindLogPublisher(publish, "writer-thread");
+    assert.throws(append, /debug-log-writer-thread-required/u);
+    release();
+    assert.throws(append, /log-publisher-unavailable/u);
+    const releaseCurrent = database.bindLogPublisher(publish);
+    release();
+    assert.equal(append().state, "queued");
+    assert.equal(published.length, 1);
+    releaseCurrent();
+    assert.throws(append, /log-publisher-unavailable/u);
+  } finally { await dispose(); }
+});
