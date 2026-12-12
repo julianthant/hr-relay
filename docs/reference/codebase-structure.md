@@ -396,7 +396,12 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
 | `tests/architecture/tooling/helpers/` | Tooling guard helpers. `development-ratchet.ts` reads the development baseline and rejects per-entry and per-group increases for `source-size-ceilings.test.ts` and `shape-lint.test.ts`. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
+| `tests/backend/accounts/` | `chatgpt-account-service.authority.integration.test.ts` covers account authority across restarts and reads under writer locks. |
+| `tests/backend/assistant/` | `service.actions.integration.test.ts` covers session starts, proposals and replay. It shares `assistant-service-world.ts` with `service.m1.integration.test.ts`. |
+| `tests/backend/assistant/scenarios/` | `chains.ts` includes execution and retry cases from `chain-execution.ts`. Both use `chain-steps.ts` to build plans and read replies. |
 | `tests/backend/profiles/` | `profile-session.integration.test.ts` covers the profile lifecycle and exact file reads. `profile-session.authority.integration.test.ts` covers restart, operation locks and cross-process authority. Both suites use the native logout fixture in `profile-session-fixture.ts`. |
+| `tests/backend/systems/sharepoint/driver/` | `sharepoint-form.ts` simulates the sign-in form for `interpreter.test.ts`. |
+| `tests/backend/workbooks/` | `workbook-library-service.general-sync.integration.test.ts` covers General Sync and key conflicts. `master-workbook.ts` opens test databases and registers cleanup for databases and temporary directories after each test. |
 | `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.

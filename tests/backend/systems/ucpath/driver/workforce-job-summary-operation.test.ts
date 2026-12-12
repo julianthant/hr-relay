@@ -20,20 +20,18 @@ const OBSERVED_AT = "2026-11-17T10:00:00.000Z";
 const NAME = "Rivera Quinn";
 const ACTIVE = { state: "present", value: "Active" } as const;
 
-/** Left frozen row: Org Relationship, Empl Record, Effective Date, Seq. */
 const left = (record: string, date: string, seq = "0") => ["EMP", record, date, seq];
-/** Work Location right row: Position, Description, Company, Dept ID, Department, Location, Business Unit, Supervisor, row header. */
+
 const location = (position: string, title: string, deptId = "000412", department = "HOUSING/DINING/HOSPITALITY") =>
   [position, title, "UCS", deptId, department, "6840-1", "SDCMP", "Avery Example", ""];
-/** Job Information right row: Job Code, Description, descriptive columns, Expected Job End Date, trailing blanks. */
+
 const job = (code: string, title: string, endDate: string) => [code, title, "PSS", "Active", "Variable", "17.60", "0.440000", "Nonexempt", endDate, "", ""];
 
-/** Shaped like the live 2026-08-20 grid: STDT 2 rows, then a promotion to STDT 3 effective 03/29/2026; each row's end date is not its effective date. */
 const PROMOTION_DATES = ["01/31/2025", "06/20/2025", "12/21/2025", "03/29/2026", "03/29/2026", "06/12/2026", "06/21/2026"];
 const PROMOTION_TITLES = ["STDT 2", "STDT 2", "STDT 2", "STDT 3", "STDT 3", "STDT 3", "STDT 3"];
 const PROMOTION_END_DATES = ["06/30/2025", "09/21/2025", "06/30/2026", "06/30/2026", "06/30/2026", "06/30/2026", "09/20/2026"];
 
-function gridsFor(record: string, dates: readonly string[], titles: readonly string[], endDates: readonly string[], seqs?: readonly string[]) {
+function gridsFor(record: string, { dates, titles, endDates, seqs }: { dates: readonly string[]; titles: readonly string[]; endDates: readonly string[]; seqs?: readonly string[] }) {
   const leftRows = dates.map((date, index) => left(record, date, seqs?.[index] ?? "0"));
   return {
     workLocation: {
@@ -47,7 +45,7 @@ function gridsFor(record: string, dates: readonly string[], titles: readonly str
   } satisfies Pick<WorkforceJobSummaryDetail, "workLocation" | "jobInformation">;
 }
 
-const promotion = gridsFor("0", PROMOTION_DATES, PROMOTION_TITLES, PROMOTION_END_DATES);
+const promotion = gridsFor("0", { dates: PROMOTION_DATES, titles: PROMOTION_TITLES, endDates: PROMOTION_END_DATES });
 
 function merge(...grids: Pick<WorkforceJobSummaryDetail, "workLocation" | "jobInformation">[]) {
   const join = (key: "workLocation" | "jobInformation"): FrozenGrid => ({
@@ -112,7 +110,7 @@ describe("pickRowInEffect", () => {
   });
 
   it("breaks a same-date tie by the higher Seq", () => {
-    const tie = gridsFor("0", ["03/29/2026", "03/29/2026"], ["STDT 2", "STDT 3"], ["", ""], ["1", "0"]);
+    const tie = gridsFor("0", { dates: ["03/29/2026", "03/29/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["", ""], seqs: ["1", "0"] });
     const picked = pickRowInEffect(pairJobSummaryGrid(tie.workLocation, tie.jobInformation), undefined);
     assert.equal(picked.jobInformation[1], "STDT 2");
   });
@@ -169,7 +167,6 @@ function resultRow(rowIndex: number, emplRecord: string, payrollStatus: string):
   return { rowIndex, emplRecord, jobCode: "004920", payrollStatus };
 }
 
-/** A scripted page: each search answers the same outcome, each drill opens the detail listed for that result row. */
 function scriptedPage(outcome: WorkforceJobSummarySearchOutcome, details: readonly WorkforceJobSummaryDetail[]) {
   const calls: string[] = [];
   let open: WorkforceJobSummaryDetail | undefined = outcome.kind === "detail" ? details[0] : undefined;
@@ -192,8 +189,8 @@ function scriptedPage(outcome: WorkforceJobSummarySearchOutcome, details: readon
   return { port, calls };
 }
 
-const recordZero = gridsFor("0", ["01/31/2025", "06/12/2026"], ["STDT 2", "STDT 3"], ["06/30/2025", "06/30/2026"]);
-const recordOne = gridsFor("1", ["09/01/2025"], ["STDT 2"], ["06/30/2026"]);
+const recordZero = gridsFor("0", { dates: ["01/31/2025", "06/12/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["06/30/2025", "06/30/2026"] });
+const recordOne = gridsFor("1", { dates: ["09/01/2025"], titles: ["STDT 2"], endDates: ["06/30/2026"] });
 
 describe("readWorkforceJobSummaryWithPagePort", () => {
   it("returns UCPath's no-results answer as employee-not-found", async () => {
