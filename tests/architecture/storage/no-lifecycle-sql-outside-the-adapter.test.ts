@@ -45,20 +45,20 @@ function mutator(declaration: ts.Declaration | undefined, owners: ReadonlySet<ts
 
 const ARCHIVE_SECTION_SQL = "UPDATE archived_runs SET transactions_json=?, transactions_digest=? WHERE record_key=? AND transactions_json IS NULL";
 const COMPLETION_SQL = "UPDATE workflow_runs SET record_json = ? WHERE record_key = ?";
+function enclosingFunction(node: ts.Node): string | undefined {
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (ts.isFunctionDeclaration(parent)) return parent.name?.text;
+  }
+  return undefined;
+}
 function allowedCompletionSql(relative: string, node: ts.Node): boolean {
   if (relative !== "src/backend/storage/sqlite/completion-conversion.ts" || !ts.isStringLiteralLike(node) || node.text !== COMPLETION_SQL) return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "convertRunCompletions";
-  }
-  return false;
+  return enclosingFunction(node) === "convertRunCompletions";
 }
 function allowedArchiveSectionSql(relative: string, node: ts.Node): boolean {
   if (relative !== "src/backend/storage/sqlite/timeline-conversion.ts" || !ts.isStringLiteralLike(node)
     || node.text !== ARCHIVE_SECTION_SQL) return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "freezeConvertedArchiveTransactions";
-  }
-  return false;
+  return enclosingFunction(node) === "freezeConvertedArchiveTransactions";
 }
 const FLAT_RUN_SETTLEMENT = "src/backend/storage/sqlite/authority-database/flat-queued-run-settlement.ts";
 const FLAT_RUN_RESULT_SQL = "INSERT INTO run_results(run_id,workflow,attempt,result_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)";
@@ -70,29 +70,19 @@ function allowedNativeLifecycleSql(relative: string, node: ts.Node): boolean {
     && node.text === "INSERT INTO deleted_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)" ? "executeNativeRunDeletion"
     : relative === FLAT_RUN_SETTLEMENT && node.text === FLAT_RUN_RESULT_SQL ? "cancelQueuedRun"
       : relative === RUN_DELETION_FILES && node.text === COMPLETE_DELETION_SQL ? "removeCommittedDeletionFiles" : undefined;
-  if (name === undefined) return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === name;
-  }
-  return false;
+  return name !== undefined && enclosingFunction(node) === name;
 }
 const TERMINAL_RESULT_ROWS = "src/backend/storage/sqlite/authority-database/terminal-result-rows.ts";
 const INSERT_TERMINAL_RESULT = "c43cb53f9d486f62f5432e5831e13140a8f7038f4e6fc54bbdafb106bcefab0f";
 function allowedTerminalResultSql(relative: string, node: ts.Node): boolean {
   if (relative !== TERMINAL_RESULT_ROWS || !ts.isTemplateExpression(node)
     || sha256Hex(node.getText()) !== INSERT_TERMINAL_RESULT) return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "insertRunResult";
-  }
-  return false;
+  return enclosingFunction(node) === "insertRunResult";
 }
 function allowedPredecessorEvidenceSql(relative: string, node: ts.Node): boolean {
   if (relative !== "src/backend/storage/sqlite/authority-upgrades.ts" || !ts.isTemplateExpression(node)
     || node.getText() !== '`INSERT INTO run_results (${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(() => "?").join(",")})`') return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isFunctionDeclaration(parent)) return parent.name?.text === "settlePredecessorRunEvidence";
-  }
-  return false;
+  return enclosingFunction(node) === "settlePredecessorRunEvidence";
 }
 function allowedSettlementMigrationSql(relative: string, node: ts.Node): boolean {
   if (relative !== "src/backend/storage/sqlite/migrations.ts" || !ts.isStringLiteralLike(node)
@@ -135,10 +125,11 @@ function moduleReference(node: ts.StringLiteralLike): boolean {
     || ts.isExternalModuleReference(parent)
     || (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent))
     || (ts.isModuleDeclaration(parent) && parent.name === node)
-    || (ts.isCallExpression(parent) && parent.arguments[0] === node && (
-      parent.expression.kind === ts.SyntaxKind.ImportKeyword
-      || (ts.isMetaProperty(parent.expression) && parent.expression.keywordToken === ts.SyntaxKind.ImportKeyword)
-      || (ts.isIdentifier(parent.expression) && parent.expression.text === "require")));
+    || (ts.isCallExpression(parent) && parent.arguments[0] === node && loadsModule(parent.expression));
+}
+function loadsModule(expression: ts.Expression): boolean {
+  return expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isMetaProperty(expression) && expression.keywordToken === ts.SyntaxKind.ImportKeyword)
+    || (ts.isIdentifier(expression) && expression.text === "require");
 }
 
 function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners: ReadonlySet<ts.SourceFile>): ReadonlySet<ts.SourceFile> {
@@ -197,16 +188,18 @@ function collectAudit(): readonly string[] {
   const mutatorSources = mutatorSourceFiles(program, checker, owners);
   const isMutator = (declaration: ts.Declaration | undefined) => mutator(declaration, owners);
   const possibleMutators = new WeakMap<ts.Type, boolean>();
+  function knownNonMutator(expression: ts.Identifier | ts.PropertyAccessExpression): boolean {
+    let symbol = checker.getSymbolAtLocation(ts.isIdentifier(expression) ? expression : expression.name);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const declarations = symbol?.declarations;
+    if (declarations?.length && declarations.every(ts.isFunctionDeclaration)) return true;
+    if (symbol && !(symbol.flags & ts.SymbolFlags.Transient) && declarations?.length
+      && declarations.every(declaration => (ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration))
+        && !isMutator(declaration))) return true;
+    return false;
+  }
   function mayCallMutator(expression: ts.Expression): boolean {
-    if (ts.isIdentifier(expression) || ts.isPropertyAccessExpression(expression)) {
-      let symbol = checker.getSymbolAtLocation(ts.isIdentifier(expression) ? expression : expression.name);
-      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-      const declarations = symbol?.declarations;
-      if (declarations?.length && declarations.every(ts.isFunctionDeclaration)) return false;
-      if (symbol && !(symbol.flags & ts.SymbolFlags.Transient) && declarations?.length
-        && declarations.every(declaration => (ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration))
-          && !isMutator(declaration))) return false;
-    }
+    if ((ts.isIdentifier(expression) || ts.isPropertyAccessExpression(expression)) && knownNonMutator(expression)) return false;
     const type = checker.getTypeAtLocation(expression);
     const cached = possibleMutators.get(type);
     if (cached !== undefined) return cached;
@@ -237,22 +230,28 @@ function collectAudit(): readonly string[] {
     const checkViewReads = /\b(?:get|list)\b|\\u/u.test(source.text);
     if (!checkMutators && !checkLifecycleSql && !checkViewSql && !checkViewReads) continue;
     const report = (arm: string, node: ts.Node) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
+    function inspectProperty(node: ts.PropertyAccessExpression): void {
+      if (checkMutators && MUTATOR_NAMES.has(node.name.text)
+        && checker.getSymbolAtLocation(node.name)?.declarations?.some(isMutator)) report("mutator", node);
+      if (checkViewReads && (node.name.text === "get" || node.name.text === "list")
+        && fromView(node.expression)) report("runs-view", node);
+    }
+    function inspectSql(node: ts.Node): void {
+      const text = node.getText();
+      if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
+        && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeLifecycleSql(relative, node)
+        && !allowedSettlementMigrationSql(relative, node) && !allowedPauseOriginBackfillSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
+        && !allowedTerminalResultSql(relative, node)) report("sql", node);
+      if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
+    }
     function visit(node: ts.Node): void {
       visited++;
       if (ts.isPropertyAccessExpression(node)) {
-        if (checkMutators && MUTATOR_NAMES.has(node.name.text)
-          && checker.getSymbolAtLocation(node.name)?.declarations?.some(isMutator)) report("mutator", node);
-        if (checkViewReads && (node.name.text === "get" || node.name.text === "list")
-          && fromView(node.expression)) report("runs-view", node);
+        inspectProperty(node);
       } else if (checkMutators && ts.isCallExpression(node) && mayCallMutator(node.expression)) {
         if (isMutator(checker.getResolvedSignature(node)?.declaration)) report("mutator", node);
       } else if ((checkLifecycleSql || checkViewSql) && (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
-        const text = node.getText();
-        if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
-          && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeLifecycleSql(relative, node)
-          && !allowedSettlementMigrationSql(relative, node) && !allowedPauseOriginBackfillSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)
-          && !allowedTerminalResultSql(relative, node)) report("sql", node);
-        if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
+        inspectSql(node);
       }
       ts.forEachChild(node, visit);
     }

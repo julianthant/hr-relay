@@ -83,6 +83,14 @@ export interface LiteralStatements {
   readonly tempDdl: readonly string[];
 }
 
+function collectTempDdl(sql: string, tempDdl: Set<string>): void {
+  for (const statement of sql.split(";")) {
+    if (/^\s*CREATE (?:TEMP TABLE\b|(?:UNIQUE )?INDEX (?:IF NOT EXISTS )?temp\.)/iu.test(statement)) {
+      tempDdl.add(normalizeSql(statement));
+    }
+  }
+}
+
 export function literalStatements(): LiteralStatements {
   const statements = new Map<string, Set<string>>(), tempDdl = new Set<string>();
   for (const path of sourceFiles(join(REPOSITORY_ROOT, "src/backend")).sort()) {
@@ -94,11 +102,7 @@ export function literalStatements(): LiteralStatements {
         const method = node.expression.name.text, argument = node.arguments[0];
         if (argument !== undefined && (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))) {
           if (method === "prepare") addStatement(statements, argument.text, `${file}:${String(source.getLineAndCharacterOfPosition(argument.getStart()).line + 1)}`);
-          if (method === "exec") for (const statement of argument.text.split(";")) {
-            if (/^\s*CREATE (?:TEMP TABLE\b|(?:UNIQUE )?INDEX (?:IF NOT EXISTS )?temp\.)/iu.test(statement)) {
-              tempDdl.add(normalizeSql(statement));
-            }
-          }
+          if (method === "exec") collectTempDdl(argument.text, tempDdl);
         }
       }
       ts.forEachChild(node, visit);

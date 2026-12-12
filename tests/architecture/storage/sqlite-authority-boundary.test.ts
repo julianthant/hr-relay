@@ -98,13 +98,19 @@ function publicSqliteLeaks(file: string): readonly string[] {
       return rawType((type as ts.IndexedAccessType).objectType, location, seen, activeSymbols);
     }
     if ((type.flags & ts.TypeFlags.Object) === 0) return false;
-    if (((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped) !== 0) {
-      for (const declaration of symbol?.declarations ?? []) {
-        const mapped = ts.isMappedTypeNode(declaration) ? declaration
-          : ts.isTypeAliasDeclaration(declaration) && ts.isMappedTypeNode(declaration.type) ? declaration.type : undefined;
-        if (mapped?.type !== undefined && rawType(checker.getTypeFromTypeNode(mapped.type), mapped.type, seen, activeSymbols)) return true;
-      }
+    return rawObject(type, location, seen, activeSymbols);
+  }
+  function rawMapped(symbol: ts.Symbol | undefined, seen: Set<ts.Type>, activeSymbols: Set<ts.Symbol>): boolean {
+    for (const declaration of symbol?.declarations ?? []) {
+      const mapped = ts.isMappedTypeNode(declaration) ? declaration
+        : ts.isTypeAliasDeclaration(declaration) && ts.isMappedTypeNode(declaration.type) ? declaration.type : undefined;
+      if (mapped?.type !== undefined && rawType(checker.getTypeFromTypeNode(mapped.type), mapped.type, seen, activeSymbols)) return true;
     }
+    return false;
+  }
+  function rawObject(type: ts.Type, location: ts.Node, seen: Set<ts.Type>, activeSymbols: Set<ts.Symbol>): boolean {
+    const symbol = type.getSymbol();
+    if (((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped) !== 0 && rawMapped(symbol, seen, activeSymbols)) return true;
     if (((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0) {
       const reference = type as ts.TypeReference;
       if (checker.getTypeArguments(reference).some(argument => rawType(argument, location, seen, activeSymbols))) return true;
@@ -114,15 +120,18 @@ function publicSqliteLeaks(file: string): readonly string[] {
       || symbol.declarations?.every(declaration => /\/typescript\/lib\/lib\.[^/]+\.d\.ts$/u.test(declaration.getSourceFile().fileName.replaceAll("\\", "/"))) === true)) return false;
     if (symbol !== undefined) activeSymbols.add(symbol);
     try {
-      for (const signature of type.getCallSignatures()) {
-        if (rawType(signature.getReturnType(), location, seen, activeSymbols)
-          || signature.parameters.some(parameter => rawType(checker.getTypeOfSymbolAtLocation(parameter, location), location, seen, activeSymbols))) return true;
-      }
-      return type.getProperties().some(property => {
-        if (property.declarations?.some(declaration => ts.isClassDeclaration(declaration.parent) && isPrivateMember(declaration as ts.ClassElement)) === true) return false;
-        return rawType(checker.getTypeOfSymbolAtLocation(property, location), location, seen, activeSymbols);
-      });
+      return rawMembers(type, location, seen, activeSymbols);
     } finally { if (symbol !== undefined) activeSymbols.delete(symbol); }
+  }
+  function rawMembers(type: ts.Type, location: ts.Node, seen: Set<ts.Type>, activeSymbols: Set<ts.Symbol>): boolean {
+    for (const signature of type.getCallSignatures()) {
+      if (rawType(signature.getReturnType(), location, seen, activeSymbols)
+        || signature.parameters.some(parameter => rawType(checker.getTypeOfSymbolAtLocation(parameter, location), location, seen, activeSymbols))) return true;
+    }
+    return type.getProperties().some(property => {
+      if (property.declarations?.some(declaration => ts.isClassDeclaration(declaration.parent) && isPrivateMember(declaration as ts.ClassElement)) === true) return false;
+      return rawType(checker.getTypeOfSymbolAtLocation(property, location), location, seen, activeSymbols);
+    });
   }
   function returnedRaw(node: ts.Node): boolean {
     if (ts.isReturnStatement(node) && node.expression !== undefined) {
@@ -132,15 +141,16 @@ function publicSqliteLeaks(file: string): readonly string[] {
     }
     return ts.forEachChild(node, returnedRaw) === true;
   }
+  function inspectMember(member: ts.ClassElement): void {
+    if (isPrivateMember(member)) return;
+    const name = member.name?.getText(source) ?? "constructor";
+    if (ts.isConstructorDeclaration(member)) {
+      if (member.parameters.some(parameter => rawType(checker.getTypeAtLocation(parameter), parameter))) issues.push(`${name}: raw SQLite parameter`);
+    } else if (rawType(checker.getTypeAtLocation(member), member) || returnedRaw(member)) issues.push(`${name}: public SQLite handle escapes`);
+  }
   for (const statement of source.statements) {
     if (!ts.isClassDeclaration(statement) || statement.name?.text !== "AuthorityDatabase") continue;
-    for (const member of statement.members) {
-      if (isPrivateMember(member)) continue;
-      const name = member.name?.getText(source) ?? "constructor";
-      if (ts.isConstructorDeclaration(member)) {
-        if (member.parameters.some(parameter => rawType(checker.getTypeAtLocation(parameter), parameter))) issues.push(`${name}: raw SQLite parameter`);
-      } else if (rawType(checker.getTypeAtLocation(member), member) || returnedRaw(member)) issues.push(`${name}: public SQLite handle escapes`);
-    }
+    statement.members.forEach(inspectMember);
   }
   return issues;
 }

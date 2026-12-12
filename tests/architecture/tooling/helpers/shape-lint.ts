@@ -48,8 +48,12 @@ function runOxlint(cwd: string): Baseline {
     throw new Error("Shape Oxlint failed without reporting a diagnostic.");
   }
 
+  return countDiagnostics(report.diagnostics, cwd);
+}
+
+function countDiagnostics(diagnostics: z.infer<typeof oxlintReport>["diagnostics"], cwd: string): Baseline {
   const counts = new Map<string, Map<string, number>>();
-  for (const { code, filename, message } of report.diagnostics) {
+  for (const { code, filename, message } of diagnostics) {
     const rule = code?.match(/^([\w-]+)\(([\w-]+)\)$/u);
     if (!rule || !filename) throw new Error(`Cannot audit Oxlint diagnostic in ${filename ?? cwd}: ${message}`);
     const key = `${rule[1]}/${rule[2]}`;
@@ -91,7 +95,6 @@ export function measureDevelopmentShape(commit: string): Baseline {
     const archive = git(["archive", "--format=tar", commit, "--", ...ROOTS]);
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(cwd, SHAPE_LINT_CONFIG));
-    // Resolve dependency prop types in the archive using the installed CI dependencies.
     symlinkSync(join(REPO_ROOT, "node_modules"), join(cwd, "node_modules"), "junction");
     const files = git(["ls-tree", "-r", "--name-only", "-z", commit]).toString("utf8").split("\0").filter(Boolean);
     return runShapeLint(cwd, files);

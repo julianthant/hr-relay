@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync,globSync,mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
+import { existsSync,mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname,join,relative } from "node:path";
+import { join,relative } from "node:path";
 import ts from "typescript";
 import { describe,it } from "vitest";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
-import { projectOwnershipViolations } from "../../../scripts/test/project-policy.js";
+import {
+  architectureProjectViolations, configuredTestProjects, configuredTestReporters, coverageExclusionActivationViolations,
+  SAFETY_CRITICAL_FILES, testProjectTopologyViolations, type CoverageExclusion,
+} from "./guard-projects.js";
+import {
+  approvedDelegations, backendLayers, dependencyTargets, exactPairs, forbiddenDirections, runtimeCycles,
+  unclassifiedRoots, workflowDelegations, writeFixture,
+} from "./guard-layering-cases.js";
 import vitestConfig,{
 REBUILD_ARCHITECTURE_TEST_EXCLUDE,
 REBUILD_ARCHITECTURE_TEST_INCLUDE,
@@ -20,17 +27,14 @@ REBUILD_TEST_PROJECTS,
 REBUILD_TEST_REPORTERS,
 REBUILD_UNIT_TEST_EXCLUDE,
 REBUILD_UNIT_TEST_INCLUDE,
-nativeRunExcludes,
 } from "../../../vitest.config.js";
 import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
 auditFailLoudCatchDefaults,
 auditReviewedCatchDefaults,
 auditRebuildRatchetArm,
-rebuildRatchetFixture,
-REQUIRED_REBUILD_RATCHET_NAMES,
-LAYERING_RATCHET,
 } from "./helpers/ratchet-arms.js";
+import { REQUIRED_REBUILD_RATCHET_NAMES, rebuildRatchetFixture } from "./helpers/ratchet-specs.js";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./helpers/reviewed-catch-defaults.js";
 
 const ARCHITECTURE_ROOT = join(REPO_ROOT, inventory.architectureRoot);
@@ -38,202 +42,11 @@ const packageJson = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "ut
   scripts: Record<string, string>;
 };
 
-interface CoverageExclusion {
-  readonly pattern: string;
-  readonly activation: {
-    readonly ownerRoot: string;
-    readonly status: "planned" | "active";
-  };
-  readonly reason: string;
-}
-
 export function discoverArchitectureTests(root: string): string[] {
   return walkFiles(root, { extensions: [".ts"] })
     .filter((file) => file.endsWith(".test.ts"))
     .map((file) => relative(REPO_ROOT, file).replaceAll("\\", "/"))
     .sort();
-}
-
-interface ArchitectureProjectInputs {
-  readonly command: string;
-  readonly unitInclude: readonly string[];
-  readonly unitExclude: readonly string[];
-  readonly integrationInclude: readonly string[];
-  readonly integrationExclude: readonly string[];
-  readonly architectureInclude: readonly string[];
-  readonly architectureExclude: readonly string[];
-  readonly perfInclude: readonly string[];
-  readonly perfExclude: readonly string[];
-  readonly reporters: readonly string[];
-}
-
-interface TestProjectDefinition {
-  readonly name: string;
-  readonly include: readonly string[];
-  readonly exclude: readonly string[];
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isUnknownArray(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value);
-}
-
-function stringArray(value: unknown, label: string): readonly string[] {
-  if (!isUnknownArray(value) || !value.every((entry) => typeof entry === "string")) {
-    throw new Error(`${label} must be an array of strings`);
-  }
-  return value;
-}
-
-function configuredTestProjects(config: unknown): readonly TestProjectDefinition[] {
-  if (!isRecord(config) || !isRecord(config.test) || !isUnknownArray(config.test.projects)) {
-    throw new Error("vitest config must expose a static projects array");
-  }
-  return config.test.projects.map((project, index) => {
-    if (!isRecord(project) || !isRecord(project.test) || typeof project.test.name !== "string") {
-      throw new Error(`vitest project ${String(index)} must declare name, include, and exclude`);
-    }
-    return {
-      name: project.test.name,
-      include: stringArray(project.test.include, `vitest project ${String(index)} include`),
-      exclude: stringArray(project.test.exclude, `vitest project ${String(index)} exclude`),
-    };
-  });
-}
-
-function configuredTestReporters(config: unknown): readonly string[] {
-  if (!isRecord(config) || !isRecord(config.test)) {
-    throw new Error("vitest config must expose static test options");
-  }
-  return stringArray(config.test.reporters, "vitest config reporters");
-}
-
-export function architectureProjectViolations({
-  command,
-  unitInclude,
-  unitExclude,
-  integrationInclude,
-  integrationExclude,
-  architectureInclude,
-  architectureExclude,
-  perfInclude,
-  perfExclude,
-  reporters,
-}: ArchitectureProjectInputs): string[] {
-  const violations: string[] = [];
-  const normalized = command.trim().replace(/\s+/g, " ");
-  const exactCommand =
-    "vitest run --project architecture --passWithNoTests=false";
-  if (normalized !== exactCommand) {
-    violations.push(
-      `test:architecture must select only the named architecture project; expected '${exactCommand}'`,
-    );
-  }
-  if (JSON.stringify(unitInclude) !== JSON.stringify(["tests/**/*.test.ts"])) {
-    violations.push("unit project include must remain tests/**/*.test.ts");
-  }
-  if (JSON.stringify(unitExclude) !== JSON.stringify([
-    "tests/**/*.integration.test.ts",
-    "tests/architecture/**",
-    "tests/perf/**",
-    ...nativeRunExcludes(process.env.RELAY_TEST_NATIVE),
-  ])) {
-    violations.push("unit project must exclude integration suffixes, architecture, perf, and local native files unless RELAY_TEST_NATIVE=1");
-  }
-  if (JSON.stringify(integrationInclude) !== JSON.stringify(["tests/**/*.integration.test.ts"])) {
-    violations.push("integration project must include every recursive tests/**/*.integration.test.ts file");
-  }
-  if (JSON.stringify(integrationExclude) !== JSON.stringify([
-    "tests/perf/**",
-    ...nativeRunExcludes(process.env.RELAY_TEST_NATIVE),
-  ])) {
-    violations.push("integration project must exclude tests/perf/** and local native files unless RELAY_TEST_NATIVE=1");
-  }
-  if (
-    JSON.stringify(architectureInclude) !==
-      JSON.stringify(["tests/architecture/**/*.test.ts"])
-  ) {
-    violations.push(
-      "architecture project must include every recursive tests/architecture/**/*.test.ts file",
-    );
-  }
-  if (JSON.stringify(architectureExclude) !== JSON.stringify([])) {
-    violations.push("architecture project must not exclude tests");
-  }
-  if (JSON.stringify(perfInclude) !== JSON.stringify(["tests/perf/**/*.test.ts"])) {
-    violations.push("perf project must include every tests/perf/**/*.test.ts file");
-  }
-  if (JSON.stringify(perfExclude) !== JSON.stringify([])) {
-    violations.push("perf project must not exclude tests");
-  }
-  if (JSON.stringify(reporters) !== JSON.stringify(["verbose"])) {
-    violations.push("every Vitest entry point must use the single verbose streaming reporter from config");
-  }
-  return violations;
-}
-
-export function testProjectTopologyViolations(
-  root: string,
-  definitions: readonly TestProjectDefinition[] = REBUILD_TEST_PROJECTS,
-): string[] {
-  const collect = (patterns: readonly string[]) => globSync([...patterns], { cwd: root }).map(path => path.replaceAll("\\", "/"));
-  const all = collect(["tests/**/*.test.ts", "tests/**/*.test.tsx"]).sort();
-  const projects = definitions.map(({ name, include, exclude }) => {
-    const excluded = new Set(collect(exclude));
-    const collected = collect(include).filter((path) => !excluded.has(path));
-    return { name, files: collected };
-  });
-  const optedOut = new Set(nativeRunExcludes(process.env.RELAY_TEST_NATIVE));
-  const violations = projectOwnershipViolations(
-    all.filter((path) => !optedOut.has(path)),
-    projects,
-  );
-  return violations;
-}
-
-export function coverageExclusionActivationViolations(
-  exclusions: readonly CoverageExclusion[],
-  root: string,
-): string[] {
-  const violations: string[] = [];
-  const owners = exclusions.map(({ activation }) => activation.ownerRoot);
-  if (new Set(owners).size !== owners.length) violations.push("coverage exclusions must have independent owner roots");
-  for (const [index, owner] of owners.entries()) {
-    for (const other of owners.slice(index + 1)) {
-      if (owner.startsWith(`${other}/`) || other.startsWith(`${owner}/`)) {
-        violations.push(`${owner} and ${other}: coverage owner roots overlap`);
-      }
-    }
-  }
-
-  for (const exclusion of exclusions) {
-    const { ownerRoot, status } = exclusion.activation;
-    if (!exclusion.reason.trim()) violations.push(`${exclusion.pattern}: exclusion needs a reason`);
-    if (/[*?{}[\]]/.test(ownerRoot)) violations.push(`${exclusion.pattern}: ownerRoot must be an exact path, not a glob`);
-    if (ownerRoot === exclusion.pattern) violations.push(`${exclusion.pattern}: ownerRoot cannot equal its exclusion pattern`);
-    if (!exclusion.pattern.startsWith(`${ownerRoot}/`)) {
-      violations.push(`${exclusion.pattern}: exclusion must be owned beneath ownerRoot ${ownerRoot}`);
-    }
-    const ownerExists = existsSync(join(root, ownerRoot));
-    const matches = globSync(exclusion.pattern, { cwd: root });
-    if (status === "planned") {
-      if (ownerExists) violations.push(`${exclusion.pattern}: planned exclusion owner is already active`);
-      if (matches.length > 0) violations.push(`${exclusion.pattern}: planned exclusion already matches files`);
-    } else {
-      if (!ownerExists) violations.push(`${exclusion.pattern}: active exclusion owner is missing`);
-      if (matches.length === 0) violations.push(`${exclusion.pattern}: active coverage exclusion is stale`);
-    }
-  }
-  return violations;
-}
-
-function writeFixture(root: string, path: string, content: string): void {
-  const target = join(root, path);
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content);
 }
 
 describe("reviewed architecture guard manifest", () => {
@@ -381,64 +194,7 @@ describe("reviewed architecture guard manifest", () => {
     const installationFiles = gitVisibleFiles(["src/backend/storage/admission/installation"]).filter((file) => file.endsWith(".ts"));
     const firstInstallationFile = installationFiles[0];
     assert.ok(firstInstallationFile);
-    const movedCoreFiles = [
-      "src/backend/runs/commands/command-application.ts",
-      "src/backend/runs/commands/command-kernel.ts",
-      "src/backend/runs/commands/command-refusal.ts",
-      "src/backend/runs/commands/command-arms.ts",
-      "src/backend/runs/commands/command-replay.ts",
-      "src/backend/runs/commands/gate-command.ts",
-      "src/backend/runs/commands/intake-commands.ts",
-      "src/backend/runs/commands/notification-commands.ts",
-      "src/backend/runs/commands/run-command-context.ts",
-      "src/backend/runs/commands/run-lifecycle-commands.ts",
-      "src/backend/runs/commands/settings-command.ts",
-      "src/backend/runs/commands/start-command.ts",
-      "src/backend/runs/commands/worker-pool-commands.ts",
-      "src/backend/runs/commands/write-resolution-command.ts",
-      "src/backend/runs/provenance/evidence-receipt.ts",
-      "src/backend/runs/provenance/receipt-persistence.ts",
-      "src/backend/runs/lifecycle/failure-resolution.ts",
-      "src/backend/processing/providers/provider-client.ts",
-      "src/backend/runs/lifecycle/run-claim-admission.ts",
-      "src/backend/runs/lifecycle/run-fan-out.ts",
-      "src/backend/runs/lifecycle/run-record-service.ts",
-      "src/backend/runs/lifecycle/run-result.ts",
-      "src/backend/runs/settings/run-settings.ts",
-      "src/rules/runs/summary-derivation.ts",
-      "src/backend/runs/provenance/task-provenance.ts",
-      "src/backend/runs/lifecycle/terminal-authorization.ts",
-      "src/backend/runs/provenance/test-data-usage.ts",
-      "src/backend/runtime/checkpoints/checkpoint-patch.ts",
-      "src/backend/runtime/scheduling/deadline-scheduler.ts",
-      "src/backend/runtime/gates/duo-ceremony-gate.ts",
-      "src/backend/runtime/gates/gate-source-runtime.ts",
-      "src/backend/runtime/writes/receipt-derivation-binding.ts",
-      "src/backend/runtime/gates/repeat-proof.ts",
-      "src/backend/storage/sqlite/run-continuation.ts",
-      "src/backend/runtime/execution/run-executor.ts",
-      "src/backend/runtime/execution/run-execution-outcome.ts",
-      "src/backend/runtime/execution/run-execution-plan.ts",
-      "src/backend/runtime/execution/run-execution-task.ts",
-      "src/backend/runtime/execution/run-execution-walk.ts",
-      "src/backend/runtime/execution/run-execution-write.ts",
-      "src/backend/runtime/execution/run-failure.ts",
-      "src/backend/runtime/workers/worker-loop.ts",
-      "src/backend/runtime/workers/worker-sessions.ts",
-      "src/**/*recovery*.ts",
-      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
-        .map((file) => `src/backend/runtime/writes/${file}.ts`),
-      ...[
-        "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",
-        "transaction-preview", "transaction-probe", "transaction-task-steps", "write-commit", "write-failure",
-        "write-fence", "write-sequencer-ports", "write-settlement", "write-staging",
-      ].map((file) => `src/backend/runtime/writes/write-sequencer/${file}.ts`),
-      ...[
-        "activity", "authority-fold", "background-poll", "day-builder", "day-cache", "day-reads", "logs", "publications",
-        "row-evidence", "row-pipeline", "row-reads", "rows", "types", "worker-authority", "worker-cards",
-      ].map((file) => `src/backend/runs/projections/run-queue-projection/projection-${file}.ts`),
-      ...installationFiles,
-    ];
+    const movedCoreFiles = [...SAFETY_CRITICAL_FILES, ...installationFiles];
     const thresholds = vitestConfig.test?.coverage?.thresholds as Record<string, unknown> | undefined;
     assert.ok(thresholds);
     const missingFloors = (candidate: Record<string, unknown>): string[] => movedCoreFiles.filter((path) =>
@@ -577,186 +333,14 @@ describe("reviewed architecture guard manifest", () => {
     assertRejected(outer, reviewed([pin(inner, "try")]));
   });
 
-  it("distinguishes erased type dependencies from runtime cycles without relaxing layering",()=>{
-    const root=join(tmpdir(),`hrauto-runtime-cycles-${process.pid}-${Date.now()}`);
-    const target=join(root,"src/domain");mkdirSync(target,{recursive:true});
-    try {
-      for(const declaration of ['import type {B} from "./b.js";', 'import {type B} from "./b.js";', 'export type {B} from "./b.js";', 'export {type B} from "./b.js";']) {
-        writeFileSync(join(target,"a.ts"),declaration+' export const A=1;');
-        writeFileSync(join(target,"b.ts"),'import {A} from "./a.js"; export const B=A;');
-        assert.deepEqual(auditRebuildRatchetArm("import-cycles",root).violations,[]);
-      }
-      for(const declaration of ['import {B} from "./b.js";', 'import "./b.js";', 'export {B} from "./b.js";', 'export * from "./b.js";']) {
-        writeFileSync(join(target,"a.ts"),declaration+' export const A=1;');
-        assert.ok(auditRebuildRatchetArm("import-cycles",root).violations.length>0);
-      }
-    } finally {rmSync(root,{recursive:true,force:true});}
-  });
-
-  it("rejects source files without a classified root", () => {
-    const root = join(tmpdir(), `hrauto-unclassified-layers-${process.pid}-${Date.now()}`);
-    try {
-      writeFixture(root, "src/unclassified/value.ts", "export const value = true;\n");
-      writeFixture(root, "src/unclassified.ts", "export const value = true;\n");
-      assert.deepEqual([...auditRebuildRatchetArm("control-layering", root, []).violations].sort(), [
-        "unclassified.ts: unclassified source root",
-        "unclassified/value.ts: unclassified source root",
-      ]);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it("classifies backend responsibilities and refuses lower-to-higher imports",()=>{
-    const root=join(tmpdir(),`hrauto-backend-layers-${process.pid}-${Date.now()}`);
-    try {
-      writeFixture(root,"src/backend/app/boot.ts","export const boot = true;\n");
-      writeFixture(root,"src/backend/runtime/engine.ts","export const engine = true;\n");
-      writeFixture(root,"src/backend/storage/repository.ts","export const repository = true;\n");
-      writeFixture(root,"src/backend/workbooks/library.ts","export const library = true;\n");
-      writeFixture(root,"src/backend/systems/browser-shared/adapter.ts","export const adapter = true;\n");
-      writeFixture(root,"src/backend/app/worker/compose.ts","export const compose = true;\n");
-      writeFixture(root,"src/models/value.ts","export const value = true;\n");
-      writeFixture(root,"src/rules/pure.ts","export const pure = true;\n");
-      writeFixture(root,"src/workflow-kit/task.ts","export const task = true;\n");
-      writeFixture(root,"src/workflows/workflow.ts","export const workflow = true;\n");
-      writeFixture(root,"src/dashboard/view.tsx","export const view = true;\n");
-      writeFixture(root,"src/cli.ts","export const cli = true;\n");
-      assert.deepEqual(auditRebuildRatchetArm("control-layering",root,[]).violations,[]);
-      writeFixture(root,"src/backend/storage/repository.ts",'import { boot } from "../app/boot.js"; export const repository = boot;\n');
-      writeFixture(root,"src/backend/systems/browser-shared/adapter.ts",'import { engine } from "../../runtime/engine.js"; export const adapter = engine;\n');
-      writeFixture(root,"src/backend/runtime/engine.ts",'import type { compose } from "../app/worker/compose.js"; export type Engine = typeof compose;\n');
-      writeFixture(root,"src/backend/workbooks/library.ts",'import { engine } from "../runtime/engine.js"; import { compose } from "../app/worker/compose.js"; export const library = [engine, compose];\n');
-      writeFixture(root,"src/models/value.ts",'import type { engine } from "../backend/runtime/engine.js"; export type Value = typeof engine;\n');
-      writeFixture(root,"src/rules/pure.ts",'import { boot } from "../backend/app/boot.js"; export const pure = boot;\n');
-      writeFixture(root,"src/workflow-kit/task.ts",'import type { engine } from "../backend/runtime/engine.js"; export type Task = typeof engine;\n');
-      writeFixture(root,"src/backend/accounts/account-service.ts",'import { boot } from "../app/boot.js"; import { engine } from "../runtime/engine.js"; export const service = { boot, engine };\n');
-      writeFixture(root,"src/backend/misc/helper.ts","export const helper = true;\n");
-      const issues=auditRebuildRatchetArm("control-layering",root,[]).violations.join("\n");
-      assert.match(issues,/backend\/storage\/repository\.ts: layer inversion imports backend\/app\/boot\.ts/u);
-      assert.match(issues,/backend\/systems\/browser-shared\/adapter\.ts: layer inversion imports backend\/runtime\/engine\.ts/u);
-      assert.match(issues,/backend\/runtime\/engine\.ts: layer inversion imports backend\/app\/worker\/compose\.ts/u);
-      assert.match(issues,/backend\/workbooks\/library\.ts: layer inversion imports backend\/runtime\/engine\.ts/u);
-      assert.match(issues,/backend\/workbooks\/library\.ts: layer inversion imports backend\/app\/worker\/compose\.ts/u);
-      assert.match(issues,/models\/value\.ts: layer inversion imports backend\/runtime\/engine\.ts/u);
-      assert.match(issues,/rules\/pure\.ts: layer inversion imports backend\/app\/boot\.ts/u);
-      assert.match(issues,/workflow-kit\/task\.ts: layer inversion imports backend\/runtime\/engine\.ts/u);
-      assert.match(issues,/backend\/accounts\/account-service\.ts: layer inversion imports backend\/app\/boot\.ts/u);
-      assert.match(issues,/backend\/accounts\/account-service\.ts: layer inversion imports backend\/runtime\/engine\.ts/u);
-      assert.match(issues,/backend\/misc\/helper\.ts: unclassified backend responsibility/u);
-    } finally {rmSync(root,{recursive:true,force:true});}
-  });
-
-  it("ratchets exact layering import pairs and rejects stale entries", () => {
-    const root = join(tmpdir(), `hrauto-layering-ratchet-${process.pid}-${Date.now()}`);
-    const source = "models/value.ts";
-    const target = "workflow-kit/task.ts";
-    const ratchet = [[source, target]] as const;
-    const importTask = 'import type { Task } from "../workflow-kit/task.js"; export type Value = Task;\n';
-    try {
-      writeFixture(root, `src/${source}`, importTask);
-      writeFixture(root, `src/${target}`, "export type Task = string;\n");
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, []);
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, [
-        "models/value.ts: layer inversion imports workflow-kit/task.ts",
-      ]);
-      writeFixture(root, "src/models/other.ts", importTask);
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, [
-        "models/other.ts: layer inversion imports workflow-kit/task.ts",
-      ]);
-      rmSync(join(root, "src/models/other.ts"));
-      writeFixture(root, "src/workflow-kit/other.ts", "export type Task = string;\n");
-      writeFixture(root, `src/${source}`, importTask.replace("task.js", "other.js"));
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, [
-        "models/value.ts: layer inversion imports workflow-kit/other.ts",
-        "stale layering ratchet: models/value.ts -> workflow-kit/task.ts",
-      ]);
-      writeFixture(root, `src/${source}`, "export type Value = string;\n");
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, [
-        "stale layering ratchet: models/value.ts -> workflow-kit/task.ts",
-      ]);
-      rmSync(join(root, `src/${source}`));
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, ratchet).violations, [
-        "stale layering ratchet: models/value.ts -> workflow-kit/task.ts",
-      ]);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it("refuses backend imports from workflows and the dashboard, and dashboard imports from the backend", () => {
-    const root = join(tmpdir(), `hrauto-layering-direction-${process.pid}-${Date.now()}`);
-    try {
-      writeFixture(root, "src/backend/app/boot.ts", "export const boot = true;\n");
-      writeFixture(root, "src/backend/storage/repository.ts", "export const repository = true;\n");
-      writeFixture(root, "src/dashboard/view.tsx", "export const view = true;\n");
-      writeFixture(root, "src/workflows/alpha/steps/read/step.ts", "export const step = true;\n");
-      writeFixture(root, "src/workflows/alpha/tasks/drive.ts", 'import { repository } from "../../../backend/storage/repository.js"; export const drive = repository;\n');
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, []);
-      writeFixture(root, "src/workflows/alpha/steps/read/step.ts", 'import { boot } from "../../../../backend/app/boot.js"; export const step = boot;\n');
-      writeFixture(root, "src/workflows/alpha/workflow.ts", 'import type { repository } from "../../backend/storage/repository.js"; export type Workflow = typeof repository;\n');
-      writeFixture(root, "src/dashboard/view.tsx", 'import { boot } from "../backend/app/boot.js"; export const view = boot;\n');
-      writeFixture(root, "src/backend/app/boot.ts", 'import { view } from "../../dashboard/view.js"; export const boot = view;\n');
-      writeFixture(root, "src/dashboard/lazy.tsx", 'export const lazy = () => import("../backend/storage/repository.js");\n');
-      writeFixture(root, "src/dashboard/typed.tsx", 'export type Typed = typeof import("../backend/storage/repository.js").repository;\n');
-      assert.deepEqual([...auditRebuildRatchetArm("control-layering", root, [["workflows/alpha/steps/read/step.ts", "backend/app/boot.ts"]]).violations].sort(), [
-        "backend/app/boot.ts: forbidden direction imports dashboard/view.tsx",
-        "dashboard/lazy.tsx: forbidden direction imports backend/storage/repository.ts",
-        "dashboard/typed.tsx: forbidden direction imports backend/storage/repository.ts",
-        "dashboard/view.tsx: forbidden direction imports backend/app/boot.ts",
-        "stale layering ratchet: workflows/alpha/steps/read/step.ts -> backend/app/boot.ts",
-        "workflows/alpha/steps/read/step.ts: forbidden direction imports backend/app/boot.ts",
-        "workflows/alpha/workflow.ts: forbidden direction imports backend/storage/repository.ts",
-      ]);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it("pins the layering exceptions, including the approved parent-to-child workflow delegations", () => {
-    assert.deepEqual(LAYERING_RATCHET, [
-      ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
-      ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
-      ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
-      ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
-      ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
-      ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
-    ]);
-  });
-
-  it("allows only listed cross-workflow delegation imports and rejects stale entries", () => {
-    const root = join(tmpdir(), `hrauto-workflow-delegation-${process.pid}-${Date.now()}`);
-    const delegation = [["workflows/parent/workflow.ts", "workflows/child/workflow.ts"]] as const;
-    try {
-      writeFixture(root, "src/workflows/child/workflow.ts", "export const child = true;\n");
-      writeFixture(root, "src/workflows/registry.ts", 'import { child } from "./child/workflow.js"; export const registry = [child];\n');
-      writeFixture(root, "src/workflows/parent/workflow.ts", 'import { child } from "../child/workflow.js"; export const parent = child;\n');
-      writeFixture(root, "src/workflows/parent/steps/run/step.ts", 'import { parent } from "../../workflow.js"; export const step = parent;\n');
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, []);
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, [
-        "workflows/parent/workflow.ts: cross-workflow import workflows/child/workflow.ts",
-      ]);
-      writeFixture(root, "src/workflows/parent/steps/run/step.ts", 'import type { child } from "../../../child/workflow.js"; export type Step = typeof child;\n');
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, [
-        "workflows/parent/steps/run/step.ts: cross-workflow import workflows/child/workflow.ts",
-      ]);
-      writeFixture(root, "src/workflows/parent/steps/run/step.ts", "export const step = true;\n");
-      writeFixture(root, "src/workflows/parent/workflow.ts", "export const parent = true;\n");
-      assert.deepEqual(auditRebuildRatchetArm("control-layering", root, delegation).violations, [
-        "stale layering ratchet: workflows/parent/workflow.ts -> workflows/child/workflow.ts",
-      ]);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it("checks workflow, dashboard and CLI layers as dependency targets", () => {
-    for (const target of ["workflows/workflow.ts", "dashboard/view.tsx", "cli.ts"]) {
-      const root = join(tmpdir(), `hrauto-layer-target-${process.pid}-${Date.now()}`);
-      try {
-        writeFixture(root, `src/${target}`, "export type Value = string;\n");
-        writeFixture(root, "src/models/value.ts", "export type Value = string;\n");
-        assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, []);
-        writeFixture(root, "src/models/value.ts", `export type { Value } from "../${target.replace(/\.tsx?$/u, ".js")}";\n`);
-        assert.deepEqual(auditRebuildRatchetArm("control-layering", root, []).violations, [
-          `models/value.ts: layer inversion imports ${target}`,
-        ]);
-      } finally { rmSync(root, { recursive: true, force: true }); }
-    }
-  });
-
+  it("distinguishes erased type dependencies from runtime cycles without relaxing layering", runtimeCycles);
+  it("rejects source files without a classified root", unclassifiedRoots);
+  it("classifies backend responsibilities and refuses lower-to-higher imports", backendLayers);
+  it("ratchets exact layering import pairs and rejects stale entries", exactPairs);
+  it("refuses backend imports from workflows and the dashboard, and dashboard imports from the backend", forbiddenDirections);
+  it("pins the layering exceptions, including the approved parent-to-child workflow delegations", approvedDelegations);
+  it("allows only listed cross-workflow delegation imports and rejects stale entries", workflowDelegations);
+  it("checks workflow, dashboard and CLI layers as dependency targets", dependencyTargets);
   it("keeps fail-loud catch scanning semantic across multi-statement and nested handlers", () => {
     const violating = [
       "try { work(); } catch { log.warn('failed'); return []; }",

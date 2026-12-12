@@ -53,6 +53,10 @@ function runKnip(cwd: string): ReturnType<typeof parseShapeBaseline> {
   if ((result.status === 0) !== (issues.length === 0)) {
     throw new Error(`Knip exit status ${result.status} disagrees with its JSON report.`);
   }
+  return countIssues(issues);
+}
+
+function countIssues(issues: z.infer<typeof reportSchema>["issues"]) {
   const counts = new Map<string, Map<string, number>>();
   for (const { file, ...row } of issues) {
     for (const category of CATEGORIES) {
@@ -77,7 +81,6 @@ function measureDevelopment(commit: string): ReturnType<typeof runKnip> {
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, CONFIG), join(cwd, CONFIG));
 
-    // Vite and Vitest prepare build outputs under node_modules/.cache when their configs load.
     const modules = join(REPO_ROOT, "node_modules");
     mkdirSync(join(cwd, "node_modules"));
     for (const entry of readdirSync(modules)) {

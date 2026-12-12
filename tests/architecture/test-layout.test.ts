@@ -26,18 +26,22 @@ function declaresTests(path: string, content: string): boolean {
   const bindings = new Set<string>();
   const namespaces = new Set<string>();
   const registrations = new Set(["it", "test", "describe", "suite"]);
-  for (const statement of source.statements) {
+  function isRegistration(element: ts.ImportSpecifier): boolean {
+    return !element.isTypeOnly && registrations.has((element.propertyName ?? element.name).text);
+  }
+  function recordImport(statement: ts.Statement): void {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
-      || !["vitest", "node:test", "@playwright/test"].includes(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) continue;
-    const clause = statement.importClause;
-    if (statement.moduleSpecifier.text === "node:test" && clause?.name) bindings.add(clause.name.text);
-    if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) namespaces.add(clause.namedBindings.name.text);
-    if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-      for (const element of clause.namedBindings.elements) {
-        if (!element.isTypeOnly && registrations.has((element.propertyName ?? element.name).text)) bindings.add(element.name.text);
-      }
+      || !["vitest", "node:test", "@playwright/test"].includes(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) return;
+    if (statement.importClause) recordBindings(statement.importClause, statement.moduleSpecifier.text);
+  }
+  function recordBindings(clause: ts.ImportClause, moduleName: string): void {
+    if (moduleName === "node:test" && clause.name) bindings.add(clause.name.text);
+    if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) namespaces.add(clause.namedBindings.name.text);
+    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+      for (const element of clause.namedBindings.elements.filter(isRegistration)) bindings.add(element.name.text);
     }
   }
+  source.statements.forEach(recordImport);
   let declared = false;
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
@@ -59,6 +63,22 @@ function declaresTests(path: string, content: string): boolean {
   return declared;
 }
 
+function testLocation(path: string, namedSuffix: boolean) {
+  const canonical = path.endsWith(".test.ts") && !/(?:^|\/)test\.ts$/u.test(path);
+  const integration = canonical ? path.endsWith(".integration.test.ts")
+    : /\.integration\.(?:test|spec)(?:-d)?\.[^./]+$/u.test(path);
+  const suffix = integration ? ".integration.test.ts" : ".test.ts";
+  let stem = path.replace(/^tests\//u, "");
+  stem = canonical ? stem.slice(0, -suffix.length)
+    : stem.replace(/(?:\.integration)?[._-](?:tests?|spec)(?:-d)?\.[^./]+$/u, "").replace(/(^|\/)(test|spec)\.[^./]+$/u, "$1$2");
+  if (!namedSuffix) stem = stem.replace(/(^|\/)(?:test|spec)[_-]([^/]+)\.[^./]+$/u, "$1$2");
+  return { canonical, stem, suffix };
+}
+
+function isPrefixedTest(path: string, readTest: (path: string) => string): boolean {
+  return TEST_PREFIX.test(path) && (!HELPER_ROOT.test(path) || declaresTests(path, readTest(path)));
+}
+
 function testLayoutViolations(
   tests: readonly string[], tracked: readonly string[],
   readTest: (path: string) => string = (path) => readFileSync(resolve(REPO_ROOT, path), "utf8"),
@@ -68,16 +88,8 @@ function testLayoutViolations(
   const violations: string[] = [];
   for (const path of tests) {
     const namedSuffix = TEST_SUFFIX.test(path);
-    if (!namedSuffix && (!TEST_PREFIX.test(path)
-      || (HELPER_ROOT.test(path) && !declaresTests(path, readTest(path))))) continue;
-    const canonical = path.endsWith(".test.ts") && !/(?:^|\/)test\.ts$/u.test(path);
-    const integration = canonical ? path.endsWith(".integration.test.ts")
-      : /\.integration\.(?:test|spec)(?:-d)?\.[^./]+$/u.test(path);
-    const suffix = integration ? ".integration.test.ts" : ".test.ts";
-    let stem = path.replace(/^tests\//u, "");
-    stem = canonical ? stem.slice(0, -suffix.length)
-      : stem.replace(/(?:\.integration)?[._-](?:tests?|spec)(?:-d)?\.[^./]+$/u, "").replace(/(^|\/)(test|spec)\.[^./]+$/u, "$1$2");
-    if (!namedSuffix) stem = stem.replace(/(^|\/)(?:test|spec)[_-]([^/]+)\.[^./]+$/u, "$1$2");
+    if (!namedSuffix && !isPrefixedTest(path, readTest)) continue;
+    const { canonical, stem, suffix } = testLocation(path, namedSuffix);
     if (canonical && MAPPING_EXCEPTIONS.test(path)) continue;
     const module = modules.find((candidate) => matchesModule(stem, candidate));
     if (canonical && module !== undefined) continue;
@@ -107,7 +119,6 @@ function hasTwin(source: string, tests: readonly string[]): boolean {
   return tests.some((path) => path.startsWith(prefix) && TWIN_TAIL.test(path.slice(prefix.length)));
 }
 
-// Sources maps each visible src/ source file to its line count.
 function twinViolations(
   sources: ReadonlyMap<string, number>, tests: readonly string[], untwinned: Readonly<Record<string, string>>,
 ): string[] {
