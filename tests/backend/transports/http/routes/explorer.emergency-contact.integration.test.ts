@@ -59,7 +59,7 @@ it("serves PDF-start choices with OCR enabled and the filing choice unset", asyn
     ] },
     { id: "extractWithOcr", label: "Extract with OCR", initial: "true", choices: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] },
     { id: "dry-run", label: "Dry run", initial: "false", choices: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] },
-    { id: "skip-members", label: "Preview approved Emergency Contacts", initial: "run", choices: [{ value: "run", label: "Runs" }, { value: "skip", label: "Skipped" }] },
+    { id: "skip-members", label: "Save approved emergency contacts in UCPath", initial: "run", choices: [{ value: "run", label: "Runs" }, { value: "skip", label: "Skipped" }] },
   ]);
 });
 
