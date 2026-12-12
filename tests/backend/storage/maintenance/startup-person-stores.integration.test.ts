@@ -61,7 +61,7 @@ async function bootAndCountRestores(fixture: Awaited<ReturnType<typeof createBou
   } finally { closed.mockRestore(); restore.mockRestore(); }
 }
 
-async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, damage: "overflow" | "digest" | "two" | "reference" | "write" = "overflow") {
+async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, damage: "overflow" | "digest" | "two" | "reference" | "write" | "dependent" = "overflow") {
   const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
   {
@@ -70,7 +70,7 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
     writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     await backup(fixture, writer);
     writer.authority.runs.enqueue(healthy);
-    const seed = (target: typeof damaged, marker: string) => {
+    const seed = (target: typeof damaged, value: unknown) => {
       writer.authority.runs.enqueue(target);
       if (terminal) {
         const ended = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: target.envelope.runId,
@@ -79,17 +79,23 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
       }
       const run = target.envelope;
       const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
-        attempt: run.attempt, claimGeneration: target.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value: marker.repeat(300_000) },
+        attempt: run.attempt, claimGeneration: target.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value },
         descriptorVersion: run.descriptorVersion, contractFingerprint: run.contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: NOW });
       expect(checkpoint.state).toBe("inserted");
     };
-    seed(damaged, "Z");
+    seed(damaged, "Z".repeat(300_000));
+    if (damage === "dependent") {
+      const { workflow, itemId, attempt, runId } = damaged.envelope;
+      seed(runRecordOf({ seed: 895, enqueuedAt: NOW, claimGeneration: 1 }), {
+        nodeId: "crm-dates", checkpoint: { workflowId: workflow, itemId, attempt, runId, claimGeneration: damaged.claimGeneration },
+      });
+    }
     if (damage === "write") {
       const { OBSERVED_PRESENT_WRITE_INTENT } = createAuthorityAccountingTestWorld();
       expect(writer.authority.writeIntents.recordObservedPresent({ ...OBSERVED_PRESENT_WRITE_INTENT,
         workflowId: damaged.envelope.workflow, itemId: damaged.envelope.itemId }).state).toBe("recorded-observed-present");
     }
-    if (damage === "two") seed(runRecordOf({ seed: 894, enqueuedAt: NOW, claimGeneration: 1 }), "Q");
+    if (damage === "two") seed(runRecordOf({ seed: 894, enqueuedAt: NOW, claimGeneration: 1 }), "Q".repeat(300_000));
   }
   fixture.admission.release();
   fixture.machine.release();
@@ -153,7 +159,7 @@ it("keeps a damaged run on the live database and still reads a healthy run added
   } finally { await fixture.close(); }
 });
 
-it.each(["nonterminal", "two", "reference", "write"] as const)("holds unconfined checkpoint damage (%s)", async damage => {
+it.each(["nonterminal", "two", "reference", "write", "dependent"] as const)("holds unconfined checkpoint damage (%s)", async damage => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
   try {
