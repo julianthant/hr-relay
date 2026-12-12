@@ -175,7 +175,8 @@ describe("exception growth", () => {
     const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
     const entries = [...inventory.guards, ...inventory.repositoryChecks];
     const registered = entries.flatMap(entry => "ciFile" in entry && entry.ciFile ? [entry.ciFile] : []);
-    const scripts = z.record(z.string(), z.string()).parse(JSON.parse(read("package.json")).scripts);
+    const manifest = z.object({ scripts: z.record(z.string(), z.string()) });
+    const { scripts } = manifest.parse(JSON.parse(read("package.json")));
     const commands = Object.values(scripts).join("\n");
     const workflows = gitVisibleFiles([".github/workflows"]).map(read);
     assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands, workflows), []);
