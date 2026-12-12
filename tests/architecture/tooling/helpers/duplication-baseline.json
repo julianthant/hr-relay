@@ -34,7 +34,6 @@
     "tests/dashboard/client/subscriptions/subscription.phase.test.ts": 42,
     "tests/dashboard/client/subscriptions/subscription.test.ts": 42,
     "tests/dashboard/surfaces/intake/intake.test.ts": 24,
-    "tests/dashboard/surfaces/queue/queue-model.test.ts": 73,
     "tests/dashboard/surfaces/run-detail/identity/identity-ceremony.test.ts": 26,
     "tests/models/dashboard/artifacts.test.ts": 41,
     "tests/models/dashboard/run-detail.test.ts": 45,
