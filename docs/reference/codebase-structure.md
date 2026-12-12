@@ -455,6 +455,12 @@ worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
 and failures during frame changes.
 
+Under `tests/backend/systems/`, the New Kronos interpreter suite uses
+`new-kronos/driver/interpreter-locators.ts` for masked fields and locator behavior.
+UCPath keeps Person Org fixtures and page checks in `ucpath/driver/person-org-harness.ts`
+and `ucpath/driver/person-org-page-state.ts`. Its session suite uses `ucpath/session-fixture.ts`
+for browser setup and `ucpath/session-login-failures.ts` for sign-in failure cases.
+
 In `tests/backend/systems/browser-shared/`, `ucsd-sso.integration.test.ts` covers form submission
 and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-in stage discovery,
 `authenticated-application.integration.test.ts` covers final application proof, and

@@ -1,129 +1,21 @@
 import { withBrowserActionNotes, recordBrowserAction } from "../../../../../src/backend/systems/browser-shared/action-notes.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
-import { describe,it } from "vitest";
-import type {
-PersonOrgAssignmentDetails,
-PersonOrgPagePort,
-PersonOrgSearchPageOutcome,
-PersonOrgViewTogglePort,
-} from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { describe, it } from "vitest";
 import type { PersonOrgDetail } from "../../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import {
-buildLastFirstSearchNames,
-buildPersonOrgNameSearchAttempts,
-classifyPersonOrgSearchOutcome,
-deriveAssignmentDetailsFromCells,
-ensurePersonOrgViewAllExpanded,
-parsePersonOrgGridRows,
-searchPersonOrgWithPagePort,
-selectPreferredAssignmentDetails,
+  type PersonOrgPagePort,
+  type PersonOrgSearchPageOutcome,
+  buildLastFirstSearchNames,
+  buildPersonOrgNameSearchAttempts,
+  deriveAssignmentDetailsFromCells,
+  parsePersonOrgGridRows,
+  searchPersonOrgWithPagePort,
+  selectPreferredAssignmentDetails,
 } from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { assignmentDetailsToCells } from "../../../../support/fixtures/ucpath-person-org.js";
-import type { Eid } from "../../../../../src/rules/identity/ids.js";
-import { EidSchema } from "../../../../../src/rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../../../../src/rules/redaction/redaction.js";
-
-const EID_A = EidSchema.parse("10873698");
-const EID_B = EidSchema.parse("10101010");
-
-function assignment(overrides: Partial<PersonOrgAssignmentDetails> = {}): PersonOrgAssignmentDetails {
-  return {
-    emplRecord: "0",
-    effectiveDate: "08/01/2026",
-    hrStatus: "Active",
-    businessUnit: "SDCMP",
-    positionNumber: "40000000",
-    deptId: "000412",
-    department: "HOUSING/DINING/HOSPITALITY",
-    jobCode: "004921",
-    jobCodeDescription: "Dining Assistant",
-    expectedJobEndDate: "",
-    fte: "0.50",
-    emplClass: "Student",
-    ...overrides,
-  };
-}
-
-function detail(
-  observedEid: Eid,
-  displayedName: string,
-  overrides: Partial<PersonOrgAssignmentDetails> = {},
-): PersonOrgDetail {
-  return {
-    observedEid,
-    displayedName,
-    instances: [{
-      cells: [[...assignmentDetailsToCells(assignment(overrides))]],
-      dates: { startDate: "", terminationDate: "", terminationReason: "" },
-    }],
-    employmentInstances: "already-complete",
-  };
-}
-
-function pageHarness(input: Readonly<{
-  outcomes: readonly PersonOrgSearchPageOutcome[];
-  details?: Readonly<Record<number, PersonOrgDetail>>;
-}>): Readonly<{
-  port: PersonOrgPagePort;
-  calls: readonly string[];
-}> {
-  const outcomes = [...input.outcomes];
-  const calls: string[] = [];
-  let rows: readonly import("../../../../../src/backend/systems/ucpath/driver/person-org-operation.js").PersonOrgResultGridRow[] = [];
-  return {
-    calls,
-    port: {
-      async search(query) {
-        calls.push(query.kind === "by-eid"
-          ? `eid:${query.eid}`
-          : `name:${query.lastName},${query.givenName}`);
-        const outcome = outcomes.shift();
-        if (outcome === undefined) throw new Error("fixture has no queued Person Org outcome");
-        if (outcome.kind === "grid") rows = outcome.rows;
-        return outcome;
-      },
-      async drill(rowIndex) {
-        calls.push(`drill:${String(rowIndex)}`);
-        const value = input.details?.[rowIndex];
-        if (value === undefined) throw new Error(`fixture drill ${String(rowIndex)} failed`);
-        return value;
-      },
-      async returnToResults() {
-        calls.push("return");
-        return rows;
-      },
-    },
-  };
-}
-
-function viewToggleHarness(input: Readonly<{
-  count?: number;
-  text: string;
-  href: string | null;
-  afterText?: string;
-  clickError?: Error;
-  waitError?: Error;
-}>): Readonly<{ port: PersonOrgViewTogglePort; clicks: readonly string[] }> {
-  let text = input.text;
-  const clicks: string[] = [];
-  return {
-    clicks,
-    port: {
-      count: async () => input.count ?? 1,
-      readText: async () => text,
-      readHref: async () => input.href,
-      async click() {
-        clicks.push("click");
-        if (input.clickError !== undefined) throw input.clickError;
-        if (input.afterText !== undefined) text = input.afterText;
-      },
-      async waitForExpanded() {
-        if (input.waitError !== undefined) throw input.waitError;
-      },
-    },
-  };
-}
+import { EID_A, EID_B, assignment, detail, pageHarness } from "./person-org-harness.js";
+import * as pageState from "./person-org-page-state.js";
 
 describe("strict UCPath Person Org operation", () => {
   it("does not publish search results or drill after the awaited search revokes the session", async () => {
@@ -151,132 +43,13 @@ describe("strict UCPath Person Org operation", () => {
     assert.deepEqual(stalePublications, []);
   });
 
-  it("expands enabled View All and accepts only verified complete toggle states", async () => {
-    const enabled = viewToggleHarness({
-      text: "View All",
-      href: "javascript:submitAction_win0(document.win0,'grid');",
-      afterText: "View 100",
-    });
-    await ensurePersonOrgViewAllExpanded(enabled.port, "results");
-    assert.deepEqual(enabled.clicks, ["click"]);
+  it("expands enabled View All and accepts only verified complete toggle states", pageState.expandViewAll);
 
-    const disabledComplete = viewToggleHarness({ text: "View All", href: null });
-    await ensurePersonOrgViewAllExpanded(disabledComplete.port, "results");
-    assert.deepEqual(disabledComplete.clicks, []);
+  it("fails loud when pagination is absent, ambiguous, stuck, malformed, or unclickable", pageState.rejectInvalidPagination);
 
-    const toggledComplete = viewToggleHarness({
-      text: "View 10",
-      href: "javascript:submitAction_win0(document.win0,'grid');",
-    });
-    await ensurePersonOrgViewAllExpanded(toggledComplete.port, "employment");
-    assert.deepEqual(toggledComplete.clicks, []);
-  });
+  it("cannot choose a visible assignment until hidden Employment Instances are expanded", pageState.expandEmploymentInstances);
 
-  it("fails loud when pagination is absent, ambiguous, stuck, malformed, or unclickable", async () => {
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(
-        viewToggleHarness({ count: 0, text: "View All", href: null }).port,
-        "results",
-      ),
-      /exactly one View All state control; found 0/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(
-        viewToggleHarness({ count: 2, text: "View All", href: null }).port,
-        "results",
-      ),
-      /found 2/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(
-        viewToggleHarness({ text: "Unknown", href: null }).port,
-        "results",
-      ),
-      /unknown View All state/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(
-        viewToggleHarness({ text: "View All", href: "https://example.invalid/not-peoplesoft" }).port,
-        "results",
-      ),
-      /unexpected href/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(
-        viewToggleHarness({ text: "View 100", href: null }).port,
-        "results",
-      ),
-      /unexpected href/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(viewToggleHarness({
-        text: "View All",
-        href: "javascript:submitAction_win0(document.win0,'grid');",
-      }).port, "results"),
-      /did not transition/,
-    );
-    await assert.rejects(
-      ensurePersonOrgViewAllExpanded(viewToggleHarness({
-        text: "View All",
-        href: "javascript:submitAction_win0(document.win0,'grid');",
-        clickError: new Error("expansion failed"),
-      }).port, "results"),
-      /expansion failed/,
-    );
-  });
-
-  it("cannot choose a visible assignment until hidden Employment Instances are expanded", async () => {
-    let assignments = [assignment({ emplRecord: "0", department: "CHEMISTRY" })];
-    const toggle = viewToggleHarness({
-      text: "View All",
-      href: "javascript:submitAction_win0(document.win0,'employment');",
-      afterText: "View 1",
-    });
-    const port: PersonOrgViewTogglePort = {
-      ...toggle.port,
-      async click() {
-        await toggle.port.click();
-        assignments = [...assignments, assignment({ emplRecord: "9" })];
-      },
-    };
-    await ensurePersonOrgViewAllExpanded(port, "employment");
-    assert.equal(selectPreferredAssignmentDetails(assignments).emplRecord, "9");
-  });
-
-  it("cannot falsely resolve a visible result while View All hides another candidate", async () => {
-    let rows = parsePersonOrgGridRows([
-      [EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith"],
-    ]);
-    const toggle = viewToggleHarness({
-      text: "View All",
-      href: "javascript:submitAction_win0(document.win0,'results');",
-      afterText: "View 100",
-    });
-    const port: PersonOrgViewTogglePort = {
-      ...toggle.port,
-      async click() {
-        await toggle.port.click();
-        rows = parsePersonOrgGridRows([
-          [EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith"],
-          [EID_B, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith"],
-        ]);
-      },
-    };
-    await ensurePersonOrgViewAllExpanded(port, "results");
-    const harness = pageHarness({
-      outcomes: [{ kind: "grid", rows }],
-      details: {
-        0: detail(EID_A, "John Smith"),
-        1: detail(EID_B, "John Smith"),
-      },
-    });
-    const output = await searchPersonOrgWithPagePort(() => undefined, harness.port, {
-      kind: "by-name",
-      name: "Smith, John",
-      keepNonHdh: true,
-    });
-    assert.equal(output.selection.status, "ambiguous");
-  });
+  it("cannot falsely resolve a visible result while View All hides another candidate", pageState.expandSearchResults);
 
   it("ports the legacy outer normalization and inner name-attempt ordering", () => {
     assert.deepEqual(buildLastFirstSearchNames("John M Smith"), [
@@ -585,65 +358,7 @@ describe("strict UCPath Person Org operation", () => {
   });
 
 
-  it("reads the criteria banner as a list marker, never as a verdict", () => {
+  it("reads the criteria banner as a list marker, never as a verdict", pageState.classifyCriteriaBanner);
 
-    assert.deepEqual(
-      classifyPersonOrgSearchOutcome({
-        bannerVisible: true,
-        detailVisible: false,
-        gridVisible: true,
-        bannerText: "4 results   -   Last Name \"Ezeunala\"   Name \"Chim\"",
-      }),
-      { kind: "grid" },
-    );
-    assert.deepEqual(
-      classifyPersonOrgSearchOutcome({
-        bannerVisible: false, detailVisible: false, gridVisible: true, bannerText: undefined,
-      }),
-      { kind: "grid" },
-    );
-    assert.deepEqual(
-      classifyPersonOrgSearchOutcome({
-        bannerVisible: true,
-        detailVisible: false,
-        gridVisible: false,
-        bannerText: "No matching values were found",
-      }),
-      { kind: "not-found", marker: "No matching values were found" },
-    );
-    assert.deepEqual(
-      classifyPersonOrgSearchOutcome({
-        bannerVisible: false, detailVisible: true, gridVisible: false, bannerText: undefined,
-      }),
-      { kind: "detail" },
-    );
-  });
-
-  it("refuses every page shape it cannot name, and never calls a count 'nobody matched'", () => {
-
-    assert.throws(
-      () => classifyPersonOrgSearchOutcome({
-        bannerVisible: true, detailVisible: false, gridVisible: false, bannerText: "4 results",
-      }),
-      /only "No matching values were found" means nobody matched/,
-    );
-    assert.throws(
-      () => classifyPersonOrgSearchOutcome({
-        bannerVisible: false, detailVisible: true, gridVisible: true, bannerText: undefined,
-      }),
-      /cannot be both/,
-    );
-    assert.throws(
-      () => classifyPersonOrgSearchOutcome({
-        bannerVisible: false, detailVisible: false, gridVisible: false, bannerText: undefined,
-      }),
-      /cannot say what the page is/,
-    );
-    assert.throws(
-      () => classifyPersonOrgSearchOutcome({
-        bannerVisible: true, detailVisible: false, gridVisible: false, bannerText: undefined,
-      }),
-      /rendered no text/,
-    );
-  });
+  it("refuses every page shape it cannot name, and never calls a count 'nobody matched'", pageState.rejectUnknownPageShapes);
 });
