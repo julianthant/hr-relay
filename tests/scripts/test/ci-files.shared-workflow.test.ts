@@ -248,9 +248,9 @@ describe("separate event and admitted proof workflows", () => {
     for (const project of ["unit", "integration"] as const) {
       const pinned = all.filter(file => file.endsWith(".integration.test.ts") === (project === "integration"));
       const listed = [`tests/portable${project === "integration" ? ".integration" : ""}.test.ts`, ...pinned];
-      expect(selectCiFiles(listed, project, "ubuntu", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());
+      expect(selectCiFiles(listed, project, "ubuntu", { job: 1, jobs: 1, durations: {} })).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());
       const [storage, ...otherGroups] = (["storage", "native", "serial"] as const).map(group => native.flatMap(({ shard, shards }) =>
-        selectCiFiles(listed, project, group, shard, shards, {})));
+        selectCiFiles(listed, project, group, { job: shard, jobs: shards, durations: {} })));
       expect([storage, ...otherGroups].flat().sort()).toEqual(pinned.sort());
       if (project === "integration") expect(storage).toEqual(expect.arrayContaining(["copy-signin", "seed-copy"]
         .map(name => `tests/scripts/profiles/${name}.integration.test.ts`)));
