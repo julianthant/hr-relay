@@ -21,7 +21,7 @@ export function createReadPreparer({ DatabaseSync, constants }: Pick<SQLite, "Da
   return (database: DatabaseSync, sql: string) => withReadTables(database, constants, () => prepare.call(database, sql));
 }
 
-export function observeReceiptReads(sqlite: SQLite) {
+function observeReceiptStatements(sqlite: SQLite) {
   const { DatabaseSync, StatementSync } = sqlite;
   const prepareRead = createReadPreparer(sqlite);
   const tags = observeIndirectReads(sqlite, prepareRead);
@@ -38,6 +38,12 @@ export function observeReceiptReads(sqlite: SQLite) {
   const get = vi.spyOn(StatementSync.prototype, "get");
   const iterate = vi.spyOn(StatementSync.prototype, "iterate");
   const run = vi.spyOn(StatementSync.prototype, "run");
+  return { tags, decoded, results, receipts, spy, all, get, iterate, run };
+}
+
+export function observeReceiptReads(sqlite: SQLite) {
+  const { StatementSync } = sqlite;
+  const { tags, decoded, results, receipts, spy, all, get, iterate, run } = observeReceiptStatements(sqlite);
   return {
     check(runId: string, version: number) {
       for (const { tables } of tags.reads) {
