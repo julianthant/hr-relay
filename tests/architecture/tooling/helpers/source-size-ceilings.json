@@ -59,7 +59,7 @@
     "src/backend/runtime/writes/receipt-derivation-binding.ts": 460,
     "src/backend/runtime/writes/write-resolution-binding.ts": 479,
     "src/backend/storage/admission/lifetime-lock.ts": 396,
-    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 663,
+    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 655,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
     "src/backend/storage/browser-roots.ts": 528,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1632,
