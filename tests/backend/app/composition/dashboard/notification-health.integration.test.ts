@@ -379,10 +379,8 @@ describe("canonical notification producers", () => {
       expect(reading.leaseExpired).toBe(true);
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5], [5, undefined], [5, 5]]);
       expect(inspect).toHaveBeenCalledTimes(0);
-      if (stale) {
-        for (const result of keys.mock.results) {
-          if (result.type === "return") Object.assign(result.value, opening);
-        }
+      for (const result of keys.mock.results) {
+        if (stale && result.type === "return") Object.assign(result.value, opening);
       }
       keys.mockRestore();
       expect((await read()).leaseExpired).toBe(true);
