@@ -7,6 +7,14 @@ import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
 
+it("keeps mutable Queue state and direct publication off the projection instance", async () => {
+  const world = await makeWorld();
+  try {
+    assert.equal("projection" in world.projection, false);
+    assert.equal("publish" in world.projection, false);
+  } finally { await world.dispose(); }
+});
+
 describe("session origin projection", () => {
   it.each([
     { name: "grouped Lookup root", workflow: "person-lookup", grouped: true, shape: "single", itemScope: "session", layout: "batch" },
@@ -103,7 +111,6 @@ describe("batch presentation publication", () => {
       for (const change of w.changes) {
         if (change.kind === "patch") wire = applyDashboardDayPatch(wire, change.patch);
         else if (change.kind === "snapshot") wire = w.projection.buildDashboardDayWire(PROJECTION_DAY);
-        // Every intermediate client state must render, not merely the final snapshot.
         assert.doesNotThrow(() => queueBatches(wire.queueSurfaces));
       }
       assert.deepEqual(w.changes.map((change) => change.kind), trigger === "span" ? ["runs", "snapshot"] : ["snapshot"]);
