@@ -501,7 +501,6 @@
     "src/dashboard/surfaces/notifications/notifications-view-model.ts": 1,
     "src/dashboard/surfaces/run-detail/identity/identity-ceremony.ts": 1,
     "src/dashboard/surfaces/run-detail/logs-model.ts": 2,
-    "src/dashboard/surfaces/run-detail/logs/ucpath-found-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-checks-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 2,

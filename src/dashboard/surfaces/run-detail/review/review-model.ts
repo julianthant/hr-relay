@@ -11,7 +11,7 @@ import type { ReviewField, ReviewRecordView, ReviewSourcePage } from "./review-r
 const IDENTITY_HOLD_LABELS = { "lookup-failed": "Lookup failed", "not-looked-up": "Not looked up", "no-match": "No UCPath match", "multiple-matches": "Several UCPath matches",
   "name-differs": "Name differs from UCPath", "eid-differs": "EID differs from UCPath", "awaiting-assertion": "Not confirmed yet" } as const;
 
-type OcrReview = NonNullable<ReviewPage["ocr"]>;
+type OcrReview = ReviewPage extends { readonly ocr?: infer Review } ? NonNullable<Review> : never;
 type Revision = OcrReview["revision"];
 type RevisionRecord = Revision["records"][number];
 type SeedRecord = Revision["seed"]["review"]["records"][number];

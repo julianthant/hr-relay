@@ -3,8 +3,9 @@ import type { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js
 import type { RecordReviewActions, RecordReviewCard, ReviewRecordView } from "./review-record-model.js";
 
 export type OcrEditor = ReturnType<typeof useOcrReviewEditor>;
+type OcrReview = (ReviewPage extends { readonly ocr?: infer Review } ? Review : never) | undefined;
 
-export function approvalSummary(review: ReviewPage["ocr"], includes: Readonly<Record<string, boolean>>) {
+export function approvalSummary(review: OcrReview, includes: Readonly<Record<string, boolean>>) {
   const selected = review?.revision.records.filter(record => includes[record.recordId] ?? !record.discarded);
   const ready = selected?.filter(record => record.assertedEid !== null && record.fields.blockingPaths.length === 0).length ?? 0;
   return { selectedCount: ready, error: ready !== selected?.length ? "Resolve the selected records before approval." : undefined };
@@ -16,7 +17,7 @@ function changeRecord(resource: OcrEditor, cards: readonly RecordReviewCard[], r
   else resource.include([{ id: record.id, selected: record.selected }]);
 }
 
-export function reviewActions(resource: OcrEditor, cards: readonly RecordReviewCard[], review: ReviewPage["ocr"]): RecordReviewActions {
+export function reviewActions(resource: OcrEditor, cards: readonly RecordReviewCard[], review: OcrReview): RecordReviewActions {
   return {
     onEditField: resource.edit, onCommit: resource.flush, onChange: record => changeRecord(resource, cards, record),
     onApprove: review?.approval === undefined ? undefined : resource.approve,

@@ -47,6 +47,19 @@ function FoundExtraActions({ absent, locked, onNotSubmitted, onCheckAgain }: { a
   </>;
 }
 
+function submittedRow(found: FoundPresentation | undefined, selected: string): FoundUcpathTransaction | undefined {
+  const row = found?.rows.find(candidate => candidate.transactionNumber === selected);
+  return found?.authoritative === true && row?.match === "exact" && row.detailVerified ? row : undefined;
+}
+
+function lookupDecision(transaction: string): UcpathFoundDecision {
+  const transactionNumber = transaction.trim();
+  return transactionNumber ? { kind: "check-again", transactionNumber } : { kind: "check-again" };
+}
+
+const isBusy = (presentation: UcpathFoundPresentation) => presentation.state === "checking" || presentation.state === "loading";
+const needsLookup = (found: FoundPresentation | undefined, uncertain: boolean) => !found || uncertain || !found.rows.some(exactVerified);
+
 export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision }: {
   attemptLabel: string;
   presentation: UcpathFoundPresentation;
@@ -55,22 +68,20 @@ export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision
   const [selected, setSelected] = useState("");
   const [transaction, setTransaction] = useState("");
   const found = presentation.state === "found" ? presentation : undefined;
-  const row = found?.rows.find(candidate => candidate.transactionNumber === selected);
-  const submitted = found?.authoritative === true && row?.match === "exact" && row.detailVerified;
+  const row = submittedRow(found, selected);
   const absent = isAbsent(found);
   const uncertain = isUncertain(found);
-  const busy = presentation.state === "checking" || presentation.state === "loading";
+  const busy = isBusy(presentation);
   const locked = busy || !onDecision;
-  const showLookup = !found || uncertain || !found.rows.some(exactVerified);
-  const checkAgain = () => onDecision?.({ kind: "check-again", ...(transaction.trim() ? { transactionNumber: transaction.trim() } : {}) });
+  const checkAgain = () => onDecision?.(lookupDecision(transaction));
   return <div className="flex min-w-0 flex-col gap-3" aria-label="UCPath found transactions">
     <DecisionCard title="Did this submit reach UCPath?" context={`${attemptLabel}. Relay won’t submit it again.`}
-      confirm={{ label: submitted && row ? `Submitted as ${row.transactionNumber}` : "Submitted", disabled: !submitted || locked,
+      confirm={{ label: row ? `Submitted as ${row.transactionNumber}` : "Submitted", disabled: !row || locked,
         extra: <FoundExtraActions absent={absent} locked={locked} onNotSubmitted={() => onDecision?.({ kind: "not-submitted" })} onCheckAgain={checkAgain} /> }}
-      onConfirm={() => { if (row && submitted) onDecision?.({ kind: "submitted", transactionNumber: row.transactionNumber }); }}>
+      onConfirm={() => { if (row) onDecision?.({ kind: "submitted", transactionNumber: row.transactionNumber }); }}>
       <FoundStatus presentation={presentation} busy={busy} />
       {found && <FoundDetails found={found} uncertain={uncertain} selected={selected} readOnly={!onDecision} onSelect={setSelected} />}
-      {showLookup && <LookupForm locked={locked} transaction={transaction} onChange={setTransaction} onLookup={checkAgain} />}
+      {needsLookup(found, uncertain) && <LookupForm locked={locked} transaction={transaction} onChange={setTransaction} onLookup={checkAgain} />}
     </DecisionCard>
   </div>;
 }
