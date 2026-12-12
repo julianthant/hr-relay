@@ -42,7 +42,6 @@ function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, fil
   }
   let unlock: (() => void) | undefined;
   try {
-    // Windows locks one byte past the spool cap so ordinary reads can proceed.
     if (process.platform === "win32") unlock = lockWindowsFileDescriptor(fd, MAX_BYTES + 1);
     else if (!(flock ??= loadFlock())(fd)) throw new Error("boot-log-file-lock-failed");
     const file = descriptorStatus(fd), named = fileStatus(path, true);
