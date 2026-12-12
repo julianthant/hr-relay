@@ -867,9 +867,15 @@ to require retired durable work. Future Pause/Resume behavior must retain the la
 crash recovery fails interrupted work with rerun from that step and preserves mid-submit uncertainty.
 A changed source fails with `source-changed: re-plan upgrade`. Startup completes automatic repair and upgrade through their stopped storage owners before ordinary admission.
 
-Startup repair restores a person's database from the newest verified backup only when SQLite itself
-reports damage: the file is not a database, `PRAGMA integrity_check` is not `ok`, or reads fail with
-`SQLITE_CORRUPT`. An exactly missing `run_search` projection is recreated from the current DDL and
+Startup repair tries the newest verified backup when a person's database is missing or SQLite
+reports corruption opening the database or reading its catalog or profile metadata. Restore
+admission still requires the source's identity and current write evidence. If the file is missing
+or that proof is unreadable, startup holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED`.
+A missing file with SQLite companions also holds the person. Once the catalog and profile
+metadata are readable, later SQLite corruption or a failed `PRAGMA integrity_check` holds the
+person with the same code and keeps the database in place.
+
+An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
 unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A record that fails its strict
 parse, or a layout, invariant or foreign-key mismatch over intact SQLite, is version skew

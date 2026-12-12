@@ -65,7 +65,9 @@ selected BFF routes and stream handling, or smoke tests, fixtures, helpers and b
 Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
 shards. On task pushes, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
 Other Markdown-only changes skip the test suites. The `development` result verifies successful
-selected shards, exactly skipped omitted work and all mandatory checks.
+selected shards, exactly skipped omitted work and all mandatory checks. On task pushes, the
+`development` result also requires the Ubuntu [red-on-base proof](../reference/guards-and-tests.md#ci-scheduling).
+A failed, cancelled or missing proof blocks the task gate.
 
 Task pushes and non-Task development pull requests also run the `docs` job: `npm run docs:check`
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
