@@ -8,7 +8,7 @@ export type SearchRenderVerdict = "results" | "hydrating" | "absent";
 const UNINTERPOLATED_BINDING = "{{";
 
 export function slatRenderComplete(slat: SlatRenderFact): boolean {
-  return slat.cardRendered && slat.label.length > 0 && !slat.label.includes(UNINTERPOLATED_BINDING);
+  return slat.cardRendered && slat.label.trim().length > 0 && !slat.label.includes(UNINTERPOLATED_BINDING);
 }
 
 export function judgeSearchRender(slats: readonly SlatRenderFact[]): SearchRenderVerdict {
