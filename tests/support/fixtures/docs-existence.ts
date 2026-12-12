@@ -95,6 +95,16 @@ export const discoveryMap = [
   "`helpers/runner-source-discovery.ts` checks the closure.",
 ].join("\n");
 export const diagnosticsMap = backendRow("`logs/diagnostics/`", "Diagnostic capture and retention.");
+export const rolloutSections = ["", "### Steps\n", "Paths relative to `src/`.\n"].map((context) => {
+  const original = "Run `plan.ts` before import.";
+  const current = `## Current rollout\n${context}`;
+  const history = `## Historical rollout\n${context}${original}`;
+  return {
+    base: current + original,
+    unchanged: `${current}${original}\n${history}`,
+    corrected: current + "Run `plan.ts` after import.\n" + history,
+  };
+});
 export const planSections = [
   "## A", "Paths relative to `src/a/`.", "Run `plan.ts`.",
   "## B", "Paths relative to `src/b/`.", "Run `plan.ts`.",

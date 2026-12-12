@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   compose, corrected, dashboardMap, diagnosticsMap, discovery, discoveryMap, discoveryText,
-  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, planSections, stale, upgrade,
+  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, planSections, rolloutSections, stale, upgrade,
 } from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
@@ -174,6 +174,24 @@ describe("names:check draft documentation impact", () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`${MAP_PAGE}:7: ${folder}/ changed`);
       expect(result.stderr).toContain(`${linked}:1: ${folder}/ changed`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(rolloutSections)("distinguishes rollout headings with shared context %#", ({ base, unchanged, corrected }) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-rollout-"));
+    try {
+      prepare(root, base, "", "src/plan.ts");
+      writeFileSync(join(root, "src/plan.ts"), "export {};");
+      writeFileSync(join(root, MAP_PAGE), unchanged);
+      git(root, ["commit", "-qam", "add historical rollout"]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr.match(/src\/plan\.ts changed/gu)).toHaveLength(1);
+      writeFileSync(join(root, MAP_PAGE), corrected);
+      git(root, ["commit", "-qam", "correct current rollout"]);
+      expect(checkDraft(root, "").status).toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
