@@ -77,7 +77,7 @@ describe("exception growth", () => {
   it.each([
     ["workflow-kit/no-workflow-id-branches.test.ts", 'const ALLOWED_SITES = [{ path: "a", workflowIds: ITEMS, reason: "ok" }];'],
     ["rules/separations-exports.test.ts", 'const FROZEN_UNUSED_EXPORTS = { "a": ITEMS } as const;'],
-    ["tooling/helpers/module-interfaces.json", '{"frozenReexportFiles":[],"modules":[{"folder":"a","privateImporters":ITEMS,"frozenImports":[]}]}'],
+    ["tooling/helpers/module-interfaces.json", '{"frozenReexportFiles":[],"modules":[{"folder":"a","private":["a/item.ts"],"privateImporters":ITEMS,"frozenImports":[]}]}'],
   ])("tracks each owner and member in %s", (file, template) => {
     const path = "tests/architecture/" + file;
     const one = template.replace("ITEMS", '["first"]');
@@ -86,6 +86,21 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(path, one, one.replace("first", "second"), []).length, 1);
     assert.equal(auditGrowth(path, one, one.replace('"a"', '"b"'), []).length, 1);
     assert.deepEqual(auditGrowth(path, both, one, []), []);
+  });
+
+  it("tracks caller transfers between private targets and folder-wide access", () => {
+    const path = helpers + "module-interfaces.json";
+    const row = (target: string, privateImporters?: string[]) => ({
+      folder: "src", private: [target], privateImporters, frozenImports: [],
+    });
+    const manifest = (first?: string[], second = ["b.ts"]) => JSON.stringify({
+      frozenReexportFiles: [],
+      modules: [row("src/installation/**", first), row("src/flat-worker-custody.ts", second)],
+    });
+    const before = manifest(["a.ts", "caller.ts"]);
+    assert.equal(auditGrowth(path, before, manifest(["a.ts"], ["b.ts", "caller.ts"]), []).length, 1);
+    assert.equal(auditGrowth(path, before, manifest(), []).length, 1);
+    assert.deepEqual(auditGrowth(path, before, manifest(["a.ts"]), []), []);
   });
 
   it.each([
@@ -114,6 +129,28 @@ describe("exception growth", () => {
     assert.deepEqual(auditInventory(files, guards, command), []);
     assert.deepEqual(auditInventory(files, [], command).sort(), guards.sort());
     assert.deepEqual(auditInventory(files, guards, command + "\nnode scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
+  });
+
+  it("resolves workflow entry points without registering comments, filters or command arguments", () => {
+    const workflow = [
+      "on: { push: { paths: [scripts/ci/filter.ts] } }",
+      "# node scripts/ci/comment.ts",
+      "jobs:",
+      "  audit:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - working-directory: scripts/ci",
+      "        run: node check.ts",
+      "      - run: echo scripts/ci/helper.ts",
+      "      - uses: actions/github-script@v9",
+      "        with:",
+      "          script: |",
+      '            await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/full-run.ts`);',
+    ].join("\n");
+    const guards = ["scripts/ci/check.ts", "scripts/ci/full-run.ts"];
+    const files = [...guards, "scripts/ci/filter.ts", "scripts/ci/comment.ts", "scripts/ci/helper.ts"];
+    assert.deepEqual(auditInventory(files, [], "", [workflow]), guards);
+    assert.deepEqual(auditInventory(files, guards, "", [workflow]), []);
   });
 
   it.each([
