@@ -216,12 +216,14 @@ describe("the run panel read", () => {
       const observed = () => timeline.page({ after: 0, limit: 100, runId, spanTypes: ["data.observed"] });
       try {
         logs.apply(captured.mutations.splice(0));
-        const lane = createComposedDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["navigation", "model"] });
+        const lane = createComposedDashboardReadHost({ admission: profile.admission, database, clock, start: "parallel", lanes: ["navigation", "model"] });
         try {
+          await lane.ready;
           const deps = { ...fixture.deps, operatorName: () => "Fixture operator" };
           bindRunDetailReadLane(deps, lane, runDetailLane);
           const signal = new AbortController().signal;
           const before = await readRunPanel(deps, runId, signal);
+          assert.ok(lane.model?.body(`run-panel:${runId}`));
           assert.ok(before.logs.rows?.some(row => row.kind === "observed"));
           assert.equal(before.logsPosition, timeline.highWaterMark());
           assert.equal(observed().length, 1);

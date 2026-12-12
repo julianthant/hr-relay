@@ -15,7 +15,7 @@ import * as streams from "../../../../../src/backend/transports/http/subscriptio
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import * as modelBodies from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
@@ -48,28 +48,26 @@ afterEach(cleanup);
 const dashboard = createDashboardPortTestWorld(() => vi.restoreAllMocks(), releaseAdmissionFixtures);
 afterEach(dashboard.cleanup);
 
-it("serves run routes and the stream panel through the composed navigation lane", async () => {
+it("serves run routes and the stream panel through the composed read model and navigation lane", async () => {
   const { readRunDetail, readRunSection, readRunSectionBody } = runDetails;
   const composed: runDetails.RunDetailQueryDeps[] = [];
-  const holdFirstBatch = Promise.withResolvers<() => void>();
+  const holdFirstBatch = Promise.withResolvers<void>();
+  const releaseFirstBatch = Promise.withResolvers<void>();
   let batchReads = 0;
+  const open = modelBodies.openRunBodies;
+  vi.spyOn(modelBodies, "openRunBodies").mockImplementation(async (...args) => {
+    if (args[1].kind === "panels") {
+      if (++batchReads === 1) {
+        holdFirstBatch.resolve();
+        await releaseFirstBatch.promise;
+      } else releaseFirstBatch.resolve();
+    }
+    return open(...args);
+  });
   const compose = writeSafety.composeWriteSafety;
   vi.spyOn(writeSafety, "composeWriteSafety").mockImplementation(input => {
-    const { readLanes } = input;
-    assert.ok(readLanes);
-    const observed: DashboardReadLanes = { ...readLanes, read(definition, args, options) {
-      if (options?.slot?.slot.startsWith("run-panels:") === true) {
-        if (++batchReads === 1) return new Promise((resolve, reject) => {
-          holdFirstBatch.resolve(() => { void readLanes.read(definition, args, options).then(resolve, reject); });
-        });
-        if (batchReads === 2) return holdFirstBatch.promise.then(dispatch => {
-          dispatch();
-          return readLanes.read(definition, args, options);
-        });
-      }
-      return readLanes.read(definition, args, options);
-    } };
-    const deps = compose({ ...input, readLanes: observed });
+    assert.ok(input.readLanes?.model);
+    const deps = compose(input);
     composed.push(deps.runDetailDeps);
     return deps;
   });
@@ -196,7 +194,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
       const init = { headers: { "x-relay-tab": randomUUID() } };
       const first = fetch(`${url}${runId},${canary.envelope.runId}`, init);
       const received = await Promise.race([holdFirstBatch.promise.then(() => true), first.then(() => false)]);
-      assert.ok(received, "one read reaches the batch slot");
+      assert.ok(received, "one batch reaches the model");
       const latest = await fetch(`${url}${canary.envelope.runId},${runId}`, init);
       assert.equal(latest.status, 200);
       const body = await latest.text();

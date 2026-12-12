@@ -52,6 +52,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     await Promise.all([logs.ready, lanes.ready]);
     await readRunPanel(detail, runId, new AbortController().signal);
 
+    assert.ok(lanes.model?.body(`run-panel:${runId}`));
     let drop = false, dropped = 0, panelReads = 0;
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: { describeRefusal: failureStatus,

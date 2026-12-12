@@ -89,13 +89,16 @@ it.each(["run-detail", "run-panel"] as const)("refreshes the open %s for each de
 });
 
 it("rejects a run open at the caller deadline while rebuilding", async () => {
-  const { model, root } = world();
+  const { model, root, settle } = world();
   const controller = new AbortController();
   const key = `run-detail:${root.envelope.runId}` as const;
   const pending = model.open(key, controller.signal);
   controller.abort();
   await expect(pending).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
   expect(model.body(key)).toBeUndefined();
+  const retry = model.open(key, new AbortController().signal);
+  settle();
+  expect(JSON.parse(await retry)).toMatchObject({ versions: [1, 1, 1], through: 0 });
 });
 
 
