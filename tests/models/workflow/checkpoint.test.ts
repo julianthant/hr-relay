@@ -31,7 +31,6 @@ const EXPECTATION = CheckpointExpectationSchema.parse({
   outputSchemaHash: HASH_C,
 });
 
-/** Overrides are plain values; the schema does the branding, as storage would. */
 function checkpoint(overrides: Readonly<Record<string, unknown>> = {}): RunCheckpointRecord {
   return RunCheckpointRecordSchema.parse({
     workflowId: "fixture-graph",
@@ -86,7 +85,6 @@ describe("run checkpoints", () => {
     const missing = loadCheckpoint(undefined, EXPECTATION, OUTPUT);
     assert.equal(missing.found, false);
     assert.equal(missing.found === false && missing.reason, "no-checkpoint");
-    // There is no shape here a `?? {}` could produce.
     assert.equal(Object.hasOwn(missing, "output"), false);
   });
 
@@ -155,8 +153,6 @@ describe("run checkpoints", () => {
   });
 
   it("passes trivially when no commit is scheduled in this run", () => {
-    // person-lookup's own case: a stale read is safe-but-refusable only where a
-    // write can consume it, so a run with no commit sink has no freshness sink.
     assert.deepEqual(auditCheckpointFreshness(walkInput({
       scheduled: [],
       replayed: [{
@@ -172,7 +168,6 @@ describe("run checkpoints", () => {
     const derived = FactProvenanceSchema.parse({
       path: ContractFieldPathSchema.parse("eid"),
       source: "derived",
-      // Re-derived a minute ago, but from a fact captured yesterday.
       observedAt: "2026-08-01T17:59:00.000Z",
       originalObservedAt: "2026-07-31T17:00:00.000Z",
     });
@@ -203,12 +198,10 @@ describe("run checkpoints", () => {
       validForAttempt: 2,
     });
     assert.deepEqual(auditCheckpointFreshness(walkInput({ replayed, overrides: [override] })), []);
-    // Single-resume scope: an override minted for attempt 2 does not carry.
     assert.equal(
       auditCheckpointFreshness(walkInput({ replayed, overrides: [override], attempt: 3 })).length,
       1,
     );
-    // Identity and proof fields are forbidden and cannot be confirmed away.
     const forbidden = auditCheckpointFreshness(walkInput({
       replayed: [{ ...replayed[0], freshness: FRESHNESS }],
       overrides: [override],
@@ -229,8 +222,49 @@ describe("run checkpoints", () => {
     );
   });
 
+  it("accepts nested operation sources and reports observation errors before source errors", () => {
+    const record = checkpoint({ output: { schemaHash: HASH_C, value: { result: { present: false, count: 1 } } } });
+    const identity = {
+      runId: record.runId,
+      definitionFingerprint: record.contractFingerprint,
+      nodeId: record.nodeId,
+      taskId: "workflow:fixture/read",
+      attempt: record.attempt,
+      claimGeneration: record.claimGeneration,
+      taskAttempt: 1,
+      invocationId: "probe",
+      occurrencePath: ["probe"],
+      logicalActionId: "read",
+      occurrence: 1,
+      logicalSessionId: "session",
+      state: "completed",
+    };
+    const source = { path: "result.present", identity };
+    const valid = RunCheckpointRecordSchema.parse({ ...record, operationSources: [source] });
+    assert.deepEqual(valid.operationSources, [source]);
 
-
+    const origin = {
+      runId: record.runId, attempt: record.attempt, nodeId: record.nodeId,
+      taskId: identity.taskId, spanPath: "probe", field: "result", path: ["present"],
+    };
+    const invalid = RunCheckpointRecordSchema.safeParse({
+      ...record,
+      observationOrigins: [{ path: ["missing"], origin }],
+      operationSources: [
+        source,
+        { path: "result.missing", identity },
+        { path: "result.count", identity: { ...identity, claimGeneration: 2 } },
+        { path: source.path, identity: { ...identity, occurrence: 2 } },
+      ],
+    });
+    assert.equal(invalid.success, false);
+    assert.deepEqual(invalid.error.issues.map(issue => issue.path), [
+      ["observationOrigins"],
+      ["operationSources", 1, "path"],
+      ["operationSources", 2],
+      ["operationSources", 3],
+    ]);
+  });
 });
 
 it("rejects duplicate, out-of-output and mistyped observation addresses while preserving original-run replay origins", () => {
