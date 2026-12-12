@@ -246,17 +246,17 @@ describe("descriptor coverage", () => {
   });
 
   it("keeps every descriptor module's value-import closure bundle-safe", () => {
-    const importsByHash = new Map<string, readonly string[]>();
     for (const module of [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES]) {
       const entry = workflowSourcePath(String(module.descriptor.id), module.role);
-      assert.deepEqual(bundleViolations(entry, REPO_ROOT, importsByHash), [], entry);
+      assert.deepEqual(bundleViolations(entry), [], entry);
     }
     for (const helper of gitVisibleFiles(["src/workflows"]).filter(isStepHelperPath)) {
-      assert.deepEqual(bundleViolations(helper, REPO_ROOT, importsByHash), [], helper);
+      assert.deepEqual(bundleViolations(helper), [], helper);
     }
-    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts", REPO_ROOT, importsByHash);
+    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts");
     assert.ok(breach.length > 0, "a module reaching outside the bundle-safe roots must be caught");
   });
+
   it("rejects a workflow value closure reaching backend runtime", () => {
     withBundleBreach("backend", root => {
       assert.match(

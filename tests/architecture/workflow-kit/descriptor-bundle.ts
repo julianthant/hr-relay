@@ -1,36 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ts from "typescript";
-import { collectSourceClosure, literalModuleName } from "../../../scripts/build/workflow-source.js";
+import { collectSourceClosure } from "../../../scripts/build/workflow-source.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const BUNDLE_SAFE_ROOTS = ["src/models/", "src/rules/", "src/workflow-kit/", "src/workflows/"];
 
-function valueImportSpecifiers(path: string, content: string): readonly string[] {
-  const source = ts.createSourceFile(path, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const specifiers: string[] = [];
-  function visit(node: ts.Node): void {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      if (clause?.isTypeOnly !== true) specifiers.push(node.moduleSpecifier.text);
-    }
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined
-      && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
-      specifiers.push(node.moduleSpecifier.text);
-    }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const target = literalModuleName(node.arguments[0]);
-      if (target !== undefined) specifiers.push(target);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  return specifiers;
-}
-
-export function bundleViolations(entry: string, root = REPO_ROOT, importsByHash = new Map<string, readonly string[]>()): readonly string[] {
+export function bundleViolations(entry: string, root = REPO_ROOT): readonly string[] {
   const violations: string[] = [];
   for (const source of collectSourceClosure(root, join(root, entry))) {
     const isEntry = source.path === entry;
@@ -38,13 +15,9 @@ export function bundleViolations(entry: string, root = REPO_ROOT, importsByHash 
     if (!isEntry && !inBundleRoot) {
       violations.push(`${entry}: reaches ${source.path}, which is outside the bundle-safe roots`);
     }
-    let specifiers = importsByHash.get(source.sha256);
-    if (specifiers === undefined) {
-      specifiers = valueImportSpecifiers(source.path, readFileSync(join(root, source.path), "utf8"));
-      importsByHash.set(source.sha256, specifiers);
-    }
-    for (const specifier of specifiers) {
-      if (specifier.startsWith(".") || specifier === "zod") continue;
+    violations.push(...source.violations);
+    for (const { specifier, typeOnly } of source.references) {
+      if (typeOnly || specifier.startsWith(".") || specifier === "zod") continue;
       violations.push(`${source.path}: value-imports "${specifier}" outside zod`);
     }
   }

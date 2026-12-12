@@ -58,6 +58,10 @@ Keep definitions browser-safe: use shared models, rules and workflow-kit factori
 backend task implementations, browser drivers, Playwright or credential access into a definition.
 `src/workflow-kit/validation/source-layout.ts` derives source paths from role.
 
+Under `src/workflows/`, write module names as bare quoted strings in imports and re-exports.
+Use `import("./read-input.js")` for a dynamic import or `import("./read-input.js").Input` for a type.
+The layout guard reports the file and line for templates, variables, parentheses and type assertions.
+
 A step can split work into private kebab-case `.ts` files beside `steps/<step>/step.ts`, such as
 `read-input.ts`. Import each helper from `step.ts` directly or through another helper in that folder.
 Only files in the same step folder may import or re-export a helper. Other steps and `workflow.ts`

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
-import ts from "typescript";
 import { describe, it } from "vitest";
 
 import { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -10,7 +9,7 @@ import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-pro
 import { auditWorkflowModuleRoles, type WorkflowRoleView } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
-import { declaredWorkflowId, literalModuleName } from "../../../scripts/build/workflow-source.js";
+import { declaredWorkflowId, moduleReferences, normalizeSourcePath } from "../../../scripts/build/workflow-source.js";
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 import {
   cleanFixtureFiles, cleanFixtureModules, FIXTURES, invalidWorkflowImports, localHelperImports, outsideHelperImports,
@@ -24,7 +23,7 @@ type SourceDeclaration = { readonly value: string } | { readonly unreadable: str
 
 export interface WorkflowLayoutTree {
   readonly helpers: ReadonlySet<string>;
-  readonly privateImports: readonly string[];
+  readonly importViolations: readonly string[];
   readonly directories: readonly string[];
   readonly files: readonly string[];
   readonly declaredIds: ReadonlyMap<string, SourceDeclaration>;
@@ -62,58 +61,47 @@ export function collectWorkflowLayoutTree(root: string): WorkflowLayoutTree {
   return { directories, files, declaredIds, ...stepImports(root, new Set(files.filter(isStepHelperPath))) };
 }
 
-function moduleSpecifier(node: ts.Node): ts.Expression | undefined {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
-  if (ts.isExternalModuleReference(node)) return node.expression;
-  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) return node.argument.literal;
-  if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-    || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) return node.arguments[0];
-  return undefined;
-}
-
 function importPath(path: string, specifier: string): string | undefined {
   const target = specifier.replace(/[?#].*$/u, "");
-  if (target.startsWith(".")) return posix.join(dirname(path), target);
+  if (target.startsWith(".")) return posix.join(posix.dirname(path), target);
   if (target.startsWith("@/")) return posix.join("src/dashboard", target.slice(2));
   if (target.startsWith("/src/")) return posix.normalize(target.slice(1));
   return undefined;
 }
 
-function importedHelpers(path: string, content: string, candidates: ReadonlySet<string>): string[] {
-  const targets: string[] = [];
-  function visit(node: ts.Node): void {
-    const specifier = literalModuleName(moduleSpecifier(node));
-    const base = specifier === undefined ? undefined : importPath(path, specifier);
-    if (base !== undefined) {
-      const target = base.replace(/\.[jt]s$/u, "") + ".ts";
-      const helper = candidates.has(target) ? target : base + "/index.ts";
-      if (candidates.has(helper)) targets.push(helper);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(ts.createSourceFile(path, content, ts.ScriptTarget.Latest));
-  return targets;
+function importedHelper(path: string, specifier: string, candidates: ReadonlySet<string>) {
+  const base = importPath(path, specifier);
+  if (base === undefined) return undefined;
+  const target = base.replace(/\.[jt]s$/u, "") + ".ts";
+  const helper = candidates.has(target) ? target : base + "/index.ts";
+  return candidates.has(helper) ? helper : undefined;
 }
 
 function stepImports(root: string, candidates: ReadonlySet<string>) {
-  const privateImports: string[] = [];
-  if (!candidates.size) return { helpers: new Set<string>(), privateImports };
-  const folders = new Set([...candidates].map(path => dirname(path)));
+  const importViolations: string[] = [];
+  const folders = new Set([...candidates].map(path => posix.dirname(path)));
   const names = [...folders].map(folder => "/" + posix.basename(folder));
   const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root).map(path => relative(root, path));
   const imports = new Map<string, string[]>();
-  for (const path of paths) {
+  for (const raw of paths) {
+    const path = normalizeSourcePath(raw);
     if (!/\.[cm]?[jt]sx?$/u.test(path)) continue;
+    const workflow = path.startsWith(WORKFLOWS_ROOT + "/");
+    if (!workflow && !candidates.size) continue;
     const content = readFileSync(join(root, path), "utf8");
-    if (!folders.has(dirname(path)) && !content.includes("\\") && !names.some(name => content.includes(name))) continue;
+    if (!workflow && !content.includes("\\") && !names.some(name => content.includes(name))) continue;
     const local: string[] = [];
-    for (const helper of importedHelpers(path, content, candidates)) {
-      if (dirname(helper) === dirname(path)) local.push(helper);
-      else privateImports.push(`${path} imports private step helper ${helper} from outside its step folder`);
+    const { references, violations } = moduleReferences(path, content);
+    importViolations.push(...violations);
+    for (const { specifier } of references) {
+      const helper = importedHelper(path, specifier, candidates);
+      if (helper === undefined) continue;
+      if (posix.dirname(helper) === posix.dirname(path)) local.push(helper);
+      else importViolations.push(`${path} imports private step helper ${helper} from outside its step folder`);
     }
     if (local.length) imports.set(path, local);
   }
-  return { helpers: reachableHelpers(folders, imports), privateImports };
+  return { helpers: reachableHelpers(folders, imports), importViolations };
 }
 
 function reachableHelpers(folders: ReadonlySet<string>, imports: ReadonlyMap<string, string[]>) {
@@ -134,14 +122,14 @@ function depth(path: string): number {
 }
 
 function childrenOf(paths: readonly string[], parent: string): readonly string[] {
-  return paths.filter((path) => dirname(path) === parent).map((path) => path.slice(parent.length + 1));
+  return paths.filter((path) => posix.dirname(path) === parent).map((path) => path.slice(parent.length + 1));
 }
 
 export function auditWorkflowLayout(
   modules: readonly WorkflowLayoutModule[],
   tree: WorkflowLayoutTree,
 ): readonly string[] {
-  const violations = [...tree.privateImports];
+  const violations = [...tree.importViolations];
   const directories = new Set(tree.directories);
   const files = new Set(tree.files);
 
@@ -317,6 +305,11 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
 
   it("a declared group with no harness needs no folder", () => {
     assert.deepEqual(fixtureViolations(cleanFixtureFiles()), []);
+  });
+
+  it("resolves native Windows fixture paths in the step folder", () => {
+    const path = normalizeSourcePath("src\\workflows\\combo\\steps\\step-one\\step.ts");
+    assert.equal(importPath(path, "./read-input.js"), step + "/read-input.js");
   });
 
   it("allows private helpers reached directly and transitively from step.ts", () => {
