@@ -31,14 +31,15 @@ export function retainPublicFailureCustody(error: Error, retainedCustodyFailures
   return custodyUnproved;
 }
 
-export function composeDashboardShutdown(input: Pick<DashboardRuntimeResources, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<DashboardRuntimeResources, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
+type ShutdownInput = Pick<DashboardRuntimeResources, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<DashboardRuntimeResources, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
   profile: Readonly<{ token: string; runtime: Readonly<{
     activity: Pick<ProfileRuntimeActivity, "registerCommandActivity">;
     logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
   }> }>;
-}): DashboardRuntime {
-  const { profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopWorkerControl, shutdownRequested, noteWriter, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
-  const stepFailures: DashboardStopFailure[] = [];
+};
+
+function registerProducerClosure(input: ShutdownInput, stepFailures: DashboardStopFailure[]) {
+  const { profile, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
   let producerClosure: Promise<void> | undefined, producersClosed = false;
   const closeProducers = (): Promise<void> => {
     producerClosure ??= (async () => {
@@ -81,6 +82,13 @@ export function composeDashboardShutdown(input: Pick<DashboardRuntimeResources, 
     requestCancellation() { void closeProducers(); },
     awaitCancellation: closeProducers,
   });
+  return closeProducers;
+}
+
+export function composeDashboardShutdown(input: ShutdownInput): DashboardRuntime {
+  const { profile, selected, requireProducerClosure, notificationObserver, stopWorkerControl, shutdownRequested, noteWriter, server, custody } = input;
+  const stepFailures: DashboardStopFailure[] = [];
+  const closeProducers = registerProducerClosure(input, stepFailures);
   let detaching: Promise<void> | undefined;
   const detach = (): Promise<void> => {
     detaching ??= (async () => {
@@ -121,7 +129,24 @@ export function composeDashboardShutdown(input: Pick<DashboardRuntimeResources, 
   });
 }
 
-export function composeApplicationStop(resources: {
+function collectCustodyFailures(retainedCustodyFailures: readonly unknown[], failures: unknown[]) {
+  for (const error of retainedCustodyFailures) {
+    const pending = [error], seen = new Set<unknown>();
+    let runtimeFailure = false;
+    while (pending.length) {
+      const value = pending.pop(); if (seen.has(value)) continue; seen.add(value);
+      if (value instanceof RuntimeCustodyUncertainError) { runtimeFailure = true; break; }
+      if (value instanceof AggregateError) { const errors: readonly unknown[] = value.errors; pending.push(...errors); }
+      if (value instanceof Error) pending.push(value.cause);
+    }
+    if (!runtimeFailure && error instanceof ProfileSessionRefusedError && (error.code === "BROWSER_CLOSURE_UNPROVED" || ProfileOnboardingBrowserFailureCodeSchema.safeParse(error.code).success)) {
+      try { assertSourceClosuresProved(new Set([error])); }
+      catch (unproved) { failures.push(unproved); }
+    } else failures.push(error);
+  }
+}
+
+type ApplicationResources = {
   input: DashboardComposeInput;
   profileRuntime: Readonly<{
     storage: Readonly<{ session: Pick<ProfileRuntimeStorage["session"], "closeOnboarding"> }>;
@@ -134,8 +159,26 @@ export function composeApplicationStop(resources: {
   retainedCustodyFailures: readonly unknown[];
   beginTransition: () => void;
   readSelectedRuntime: () => DashboardRuntime | undefined;
-}): () => Promise<void> {
-  const { input, profileRuntime, listener, machine, installation, clock, retainedCustodyFailures, beginTransition, readSelectedRuntime } = resources;
+};
+
+function recordFailures({ machine, clock }: ApplicationResources, stepFailures: DashboardStopFailure[], failures: unknown[]) {
+  for (const { step, cause } of stepFailures) {
+    if (cause instanceof Error) retainPublicFailureCustody(cause, failures);
+    try { recordDashboardStopFailure(machine.stateRoot, step, cause, clock.now()); }
+    catch { process.stderr.write(`${JSON.stringify({ level: "error", message: "shutdown diagnostic unavailable", step })}\n`); }
+  }
+}
+
+async function backupOnStop({ input, installation, clock }: ApplicationResources) {
+  try { await (input.shutdownBackup ?? backupRegisteredPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }
+  catch (error) {
+    if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
+    throw new RuntimeCustodyUncertainError([error]);
+  }
+}
+
+export function composeApplicationStop(resources: ApplicationResources): () => Promise<void> {
+  const { profileRuntime, listener, machine, clock, retainedCustodyFailures, beginTransition, readSelectedRuntime } = resources;
   let stopping: Promise<void> | undefined;
   return (): Promise<void> => {
     if (stopping !== undefined) return stopping;
@@ -148,20 +191,7 @@ export function composeApplicationStop(resources: {
     try { profileRuntime?.logout.beginClose("shutdown"); } catch (error) { failures.push(error); }
     stopping = (async () => {
       try { await listener.close(cause => stepFailures.push({ step: "transport-close", cause })); } catch (error) { failures.push(error); }
-      for (const error of retainedCustodyFailures) {
-        const pending = [error], seen = new Set<unknown>();
-        let runtimeFailure = false;
-        while (pending.length) {
-          const value = pending.pop(); if (seen.has(value)) continue; seen.add(value);
-          if (value instanceof RuntimeCustodyUncertainError) { runtimeFailure = true; break; }
-          if (value instanceof AggregateError) { const errors: readonly unknown[] = value.errors; pending.push(...errors); }
-          if (value instanceof Error) pending.push(value.cause);
-        }
-        if (!runtimeFailure && error instanceof ProfileSessionRefusedError && (error.code === "BROWSER_CLOSURE_UNPROVED" || ProfileOnboardingBrowserFailureCodeSchema.safeParse(error.code).success)) {
-          try { assertSourceClosuresProved(new Set([error])); }
-          catch (unproved) { failures.push(unproved); }
-        } else failures.push(error);
-      }
+      collectCustodyFailures(retainedCustodyFailures, failures);
       const selectedRuntime = readSelectedRuntime();
       if (selectedRuntime !== undefined) {
         phase("stopping workers");
@@ -169,21 +199,13 @@ export function composeApplicationStop(resources: {
         catch (error) { failures.push(error); }
       }
       try { await profileRuntime?.storage.session.closeOnboarding(); } catch (error) { failures.push(error); }
-      for (const { step, cause } of stepFailures) {
-        if (cause instanceof Error) retainPublicFailureCustody(cause, failures);
-        try { recordDashboardStopFailure(machine.stateRoot, step, cause, clock.now()); }
-        catch { process.stderr.write(`${JSON.stringify({ level: "error", message: "shutdown diagnostic unavailable", step })}\n`); }
-      }
+      recordFailures(resources, stepFailures, failures);
       if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
       phase("closing store");
       try { await profileRuntime?.logout.close("shutdown"); } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
       try { machine.release(); } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
       phase("backing up");
-      try { await (input.shutdownBackup ?? backupRegisteredPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }
-      catch (error) {
-        if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
-        throw new RuntimeCustodyUncertainError([error]);
-      }
+      await backupOnStop(resources);
       phase("done");
       if (stepFailures.length > 0) throw new DashboardShutdownCompletedWithErrors(stepFailures.map(failure => failure.cause), "dashboard stopped with errors");
     })();
