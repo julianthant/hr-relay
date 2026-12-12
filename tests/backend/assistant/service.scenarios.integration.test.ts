@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
@@ -42,10 +43,10 @@ it("fails either budget below the measured conversation and names its biggest co
   }
 });
 
-it("stops the next lookup when cancellation follows the first completion", async () => {
+function chainFixture() {
   const at = "2026-10-12T12:00:00.000Z";
   const history = assistantM1HistoryFixture({ now: at, acceptedAt: at });
-  using database = history.database;
+  const { database } = history;
   const { sessions } = history.proposals();
   for (const statement of [...ASSISTANT_CHAIN_STATEMENTS, ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements]) database.exec(statement);
   const repository = createAssistantChainRepository({ database, profileId: history.profileId, read: history.outer,
@@ -53,7 +54,13 @@ it("stops the next lookup when cancellation follows the first completion", async
   const controller = new AbortController(), conversationId = history.create();
   const accepted = history.history.accept(history.input(conversationId));
   assert.ok(accepted.state === "accepted");
-  const { clock, owner } = typedProposalFixture(history, at);
+  return { database, repository, controller, conversationId, accepted, sessions, history, at, ...typedProposalFixture(history, at) };
+}
+
+it("stops the next lookup when cancellation follows the first completion", async () => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner } = fixture;
   const chains = createAssistantChains({
     store: { ...repository, recordProgress(input) {
       const chain = repository.recordProgress(input);
@@ -72,4 +79,34 @@ it("stops the next lookup when cancellation follows the first completion", async
       references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, () => assert.fail());
   assert.equal(result.modelText, "Chain stopped.");
   assert.deepEqual(chains.latest(conversationId)?.steps.map(step => step.state), ["done", "stopped"]);
+});
+
+it("finishes the session before a stop queued after its final wait", async () => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const completed = RunRecordSchema.parse({ ...queued, version: 2, claimGeneration: 1, updatedAt: at,
+    lifecycle: { state: "terminal", outcome: "done", endedAt: at },
+    completion: { kind: "done", resultDigest: "a".repeat(64), schemaVersion: 1, expectedVersion: 1, authorizedAt: at,
+      claim: { workerId: "scenario-worker", claimGeneration: 1 } } });
+  let stateAtStop: string | undefined;
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => [queued] },
+    runs: { read(runId) {
+      queueMicrotask(() => queueMicrotask(() => {
+        chains.stopRun(runId);
+        stateAtStop = chains.latest(conversationId)?.state;
+      }));
+      return { state: "present", run: completed, disposition: "live" };
+    } },
+    attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+  });
+  const result = await chains.propose({ steps: [{ kind: "session", workflow: "person-lookup", entry: "Synthetic lookup" }] }, accepted,
+    { signal: controller.signal, conversationId, operatorText: "Look up", actorId: LOCAL_OPERATOR_ACTOR_ID,
+      references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, workflow => workflow);
+  assert.equal(stateAtStop, "done");
+  assert.equal(result.modelText, "Chain finished.");
+  assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
 });
