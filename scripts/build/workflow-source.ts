@@ -36,7 +36,7 @@ function requireArgument(node: ts.Node) {
 }
 
 function mentionsHelper(node: ts.Node, names: readonly string[]): boolean {
-  if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node) || ts.isIdentifier(node)) {
+  if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node) || ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
     return names.some(name => node.text.includes(name));
   }
   return ts.forEachChild(node, child => mentionsHelper(child, names)) === true;
