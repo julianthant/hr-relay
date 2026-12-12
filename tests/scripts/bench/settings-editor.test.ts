@@ -7,5 +7,5 @@ it.each(["0", "201"])("rejects %s editor samples before opening a profile copy",
   const entry = new URL("../../../scripts/bench/settings-editor.ts", import.meta.url);
   await expect(promisify(execFile)(process.execPath, [
     "--import", "tsx", fileURLToPath(entry), "development", "--runs", runs,
-  ])).rejects.toMatchObject({ stderr: expect.stringContaining("ZodError") });
+  ])).rejects.toHaveProperty("stderr", expect.stringContaining("ZodError"));
 });
