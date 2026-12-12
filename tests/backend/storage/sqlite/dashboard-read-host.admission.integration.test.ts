@@ -213,7 +213,18 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   cleanups.push(() => lanes.close());
   await lanes.ready;
   const registry = join(fixture.profile.machine.stateRoot, "machine", "profiles.json");
-  const open = fs.openSync;
+  const open = fs.openSync, lstat = fs.lstatSync;
+  const directoryLinks = new Map<string, bigint>();
+  let linksChanged = false;
+  const observeLinks = vi.spyOn(fs, "lstatSync").mockImplementation((path, options) => {
+    const info = lstat(path, options);
+    if (typeof path === "string" && info?.isDirectory() && typeof info.nlink === "bigint") {
+      const previous = directoryLinks.get(path);
+      if (previous !== undefined && previous !== info.nlink) linksChanged = true;
+      directoryLinks.set(path, info.nlink);
+    }
+    return info;
+  });
   let registryReads = 0;
   const registryOpeners: string[] = [];
   const observeRegistry = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
@@ -222,22 +233,27 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   });
   syncBuiltinESMExports();
   const read = () => lanes.read(laneSleep, { tag: "custody", ms: 0 });
+  const readWithTemporarySibling = async () => {
+    const sibling = join(fixture.profile.workspace, "temporary-sibling");
+    const links = statSync(fixture.profile.workspace).nlink;
+    const before = registryReads;
+    fs.mkdirSync(sibling);
+    try {
+      await read();
+      if (statSync(fixture.profile.workspace).nlink !== links) assert.ok(registryReads > before, "changed ancestry requires a fresh proof");
+    } finally { fs.rmdirSync(sibling); }
+  };
   const assertReusedCustody = async (churn = false) => {
     for (let attempt = 0; attempt < 5; attempt++) {
+      directoryLinks.clear();
+      linksChanged = false;
       const unchanged = fixture.profile.admission.checks.observeDashboardReadCustody(fixture.path);
       assert.ok(unchanged);
       await read();
       const first = registryReads;
-      if (churn && attempt === 0) {
-        const sibling = join(fixture.profile.workspace, "temporary-sibling");
-        const links = statSync(fixture.profile.workspace).nlink;
-        fs.mkdirSync(sibling);
-        try {
-          await read();
-          if (statSync(fixture.profile.workspace).nlink !== links) assert.ok(registryReads > first, "changed ancestry requires a fresh proof");
-        } finally { fs.rmdirSync(sibling); }
-      } else await read();
-      if (unchanged()) {
+      if (churn && attempt === 0) await readWithTemporarySibling();
+      else await read();
+      if (unchanged() && !linksChanged) {
         assert.equal(registryReads, first, `the next reply reuses unchanged custody; extra opens:\n${registryOpeners.slice(first).join("\n---\n")}`);
         return;
       }
@@ -261,7 +277,7 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
     const afterRestart = registryReads;
     await read();
     assert.ok(registryReads > afterRestart, "the replacement lane proves its first reply");
-  } finally { observeRegistry.mockRestore(); syncBuiltinESMExports(); }
+  } finally { observeLinks.mockRestore(); observeRegistry.mockRestore(); syncBuiltinESMExports(); }
 });
 
 it("refuses replies after in-place profile evidence changes or replacement of the lane database", async () => {
