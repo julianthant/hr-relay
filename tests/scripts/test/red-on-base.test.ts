@@ -14,7 +14,6 @@ const command = fileURLToPath(new URL("../../../scripts/test/red-on-base.ts", im
 const changedFile = "tests/cases.test.ts";
 const newFile = "tests/new.test.ts";
 const uncollectedFile = "tests/new.test.tsx";
-
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -335,6 +334,7 @@ it("red", async () => {
     repo.commit();
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("Error: unhandled during red-on-base in tests/new.test.ts");
     expect(result.stderr).toContain("Vitest reported unhandled errors during red-on-base");
     expect(result.annotations).toEqual([`::error file=${uncollectedFile}::cannot grade: not collected by any Vitest project`]);
     expect(result.summary).toContain('"red": failed');
