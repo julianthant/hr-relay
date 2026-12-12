@@ -497,7 +497,8 @@ it("delivers queued logs across failed commit callbacks and reports every failur
 });
 
 it("releases writer ownership without letting old cleanup detach a rebound log publisher", async () => {
-  const { database, close } = await openBoundDatabaseFixture("publisher-rebind");
+  const fixture = await openBoundDatabaseFixture("publisher-rebind");
+  const { database } = fixture;
   try {
     const published: LogMutation[] = [];
     const publish = (mutation: LogMutation) => { published.push(mutation); };
@@ -513,5 +514,5 @@ it("releases writer ownership without letting old cleanup detach a rebound log p
     assert.equal(published.length, 1);
     releaseCurrent();
     assert.throws(append, /log-publisher-unavailable/u);
-  } finally { await close(); }
+  } finally { await fixture.close(); }
 });
