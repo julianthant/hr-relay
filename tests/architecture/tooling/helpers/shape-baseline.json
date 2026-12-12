@@ -1889,7 +1889,6 @@
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1,
     "src/dashboard/surfaces/run-start/run-start-steps.tsx": 1,
     "src/dashboard/surfaces/run-start/run-start.tsx": 2,
-    "src/dashboard/surfaces/settings/navigation/settings-search-disclosure.tsx": 1,
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
     "src/dashboard/surfaces/shell/composer-input.tsx": 1,
