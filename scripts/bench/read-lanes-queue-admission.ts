@@ -25,6 +25,11 @@ async function signInOnCopy(origin: string, profileId: string): Promise<string> 
   return session;
 }
 
+async function readSigned(port: Promise<number>, profileId: string, days: readonly string[]): Promise<readonly G4DayRead[]> {
+  const origin = `http://127.0.0.1:${String(await port)}`;
+  return await fetchG4Days({ origin, session: await signInOnCopy(origin, profileId), days, timeoutMs: REQUEST_TIMEOUT_MS });
+}
+
 export async function readG4DaysOnCopy({ profile, days, admit, entry }: {
   profile: "staging" | "development"; days: readonly string[]; admit: (workspace: string) => Promise<string>; entry: string;
 }): Promise<readonly G4DayRead[]> {
@@ -45,19 +50,17 @@ export async function readG4DaysOnCopy({ profile, days, admit, entry }: {
     });
     void closed.then(() => { ready.reject(new Error("read-lanes-g4-admission-backend-closed")); });
     const timer = setTimeout(() => { ready.reject(new Error("read-lanes-g4-admission-backend-timeout")); }, BACKEND_TIMEOUT_MS);
-    try {
-      const origin = `http://127.0.0.1:${String(await ready.promise)}`;
-      return await fetchG4Days({ origin, session: await signInOnCopy(origin, profileId), days, timeoutMs: REQUEST_TIMEOUT_MS });
-    } finally {
-      clearTimeout(timer);
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      const wait = new AbortController();
-      const stopped = await Promise.race([closed, delay(BACKEND_TIMEOUT_MS, false, { signal: wait.signal })]);
-      wait.abort();
-      if (!stopped) {
-        retainClone();
-        throw new Error("read-lanes-g4-admission-closure-unproved");
-      }
+    const [work] = await Promise.allSettled([readSigned(ready.promise, profileId, days)]);
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    const wait = new AbortController();
+    const stopped = await Promise.race([closed, delay(BACKEND_TIMEOUT_MS, false, { signal: wait.signal })]);
+    wait.abort();
+    if (!stopped) {
+      retainClone();
+      throw new Error("read-lanes-g4-admission-closure-unproved", { cause: work.status === "rejected" ? work.reason : undefined });
     }
+    if (work.status === "rejected") throw work.reason;
+    return work.value;
   });
 }

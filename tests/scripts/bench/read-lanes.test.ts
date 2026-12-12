@@ -256,7 +256,7 @@ const selection = (perDay: ReturnType<typeof read>, workflow = "person-lookup") 
   let copies = 0;
   const input = {
     days, workflow, policy, runs: ["A", "B"],
-    readDays: (listed: readonly string[]) => { events.push(`admission ${listed.join(",")} after ${String(copies)} measured copies`); return perDay(listed); },
+    readDays: (listed: readonly string[]) => { events.push(`admission ${listed.join(",")} after ${String(copies)} measured copies`); return perDay(); },
     withMeasuredCopy: <U>(use: (workspace: string, retain: () => void) => Promise<U>) => use(`measured-${String(++copies)}`, () => undefined),
     measure: (run: string, workspace: string) => { events.push(`measure ${run} on ${workspace}`); return Promise.resolve(run); },
   };
