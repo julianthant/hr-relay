@@ -37,7 +37,7 @@ export class WorkerSessionManager {
   readonly #acquisition: SessionAcquisition;
 
   constructor(options: WorkerSessionManagerOptions) {
-    this.#registry = new SessionRegistry(options);
+    this.#registry = new SessionRegistry(options, this);
     this.#acquisition = new SessionAcquisition(this.#registry, launchSession.bind(undefined, this.#registry), system => this.#registry.closeSystem(system, "fresh-boundary"));
   }
 

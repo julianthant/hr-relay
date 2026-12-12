@@ -179,15 +179,15 @@ export class SessionRegistry {
     descriptorFingerprint: string;
   }> | undefined;
 
-  constructor(options: WorkerSessionManagerOptions) {
+  constructor(options: WorkerSessionManagerOptions, manager: object) {
     this.workerId = WorkerIdSchema.parse(options.workerId);
     this.executionWorkflowId = WorkflowIdSchema.parse(options.workflowId);
     this.singleAcquisitionPerSystemPerClaim = options.singleAcquisitionPerSystemPerClaim === true;
     this.stores = options.stores;
-    this.onObservation = options.onObservation;
-    this.onFailure = options.onFailure;
-    this.onParking = options.onParking;
-    this.onActivity = options.onActivity;
+    this.onObservation = options.onObservation?.bind(manager);
+    this.onFailure = options.onFailure?.bind(manager);
+    this.onParking = options.onParking?.bind(manager);
+    this.onActivity = options.onActivity?.bind(manager);
     this.factory = options.factory;
     this.defaultBrowserMode = BrowserPresentationModeSchema.parse(options.defaultBrowserMode ?? "headless");
     this.browserScreenshotCapture = options.browserScreenshotCapture;
@@ -195,7 +195,7 @@ export class SessionRegistry {
     this.scheduler = options.scheduler;
     this.acquireDeadlineMs = z.number().int().positive().parse(options.acquireDeadlineMs);
     this.duoCeremony = options.duoCeremony;
-    this.onEvent = options.onEvent ?? (() => undefined);
+    this.onEvent = options.onEvent?.bind(manager) ?? (() => undefined);
   }
 
   session(system: BrowserSystemId): SystemSession {

@@ -1400,6 +1400,78 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-pool.ts"],
+      "private": ["src/backend/runtime/workers/worker-pool-member.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-pool.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-registry.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-acquisition.ts",
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-acquisition.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-control.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-driver-lease.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "private": ["src/backend/runtime/writes/receipt-citations.ts"],
+      "privateImporters": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "private": ["src/backend/runtime/writes/write-input-rebuild.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "private": ["src/backend/runtime/writes/recovery-timeline.ts"],
+      "privateImporters": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-runtime.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/**"],
