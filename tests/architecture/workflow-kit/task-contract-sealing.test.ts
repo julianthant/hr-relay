@@ -7,53 +7,9 @@ import { describe,it } from "vitest";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { walkFiles } from "../support/helpers/guard-files.js";
 
+import { FACTORY_OWNER, isContractSource, contractAstIssues } from "./task-contract-ast.js";
+
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-
-const FACTORY_OWNER = "src/models/task/task-contract.ts";
-
-function taskSymbol(checker: ts.TypeChecker, node: ts.Node, seen = new Set<ts.Symbol>()): ts.Symbol | undefined {
-  let symbol = checker.getSymbolAtLocation(node);
-  if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-  if (symbol === undefined || seen.has(symbol)) return undefined;
-  seen.add(symbol);
-  if (symbol.declarations?.some(declaration => declaration.getSourceFile().fileName.replaceAll("\\", "/").endsWith(`/${FACTORY_OWNER}`))) return symbol;
-  for (const declaration of symbol.declarations ?? []) {
-    if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
-      const resolved = taskSymbol(checker, declaration.initializer, seen);
-      if (resolved !== undefined) return resolved;
-    }
-  }
-  return undefined;
-}
-
-function canonicalFactory(checker: ts.TypeChecker, node: ts.Node): boolean {
-  return taskSymbol(checker, node)?.name === "defineTaskContract";
-}
-
-function objectExpression(node: ts.Expression): boolean {
-  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
-  return ts.isObjectLiteralExpression(node);
-}
-
-function isContractSource(path: string, source: ts.SourceFile, checker: ts.TypeChecker): boolean {
-  if (path === FACTORY_OWNER) return true;
-  function visit(node: ts.Node): true | undefined {
-    if (ts.isCallExpression(node) && canonicalFactory(checker, node.expression)) return true;
-    if (ts.isPropertyAssignment(node) && node.name.getText(source) === "__sealed") return true;
-    if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))
-      && objectExpression(node.expression)
-      && (/\b(?:Sealed\w*Contract|(?:Read|Prepare|Commit|Any)TaskContract)\b/u.test(node.type.getText(source)) || node.type.getText(source).includes("__sealed")
-        || ts.isTypeReferenceNode(node.type) && /Contract$/u.test(taskSymbol(checker, node.type.typeName)?.name ?? ""))) return true;
-    if (ts.isVariableDeclaration(node) && node.initializer !== undefined && objectExpression(node.initializer) && node.type !== undefined
-      && ts.isTypeReferenceNode(node.type) && /Contract$/u.test(taskSymbol(checker, node.type.typeName)?.name ?? "")) return true;
-    if (ts.isObjectLiteralExpression(node)) {
-      const names = new Set(node.properties.filter(ts.isPropertyAssignment).map(property => property.name.getText(source)));
-      if (["id", "effect", "input", "output", "errorCodes"].every(name => names.has(name))) return true;
-    }
-    return ts.forEachChild(node, visit);
-  }
-  return visit(source) === true;
-}
 
 function stringLiteralValue(node: ts.Node | undefined): string | undefined {
   return node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -89,40 +45,53 @@ function resolveLocalImport(root: string, fromPath: string, specifier: string): 
   return undefined;
 }
 
-function contractAstIssues(path: string, source: ts.SourceFile): readonly string[] {
+function isExternalRuntime(specifier: string): boolean {
+  return !specifier.startsWith(".") && specifier !== "zod";
+}
+
+function auditImports(
+  root: string,
+  path: string,
+  imports: ReadonlyMap<string, readonly string[]>,
+  contractPaths: readonly string[],
+): string[] {
   const issues: string[] = [];
-  const factoryOwner = path === "src/models/task/task-contract.ts";
-  function visit(node: ts.Node): void {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.expression.getText(source) === "z" && node.expression.name.text === "object") {
-      issues.push(`${path}: task boundaries must use z.strictObject`);
+  const direct = imports.get(path) ?? [];
+  for (const specifier of direct) {
+    if (isExternalRuntime(specifier)) {
+      issues.push(`${path}: bundle-safe contract imports external runtime module ${specifier}`);
     }
-    if (ts.isCallExpression(node)
-      && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-        || ts.isIdentifier(node.expression) && node.expression.text === "require")) {
-      issues.push(`${path}: contract modules cannot use dynamic imports or require`);
-    }
-    if (!factoryOwner && ts.isPropertyAssignment(node)
-      && node.name.getText(source) === "__sealed" && node.initializer.kind === ts.SyntaxKind.TrueKeyword) {
-      issues.push(`${path}: only defineTaskContract may mint a sealed contract`);
-    }
-    if (!factoryOwner && (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))) {
-      const typeText = node.type.getText(source);
-      if (/\b(?:Sealed\w*Contract|(?:Read|Prepare|Commit)TaskContract)\b/u.test(typeText)
-        || typeText.includes("__sealed")) {
-        issues.push(`${path}: structural cast cannot forge a sealed task contract`);
-      }
-    }
-    ts.forEachChild(node, visit);
   }
-  visit(source);
+  const visited = new Set<string>();
+  const stack = direct.flatMap((specifier) => {
+    const resolved = resolveLocalImport(root, path, specifier);
+    return resolved === undefined ? [] : [resolved];
+  });
+  while (stack.length > 0) {
+    const dependency = stack.pop();
+    if (dependency === undefined || visited.has(dependency)) continue;
+    visited.add(dependency);
+    if (!dependency.startsWith("src/models/")
+      && !dependency.startsWith("src/rules/")
+      && !contractPaths.includes(dependency)) {
+      issues.push(`${path}: import graph reaches server/runtime infrastructure ${dependency}`);
+      continue;
+    }
+    for (const specifier of imports.get(dependency) ?? []) {
+      if (isExternalRuntime(specifier)) {
+        issues.push(`${path}: import graph reaches external runtime module ${specifier}`);
+        continue;
+      }
+      const resolved = resolveLocalImport(root, dependency, specifier);
+      if (resolved !== undefined) stack.push(resolved);
+    }
+  }
   return issues;
 }
 
 function auditTaskContractSources(root: string, census?: string[]): readonly string[] {
   const issues: string[] = [];
   const files = walkFiles(resolve(root, "src"), { missing: "planned-empty" });
-  // All app sources are roots, so the checker can follow local aliases without loading dependency declarations.
   const program = createGuardProgram(files, {
     target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
     noResolve: true, noLib: true, types: [],
@@ -144,69 +113,8 @@ function auditTaskContractSources(root: string, census?: string[]): readonly str
   for (const path of contractPaths) {
     const source = sources.get(path);
     if (!source) throw new Error(`missing parsed source ${path}`);
-    issues.push(...contractAstIssues(path, source));
-    if (path !== FACTORY_OWNER) {
-      function minted(expression: ts.Expression, seen = new Set<ts.Symbol>()): boolean {
-        while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isTypeAssertionExpression(expression) || ts.isSatisfiesExpression(expression)) expression = expression.expression;
-        if (ts.isCallExpression(expression)) return canonicalFactory(checker, expression.expression);
-        if (!ts.isIdentifier(expression)) return false;
-        let symbol = checker.getSymbolAtLocation(expression);
-        if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        if (symbol === undefined || seen.has(symbol)) return false;
-        seen.add(symbol);
-        return symbol.declarations?.some(declaration => ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && minted(declaration.initializer, seen)) === true;
-      }
-      function contractType(type: ts.TypeNode): boolean {
-        return /\b(?:Sealed\w*Contract|(?:Read|Prepare|Commit|Any)TaskContract)\b/u.test(type.getText(source))
-          || type.getText(source).includes("__sealed")
-          || ts.isTypeReferenceNode(type) && /Contract$/u.test(taskSymbol(checker, type.typeName)?.name ?? "");
-      }
-      function inspect(node: ts.Node): void {
-        if (ts.isVariableDeclaration(node) && node.initializer !== undefined && node.type !== undefined
-          && contractType(node.type) && !minted(node.initializer)) issues.push(`${path}: task declaration has no canonical defineTaskContract mint`);
-        if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))
-          && contractType(node.type) && !minted(node.expression)) issues.push(`${path}: task declaration has no canonical defineTaskContract mint`);
-        if (ts.isObjectLiteralExpression(node)) {
-          const names = new Set(node.properties.filter(ts.isPropertyAssignment).map(property => property.name.getText(source)));
-          if (names.has("__sealed") || ["id", "effect", "input", "output", "errorCodes"].every(name => names.has(name))) {
-            let argument: ts.Node = node;
-            while (ts.isParenthesizedExpression(argument.parent) || ts.isAsExpression(argument.parent) || ts.isTypeAssertionExpression(argument.parent) || ts.isSatisfiesExpression(argument.parent)) argument = argument.parent;
-            if (!ts.isCallExpression(argument.parent) || !canonicalFactory(checker, argument.parent.expression)) issues.push(`${path}: task declaration has no canonical defineTaskContract mint`);
-          }
-        }
-        ts.forEachChild(node, inspect);
-      }
-      inspect(source);
-    }
-    for (const specifier of imports.get(path) ?? []) {
-      if (!specifier.startsWith(".") && specifier !== "zod") {
-        issues.push(`${path}: bundle-safe contract imports external runtime module ${specifier}`);
-      }
-    }
-    const visited = new Set<string>();
-    const stack = (imports.get(path) ?? []).flatMap((specifier) => {
-      const resolved = resolveLocalImport(root, path, specifier);
-      return resolved === undefined ? [] : [resolved];
-    });
-    while (stack.length > 0) {
-      const dependency = stack.pop();
-      if (dependency === undefined || visited.has(dependency)) continue;
-      visited.add(dependency);
-      if (!dependency.startsWith("src/models/")
-        && !dependency.startsWith("src/rules/")
-        && !contractPaths.includes(dependency)) {
-        issues.push(`${path}: import graph reaches server/runtime infrastructure ${dependency}`);
-        continue;
-      }
-      for (const specifier of imports.get(dependency) ?? []) {
-        if (!specifier.startsWith(".") && specifier !== "zod") {
-          issues.push(`${path}: import graph reaches external runtime module ${specifier}`);
-          continue;
-        }
-        const resolved = resolveLocalImport(root, dependency, specifier);
-        if (resolved !== undefined) stack.push(resolved);
-      }
-    }
+    issues.push(...contractAstIssues(path, source, checker));
+    issues.push(...auditImports(root, path, imports, contractPaths));
   }
   return [...new Set(issues)];
 }

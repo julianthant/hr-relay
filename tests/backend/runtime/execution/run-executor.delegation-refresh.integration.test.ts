@@ -59,14 +59,17 @@ it("refreshes a completed read-only joined parent on the same row and retains it
   const command = { commandId: randomUUID(), family: "run" as const, type: "retry" as const, source: "dashboard" as const,
     requestedBy: "local-operator" as const, requestedAt: f.clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } };
   const first = f.execution.kernel.execute(command); assert.equal(first.state,"applied");
-  const waiting = f.database.authority.runs.get(parent.envelope.runId); assert.equal(waiting?.delegationRefresh?.phase,"waiting");
-  assert.deepEqual(waiting?.envelope,parent.envelope);
-  assert.equal(f.database.authority.runResults.get(parent.envelope.runId),undefined);
-  assert.deepEqual(f.database.authority.runResults.getInitialSettlement(parent.envelope.runId)?.result,original);
-  const audit = f.database.authority.commandAudits.findByCommand(command.commandId); assert.ok(audit);
-  assert.ok(audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === parent.envelope.runId && Number(change.before) === Number(parent.version) && change.after === waiting?.version));
-  const replay = f.execution.kernel.execute(command); assert.deepEqual(replay,{ ...first, state: "already-applied" });
-  assert.equal(f.database.authority.runs.get(parent.envelope.runId)?.version,waiting?.version);
+  const assertRetryReplay = () => {
+    const waiting = f.database.authority.runs.get(parent.envelope.runId); assert.equal(waiting?.delegationRefresh?.phase,"waiting");
+    assert.deepEqual(waiting?.envelope,parent.envelope);
+    assert.equal(f.database.authority.runResults.get(parent.envelope.runId),undefined);
+    assert.deepEqual(f.database.authority.runResults.getInitialSettlement(parent.envelope.runId)?.result,original);
+    const audit = f.database.authority.commandAudits.findByCommand(command.commandId); assert.ok(audit);
+    assert.ok(audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === parent.envelope.runId && Number(change.before) === Number(parent.version) && change.after === waiting?.version));
+    const replay = f.execution.kernel.execute(command); assert.deepEqual(replay,{ ...first, state: "already-applied" });
+    assert.equal(f.database.authority.runs.get(parent.envelope.runId)?.version,waiting?.version);
+  };
+  assertRetryReplay();
   assert.equal((await f.execution.step(f.run,world.SIGNAL)).outcome.state,"done");
   const ready = f.database.authority.runs.get(parent.envelope.runId); assert.equal(ready?.delegationRefresh?.phase,"settled");
   f.database.authority.dependencies.reconcile(parent.envelope.runId,f.clock.now().toISOString());
@@ -98,9 +101,12 @@ it("releases a refreshed parent only after every accepted child retry settles", 
   assert.equal(f.database.authority.runs.get(parent.envelope.runId)?.version,waiting?.version);
   assert.equal(f.database.authority.runs.get(parent.envelope.runId)?.delegationRefresh?.phase,"waiting");
   assert.equal((await f.execution.step(f.run,world.SIGNAL)).outcome.state,"done");
-  const ready = f.database.authority.runs.get(parent.envelope.runId); assert.equal(ready?.delegationRefresh?.phase,"settled");
-  assert.equal(ready?.version,(waiting?.version ?? 0)+1);
-  assert.deepEqual(ready?.envelope,parent.envelope);
+  const assertSettledParent = () => {
+    const ready = f.database.authority.runs.get(parent.envelope.runId); assert.equal(ready?.delegationRefresh?.phase,"settled");
+    assert.equal(ready?.version,(waiting?.version ?? 0)+1);
+    assert.deepEqual(ready?.envelope,parent.envelope);
+  };
+  assertSettledParent();
   assert.equal((await f.execution.step(f.run,world.SIGNAL)).outcome.state,"done");
 });
 
@@ -168,23 +174,26 @@ for (const scenario of ["blank","group","replace","empty"] as const) it(`authent
   assert.deepEqual(joinEnds.map(end => end.outcome),["done",scenario === "empty" ? "skipped" : "done"],"each lookups manifest records its own settlement once");
   assert.equal(joinEnds[0]?.ts,joinEnds[1]?.ts,"the refreshed manifest settles at the same instant as the earlier one");
   assert.deepEqual(joinEnds.map(end => end.spanPath.slice(end.spanPath.lastIndexOf("#join-") + "#join-".length)),[original.manifest.manifestId,revised.manifest.manifestId]);
-  if (scenario === "blank") {
-    assert.equal(revised.manifest.manifestFingerprint,original.manifest.manifestFingerprint);
-    assert.deepEqual(revised.children[0],previous);
-    assert.equal(revised.manifest.children[0]?.reuse?.runId,previous.run.envelope.runId);
-  } else if (scenario === "empty") {
-    assert.equal(f.database.authority.runs.listChildren(parent.envelope.runId).filter(child => child.envelope.parent?.edgeId === "lookups").length,1);
-    assert.equal(currentDelegationManifests(f.database.authority,parent.envelope.runId).find(manifest => manifest.edgeId === "lookups")?.children.length,0);
-  } else {
-    assert.notEqual(revised.children[0]?.run.envelope.runId,previous.run.envelope.runId);
-    assert.equal(revised.manifest.children[0]?.reuse,undefined);
-    const replacement = revised.children[0]; assert.ok(replacement);
-    assert.equal(Plan1Output.parse(replacement.result.result.value).providerState,"lookup");
-    assert.ok(replacement.result.dependencies.some(dependency => dependency.state === "resolved"));
-    assert.ok(replacement.result.dependencies.every(dependency => dependency.state !== "resolved" || dependency.checkpoint.runId === replacement.run.envelope.runId));
-    if (scenario === "group") assert.deepEqual(revised.children[0]?.run.input,previous.run.input);
-    else assert.equal(Plan1Input.parse(revised.children[0]?.run.input.parsed.value).emplId,"10800002");
-  }
+  const assertRevisedMembership = () => {
+    if (scenario === "blank") {
+      assert.equal(revised.manifest.manifestFingerprint,original.manifest.manifestFingerprint);
+      assert.deepEqual(revised.children[0],previous);
+      assert.equal(revised.manifest.children[0]?.reuse?.runId,previous.run.envelope.runId);
+    } else if (scenario === "empty") {
+      assert.equal(f.database.authority.runs.listChildren(parent.envelope.runId).filter(child => child.envelope.parent?.edgeId === "lookups").length,1);
+      assert.equal(currentDelegationManifests(f.database.authority,parent.envelope.runId).find(manifest => manifest.edgeId === "lookups")?.children.length,0);
+    } else {
+      assert.notEqual(revised.children[0]?.run.envelope.runId,previous.run.envelope.runId);
+      assert.equal(revised.manifest.children[0]?.reuse,undefined);
+      const replacement = revised.children[0]; assert.ok(replacement);
+      assert.equal(Plan1Output.parse(replacement.result.result.value).providerState,"lookup");
+      assert.ok(replacement.result.dependencies.some(dependency => dependency.state === "resolved"));
+      assert.ok(replacement.result.dependencies.every(dependency => dependency.state !== "resolved" || dependency.checkpoint.runId === replacement.run.envelope.runId));
+      if (scenario === "group") assert.deepEqual(revised.children[0]?.run.input,previous.run.input);
+      else assert.equal(Plan1Input.parse(revised.children[0]?.run.input.parsed.value).emplId,"10800002");
+    }
+  };
+  assertRevisedMembership();
   assert.deepEqual(f.database.authority.delegationManifests.get(original.manifest.manifestId),original.manifest);
 });
 

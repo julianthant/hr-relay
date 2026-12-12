@@ -1,4 +1,3 @@
-/** Intake workspace stories: the real workspace on a client that serves the fixture sessions, with each stage, tab, session state and command problem a person meets. */
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import type { IntakeResource } from "../../../../../../src/dashboard/state/intake-wiring-adapter.js";
@@ -27,7 +26,6 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name: new RegE
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 
 
-/** A click leaves the browser's Tab starting point on the clicked control, so the keyboard walk would skip everything before it; start it at the top of the page, as a person arriving with a keyboard does. */
 const startKeyboardAtTop = (page: Page) => page.evaluate(() => {
   const { body } = document;
   body.setAttribute("tabindex", "-1");
@@ -87,12 +85,11 @@ const PROBLEM = {
   transport: validate("Validate that never reached the server", { executeCommand: async () => { throw new Error("offline"); } }),
 } satisfies Record<CommandProblem["kind"], Story>;
 
-/** One data-changing command: the story drives the control that issues it, and the client answers as scripted. */
 type IntakeCommand = "confirm-intake-mapping" | "correct-intake-row" | "exclude-intake-row" | "inspect-intake" | "enqueue-intake-manifest";
 const MAPPING_LAYOUT = MAPPING;
 const CLEAN = intakeSession("validated", { validation: { ...(VALIDATED.validation as object), validRows: 7, unresolvedRows: [], rejected: [], excluded: [] }, reviewBinding: "b".repeat(64) });
 const driven = (command: IntakeCommand, extra: Partial<DashboardClient>): Story => {
-  const mapping = { confirm: (page: Page) => page.getByRole("button", { name: /^Bind /u }).click() };
+  const mapping = { confirm: (page: Page) => page.getByRole("button", { name: /^Use it: /u }).click() };
   const fix = async (page: Page) => { await tab(page, "Review"); await page.getByRole("button", { name: /^Fix cell, row / }).first().click(); await page.getByRole("textbox", { name: "Corrected value" }).fill("10873698"); await press(page, "Re-coerce this cell"); };
   const exclude = async (page: Page) => { await tab(page, "Review"); await page.getByRole("button", { name: /^Exclude row / }).first().click();
     await page.getByRole("textbox", { name: "Reason" }).fill("duplicate export line"); await press(page, "Exclude with this reason"); };

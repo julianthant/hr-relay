@@ -28,14 +28,7 @@ function authorityWithoutFinalizationCheckpoint(
       artifactOutbox: authority.artifactOutbox,
       runCheckpoints: {
         insert: (input) => authority.runCheckpoints.insert(input),
-        get: (workflowId, itemId, nodeId, attempt, claimGeneration) =>
-          authority.runCheckpoints.get(
-            workflowId,
-            itemId,
-            nodeId,
-            attempt,
-            claimGeneration,
-          ),
+        get: (...args) => authority.runCheckpoints.get(...args),
         latest: (workflowId, itemId, nodeId) =>
           nodeId === FINALIZE_NODE
             ? undefined
