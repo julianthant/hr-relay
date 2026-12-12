@@ -251,3 +251,50 @@ it("attributes a read lane's profile time before the window load, during the fir
   ]);
   expect(() => laneAttribution({ ...launch, reads: [] }, { name: "navigation-1", profile }, { backendStartUs: 0, checkout })).toThrow("checkpoint-queue-read-missing");
 });
+
+const traceNode = { id: 2, callFrame: frame("render") };
+const traceChunk = (data: unknown) => ({ name: "ProfileChunk", args: { data } });
+
+it("refuses offsetting sample and delta counts across trace chunks", () => {
+  expect(() => parseTraceProfile([
+    traceChunk({ cpuProfile: { nodes: [traceNode], samples: [2, 2] }, timeDeltas: [100] }),
+    traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [200, 300] }),
+  ])).toThrow("checkpoint-profile-delta-missing");
+});
+
+it("refuses a trace node redefinition that erases a missing parent", () => {
+  expect(() => parseTraceProfile([
+    traceChunk({ cpuProfile: { nodes: [{ ...traceNode, parent: 1 }], samples: [2] }, timeDeltas: [100] }),
+    traceChunk({ cpuProfile: { nodes: [traceNode] } }),
+  ])).toThrow("checkpoint-profile-node-duplicate: 2");
+});
+
+it("refuses undeclared fields inside trace call frames", () => {
+  const node = { ...traceNode, callFrame: { ...traceNode.callFrame, unexpected: true } };
+  expect(() => parseTraceProfile([traceChunk({ cpuProfile: { nodes: [node], samples: [2] }, timeDeltas: [1] })]))
+    .toThrow("checkpoint-trace-chunk-invalid");
+});
+
+it("refuses a sampled stack ending at a disconnected second root", () => {
+  const nodes = [{ id: 1, callFrame: frame("(root)") }, traceNode];
+  expect(() => parseTraceProfile([traceChunk({ cpuProfile: { nodes, samples: [2] }, timeDeltas: [1] })]))
+    .toThrow("checkpoint-profile-root-conflict");
+});
+
+it.each([
+  { node: traceNode, error: "checkpoint-profile-node-duplicate: 2" },
+  { node: { id: 6, callFrame: frame("other"), children: [2] }, error: "checkpoint-profile-parent-duplicate: 2" },
+])("refuses ambiguous backend stacks with $error", ({ node, error }) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [...cpuProfile.nodes, node] })).toThrow(error);
+});
+
+it("keeps Queue timing without attributing Queue work to an unobserved day stream", () => {
+  const missing = { ...launch, dayStream: undefined };
+  const profile = parseCpuProfile({ ...cpuProfile, startTime: 2_049_000, samples: [3], timeDeltas: [200_000] });
+  const report = laneAttribution(missing, { name: "navigation-1", profile }, { backendStartUs: 0, checkout });
+  expect(report.split("\n\n").slice(2)).toEqual([
+    "**Read lane navigation-1, first day stream, request to response (unmeasured)**",
+    "**Read lane navigation-1, day stream response to Queue visible (unmeasured)**",
+  ]);
+  expect(checkpointTable(checkpointMeasures([missing], ["Queue"]).map(summarizeMeasure))).toContain("| Queue first read | ms | 400 | 400 |");
+});

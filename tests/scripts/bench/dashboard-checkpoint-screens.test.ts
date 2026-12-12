@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, saveCheckpointTrace, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
   data: "copy" as const,
@@ -95,4 +98,20 @@ it("times the first day stream from its request to its response", () => {
   listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
   listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
   expect(timing()).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+});
+
+it("saves usable trace samples only after a loss-free completion", () => {
+  const directory = mkdtempSync(join(tmpdir(), "checkpoint-trace-"));
+  const path = join(directory, "trace.json");
+  const events = [{ name: "ProfileChunk", args: { data: {
+    cpuProfile: { nodes: [{ id: 1, callFrame: { functionName: "render" } }], samples: [1] }, timeDeltas: [100],
+  } } }];
+  try {
+    expect(() => saveCheckpointTrace(path, events, { dataLossOccurred: true })).toThrow("checkpoint-trace-data-loss");
+    expect(existsSync(path)).toBe(false);
+    saveCheckpointTrace(path, events, { dataLossOccurred: false });
+    expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ traceEvents: events }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
