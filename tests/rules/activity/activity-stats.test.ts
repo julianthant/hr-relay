@@ -24,10 +24,13 @@ describe("Activity durations", () => {
 });
 
 describe("Activity outcomes", () => {
+  it("classifies interrupted terminal runs as needing attention", () => {
+    assert.equal(activityOutcomeClass("interrupted", "terminal"), "attention");
+  });
+
   it.each([
     ["done", "terminal", "done"],
     ["failed", "terminal", "failed"],
-    ["interrupted", "terminal", "attention"],
     ["partial", "terminal", "attention"],
     ["awaiting-approval", "parked", "attention"],
     ["blocked", "parked", "attention"],
