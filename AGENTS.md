@@ -17,7 +17,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 ## Setup commands
 
 - Install with `npm ci`. In a staging or development checkout, start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`. A detached copy must record its branch via `npm run profile -- <branch>`.
-- Start production with `npm run dashboard:prod`. Use `npm run preview -- --scenario everyday` in a task worktree and `npm run cli` for the CLI.
+- Start production with `npm run dashboard:prod`. Use `npm run dashboard -- --seeded` in a task worktree and `npm run cli` for the CLI.
 - Names: `npm run names:check` before the first push and before opening a PR
 - Privacy: `npm run privacy:check` before publication
 
