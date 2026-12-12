@@ -1,5 +1,6 @@
 import { systemClock } from "../../../../rules/time/clock.js";
-import { bindRunDetailReadLane, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { bindRunDetailReadLane } from "../../../runs/queries/run-detail/read-lane.js";
+import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
 import type { DashboardReadLanes, LaneReadContext, ReadPosition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { authoritySourceDatabaseIdentity } from "../../../storage/sqlite/database-identity.js";
 import type { PreviewStore } from "./preview-store.js";

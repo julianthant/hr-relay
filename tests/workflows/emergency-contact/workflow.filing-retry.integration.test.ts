@@ -32,12 +32,12 @@ function people(fixture: Fixture) {
 }
 function rows(fixture: Fixture) {
   const parent = fixture.current(), children = fixture.database.authority.runs.listChildren(parent.envelope.runId);
-  const members = readQueueRecordMembers(fixture.database.authority, fixture.canonical.lifecycle, parent, children, fixture.resolve); assert.ok(members);
+  const members = readQueueRecordMembers({ repositories: fixture.database.authority, reader: fixture.canonical.lifecycle }, parent, children, fixture.resolve); assert.ok(members);
   return members.members.map(row => ({ status: row.status, statusLabel: row.statusLabel, runId: row.target.runId, workflowId: row.target.workflowId, section: row.target.section }));
 }
 function heldFilingLink(fixture: Fixture) {
   const parent = fixture.current(), children = fixture.database.authority.runs.listChildren(parent.envelope.runId);
-  const held = readQueueRecordMembers(fixture.database.authority, fixture.canonical.lifecycle, parent, children, fixture.resolve)?.members[0];
+  const held = readQueueRecordMembers({ repositories: fixture.database.authority, reader: fixture.canonical.lifecycle }, parent, children, fixture.resolve)?.members[0];
   assert.ok(held?.kind === "record" && held.filing);
   const { runId, workflowId, section } = held.filing.current;
   return { runId, workflowId, section };

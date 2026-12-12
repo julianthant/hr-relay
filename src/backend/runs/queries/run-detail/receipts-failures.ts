@@ -4,39 +4,31 @@ import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
-import { FailureRetryWireSchema, projectFailureDisplay } from "../../../../models/dashboard/failure-display.js";
-import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
-import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
-import { projectObservedOperatorFields } from "../run-logs.js";
+import { FailureRetryWireSchema } from "../../../../models/dashboard/failure-display.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
-import { nodeIdOfTaskSpanPath } from "../../lifecycle/support.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
-import { projectFailureResolution } from "../failure-resolution.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
-import { z } from "zod";
 import {
   FailureDetailWireSchema,
   RunDetailSectionResponseSchema,
-  type FailureDetailWire, type RunDetailSectionResponse,
+  type FailureDetailWire,
+  type RunDetailSectionResponse,
 } from "../../../../models/dashboard/run-detail.js";
 import type { RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { projectDecision } from "../../decisions/project-decision.js";
-import {
-  projectFailureForOperator,
-  type FailureRecord,
-} from "../../../../models/trust/failure.js";
+import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { projectReceiptForOperator } from "../../../../models/trust/evidence.js";
-import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../../models/trust/diagnostic.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types.js";
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
-import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
+import { failureDetailWire } from "./failure-evidence.js";
+import { failureDisplayFacts } from "./failure-progress.js";
+
 export type ReceiptFailureSection = "receipt" | "failure";
 
 export function buildReceiptFailureSection(
@@ -79,6 +71,10 @@ export function buildReceiptFailureSection(
     });
   }
 
+  return failureSection(deps, runId, authority, trust);
+}
+
+function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunRecord, trust: RunDetailTrustDeps) {
   if (authority.lifecycle.state !== "terminal" || authority.lifecycle.outcome !== "failed"
     || authority.lifecycle.failureId === undefined) {
     throw new Error(`run ${runId} advertises a failure section without a terminal failure record`);
@@ -92,6 +88,25 @@ export function buildReceiptFailureSection(
   }
   assertTrustEvidenceIdentity(authority, failure, "failure");
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
+  const { records, event, native } = failureEvents(deps, authority, failure, runId);
+  const recovery = failureRecovery(deps, authority, failure);
+  const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
+    ...recovery, ...failureDetailWire(
+      runId,
+      failure,
+      trust,
+      { protectedInput: retainedRunProtectedBindings(authority).length > 0, captures: deps.captures },
+    ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
+    retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
+  }), readStoredRunWorkflow(deps, authority)));
+  return RunDetailSectionResponseSchema.parse({
+    section: "failure",
+    payload: { state: "available", value: { ...value, decision: failureDecision(value) } },
+  });
+}
+
+function failureEvents(deps: RunDetailQueryDeps, authority: RunRecord, failure: FailureRecord, runId: string) {
+  const { failureId } = failure;
   const records = readStoredRunTimeline(deps, authority);
   const events = records.filter(record =>
     record.payload.kind === "span" && record.payload.event.t === "span.ended"
@@ -107,30 +122,14 @@ export function buildReceiptFailureSection(
     traceId: failure.traceId, spanPath: source.spanPath,
     ...(failure.nodeId === undefined ? {} : { nodeId: failure.nodeId }),
   } };
-  const recovery = failureRecovery(deps, authority, failure);
-  const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
-    ...recovery, ...failureDetailWire(
-      runId,
-      failure,
-      trust,
-      retainedRunProtectedBindings(authority).length > 0,
-      deps.captures,
-    ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
-    retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
-  }), readStoredRunWorkflow(deps, authority)));
-  return RunDetailSectionResponseSchema.parse({
-    section: "failure",
-    payload: { state: "available", value: { ...value, decision: failureDecision(value) } },
-  });
+  return { records, event, native };
 }
 
-/** Corrections retain their own retry; an ordinary retry is offered only through its served descriptor. */
 export function failureDecision(failure: FailureDetailWire): RunDecisionWire {
   const annotate = { via: "command" as const, family: "failure-resolution", type: "annotate-failure" };
   const resolvable = failure.resolution?.capture.resolution.status === "unresolved";
   const recovery = failure.recovery;
   if (recovery !== undefined) {
-    // The run's typed input never crosses this wire, except a rejected value the correction declares display-safe.
     const { correction, retry } = recovery;
     return projectDecision("correct-value", [
       { id: "retry-with-value", send: { via: "start-plan" }, label: correction.actionLabel, confirm: recovery.confirm,
@@ -166,52 +165,6 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
   });
 }
 
-function failureDisplayFacts(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord,
-  records: readonly TimelineEventRecord[]): z.infer<typeof FailureDisplaySchema> {
-  const descriptor = deps.descriptors.resolve(run.envelope.workflow);
-  const historical = hasRunDescriptorDrift(run, descriptor);
-  const labels = new Map(descriptor?.timeline?.flatMap(step => step.nodes.map(node => [node.id, node.label] as const)));
-  const title = failure.nodeId === undefined ? undefined : labels.get(failure.nodeId);
-  const protectedInput = retainedRunProtectedBindings(run).length > 0;
-  const projected = projectFailureForOperator(failure, protectedInput);
-  const display = { ...projectFailureDisplay(projected), ...(title === undefined ? {} : { title }), observation: projected.summary };
-  let lastCompleted: string | undefined;
-  let field: z.infer<typeof FailureDisplaySchema>["field"];
-  for (const record of records) {
-    if (Date.parse(record.occurredAt) > Date.parse(failure.occurredAt)) continue;
-    const payload = record.payload;
-    if (payload.kind !== "span" && payload.kind !== "note") continue;
-    const identity = payload.kind === "span" ? payload.event : payload.note;
-    if (!("runId" in identity) || identity.attempt !== failure.attempt) continue;
-    if (identity.traceId !== failure.traceId) throw new LogIdentityRefusedError("RUN_LOG_FAILURE_NATIVE_IDENTITY_MISMATCH");
-    if (payload.kind !== "span") continue;
-    const event = payload.event;
-    if (event.t === "span.ended" && event.kind === "task" && event.outcome === "done") {
-      const nodeId = nodeIdOfTaskSpanPath(event.spanPath);
-      const label = nodeId === undefined ? undefined : labels.get(nodeId);
-      if (label !== undefined) lastCompleted = label;
-    } else if (event.t === "data.observed") {
-      if (Date.parse(event.observedAt) > Date.parse(failure.occurredAt)) continue;
-      if (event.nodeId !== nodeIdOfTaskSpanPath(event.spanPath)) throw new LogIdentityRefusedError("RUN_LOG_FAILURE_NATIVE_IDENTITY_MISMATCH");
-      const origin = descriptor?.dataOrigins?.find(entry => entry.nodeId === event.nodeId && entry.taskId === event.taskId);
-      const fields = historical ? origin?.operatorFields?.filter(field => field.display === undefined) : origin?.operatorFields;
-      for (const observed of projectObservedOperatorFields(event, fields)) {
-        const outcome = observed.direction === "read" ? "Read"
-          : observed.direction === "write" && observed.point.field === "emplId"
-            && event.taskId === "ucpath/read-paypath-position" && event.taskId === failure.taskId
-            && event.nodeId === failure.nodeId && failure.code === "UNEXPECTED_PAGE_STATE" ? "Provided" : undefined;
-        if (outcome === undefined) continue;
-        lastCompleted = `${outcome} ${observed.label}`;
-        if (!protectedInput && observed.point.values.every(value => value.state === "allowed")) {
-          field = { label: observed.label, value: observed.value, outcome };
-        }
-      }
-    }
-  }
-  return { ...display, ...(title === undefined ? {} : { attemptedAction: title }),
-    ...(lastCompleted === undefined ? {} : { lastCompleted }), ...(field === undefined ? {} : { field }) };
-}
-
 export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): object {
   const canonical = deps.canonical;
   const descriptor = canonical?.descriptors.resolve(run.envelope.workflow);
@@ -228,7 +181,6 @@ export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failur
     request } };
 }
 
-/** The one-field rerun a correction card sends, or undefined when the canonical rerun owner refuses the source (uncertain writes, incompatible evidence). */
 export function correctionStartRequest(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, descriptor: AnyWorkflowDescriptor, run: RunRecord,
   correction: Readonly<{ failureCorrection: { failureId: string; inputField: string } }> | Readonly<{ gateCorrection: { gateId: string; inputField: string } }>): StartPlanRequest | undefined {
   const source = { runId: run.envelope.runId, expectedVersion: run.version, intent: "rerun" as const,
@@ -259,112 +211,4 @@ function receiptAbsenceReason(authority: RunRecord, trust?: RunDetailTrustDeps):
   }
   if (trust.receiptAvailable?.(authority.envelope.runId) === false) return "The imported backup has no receipt for this run.";
   return "run was interrupted; ref write-safety recovery will requeue or settle it before a receipt can name a verdict";
-}
-
-
-function failureDetailWire(
-  runId: string,
-  failure: FailureRecord,
-  trust: RunDetailTrustDeps,
-  protectedInput: boolean,
-  captures: RunDetailQueryDeps["captures"],
-): z.infer<typeof FailureDetailWireSchema> {
-  const projected = projectFailureForOperator(failure, protectedInput);
-  const diagnosticBundleId = validateFailureDiagnosticBundle(runId, failure, captures);
-  const seen = trust.countFailuresByFingerprint(projected.fingerprint);
-  const resolution = trust.failureResolution?.read(runId, failure.failureId);
-  if (trust.failureResolution !== undefined && resolution === undefined) throw new Error("failure-resolution-annotation-missing");
-  return FailureDetailWireSchema.parse({
-    runId,
-    failureId: projected.failureId,
-    ...(resolution === undefined ? {} : {resolution:{capture:projectFailureResolution(resolution, protectedInput)}}),
-    traceId: projected.traceId,
-    attempt: projected.attempt,
-    workflowId: projected.workflowId,
-    ...(projected.nodeId === undefined ? {} : { nodeId: projected.nodeId }),
-    ...(projected.taskId === undefined ? {} : { taskId: projected.taskId }),
-    fingerprint: projected.fingerprint,
-    code: projected.code,
-    summary: projected.summary,
-    display: projectFailureDisplay(projected),
-    transient: projected.transient,
-    writeState: projected.writeState,
-    subject: projected.subject === undefined
-      ? { state: "absent", reason: "this failure bound no transaction subject" }
-      : { state: "present", ...projected.subject },
-    ...(projected.page === undefined ? {} : { page: projected.page }),
-    ...(projected.action === undefined ? {} : { action: projected.action }),
-    causeChain: projected.causeChain,
-    remediation: projected.remediation,
-    // The record being projected is itself one occurrence, so a count that
-    // came back short of 1 means the index disagrees with the row.
-    sameFingerprintSeen: Math.max(1, seen),
-    diagnosticBundle: diagnosticBundleId === undefined
-      ? {
-        state: "absent",
-        reason: "no diagnostic bundle was captured",
-      }
-      : { state: "present", bundleId: diagnosticBundleId },
-    occurredAt: projected.occurredAt,
-  });
-}
-
-function validateFailureDiagnosticBundle(
-  runId: string,
-  failure: FailureRecord,
-  captures: RunDetailQueryDeps["captures"],
-): string | undefined {
-  const bundleId = failure.diagnosticBundleId;
-  if (bundleId === undefined) return undefined;
-
-  const corrupt = (reason: string, cause?: unknown): never => {
-    throw new DiagnosticBundleCorruptError(
-      `failure ${failure.failureId} diagnostic bundle linkage is corrupt: ${reason}`,
-      ...(cause === undefined ? [] : [{ cause }]),
-    );
-  };
-  if (captures === undefined) return corrupt("no diagnostic capture authority is available");
-
-  let stored: DiagnosticBundle | undefined;
-  try {
-    const value = captures.authority.get(bundleId);
-    stored = value === undefined ? undefined : DiagnosticBundleSchema.parse(value);
-  } catch (error: unknown) {
-    return corrupt("the exact bundle record could not be read", error);
-  }
-  if (stored === undefined) return corrupt("the named bundle record is absent");
-  if (stored.bundleId !== bundleId) return corrupt("the exact-id lookup returned another bundle");
-  assertFailureBundleOrigin(stored, runId, failure.failureId, corrupt);
-
-  let listed: readonly DiagnosticBundle[];
-  try {
-    listed = captures.authority.listByRun(runId).map((value) => DiagnosticBundleSchema.parse(value));
-  } catch (error: unknown) {
-    return corrupt("the run-indexed bundle set could not be read", error);
-  }
-  const bundleIds = new Set<string>();
-  let indexed: DiagnosticBundle | undefined;
-  for (const bundle of listed) {
-    if (bundle.runId !== runId) return corrupt("the run index returned a foreign run identity");
-    if (bundleIds.has(bundle.bundleId)) return corrupt("the run index repeated a bundle identity");
-    bundleIds.add(bundle.bundleId);
-    if (bundle.bundleId === bundleId) indexed = bundle;
-  }
-  if (indexed === undefined) return corrupt("the named bundle is absent from the run index");
-  if (canonicalJsonStringify(indexed) !== canonicalJsonStringify(stored)) {
-    return corrupt("the exact bundle record disagrees with the run index");
-  }
-  return bundleId;
-}
-
-function assertFailureBundleOrigin(
-  bundle: DiagnosticBundle,
-  runId: string,
-  failureId: string,
-  corrupt: (reason: string, cause?: unknown) => never,
-): void {
-  if (bundle.runId !== runId) return corrupt("the named bundle belongs to another run");
-  if (bundle.origin.kind === "operator-request" || bundle.origin.failureId !== failureId) {
-    return corrupt("the named bundle does not originate from this failure");
-  }
 }

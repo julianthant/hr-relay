@@ -39,7 +39,7 @@ it("keeps the one OCR release and native member lineage while reporting one veri
   assert.deepEqual(f.database.authority.writeIntents.listByRun(children[1].envelope.runId), []);
   const rows = f.database.withAuthorityReadSnapshot(() => {
     const parent = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(parent);
-    return readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
+    return readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, parent,
       f.database.authority.runs.listChildren(parent.envelope.runId), f.resolve);
   });
   assert.ok(rows);

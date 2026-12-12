@@ -25,8 +25,6 @@ const ArtifactPathSchema = z.strictObject({ artifactId: ArtifactIdSchema });
 const SectionPathSchema = z.strictObject({ runId: RunIdSchema, section: RunDetailSectionSchema.or(z.literal("explain")) });
 
 export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): void {
-  // Failure responses are private evidence too. Install after the capture Host
-  // gate so a phone request still receives the byte-identical unrouted refusal.
   app.use("/api/v1/diagnostic-bundles/*", async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
@@ -54,7 +52,6 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
     });
   });
 
-  /** A screenshot resource stays bound to the exact inspected bundle, not only its global artifact id. */
   app.get("/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId", async (c) => {
     const { bundleId, artifactId } = BundleAttachmentPathSchema.parse(c.req.param());
     if (deps.diagnosticBundles === undefined) {
@@ -120,9 +117,7 @@ export function registerTrustRoutes(app: DashboardApp, deps: TrustRouteDeps): vo
       deps.runDetail,
       runId,
       section,
-      cursor,
-      c.req.raw.signal,
-      c.req.header("x-relay-tab"),
+      { cursor, signal: c.req.raw.signal, tab: c.req.header("x-relay-tab") },
     ), 200, { "Content-Type": "application/json" });
   });
 }

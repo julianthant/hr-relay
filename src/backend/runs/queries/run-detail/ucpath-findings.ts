@@ -27,51 +27,68 @@ export function projectUcpathFindings(scan: UcpathTransactionFindingsRead, targe
       match: isUcpathTerminationAction(row.action) && row.startDate === target.effectiveDate ? "exact" : "different" })) });
 }
 
+function retainedDescriptor(canonical: RunDetailQueryDeps["canonical"], run: RunRecord) {
+  const descriptor = canonical?.descriptors.resolve(run.envelope.workflow);
+  return descriptor?.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
+    ? descriptor : undefined;
+}
+
 export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord, intent: WriteIntentRecord,
   retained: CommandAuditRecord | undefined): UcpathFindingsDetail {
   const canonical = deps.canonical;
-  const descriptor = canonical?.descriptors.resolve(run.envelope.workflow);
+  const descriptor = retainedDescriptor(canonical, run);
   const ack = retained?.parkedWriteCheck;
   if (intent.taskId !== "ucpath/create-termination" || canonical?.database === undefined || descriptor === undefined
-    || descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint
     || retained === undefined || ack?.findingsIdentity === undefined) return { state: "unavailable" };
   const identity = ack.findingsIdentity;
   const { result, evidence } = ack;
   const target = result.target;
-  if (retained.request.type !== "check-parked-write" || retained.request.commandId !== result.commandId
+  const commandMismatch = () =>
+    retained.request.type !== "check-parked-write" || retained.request.commandId !== result.commandId
     || retained.request.requestedBy !== "local-operator" || retained.request.source !== "run-detail"
     || result.requestedBy !== retained.request.requestedBy || canonicalJsonStringify(retained.request.target) !== canonicalJsonStringify(target)
-    || target.installationId !== deps.authorityIdentity?.installationId || target.profileId !== deps.authorityIdentity?.profileId
-    || target.runId !== run.envelope.runId || target.runVersion !== run.version || target.runAttempt !== run.envelope.attempt
-    || target.workflowId !== run.envelope.workflow || target.itemId !== run.envelope.itemId || target.traceId !== run.envelope.traceId
-    || intent.status !== "parked" || target.writeIntentId !== intent.writeIntentId || target.intentVersion !== intent.version
+    || target.installationId !== deps.authorityIdentity?.installationId || target.profileId !== deps.authorityIdentity?.profileId;
+  const runMismatch = () =>
+    target.runId !== run.envelope.runId || target.runVersion !== run.version || target.runAttempt !== run.envelope.attempt
+    || target.workflowId !== run.envelope.workflow || target.itemId !== run.envelope.itemId || target.traceId !== run.envelope.traceId;
+  const intentMismatch = () =>
+    intent.status !== "parked" || target.writeIntentId !== intent.writeIntentId || target.intentVersion !== intent.version
     || target.intentGeneration !== intent.generation || target.writeAttemptId !== intent.currentAttemptId
     || target.bindingProofDigest !== intent.bindingProofDigest || target.occurrenceKeyDigest !== intent.idempotencyKeyDigest
-    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`
-    || identity.descriptorVersion !== descriptor.version || identity.contractFingerprint !== descriptor.contractFingerprint
+    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`;
+  const identityMismatch = () =>
+    identity.descriptorVersion !== descriptor.version || identity.contractFingerprint !== descriptor.contractFingerprint
     || Number(identity.claimGeneration) !== Number(run.claimGeneration) || identity.implFingerprint !== taskImplFingerprint(UcpathReadTransactionFindings)
-    || result.probeTaskId !== UcpathReadTransactionFindings.id || result.provenance !== "system-probe" || result.state !== "unknown"
+    || result.probeTaskId !== UcpathReadTransactionFindings.id || result.provenance !== "system-probe" || result.state !== "unknown";
+  const mismatched = () => commandMismatch() || runMismatch() || intentMismatch() || identityMismatch();
+  if (mismatched()
     || evidence?.schemaHash !== deriveSchemaHash(UcpathReadTransactionFindings.output, "output")
     || result.evidenceDigest !== sha256Hex(canonicalJsonStringify({ target, state: result.state, code: result.code, evidence, findingsIdentity: identity }))) {
     throw new LogIdentityRefusedError("UCPATH_FINDINGS_EVIDENCE_MISMATCH");
   }
-  const start = canonical.database.authority.timelineEvents.get(identity.activityId);
-  const end = canonical.database.authority.timelineEvents.get(deriveStableUuid("recovery-activity-ended", identity.activityId));
-  if (start?.payload.kind !== "recovery-activity-started" || end?.payload.kind !== "recovery-activity-ended") {
-    throw new LogIdentityRefusedError("UCPATH_FINDINGS_ACTIVITY_UNCONFIRMED");
-  }
-  const { kind: _endKind, endedAt: _endedAt, ...ended } = end.payload;
-  const { kind: _startKind, ...opened } = start.payload;
-  if (canonicalJsonStringify(ended) !== canonicalJsonStringify(opened) || opened.activityId !== identity.activityId || opened.operation !== "parked-write-check"
-    || Date.parse(end.payload.endedAt) < Date.parse(opened.openedAt) || Date.parse(end.payload.endedAt) > Date.parse(result.observedAt)
-    || opened.runId !== target.runId || opened.workflow !== target.workflowId || opened.attempt !== target.runAttempt
-    || opened.traceId !== target.traceId || opened.nodeId !== target.nodeId || opened.writeIntentId !== target.writeIntentId
-    || opened.generation !== target.intentGeneration || opened.writeAttemptId !== target.writeAttemptId) {
-    throw new LogIdentityRefusedError("UCPATH_FINDINGS_ACTIVITY_MISMATCH");
-  }
+  verifyActivity(canonical.database, identity.activityId, target, result.observedAt);
   const parsed = UcpathTransactionFindingsReadSchema.safeParse(evidence.value);
   if (!parsed.success) throw new LogIdentityRefusedError("UCPATH_FINDINGS_PAYLOAD_INVALID");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories: canonical.database.authority });
   if (node.id !== target.nodeId) throw new LogIdentityRefusedError("UCPATH_FINDINGS_NODE_MISMATCH");
   return projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, run, intent));
+}
+
+type Check = NonNullable<CommandAuditRecord["parkedWriteCheck"]>;
+function verifyActivity(database: NonNullable<NonNullable<RunDetailQueryDeps["canonical"]>["database"]>,
+  activityId: NonNullable<Check["findingsIdentity"]>["activityId"], target: Check["result"]["target"], observedAt: string) {
+  const start = database.authority.timelineEvents.get(activityId);
+  const end = database.authority.timelineEvents.get(deriveStableUuid("recovery-activity-ended", activityId));
+  if (start?.payload.kind !== "recovery-activity-started" || end?.payload.kind !== "recovery-activity-ended") {
+    throw new LogIdentityRefusedError("UCPATH_FINDINGS_ACTIVITY_UNCONFIRMED");
+  }
+  const { kind: _endKind, endedAt, ...ended } = end.payload;
+  const { kind: _startKind, ...opened } = start.payload;
+  const wrongActivity = () => canonicalJsonStringify(ended) !== canonicalJsonStringify(opened) || opened.activityId !== activityId || opened.operation !== "parked-write-check"
+    || Date.parse(endedAt) < Date.parse(opened.openedAt) || Date.parse(endedAt) > Date.parse(observedAt);
+  if (wrongActivity() || opened.runId !== target.runId || opened.workflow !== target.workflowId || opened.attempt !== target.runAttempt
+    || opened.traceId !== target.traceId || opened.nodeId !== target.nodeId || opened.writeIntentId !== target.writeIntentId
+    || opened.generation !== target.intentGeneration || opened.writeAttemptId !== target.writeAttemptId) {
+    throw new LogIdentityRefusedError("UCPATH_FINDINGS_ACTIVITY_MISMATCH");
+  }
 }

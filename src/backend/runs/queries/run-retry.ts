@@ -13,6 +13,19 @@ import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from
 export function aggregateMemberRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
   if (run.envelope.parent === undefined || run.lifecycle.state !== "terminal" || repositories.runs.admission().state !== "open") return false;
+  const filing = filingRetry(repositories, run, resolve);
+  if (filing !== undefined) return filing;
+  if (run.lifecycle.outcome !== "failed") return false;
+  const parent = repositories.runs.get(run.envelope.parent.runId), descriptor = resolve(run.envelope.workflow);
+  const owner = parent === undefined ? undefined : resolve(parent.envelope.workflow);
+  if (parent === undefined || owner === undefined || descriptor === undefined
+    || !matchesParent(parent, owner) || descriptor.contractFingerprint !== run.envelope.contractFingerprint
+    || descriptor.version !== run.envelope.descriptorVersion
+    || repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint) return false;
+  return delegatedRetry({ repositories, reader, run, parent, descriptor, owner });
+}
+
+function filingRetry(repositories: AuthorityRepositories, run: RunRecord, resolve: Parameters<typeof aggregateMemberRetryAvailable>[3]) {
   const ancestors = finishedEmergencyContactFilingAncestors(repositories, run);
   if (ancestors !== undefined && (ancestors.member.lifecycle.state === "terminal" || ancestors.root.lifecycle.state === "terminal")) {
     const target = resolve(run.envelope.workflow);
@@ -23,15 +36,20 @@ export function aggregateMemberRetryAvailable(repositories: AuthorityRepositorie
     }
     return false;
   }
-  if (run.lifecycle.outcome !== "failed") return false;
-  const parent = repositories.runs.get(run.envelope.parent.runId), descriptor = resolve(run.envelope.workflow);
-  const owner = parent === undefined ? undefined : resolve(parent.envelope.workflow);
-  if (parent === undefined || owner === undefined || descriptor === undefined || parent.cancelRequested === true
+  return undefined;
+}
+
+function matchesParent(parent: RunRecord, owner: AnyWorkflowDescriptor) {
+  return !(parent.cancelRequested === true
     || parent.lifecycle.state === "parked-write" || parent.lifecycle.state === "parked-gate"
     || parent.lifecycle.state === "terminal" && !["done", "failed"].includes(parent.lifecycle.outcome)
-    || owner.contractFingerprint !== parent.envelope.contractFingerprint || owner.version !== parent.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint || descriptor.version !== run.envelope.descriptorVersion
-    || repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint) return false;
+    || owner.contractFingerprint !== parent.envelope.contractFingerprint || owner.version !== parent.envelope.descriptorVersion);
+}
+
+function delegatedRetry({ repositories, reader, run, parent, descriptor, owner }: {
+  repositories: AuthorityRepositories; reader: Pick<RunRecordService, "read">; run: RunRecord;
+  parent: RunRecord; descriptor: AnyWorkflowDescriptor; owner: AnyWorkflowDescriptor;
+}) {
   const authorization = authorizeWorkflowDelegationRefresh(owner, parent);
   const plan = authorization === undefined ? undefined : workflowDelegationAccounting(authorization, parent);
   if (plan === undefined) return heldParentChildRetryAvailable(repositories, run, parent, descriptor);
@@ -56,8 +74,21 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   descriptor: AnyWorkflowDescriptor | undefined, capabilities?: Readonly<{ retryBatchMembers?: boolean }>): boolean {
   if (capabilities?.retryBatchMembers !== true || run.envelope.parent !== undefined || run.sessionId === undefined
     || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed" || descriptor === undefined
-    || descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint || repositories.runs.admission().state !== "open") return false;
+    || !matchesBatchWorkflow(run, descriptor) || repositories.runs.admission().state !== "open") return false;
+  if (!currentConfiguration(repositories, run)) return false;
+  if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
+    .some(attempt => attempt.lifecycle.state !== "terminal")) return false;
+  const batch = repositories.runSessions.get(run.sessionId);
+  if (batch === undefined || batch.workflow !== run.envelope.workflow) throw new Error("run-retry-batch-unavailable");
+  return batch.groupInQueue;
+}
+
+function matchesBatchWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
+  return descriptor.id === run.envelope.workflow && descriptor.version === run.envelope.descriptorVersion
+    && descriptor.contractFingerprint === run.envelope.contractFingerprint;
+}
+
+function currentConfiguration(repositories: AuthorityRepositories, run: RunRecord) {
   const sourceSnapshot = repositories.configSnapshots.get(run.envelope.configSnapshotId);
   if (sourceSnapshot === undefined || sourceSnapshot.fingerprint !== run.envelope.configFingerprint) throw new Error("run-retry-source-snapshot-mismatch");
   const runtime = repositories.runtimeConfig.get();
@@ -66,11 +97,7 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   if (settings !== undefined && (settings.revision !== runtime.settingsRevision || settings.settingsFingerprint !== runtime.settingsFingerprint)) return false;
   const snapshot = repositories.configSnapshots.get(runtime.configSnapshotId);
   if (snapshot === undefined || snapshot.fingerprint !== runtime.configFingerprint) throw new Error("run-retry-runtime-snapshot-mismatch");
-  if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
-    .some(attempt => attempt.lifecycle.state !== "terminal")) return false;
-  const batch = repositories.runSessions.get(run.sessionId);
-  if (batch === undefined || batch.workflow !== run.envelope.workflow) throw new Error("run-retry-batch-unavailable");
-  return batch.groupInQueue;
+  return true;
 }
 
 export function resumeAwaitsRetriedMembers(repositories: AuthorityRepositories, runId: string): boolean {

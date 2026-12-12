@@ -112,7 +112,7 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.deepEqual(f.database.authority.gateResults.listByRun(member.envelope.runId), []);
     const filing = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.workflow === "onbase");
     assert.ok(filing?.lifecycle.state === "parked-gate");
-    const rows = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
+    const rows = readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, parent,
       f.database.authority.runs.listChildren(parent.envelope.runId), f.resolve);
     const row = rows?.members.find(row => row.target.runId === member.envelope.runId);
     assert.ok(row?.kind === "record" && row.filing);

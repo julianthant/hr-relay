@@ -79,7 +79,7 @@ it("ocr/approved-snapshot — consumes a corrected released record and admits it
   }
   const readRows = (resolve = f.resolve) => f.database.withAuthorityReadSnapshot(() => {
     const parent = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(parent);
-    return readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
+    return readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, parent,
       f.database.authority.runs.listChildren(parent.envelope.runId), resolve);
   });
   const rows = readRows(); assert.ok(rows);
@@ -285,7 +285,7 @@ it("previews a nonempty parent through ordinary OCR, selected child preparations
   assert.equal(readRunPreviewResult(ocrResult), undefined);
   const pendingRows = f.database.withAuthorityReadSnapshot(() => {
     const parent = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(parent);
-    return readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
+    return readQueueRecordMembers({ repositories: f.database.authority, reader: f.canonical.lifecycle }, parent,
       f.database.authority.runs.listChildren(parent.envelope.runId), f.resolve);
   });
   assert.ok(pendingRows);
