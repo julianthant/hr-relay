@@ -21,11 +21,21 @@ prior digest only for a contiguous set of changes known to leave protected rows 
 commits, the writer publishes the witness and settles the pin before reporting success. Clean
 shutdown seals the stopped image again under exclusive custody.
 
-Writable admission checks the current publication and generation. An interrupted transition
+Writable admission and lost-store recovery require the exact enrolled person ID. Only initial
+publication or recovery of that verified transition can create the marker. Writable admission
+also checks the current publication and generation. An interrupted transition
 requires an intact source proving the old or new image. If the source is lost mid-transition,
 Relay holds the person. It cannot infer which writes committed from a stale lock.
 
+A pending upgrade authenticates the verified predecessor fingerprint, schema and generation.
+After rollback, startup checks that preimage again under stopped custody. The retry replaces the
+pending pin only after the verified migration proves the same source. A changed or lost predecessor
+stays held.
+
 ## Restore and replay
+
+Before journaling a readable restore, Relay checks the enrolled publication against the original
+database and refuses unresolved transitions. The registry and database stay unchanged on refusal.
 
 Only [startup repair](storage-restore-only-when-unusable.md) can use the witness in place of
 a lost source. Relay selects the newest verified backup matching the protected digest and checks

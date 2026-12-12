@@ -263,7 +263,7 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
       .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
     optimizeAuthorityPlanner(database);
     const inspection = inspectNormalAuthority(database);
-    commitWithStoreWitness({ admission, database, path, upgrade: { generation: meta.authority_generation, schemaVersion: version } }, () => commitVerifiedUpgrade(database, path, inspection));
+    commitWithStoreWitness({ admission, database, path, upgrade: { generation: meta.authority_generation, schemaVersion: version, fingerprint } }, () => commitVerifiedUpgrade(database, path, inspection));
     return { ...inspection, schemaVersion: version, authorityContentFingerprint: fingerprint };
   } catch (error) {
     try { if (database.isTransaction) database.exec("ROLLBACK"); }

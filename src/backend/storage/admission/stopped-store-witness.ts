@@ -20,7 +20,14 @@ export const StoreWitnessSchema = z.strictObject({
   epoch: z.uuid(), publication: z.uuid(), fences: digest,
 });
 type StoreWitness = z.infer<typeof StoreWitnessSchema>;
-const Pin = z.strictObject({ current: StoreWitnessSchema.nullable(), pending: StoreWitnessSchema.optional(), replaced: StoreWitnessSchema.optional() });
+const UpgradeSource = z.strictObject({
+  schemaVersion: StoreWitnessSchema.shape.schemaVersion, generation: StoreWitnessSchema.shape.generation, fingerprint: digest,
+});
+type UpgradeSource = z.infer<typeof UpgradeSource>;
+const Pin = z.strictObject({
+  current: StoreWitnessSchema.nullable(), pending: StoreWitnessSchema.optional(), replaced: StoreWitnessSchema.optional(),
+  upgrade: UpgradeSource.optional(),
+});
 type Head = z.infer<typeof Pin>;
 type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding }>;
 type Source = Parameters<typeof readMetaRow>[0];
@@ -184,26 +191,45 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   settle(paths, observed, pin?.current ?? null);
 }
 
-export function inspectStartupStore(machine: RuntimeAdmission, profileId: string, schema: number) {
-  machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
-  const store = storeOwner(machine, profileId);
-  if (schema === CURRENT_AUTHORITY_SCHEMA_VERSION) inspectStoppedStore(store, "enroll");
+function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
+  const pin = read(paths, "pin", Pin);
+  if (!pin) {
+    assertUnenrolled(paths);
+    return null;
+  }
+  if (!pin.pending) return current(store, paths);
+  assertOwner(store, pin.pending);
+  if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
+  if (pin.current) {
+    assertOwner(store, pin.current);
+    assertEnrollment(paths, pin.current.profileId);
+    if (!same(read(paths, "witness", StoreWitnessSchema) ?? null, pin.current)) throw new StoreWitnessRefused("transition");
+  } else assertUnenrolled(paths);
+  return pin.current;
 }
 
-type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: { generation: number; schemaVersion: number }; unchanged?: boolean }>;
+export function inspectStartupStore(machine: RuntimeAdmission, profileId: string,
+  inspection: { schemaVersion: number; authorityGeneration: number; authorityContentFingerprint: string }) {
+  machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
+  const store = storeOwner(machine, profileId);
+  if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
+  upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration,
+    fingerprint: inspection.authorityContentFingerprint });
+}
+
+type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: UpgradeSource; unchanged?: boolean }>;
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
   const { admission, database, path, upgrade } = input;
   if (path !== join(admission.stateRoot, "state.db") || admission.checks.isProfileInitialization()
     || admission.readInstallationContext() === undefined) return commit();
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   withPrivateFileLock(store.control, paths.lock, held => {
-    const prior = upgrade && !read(paths, "pin", Pin) ? null : current(store, paths);
-    if (!prior) assertUnenrolled(paths);
+    const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
     const next = imageOf(store, database, prior?.epoch ?? randomUUID(), input.unchanged ? prior?.fences : undefined);
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
     held.assertHeld();
-    publish(paths, "pin", { current: prior, pending: next });
+    publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) });
     commit();
     held.assertHeld();
     settle(paths, next, prior);
