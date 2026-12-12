@@ -98,7 +98,7 @@ heap profiles hold page data, so keep the directory private and post only the ta
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
-| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its own response headers, if received by first Queue paint | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
@@ -115,7 +115,10 @@ backend ready outside the table. The profiled launch is left out of the table. I
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
-day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
+unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
+The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
+ending at the V8 `(root)` frame. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
 thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.

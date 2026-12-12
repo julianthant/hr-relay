@@ -11,6 +11,7 @@ const CpuProfileSchema = z.object({
   startTime: z.number(), samples: z.array(z.int()), timeDeltas: z.array(z.number()),
 });
 const TraceEventSchema = z.object({ name: z.string(), id: z.union([z.string(), z.number()]).optional(), pid: z.number().optional(), args: z.unknown().optional() });
+const TraceIdentitySchema = z.object({ pid: z.int().nonnegative(), id: z.union([z.string().regex(/^\S+$/u), z.int().nonnegative()]) });
 const TraceStartSchema = z.object({ data: z.object({ startTime: z.number() }) });
 const TraceNodeSchema = z.strictObject({
   id: z.int().positive(), parent: z.int().positive().optional(), deoptReason: z.string().optional(),
@@ -36,7 +37,7 @@ type CallFrame = z.infer<typeof CallFrameSchema>;
 type ProfileNode = { parent?: number; callFrame: CallFrame };
 type Stack = { callFrame: CallFrame; parent?: Stack };
 type SampledProfile = { startUs: number; samples: { stack: Stack; delta: number }[] };
-type RawProfile = { nodes: Map<number, ProfileNode>; startUs: number; samples: { id: number; delta: number }[] };
+type RawProfile = { nodes: Map<number, ProfileNode>; startUs?: number; samples: { id: number; delta: number }[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
   kind: "first-use" | "timed" | "relaunch" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
@@ -55,6 +56,7 @@ function pairedSamples(ids: number[], deltas: number[]) {
 }
 
 function validateSamples(profile: RawProfile): SampledProfile {
+  if (profile.startUs === undefined) throw new Error("checkpoint-profile-start-missing");
   const resolved = new Map<number, Stack>();
   const roots = [...profile.nodes.values()].filter(node => node.parent === undefined);
   if (roots.length > 1) throw new Error("checkpoint-profile-root-conflict");
@@ -67,6 +69,7 @@ function validateSamples(profile: RawProfile): SampledProfile {
       if (path.has(id)) throw new Error(`checkpoint-profile-cycle: ${String(id)}`);
       const node = profile.nodes.get(id);
       if (node === undefined) throw new Error(`checkpoint-profile-node-missing: ${String(id)}`);
+      if (node.parent === undefined && node.callFrame.functionName !== "(root)") throw new Error("checkpoint-profile-root-invalid");
       path.set(id, node.callFrame);
       id = node.parent;
     }
@@ -128,13 +131,21 @@ export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
   for (const raw of events) {
     const event = TraceEventSchema.safeParse(raw);
     if (!event.success) throw new Error("checkpoint-trace-event-invalid", { cause: event.error });
-    const { name, pid, id, args } = event.data;
+    const { name, args } = event.data;
     if (name !== "Profile" && name !== "ProfileChunk") continue;
-    const key = `${String(pid)}:${String(id)}`;
-    const profile = profiles.get(key) ?? { nodes: new Map<number, ProfileNode>(), startUs: 0, samples: [] };
+    const identity = TraceIdentitySchema.safeParse(event.data);
+    if (!identity.success) throw new Error("checkpoint-profile-identity-invalid", { cause: identity.error });
+    const { pid, id } = identity.data;
+    const key = JSON.stringify([pid, id]);
+    const profile: RawProfile = profiles.get(key) ?? { nodes: new Map<number, ProfileNode>(), samples: [] };
     profiles.set(key, profile);
-    if (name === "Profile") profile.startUs = TraceStartSchema.parse(args).data.startTime;
-    else appendChunk(profile, args);
+    if (name === "ProfileChunk") appendChunk(profile, args);
+    else {
+      if (profile.startUs !== undefined) throw new Error("checkpoint-profile-start-duplicate");
+      const start = TraceStartSchema.safeParse(args);
+      if (!start.success) throw new Error("checkpoint-profile-start-invalid", { cause: start.error });
+      profile.startUs = start.data.data.startTime;
+    }
   }
   const busiest = [...profiles.values()].map(validateSamples).filter(profile => profile.samples.length > 0).sort((a, b) => sampledMs(b) - sampledMs(a))[0];
   if (busiest === undefined) throw new Error("checkpoint-trace-profile-missing");

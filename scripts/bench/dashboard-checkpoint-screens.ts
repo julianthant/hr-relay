@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CDPSession, Page } from "playwright";
+import type { CDPSession, Page, Request } from "playwright";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { BenchBrowserSession } from "./clone-browser.js";
@@ -68,7 +68,7 @@ export function saveCheckpointTrace(path: string, events: readonly unknown[], co
   writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
 }
 
-async function traced(cdp: CDPSession, path: string, run: () => Promise<number>): Promise<number> {
+async function traced(cdp: CDPSession, path: string, run: () => Promise<void>): Promise<void> {
   const events: unknown[] = [];
   const collect = (chunk: { value: unknown[] }) => { events.push(...chunk.value); };
   cdp.on("Tracing.dataCollected", collect);
@@ -92,12 +92,27 @@ async function loadQueue(page: Page, url: string, ready: string): Promise<number
 }
 
 type StreamEvent = "request" | "response";
-export function watchFirstDayStream(subscribe: (event: StreamEvent, listener: (url: string) => void) => void, nowMs: () => number): () => DayStreamTiming | undefined {
-  const seen: Partial<Record<StreamEvent, number>> = {};
-  for (const event of ["request", "response"] as const) {
-    subscribe(event, url => { if (new URL(url).pathname === "/events/v1") seen[event] ??= nowMs(); });
-  }
-  return () => seen.request === undefined || seen.response === undefined ? undefined : { requestEpochMs: seen.request, responseEpochMs: seen.response };
+type StreamRequest = Pick<Request, "url">;
+export function watchFirstDayStream(subscribe: (event: StreamEvent, listener: (request: StreamRequest) => void) => void, nowMs: () => number) {
+  let first: { request: StreamRequest; requestEpochMs: number } | undefined;
+  let responseEpochMs: number | undefined;
+  subscribe("request", request => {
+    if (!first && new URL(request.url()).pathname === "/events/v1") first = { request, requestEpochMs: nowMs() };
+  });
+  subscribe("response", request => {
+    if (request === first?.request) responseEpochMs ??= nowMs();
+  });
+  return (queueVisibleMs: number): DayStreamTiming | undefined => {
+    if (!first || responseEpochMs === undefined || responseEpochMs < first.requestEpochMs || responseEpochMs > queueVisibleMs) return undefined;
+    return { requestEpochMs: first.requestEpochMs, responseEpochMs };
+  };
+}
+
+function watchQueueStream(page: Page) {
+  return watchFirstDayStream((event, listener) => {
+    if (event === "request") page.on("request", listener);
+    else page.on("response", response => { listener(response.request()); });
+  }, () => systemClock.nowMs());
 }
 
 async function closeAssistant(page: Page): Promise<void> {
@@ -122,21 +137,25 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   }, longTaskKey);
   const cdp = options.traceDirectory === undefined ? undefined : await context.newCDPSession(page);
   const reads: ScreenRead[] = [];
+  let dayStream: DayStreamTiming | undefined;
+  const readStream = watchQueueStream(page);
   const record = async (screen: CheckpointScreen, run: () => Promise<number>) => {
     const read = reads.some(entry => entry.screen === screen) ? "warm" : "first";
-    const startEpochMs = systemClock.nowMs();
-    const ms = cdp !== undefined && options.traceDirectory !== undefined && read === "first"
-      ? await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), run) : await run();
-    reads.push({ screen, read, ms, startEpochMs, endEpochMs: systemClock.nowMs() });
+    const measure = async () => {
+      const startEpochMs = systemClock.nowMs();
+      const ms = await run();
+      const endEpochMs = systemClock.nowMs();
+      if (screen === "Queue" && read === "first") dayStream = readStream(endEpochMs);
+      reads.push({ screen, read, ms, startEpochMs, endEpochMs });
+    };
+    if (cdp !== undefined && options.traceDirectory !== undefined && read === "first") {
+      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure);
+    } else await measure();
   };
   const steps = checkpointSteps(targets);
   const queue = steps.find(entry => entry.screen === "Queue");
   if (queue === undefined || !("url" in queue.step.open)) throw new Error("checkpoint-queue-step-missing");
   const queueUrl = origin + queue.step.open.url;
-  const dayStream = watchFirstDayStream((event, listener) => {
-    if (event === "request") page.on("request", request => { listener(request.url()); });
-    else page.on("response", response => { listener(response.url()); });
-  }, () => systemClock.nowMs());
   await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
   for (let pass = 0; pass <= options.warmReads; pass++) {
     for (const { screen, step } of steps) {
@@ -149,5 +168,5 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   }
   const longTasks = LongTasksSchema.parse(await page.evaluate(key => Reflect.get(window, key) as unknown, longTaskKey));
   if (failures > 0) throw new Error("checkpoint-screen-page-error");
-  return { reads, longTasks, dayStream: dayStream() };
+  return { reads, longTasks, dayStream };
 }
