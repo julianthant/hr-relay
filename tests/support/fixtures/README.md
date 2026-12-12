@@ -199,8 +199,11 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/onboarding-native-orphan-owner.ts` | canonical Chromium orphan after owner SIGKILL; child PID from owned IPC is a bounded test-only exit observation; unproved exit retains the contained run |
 | `helpers/geocode/nominatim-parent.ts` | parent-owned geocode queue and IPC disconnect |
 | `helpers/integration/storage-recovery-fixture.ts` | storage recovery fixture |
+| `helpers/kuali-finalization-data.ts` | Kuali finalization inputs and queued runs |
+| `helpers/kuali-finalization-harness.ts` | Kuali finalization setup, claims and cleanup |
 | `helpers/kuali-finalization-fixtures.ts` | kuali finalization fixtures |
 | `helpers/native-path-picker-driver.ts` | owned native picker dialog driver and process readiness |
+| `helpers/executor-sessions.ts` | manual scheduler, drivers and session factory |
 | `helpers/phase1f-executor-harness.ts` | phase1f executor harness |
 | `helpers/protected-secret-source.ts` | protected secret source |
 | `helpers/registered-workflows.ts` | registered workflows |
@@ -209,6 +212,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/seeded-dashboard-world.ts` | run records, queued events and dashboard seed builders |
 | `helpers/separation-identity-packet-fixture.ts` | synthetic separation identity approval packet |
 | `helpers/separation-task-fixtures.ts` | separation task inputs, context and refusal fixtures |
+| `helpers/separations-composition-data.ts` | separation inputs, pending rows and scope outputs |
 | `helpers/separations-composition-fixtures.ts` | separations composition fixtures |
 | `helpers/settings-storage-doctor-fixtures.ts` | settings storage reports and resize observer fixture |
 | `helpers/storage/transaction-history-fixture.ts` | transaction history fixture |
@@ -232,7 +236,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/test-target-registry-fixtures.ts` | registry subjects and recording public inputs |
 | `helpers/backend/note-scope-fixtures.ts` | note and terminal event fixture inputs |
 | `helpers/backend/owned-vite-probe-fixtures.ts` | owned local Vite probe server |
-| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest, evidence assertions and verification-only orchestration |
+| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest and scenario exports |
+| `helpers/dry-run-evidence.ts` | assertions for observed dry-run evidence |
+| `helpers/dry-run-runner.ts` | verification-only orchestration and result persistence |
+| `helpers/dashboard/smoke/control-rules.ts` | button and disabled-control checks |
+| `helpers/dashboard/smoke/focus-rule.ts` | keyboard focus walk and browser probes |
+| `helpers/dashboard/smoke/viewport-rule.ts` | viewport and text clipping checks |
 
 | `helpers/dashboard/search-page-fixtures.ts` | fresh authored zero-match search page |
 
