@@ -1,16 +1,33 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { DashboardClient } from "../client/index.js";
-import type { CommandExecutor, CommandExecutionScope } from "../app/commands/command-executor.js";
+import { CommandExecutor, type CommandExecutionScope } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
+import { followReviewBinding } from "./review-wiring-adapter.js";
 
-export interface CommandOwner {
+interface CommandOwner {
   readonly executor: CommandExecutor;
-  readonly activate: (scope: CommandExecutionScope) => () => void;
+  readonly activate: (client: DashboardClient, binding: DashboardCommandBinding) => () => void;
 }
 
 export const DashboardClientContext = createContext<DashboardClient | undefined>(undefined);
 export const CommandOwnerContext = createContext<CommandOwner | undefined>(undefined);
 export const CommandBindingContext = createContext<DashboardCommandBinding | undefined>(undefined);
+
+export function useCommandOwner(client: DashboardClient): CommandOwner {
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const scopeRef = useRef<CommandExecutionScope | undefined>(undefined);
+  const [owner] = useState<CommandOwner>(() => Object.freeze({
+    executor: new CommandExecutor(() => scopeRef.current?.client === clientRef.current ? scopeRef.current : undefined),
+    activate: (boundClient: DashboardClient, binding: DashboardCommandBinding) => {
+      followReviewBinding(boundClient, binding);
+      const { scope } = binding;
+      scopeRef.current = scope;
+      return () => { if (scopeRef.current === scope) scopeRef.current = undefined; };
+    },
+  }));
+  return owner;
+}
 
 export function useDashboardCommandExecutor(): CommandExecutor {
   const owner = useContext(CommandOwnerContext);
