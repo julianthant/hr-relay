@@ -14,27 +14,43 @@ export type SecretFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type
   removeLabel?: string;
 };
 
-export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(function SecretField(
-  { label, identity: explicitIdentity, onRemove, removeLabel, onChange, size = "md", className, "aria-describedby": describedBy, ...props },
-  ref,
-) {
-  const field = useFieldControl();
-  const [revealedFor, setRevealedFor] = useState<{ identity: string; value: string } | null>(null);
-  const identity = explicitIdentity ?? field.id ?? props.id ?? props.name ?? label;
-  const controlled = props.value !== undefined;
-  const currentValue = String(props.value ?? "");
-  const effectiveDisabled = props.disabled === true || field.disabled === true;
+type Revealed = { identity: string; value: string } | null;
+
+const SHOWN = { type: "text", verb: "Hide", icon: <EyeOff aria-hidden className={dsIcon.sm} /> } as const;
+const HIDDEN = { type: "password", verb: "Show", icon: <Eye aria-hidden className={dsIcon.sm} /> } as const;
+
+function joinedDescription(first: string | undefined, second: string | undefined): string | undefined {
+  return [first, second].filter(Boolean).join(" ") || undefined;
+}
+
+function useSecretReveal(identity: string, controlled: boolean, currentValue: string) {
+  const [revealedFor, setRevealedFor] = useState<Revealed>(null);
   const visible = revealedFor?.identity === identity && (!controlled || revealedFor.value === currentValue);
   useEffect(() => {
     setRevealedFor((current) => current && (
       current.identity !== identity || (controlled && current.value !== currentValue)
     ) ? null : current);
   }, [identity, controlled, currentValue]);
+  return {
+    visible,
+    track: (value: string) => { if (visible) setRevealedFor({ identity, value }); },
+    toggle: () => setRevealedFor(visible ? null : { identity, value: currentValue }),
+  };
+}
+
+export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(function SecretField(
+  { label, identity: explicitIdentity, onRemove, removeLabel, onChange, size = "md", className, "aria-describedby": describedBy, ...props },
+  ref,
+) {
+  const field = useFieldControl();
+  const identity = explicitIdentity ?? field.id ?? props.id ?? props.name ?? label;
+  const reveal = useSecretReveal(identity, props.value !== undefined, String(props.value ?? ""));
+  const shown = reveal.visible ? SHOWN : HIDDEN;
+  const effectiveDisabled = props.disabled === true || field.disabled === true;
   const handleChange: NonNullable<InputHTMLAttributes<HTMLInputElement>["onChange"]> = (event) => {
-    if (visible) setRevealedFor({ identity, value: event.currentTarget.value });
+    reveal.track(event.currentTarget.value);
     onChange?.(event);
   };
-  const mergedDescription = [field["aria-describedby"], describedBy].filter(Boolean).join(" ") || undefined;
   return (
     <div className={cn("ds-secret-field", className)}>
       <div className={cn("ds-secret-input flex min-w-0 flex-1 items-center", INPUT_HEIGHT[size])}>
@@ -43,20 +59,20 @@ export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(functi
           {...props}
           disabled={effectiveDisabled}
           onChange={handleChange}
-          type={visible ? "text" : "password"}
+          type={shown.type}
           aria-label={field.id ? props["aria-label"] : props["aria-label"] ?? label}
-          aria-describedby={mergedDescription}
+          aria-describedby={joinedDescription(field["aria-describedby"], describedBy)}
           className="ds-secret-control h-full rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:outline-none"
         />
         <IconButton
           type="button"
-          label={`${visible ? "Hide" : "Show"} ${label}`}
-          aria-pressed={visible}
+          label={`${shown.verb} ${label}`}
+          aria-pressed={reveal.visible}
           disabled={effectiveDisabled}
-          onClick={() => setRevealedFor(visible ? null : { identity, value: currentValue })}
+          onClick={reveal.toggle}
           variant="input"
           size="xs"
-          icon={visible ? <EyeOff aria-hidden className={dsIcon.sm} /> : <Eye aria-hidden className={dsIcon.sm} />}
+          icon={shown.icon}
           className="ml-[var(--ds-space-tight)]"
         />
       </div>
