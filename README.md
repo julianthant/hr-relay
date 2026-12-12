@@ -148,6 +148,9 @@ an older script, the sweep, starts the coders.
 Relay is built around my team's systems and needs UC San Diego accounts to do anything real, so
 most people will read it instead of running it. It needs Node.js 26.14.0 or later.
 
+I run production from a [dedicated worktree](scripts/release/README.md#move-production-to-its-own-checkout)
+at a release tag on `main`.
+
 ```bash
 npm install
 npm run web:build

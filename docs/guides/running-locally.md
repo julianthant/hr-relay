@@ -7,6 +7,10 @@ most people read the code instead of running it. It needs Node.js 26.14.0 or lat
 
 ## Start the dashboard
 
+Run these production commands from the clean, detached
+[production worktree](../../scripts/release/README.md#move-production-to-its-own-checkout)
+at a release tag on `origin/main`.
+
 ```bash
 npm install
 npm run web:build

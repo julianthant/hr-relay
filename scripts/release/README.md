@@ -1,6 +1,6 @@
 # Production release
 
-Subaru runs this on the operator’s go, from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The production checkout is the clean HR Relay clone under `Projects/hr-relay` in the current user’s home directory.
+Subaru runs this on the operator’s go, from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The release command deploys to the clean worktree at `~/Projects/hr-relay-production`. Fleet and agents use `~/Projects/hr-relay` on `development`.
 
 ```sh
 npm run release -- <staging-to-main PR number> --dry-run
@@ -20,3 +20,31 @@ After the smoke probe passes, enter your Relay sign-in email and password at the
 If publishing fails after the command stops the idle dashboard, the dashboard can remain stopped even if GitHub never merged the promotion. If a step fails after GitHub merges the promotion, inspect the failed step and rerun the same PR number while that merge remains the main tip. The command reuses a published tag and any open sync PR.
 
 A checkout preparation failure, blocked test-data check, failed startup, failed smoke probe, or failed Person Lookup exits non-zero and stops any dashboard process group started by the release. Once the dashboard is confirmed stopped, the command holds the lifetime lock while it verifies and checks out the previous published release tag, reinstalls dependencies, and rebuilds the dashboard. GitHub `main` stays at the new merge and the dashboard stays stopped. If there is no previous published tag, the checkout stays where the failed step left it. The command reports when it cannot confirm rollback. Inspect the failure and, if the dashboard started, its private startup log before retrying.
+
+## Move production to its own checkout
+
+Only the operator runs this one-time move. Record the current published release tag and the
+existing launch command. Wait for all runs to finish, resolve parked writes and quit the dashboard.
+Leave the `Relay` data folder, credentials and ports in place.
+
+From the development checkout, replace `<current-release-tag>` with the recorded tag. Stop on
+any error. The ancestry check must succeed before you create the worktree.
+
+```sh
+cd ~/Projects/hr-relay
+tag='<current-release-tag>'
+git fetch origin refs/heads/main:refs/remotes/origin/main "refs/tags/$tag:refs/tags/$tag"
+git merge-base --is-ancestor "refs/tags/$tag^{commit}" refs/remotes/origin/main
+git worktree add --detach ../hr-relay-production "refs/tags/$tag"
+cd ../hr-relay-production
+npm ci
+npm run web:build
+npm run dashboard:prod
+```
+
+Open `http://127.0.0.1:3938` and confirm you can sign in before updating any launch shortcut.
+Keep the old launch setup until then. For rollback, quit the new dashboard and confirm it has
+stopped. If the original checkout still holds the same released code and supports the old launch
+command, restart it there with that command. Otherwise leave production stopped and restore the
+recorded release in the dedicated worktree with `git switch --detach "refs/tags/$tag"`, then
+repeat the install, build and start steps. Never switch the Fleet checkout away from development.
