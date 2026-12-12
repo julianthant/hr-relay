@@ -116,7 +116,7 @@ function workerFor({ deps, storage, world }: RuntimeContext, script: ScriptedWor
 
 function runExecution(context: RuntimeContext, script: ScriptedWorkflow, worker: ReturnType<typeof workerFor>) {
   const { deps, storage, active, heldNode, recorded } = context;
-  const { database, clock, lifecycle } = deps;
+  const { database, lifecycle } = deps;
   const { ids } = storage;
   const { descriptor, tree, slot, stores, manager } = worker;
   const recordingPublishes = (run: RunRecord, script: ScriptedWorkflow, adapter: ReturnType<typeof createWorkbookLibraryAdapter>) => ({ ...adapter,

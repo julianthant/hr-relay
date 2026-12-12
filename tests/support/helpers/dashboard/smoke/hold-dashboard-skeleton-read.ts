@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { JSHandle, Page } from "@playwright/test";
 
 export const SKELETON_READ_HOLD_MS = 2_500;
 
@@ -18,10 +18,10 @@ const EDITABLE_SETTINGS = "/api/v1/settings/editable";
 type StreamRead = { day: string } | { run: string };
 type StreamGate = { read: HeldRead; hold: () => Promise<void> };
 
-export async function holdDashboardSkeletonRead(page: Page, target: Read) {
+export async function holdDashboardSkeletonRead(page: Page, target: Read): Promise<JSHandle<HeldRead>> {
   const gate = await page.evaluateHandle(installReadHold, { target, delayMs: SKELETON_READ_HOLD_MS });
   try {
-    if ("pathname" in target || "fileName" in target) return await gate.getProperty("read");
+    if ("pathname" in target || "fileName" in target) return await gate.evaluateHandle(state => state.read);
     return await page.evaluateHandle(installStreamHold, { gate, target });
   } finally {
     await gate.dispose();

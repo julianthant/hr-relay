@@ -1435,7 +1435,7 @@
         "tests/models/workflows/person-lookup/input.test.ts",
         "tests/rules/i9-check/batch.test.ts",
         "tests/support/helpers/backend/i9-check-start-world.ts",
-        "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts",
+        "tests/support/helpers/dashboard/served-fixtures/scripted-pdf-workflows.ts",
         "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts",
         "tests/workflows/person-lookup/workflow.manual-entry.integration.test.ts",
         "tests/workflows/person-lookup/workflow.reference-check.integration.test.ts",

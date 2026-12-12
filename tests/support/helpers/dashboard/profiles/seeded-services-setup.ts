@@ -105,7 +105,7 @@ function streamServices(input: ServiceInput, commands: Commands, product: Produc
   return { settingsEditor, hub };
 }
 
-function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer" | "runDetail" | "commands" | "startPlans" | "hub" | "calendar" | "search" | "activity" | "xlsxExports" | "searchMetadataExports"> {
+function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer" | "runDetail" | "commands" | "startPlans" | "hub" | "calendar" | "search" | "activity" | "activityPopulation" | "xlsxExports" | "searchMetadataExports"> {
   const { database, clock, projection } = input;
   const { modules, productDeps } = product;
   return {
