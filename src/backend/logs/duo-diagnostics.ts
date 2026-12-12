@@ -13,17 +13,43 @@ export class DuoDiagnosticLogError extends Error {
   constructor() { super("Duo diagnostic log is unavailable."); this.name = "DuoDiagnosticLogError"; }
 }
 
+function appendRecord(path: string, bytes: Buffer) {
+  const descriptor = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  try {
+    const stat = process.platform === "win32" ? fstatSync(descriptor, { bigint: true }) : fstatSync(descriptor);
+    if (!stat.isFile() || BigInt(stat.nlink) !== 1n || privatePathRejects(path, stat, "file-0600")) throw new DuoDiagnosticLogError();
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(descriptor, bytes, offset, bytes.length - offset);
+      if (written === 0) throw new DuoDiagnosticLogError();
+      offset += written;
+    }
+  } finally { closeSync(descriptor); }
+}
+
+function diagnosticBytes(now: Date, event: ProfileOnboardingDuoEvent) {
+  const parsed = ProfileOnboardingDuoEventSchema.parse(event);
+  const record = RecordSchema.parse({ at: now.toISOString(), stage: parsed.stage,
+    ...(parsed.detail === undefined ? {} : { detail: parsed.detail }),
+    ...(parsed.code === undefined ? {} : { code: parsed.code }),
+    ...(parsed.exceptionType === undefined ? {} : { exceptionType: parsed.exceptionType }),
+    ...(parsed.operation === undefined ? {} : { operation: parsed.operation }),
+    ...(parsed.durationMs === undefined ? {} : { durationMs: parsed.durationMs }),
+    ...(parsed.screens === undefined ? {} : { screens: parsed.screens }) });
+  return Buffer.from(`${JSON.stringify(record)}\n`);
+}
+
+function rotateLogs(paths: readonly string[]) {
+  const last = paths[FILE_COUNT - 1];
+  if (lstatSync(last, { throwIfNoEntry: false }) !== undefined) unlinkSync(last);
+  for (let index = FILE_COUNT - 2; index >= 0; index--) {
+    if (lstatSync(paths[index], { throwIfNoEntry: false }) !== undefined) renameSync(paths[index], paths[index + 1]);
+  }
+}
+
 export function appendDuoDiagnostic(machineRoot: string, now: Date, event: ProfileOnboardingDuoEvent): void {
   try {
-    const parsed = ProfileOnboardingDuoEventSchema.parse(event);
-    const record = RecordSchema.parse({ at: now.toISOString(), stage: parsed.stage,
-      ...(parsed.detail === undefined ? {} : { detail: parsed.detail }),
-      ...(parsed.code === undefined ? {} : { code: parsed.code }),
-      ...(parsed.exceptionType === undefined ? {} : { exceptionType: parsed.exceptionType }),
-      ...(parsed.operation === undefined ? {} : { operation: parsed.operation }),
-      ...(parsed.durationMs === undefined ? {} : { durationMs: parsed.durationMs }),
-      ...(parsed.screens === undefined ? {} : { screens: parsed.screens }) });
-    const bytes = Buffer.from(`${JSON.stringify(record)}\n`);
+    const bytes = diagnosticBytes(now, event);
     const directory = join(machineRoot, "logs");
     createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
     const directoryStat = process.platform === "win32" ? lstatSync(directory, { bigint: true }) : lstatSync(directory);
@@ -36,24 +62,8 @@ export function appendDuoDiagnostic(machineRoot: string, now: Date, event: Profi
       return Number(stat.size);
     });
     const path = paths[0];
-    if (sizes[0] + bytes.length > MAX_FILE_BYTES) {
-      const last = paths[FILE_COUNT - 1];
-      if (lstatSync(last, { throwIfNoEntry: false }) !== undefined) unlinkSync(last);
-      for (let index = FILE_COUNT - 2; index >= 0; index--) {
-        if (lstatSync(paths[index], { throwIfNoEntry: false }) !== undefined) renameSync(paths[index], paths[index + 1]);
-      }
-    }
-    const descriptor = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
-    try {
-      const stat = process.platform === "win32" ? fstatSync(descriptor, { bigint: true }) : fstatSync(descriptor);
-      if (!stat.isFile() || BigInt(stat.nlink) !== 1n || privatePathRejects(path, stat, "file-0600")) throw new DuoDiagnosticLogError();
-      let offset = 0;
-      while (offset < bytes.length) {
-        const written = writeSync(descriptor, bytes, offset, bytes.length - offset);
-        if (written === 0) throw new DuoDiagnosticLogError();
-        offset += written;
-      }
-    } finally { closeSync(descriptor); }
+    if (sizes[0] + bytes.length > MAX_FILE_BYTES) rotateLogs(paths);
+    appendRecord(path, bytes);
   } catch {
     throw new DuoDiagnosticLogError();
   }

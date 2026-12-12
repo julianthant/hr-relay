@@ -41,8 +41,28 @@
     {
       "folder": "src/backend/accounts",
       "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
-      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
-      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": [
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-responses-decoder.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
+      "privateImporters": [
+        "src/backend/accounts/chatgpt-account-service.ts",
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1344,7 +1364,7 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-authority.ts"],
       "privateImporters": [
         "src/backend/runs/commands/run-lifecycle-commands.ts",
-        "src/backend/runs/lifecycle/delegation-admission.ts",
+        "src/backend/runs/lifecycle/delegation-invocation.ts",
         "src/backend/runs/lifecycle/run-record-service.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/queries/run-retry.ts",
@@ -1363,7 +1383,7 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-lineage.ts"],
       "privateImporters": [
         "src/backend/runs/commands/run-lifecycle-commands.ts",
-        "src/backend/runs/lifecycle/delegation-admission.ts",
+        "src/backend/runs/lifecycle/delegation-invocation.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
         "src/backend/runs/lifecycle/run-record-service.ts",
         "src/backend/runs/lifecycle/system-paused-runs.ts",
@@ -1438,12 +1458,84 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-pool.ts"],
+      "private": ["src/backend/runtime/workers/worker-pool-member.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-pool.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-registry.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-acquisition.ts",
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-acquisition.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-control.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-driver-lease.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "private": ["src/backend/runtime/writes/receipt-citations.ts"],
+      "privateImporters": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "private": ["src/backend/runtime/writes/write-input-rebuild.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "private": ["src/backend/runtime/writes/recovery-timeline.ts"],
+      "privateImporters": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-runtime.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/**"],
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
@@ -1463,7 +1555,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
       ],
       "frozenImports": []
@@ -1480,7 +1572,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
       ],
       "frozenImports": []
@@ -1489,7 +1581,7 @@
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-admission.ts"],
-      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []
     },
     {
@@ -1504,7 +1596,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-probe.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
@@ -1517,7 +1609,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-preview.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
@@ -1565,7 +1657,7 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-sequencer-ports.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
@@ -1583,7 +1675,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/write-settlement.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
@@ -1607,6 +1699,7 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
@@ -1620,6 +1713,7 @@
       "private": ["src/backend/runtime/writes/idempotency-probe.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/recovery-timeline.ts",
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
@@ -1644,6 +1738,52 @@
         "src/backend/profiles/profile-runtime-storage.ts"
       ],
       "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-runtime.ts"],
+      "private": ["src/backend/profiles/logout-activity.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-onboarding.ts"],
+      "private": ["src/backend/profiles/onboarding-attempts.ts"],
+      "privateImporters": ["src/backend/profiles/profile-onboarding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-session.ts"],
+      "private": [
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
+      "privateImporters": [
+        "src/backend/profiles/profile-session.ts",
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
       "frozenImports": []
     },
     {
