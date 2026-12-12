@@ -3,8 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAP_PAGE } from "../../support/fixtures/docs-existence.js";
-import { corrected, linked, linkedText, stale, upgrade } from "../../support/fixtures/docs-existence-impact.js";
+import { corrected, linked, linkedText, MAP_PAGE, stale, upgrade } from "../../support/fixtures/docs-existence.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
 function git(cwd: string, args: readonly string[]): string {
