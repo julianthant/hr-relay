@@ -98,7 +98,9 @@ it("refuses only the first replay of two pending Queue opens and releases the se
   expect(deliver()).toMatchObject({ kind: "model-open", key, reopen: 2, request: 4 });
   expect(replica.step()).toBe(false);
   await expect(second).resolves.toBe('"recovered"');
-  expect(frames.at(-1)).toMatchObject({ views: expect.arrayContaining([expect.objectContaining({ key, pinned: true })]) });
+  const replay = frames.at(-1);
+  if (replay?.state !== "live") throw new Error("expected live replay frame");
+  expect(replay.views).toContainEqual(expect.objectContaining({ key, pinned: true }));
   b.abort();
   expect(deliver()).toMatchObject({ kind: "model-release", key, openId: 2 });
   expect(replica.step()).toBe(false);
