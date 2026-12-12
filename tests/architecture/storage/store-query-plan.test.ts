@@ -1,3 +1,5 @@
+import { trustWorld } from "../../support/helpers/backend/trust-authority-fixture.js";
+import { auditBatchReads, auditStartupReads, reopenForAudit } from "./helpers/query-plan-audit-budgets.js";
 import assert from "node:assert/strict";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -176,4 +178,28 @@ describe("list index plans", () => {
       }
     } finally { database.close(); }
   }, 120_000);
+});
+
+it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
+  const fixture = await trustWorld();
+  try {
+    const ids: string[] = [];
+    auditStartupReads(fixture.profile.path, 0);
+    for (const seed of [10, 20, 30]) {
+      const { runId } = fixture.fail(fixture.create(seed), seed + 1).envelope;
+      fixture.receipts.ensureReceipt(runId);
+      ids.push(runId);
+      if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
+    }
+    auditStartupReads(fixture.profile.path, ids.length);
+    const pages = [[], ids.slice(0, 1), ids.slice(1), []];
+    const repeated = reopenForAudit(fixture, true);
+    try {
+      assert.throws(() => auditBatchReads(repeated, pages), /expected one prepare per connection, got failures=2 receipts=2/u);
+    } finally { repeated.close(); }
+    auditBatchReads(fixture.database, pages);
+    const reopened = reopenForAudit(fixture, false);
+    try { auditBatchReads(reopened, pages); }
+    finally { reopened.close(); }
+  } finally { await fixture.dispose(); }
 });
