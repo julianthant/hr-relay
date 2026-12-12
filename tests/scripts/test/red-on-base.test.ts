@@ -171,7 +171,8 @@ function runProof(root: string) {
     env: { ...process.env, PROOF_NODE: process.execPath, PROOF_TSX: import.meta.resolve("tsx"), PROOF_COMMAND: command,
       GITHUB_STEP_SUMMARY: summary },
   });
-  return { status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
+  const annotations = result.stdout.split("\n").filter(line => line.startsWith("::error"));
+  return { annotations, status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
 }
 
 describe("red-on-base workflow proof", () => {
@@ -204,6 +205,41 @@ describe("red-on-base workflow proof", () => {
     expect(result.summary).toContain("regression");
     expect(result.summary).toContain(pass ? "passed" : "failed");
     expect(result.summary).not.toContain("unchanged");
+  });
+
+  it("annotates every refusal once, escapes commands and keeps the summary plain", () => {
+    const repo = workflowFixture();
+    const file = "tests/row,1%25.test.ts";
+    repo.write(file, [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      'import { expect, it } from "vitest";',
+      'it("green%0A\\r\\n::warning::", () => expect(1).toBe(1));',
+      'if (!existsSync(".collected")) it("missing", () => expect(1).toBe(2));',
+      'writeFileSync(".collected", "yes");',
+    ].join("\n"));
+    repo.write(uncollectedFile, 'import { it } from "vitest"; it("tsx", () => {});');
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("Missing base result for");
+    const prefix = "::error file=tests/row%2C1%2525.test.ts::";
+    expect(result.annotations).toEqual([
+      expect.stringMatching(/^::error file=tests\/row%2C1%2525\.test\.ts::missing: Missing base result for .+/u),
+      prefix + "green%250A%0D%0A::warning::: requires a failing base result, got passed",
+      prefix + "missing: requires a failing base result, got pending",
+      `::error file=${uncollectedFile}::cannot grade: not collected by any Vitest project`,
+    ]);
+    expect(result.summary).toContain(`"${file}" · "missing": pending`);
+    expect(result.summary).not.toContain("::error");
+  });
+
+  it("emits no errors for a red case and an excepted passing case", () => {
+    const repo = workflowFixture();
+    repo.write(newFile, 'import { expect, it } from "vitest"; it("red", () => expect(1).toBe(2)); it("green", () => expect(1).toBe(1));');
+    repo.commit(JSON.stringify({ file: newFile, case: "green", reason: "move" }));
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.annotations).toEqual([]);
   });
 
   it("matches a dynamic parameterized declaration and requires every row to fail", () => {
@@ -353,5 +389,10 @@ describe("red-on-base workflow proof", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(error);
     expect(result.stderr).toContain(sha);
+    expect(result.annotations).toHaveLength(1);
+    expect(result.annotations[0]).toContain(error === "Malformed"
+      ? "::error file=scripts/test/red-on-base-proof.ts::Red-On-Base-Exception: Malformed"
+      : "::error file=tests/typo.test.ts::typo: Exception");
+    expect(result.annotations[0]).toContain(sha);
   });
 });
