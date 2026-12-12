@@ -263,11 +263,9 @@ function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string):
 }
 
 async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPersonStoreDependencies, workspace: string, lifetime: RuntimeLifetimeLock, hostFacts: HostConfigFacts, clock: Clock): Promise<void> {
-  const { withStoppedMachineStorage, profileBrowserClosure } = dependencies;
-  lifetime.assertHeld();
+  const { withStoppedMachineStorage, profileBrowserClosure } = dependencies; lifetime.assertHeld();
   if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) return;
-  const standings = startupStandingsFor(lifetime);
-  const areas = { "upgrade-inspection": "profile-startup-inspection", upgrade: "profile-startup-upgrade", "upgrade-readback": "profile-startup-readback" } as const;
+  const standings = startupStandingsFor(lifetime), areas = { "upgrade-inspection": "profile-startup-inspection", upgrade: "profile-startup-upgrade", "upgrade-readback": "profile-startup-readback" } as const;
   const hold = (profileId: string, error: unknown, step: keyof typeof areas): void => {
     if (machineWideStartupFailure(error)) throw error;
     const refusal = new RegisteredPersonUpgradeRefusedError(error);
@@ -279,11 +277,13 @@ async function inspectAndUpgradeRegisteredPersonStores(dependencies: StartupPers
     const profiles = await withStoppedMachineStorage(workspace, lifetime, async machine => {
       if (machine.machine.requiresFlatStoreMigration()) return [];
       return machine.machine.readStartupProfileIds().flatMap(profileId => {
+        const pending: string[] = [];
         try {
           const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
           if (!standings.has(profileId)) inspectStartupStore(machine, profileId, inspection.schemaVersion);
-          return inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION && !inspection.requiresContinuation ? [] : [profileId];
-        } catch (error) { hold(profileId, error, "upgrade-inspection"); return []; }
+          if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || inspection.requiresContinuation) pending.push(profileId);
+        } catch (error) { hold(profileId, error, "upgrade-inspection"); }
+        return pending;
       });
     });
     for (const profileId of profiles) {

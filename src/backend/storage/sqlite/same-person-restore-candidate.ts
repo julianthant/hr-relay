@@ -20,7 +20,6 @@ export function validateSamePersonRestoreCandidate(input: Readonly<{
   loss?: ProfileRestoreContext["loss"];
 }>): void {
   const admission = requireRuntimeAdmission(input.admission);
-  assertWitnessCandidate(input.loss, input.verifiedBackup.manifest);
   const context = admission.readInstallationContext();
   if (context === undefined) refuse("profile installation context required");
   const binding = admission.profileBinding;
@@ -34,6 +33,7 @@ export function validateSamePersonRestoreCandidate(input: Readonly<{
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
     throw error;
   }
+  assertWitnessCandidate(input.loss, input.verifiedBackup.manifest);
   if (input.verifiedBackup.manifest.installationId !== binding.installationId || input.verifiedBackup.manifest.profileId !== binding.profileId) refuse("backup profile binding differs from issued profile");
   if (input.verifiedBackup.manifest.sourceDatabaseIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) refuse("logical authority identity differs from issued profile");
 }

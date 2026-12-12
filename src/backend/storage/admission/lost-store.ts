@@ -25,13 +25,13 @@ function observe(path: string) {
   return null;
 }
 
-function readableBinding(path: string, store: ReturnType<typeof storeOwner>) {
+function bindingState(path: string, store: ReturnType<typeof storeOwner>) {
   try {
     assertProfileRestoreDatabaseBinding(path, store.binding);
-    return true;
+    return "readable";
   } catch (error) {
     if (error instanceof AggregateError || !isSqliteDamage(error)) throw error;
-    return false;
+    return "damaged";
   }
 }
 
@@ -39,7 +39,7 @@ export function admitLostStore(machine: RuntimeAdmission, profileId: string, ope
   machine.machine.assertOfflineMaintenance(operation);
   const path = join(machine.stateRoot, "profiles", z.uuid().parse(profileId), "state.db");
   const file = observe(path), store = storeOwner(machine, profileId);
-  if (file && readableBinding(path, store)) return machine.profiles.admitStoppedProfileRepair(profileId, operation);
+  if (file && bindingState(path, store) === "readable") return machine.profiles.admitStoppedProfileRepair(profileId, operation);
   const classification = AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId);
   if (classification.kind !== (file ? "damaged" : "missing")) throw new StoreWitnessRefused("classification");
   const witness = requireStoreWitness(store);

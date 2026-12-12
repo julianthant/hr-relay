@@ -258,8 +258,9 @@ function restoreCandidateConfig(admission: RuntimeAdmission, facts: ReturnType<t
   return config;
 }
 
-async function withFenceProofCustody<Result>(work: (proofs: DisposableStack) => Promise<Result>): Promise<Result> {
-  const proofs = new DisposableStack();
+type SelectedFences = { proofs: DisposableStack; sourceFences?: ReturnType<typeof captureSnapshotWriteFences> };
+async function withFenceProofCustody<Result>(work: (proofs: DisposableStack) => Promise<Result>,
+  proofs = new DisposableStack()): Promise<Result> {
   try { return await work(proofs); }
   catch (error) {
     try { proofs.dispose(); }
@@ -312,7 +313,7 @@ export class OfflineAuthorityRestoreService {
     try {
       assertMaintenanceCustodyAvailable("restore");
       const { loss } = admission.restore.captureProfileRestore(operation), directory = join(admission.stateRoot, "backups", "authority"); admission.checks.assertStateRoot(directory);
-      const newestPath = await withFenceProofCustody(async proofs => {
+      report = await withFenceProofCustody(async proofs => {
         const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath, loss));
         const rejected: unknown[] = [], candidates: Array<{ path: string; createdAt: string }> = [];
         if (!existsSync(directory)) throw new Error("automatic-repair-backup-missing");
@@ -342,9 +343,8 @@ export class OfflineAuthorityRestoreService {
         candidates.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.path.localeCompare(left.path));
         const newest = candidates[0];
         if (newest === undefined) throw new AggregateError(rejected, "automatic-repair-verified-backup-missing");
-        return newest.path;
+        return this.#restore({ manifestPath: newest.path }, operation, { proofs, sourceFences });
       });
-      report = await this.#restore({ manifestPath: newestPath }, operation);
     } catch (error) { primary = { error }; }
     if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) {
       this.#runtimeAdmission.retainSourceClosure(primary.error);
@@ -363,7 +363,7 @@ export class OfflineAuthorityRestoreService {
     return { ...report, suspectFileName: report.suspectFileName };
   }
 
-  async #restore(input: unknown, operation: OfflineMaintenanceOperation): Promise<OfflineRestoreReport> {
+  async #restore(input: unknown, operation: OfflineMaintenanceOperation, selected?: SelectedFences): Promise<OfflineRestoreReport> {
     this.#runtimeAdmission.machine.assertOfflineMaintenance(operation);
     operation.consume();
     let report: OfflineRestoreReport | undefined, primary: Error | undefined;
@@ -372,7 +372,7 @@ export class OfflineAuthorityRestoreService {
       assertMaintenanceCustodyAvailable("restore");
       stopped = this.#runtimeAdmission.stopped.forStoppedMaintenance(operation);
       const admission = stopped;
-      report = await withFenceProofCustody(proofs => this.#restoreHeld(input, operation, admission, proofs));
+      report = await withFenceProofCustody(proofs => this.#restoreHeld(input, operation, admission, selected ?? { proofs }), selected?.proofs);
     }
     catch (error) {
       primary = error instanceof Error ? error : new OfflineRestoreFailure(report === undefined ? "unchanged" : "replaced",
@@ -393,7 +393,7 @@ export class OfflineAuthorityRestoreService {
     return report;
   }
 
-  async #restoreHeld(input: unknown, restoreAdmission: OfflineMaintenanceOperation, admission: RuntimeAdmission, proofs: DisposableStack): Promise<OfflineRestoreReport> {
+  async #restoreHeld(input: unknown, restoreAdmission: OfflineMaintenanceOperation, admission: RuntimeAdmission, { proofs, sourceFences: selected }: SelectedFences): Promise<OfflineRestoreReport> {
     admission.checks.assertExclusive();
     admission.machine.assertOfflineMaintenance(restoreAdmission);
     assertOfflineMaintenanceForProcessRoot(restoreAdmission, this.#processLockRoot);
@@ -402,7 +402,7 @@ export class OfflineAuthorityRestoreService {
     const { loss } = profile, missing = loss?.file === null;
     if (!loss) assertProfileRestoreDatabaseBinding(this.#authorityPath, profile.binding);
     const sourceDatabaseIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource());
-    const sourceFences = proofs.use(captureSnapshotWriteFences(this.#authorityPath, loss));
+    const sourceFences = selected ?? proofs.use(captureSnapshotWriteFences(this.#authorityPath, loss));
     if (!loss && (!existsSync(this.#authorityPath) || statSync(this.#authorityPath).size === 0)) {
       throw new Error(`suspect authority database ${this.#authorityPath} is missing or empty`);
     }
