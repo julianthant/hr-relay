@@ -60,8 +60,11 @@ function fixtureExports(tree: ts.SourceFile): string[] {
     }
     if (!ts.isExportDeclaration(node)) continue;
     const clause = node.exportClause;
-    if (!clause || ts.isNamespaceExport(clause)) findings.push(node.getText());
-    else for (const item of clause.elements) {
+    if (!clause || ts.isNamespaceExport(clause)) {
+      findings.push(node.getText());
+      continue;
+    }
+    for (const item of clause.elements) {
       const local = (item.propertyName ?? item.name).text;
       if (node.moduleSpecifier || imports.has(local)) findings.push(`${node.moduleSpecifier?.getText() ?? ""}:${item.getText()}`);
     }
