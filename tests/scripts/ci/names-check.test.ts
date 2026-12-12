@@ -143,6 +143,23 @@ describe("names:check draft documentation impact", () => {
     }
   });
 
+  it("does not guess which file an ambiguous bare name describes", () => {
+    const root = mkdtempSync(join(tmpdir(), "docs-ambiguous-"));
+    try {
+      prepare(root, discoveryText, "", discovery);
+      mkdirSync(join(root, "other"));
+      writeFileSync(join(root, "other/runner-source-discovery.ts"), "export {};");
+      git(root, ["add", "other"]);
+      git(root, ["commit", "-qm", "second discovery file"]);
+      git(root, ["branch", "-f", "origin/development"]);
+      writeFileSync(join(root, discovery), "export const value = 1;");
+      git(root, ["commit", "-qam", "edit one file"]);
+      expect(checkDraft(root, "").status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["move", "delete"])("checks a directory on %s but ignores child edits", (change) => {
     const root = mkdtempSync(join(tmpdir(), "docs-dir-"));
     const folder = "src/backend/logs/diagnostics";
