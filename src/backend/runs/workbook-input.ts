@@ -1,0 +1,59 @@
+import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
+import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
+import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
+import { bindOnboardingRosterSources } from "../../rules/onboarding/roster.js";
+import { OcrCanonicalInput, OcrInputSchema } from "../../models/workflows/ocr/input.js";
+import { EmergencyContactCanonicalInput, EmergencyContactInputSchema, emergencyContactOcrInput } from "../../models/workflows/emergency-contact/input.js";
+import { bindOcrRoster } from "../../rules/spreadsheets/ocr-roster.js";
+
+const onboardingInputBinding = Object.freeze({
+  sourceToIngress(source: unknown) {
+    const { roster: _roster, ...input } = OnboardingCanonicalValueSchema.parse(source);
+    return OnboardingInput.parse(input);
+  },
+  assertSubmission(input: unknown) {
+    if (input !== null && typeof input === "object" && Object.hasOwn(input, "roster")) {
+      throw new Error("Onboarding roster values are captured by Relay; caller-supplied roster input is invalid");
+    }
+  },
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    const email = OnboardingInput.shape.email.parse(Reflect.get(input, "email"));
+    if (references === undefined || references.length === 0) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    return { ...input, email, roster: bindOnboardingRosterSources(references, email, capturedAt).roster };
+  },
+});
+const ocrInputBinding = Object.freeze({
+  sourceToIngress(source: unknown) {
+    if (source === null || typeof source !== "object" || Array.isArray(source)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    return { ...source, roster: null, rosterChoice: "not-required" };
+  },
+  assertSubmission(input: unknown) {
+    if (input !== null && typeof input === "object" && (Reflect.get(input, "roster") != null
+      || Object.hasOwn(input, "rosterChoice") && Reflect.get(input, "rosterChoice") !== "not-required")) {
+      throw new Error("OCR roster values are captured by Relay; caller-supplied roster input is invalid");
+    }
+  },
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
+    if (input === null || typeof input !== "object" || Array.isArray(input) || references === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    const { roster, conflicts } = bindOcrRoster(references, capturedAt);
+    return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
+  },
+});
+interface WorkbookInputBinding {
+  sourceToIngress?(this: void, source: unknown): unknown;
+  assertSubmission(input: unknown): void;
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
+}
+const workbookInputBindings: ReadonlyMap<object, WorkbookInputBinding> = new Map<object, WorkbookInputBinding>([
+  [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
+]);
+
+export function workbookInputBinding(canonicalInput: object) {
+  return workbookInputBindings.get(canonicalInput);
+}
+
+export function workbookStartChildInput(parent: object, child: object, input: unknown) {
+  if (parent !== EmergencyContactCanonicalInput || child !== OcrInputSchema) return undefined;
+  return { ...emergencyContactOcrInput(EmergencyContactInputSchema.parse(input)), roster: null };
+}

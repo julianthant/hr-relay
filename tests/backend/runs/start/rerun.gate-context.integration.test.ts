@@ -8,7 +8,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, NonNegativeIntSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { validateCompletedTransactionContinuations } from "../../../../src/backend/runs/start/recovery-plan.js";
 import { previewRerunWarnings, RerunRefusedError } from "../../../../src/backend/runs/start/rerun.js";
@@ -160,6 +160,21 @@ it("plans a fresh rerun from a transaction with a recorded conditional gate skip
   assert.equal(h.kernel.execute(h.command(plan)).state, "confirmation-required");
   const confirmed = h.proposal(run, preview.rerun.warningDigest, false, WRITE_FIXTURE_EID, "supplied-eid");
   assert.notEqual(h.start(confirmed).envelope.runId, source.runId);
+});
+
+it("previews a transaction after an earlier claim skipped its gate in the same attempt", async () => {
+  const h = await harness(gateTransaction, [1]);
+  const { run, source, skip } = await skippedGateRerunSource(h);
+  const [checkpoint] = transactionEffects(h).checkpoints;
+  assert.ok(checkpoint && skip.fact.kind === "step-finished");
+  assert.equal(skip.fact.attempt, checkpoint.attempt);
+  assert.equal(skip.fact.execution, `${run.envelope.traceId}/approval#1.1`);
+  const repositories = h.database.authority;
+  const preview = previewRerunWarnings({ ...repositories,
+    runs: { ...repositories.runs, get: () => ({ ...run, claimGeneration: NonNegativeIntSchema.parse(2) }) },
+    runCheckpoints: { ...repositories.runCheckpoints, listByItem: () => [{ ...checkpoint, claimGeneration: PositiveIntSchema.parse(2) }] },
+  }, h.descriptor, source);
+  assert.deepEqual(preview.warnings.map(({ nodeId }) => nodeId), [WRITE_FIXTURE_NODE_ID]);
 });
 
 it("refuses a rerun when the conditional gate has neither a result nor a recorded skip", async () => {
