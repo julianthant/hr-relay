@@ -279,3 +279,17 @@ it("keeps the last lease until a browser retired during setup is proved closed",
   await next.release({ closeTab: true });
   await host.close();
 });
+
+it("ignores recovery from a released lease after another worker takes its tab", async () => {
+  const { host, processes, request } = browserSessionInterface();
+  try {
+    const first = await host.acquire({ ...request, system: "ucpath" });
+    await first.release({ closeTab: false });
+    const next = await host.acquire({ ...request, system: "ucpath", owner: "worker-two" });
+    assert.equal(next.tab, first.tab);
+    await first.recover();
+    next.assertCurrent();
+    await next.release({ closeTab: false });
+    assert.equal(processes[0]?.closed, false);
+  } finally { await host.close(); }
+});
