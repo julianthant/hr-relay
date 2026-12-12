@@ -43,7 +43,7 @@ function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<
     restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); run.mockRestore(); } };
 }
 
-type StartupFault = { name?: string; replace?: string; sql: string };
+type StartupFault = { scan?: string; name?: string; replace?: string; sql: string };
 
 function observeRowDecodes(decodeRunRow = false) {
   const decoded = vi.spyOn(JSON, "parse");
@@ -111,7 +111,9 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
     } finally { invariant = false; }
   });
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const injected = invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
+    const injected = fault?.scan && sql === `SELECT * FROM ${fault.scan} ORDER BY id`
+      ? sql.replace(" ORDER BY", fault.sql + " ORDER BY")
+      : invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
     const read = trackRead(this, injected, prepareRead, repeat);
     reads.push({ ...read, invariant, prepared: true });
     return read.statement;
@@ -191,7 +193,7 @@ export function auditStartupReads(path: string, rows: number, extra?: StartupFau
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
     if (typeof extra === "function") extra(raw);
-    else if (typeof extra === "object" && !extra.name && !extra.replace) raw.prepare(extra.sql).all();
+    else if (typeof extra === "object" && !extra.name && !extra.replace && !extra.scan) raw.prepare(extra.sql).all();
     checkStartupBudget(observed, rows, ready);
     checkColumnDecodes(decoded.mock.calls, [...columns, ...stored.map(row => ({
       row, counts: { envelope_json: ready ? 4 : 3, lifecycle_json: ready ? 4 : 3,

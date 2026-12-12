@@ -1,9 +1,9 @@
 import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
-import { measureJournal } from "../../../support/helpers/backend/sqlite-column-decodes.js";
-import { fixtureCommands, lookupBudget, lookupRead, recordCandidates, unseekedTableReads } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
-import { observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import type { ZodType } from "zod";
+import { fixtureCommands, lookupBudget, lookupRead, observeJournalLookups } from "../../../support/helpers/backend/sqlite-journal-lookups.js";
+import { observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
@@ -23,6 +23,25 @@ import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/b
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { cleanReceiptOf, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
+
+const projectionSchemas = vi.hoisted(() => new Map<string, Pick<ZodType, "parse">>());
+vi.hoisted(() => vi.resetModules());
+vi.mock("zod", async importOriginal => {
+  const actual = await importOriginal<typeof import("zod")>();
+  const { z } = actual;
+  return { ...actual, z: { ...z,
+    strictObject(...args: Parameters<typeof z.strictObject>) {
+      const schema = z.strictObject(...args);
+      if ("continuationOwnerRunId" in args[0]) projectionSchemas.set("lookup", schema);
+      return schema;
+    },
+    looseObject(...args: Parameters<typeof z.looseObject>) {
+      const schema = z.looseObject(...args);
+      if ("lookup_json" in args[0]) projectionSchemas.set("row", schema);
+      return schema;
+    },
+  } };
+});
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -111,52 +130,7 @@ async function settledRetriedDelegation() {
 }
 
 function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-  const prepare = DatabaseSync.prototype.prepare;
-  const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
-  let prepareProjection: typeof prepare | undefined;
-  const projectedStatements = new Map<string, StatementSync>();
-  const parse = JSON.parse.bind(JSON);
-  const decoded = vi.spyOn(JSON, "parse");
-  const candidates: Record<string, unknown>[] = [];
-  const read = measureJournal(decoded.mock.calls, candidates, fault);
-  const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
-  const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const { statement, tables } = hydration.prepare(this, sql);
-    if (tables.has("commands") || tables.has("run_references")) {
-      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
-      if (unseekedTableReads(plan).length > 0) {
-        scans.push(`${sql}\n${plan.join("\n")}`);
-      }
-    }
-    if (/\bAS lookup_json\b/u.test(sql)) {
-      prepareProjection = prepare.bind(this);
-      statements.push(sql);
-      const all = statement.all.bind(statement);
-      statement.all = (...args) => {
-        const [key, ...parameters] = args;
-        assert.ok(typeof key === "string");
-        projectedStatements.set(key, statement);
-        reads.set(key, (reads.get(key) ?? 0) + 1);
-        const rows = all(key, ...parameters);
-        recordCandidates({ rows, sql, key }, { candidates, projections, hydration, parse });
-        return rows;
-      };
-    }
-    return statement;
-  });
-  return { read, reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
-    assert.ok(prepareProjection);
-    const rows = prepareProjection("EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
-    const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
-    assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
-  }, checkBudget() {
-    hydration.check(reads);
-    assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
-    const projected = new Set(projections);
-    const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);
-    assert.deepEqual(parses.sort(), projections.sort(), "one production decode per row");
-  }, restore: () => { spy.mockRestore(); decoded.mockRestore(); hydration.restore(); } };
+  return observeJournalLookups({ DatabaseSync, StatementSync, constants }, passes, fault);
 }
 
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
@@ -191,6 +165,27 @@ it("loads no candidates for a missing run and one origin per requested run acros
     assert.throws(() => observed.checkBudget(), /projection executions/u);
   } finally { observed.restore(); }
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+  const origin = origins[0];
+  assert.ok(origin);
+  for (const fault of ["discard audit", "repeat validation"]) {
+    const control = observeLookups();
+    const lookup = projectionSchemas.get("lookup");
+    assert.ok(lookup);
+    const validate = vi.spyOn(lookup, "parse");
+    try {
+      h.database.withAuthorityReadSnapshot(() => {
+        h.database.dashboard.summaryWorkflows();
+        assert.deepEqual(control.read(() => journal.findRunOrigin(ids[0]), { commands: [origin.commandId], audits: [] }), origin);
+        if (fault === "discard audit") {
+          raw.prepare("SELECT * FROM command_audits WHERE command_id = ? ORDER BY id").all(origin.commandId);
+        } else {
+          assert.equal(validate.mock.calls.length, 1);
+          lookup.parse(validate.mock.calls[0][0]);
+        }
+        assert.throws(() => control.checkBudget(), fault === "discard audit" ? /audit executions/u : /projection validations/u);
+      });
+    } finally { validate.mockRestore(); control.restore(); }
+  }
   for (const scan of [
     () => raw.prepare("SELECT run_id FROM run_references").all(),
     () => raw.createTagStore().all`SELECT run_id FROM run_references`,

@@ -231,6 +231,9 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
       replace: "run-owner-exclusivity", sql: " AND (SELECT count(*) FROM runs WHERE outcome IS NOT NULL) >= 0",
     }), /runs invariant budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      scan: "run_failures", sql: " WHERE (SELECT count(*) FROM run_failures AS again WHERE length(again.payload_json) > 0) >= 0",
+    }), /run_failures scan reads/u);
     const pages = [[], ids.slice(0, 1), ids.slice(1), []];
     checkExtraPageReads(fixture, pages);
     const repeated = reopenForAudit(fixture);
