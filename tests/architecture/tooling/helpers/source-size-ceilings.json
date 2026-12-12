@@ -110,8 +110,6 @@
     "src/backend/transports/http/http-server.ts": 316,
     "src/backend/transports/http/subscriptions/dashboard-stream.ts": 320,
     "src/backend/transports/http/subscriptions/stream-outbox.ts": 367,
-    "src/backend/workbooks/master-changes.ts": 428,
-    "src/backend/workbooks/workbook-library-service.ts": 444,
     "src/dashboard/app/commands/command-dispatch.ts": 466,
     "src/dashboard/app/commands/command-executor.ts": 317,
     "src/dashboard/app/loaded-app.tsx": 1123,

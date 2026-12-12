@@ -712,7 +712,7 @@ function writeRow(deps: RunWorkbookServiceDeps, repositories: AuthorityRepositor
     || (run.envelope.workflow !== "onboarding" || copy !== undefined) && !row.matches.some(candidate =>
       candidate.sheetId === chosen.sheetId && candidate.rowId === chosen.rowId)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   const selection = { ...chosen, expectedVersion };
-  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, source, reference.value.snapshot.libraryId, operationId,
+  const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, { source, libraryId: reference.value.snapshot.libraryId, operationId },
     { kind: "patch", key: command.key, values, expectedVersion, selection });
   appendReceipt(repositories, run, receipt);
   return receipt;
@@ -874,8 +874,8 @@ export function createRunWorkbookService(deps: RunWorkbookServiceDeps) {
         rejectCommandRequest(command, "invalid-state", "The live workbook row changed. Reload its row choice.");
       }
       if (original.operation.source.kind !== "run" && original.operation.source.kind !== "run-reference") throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-      const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, original.operation.source, original.libraryId,
-        deriveStableUuid("run-workbook-row-resolution", command.commandId), { kind: "patch", key: change.key, values: change.values,
+      const receipt = writeRecordedRunWorkbook(repositories.workbooks, deps.clock, { source: original.operation.source, libraryId: original.libraryId,
+        operationId: deriveStableUuid("run-workbook-row-resolution", command.commandId) }, { kind: "patch", key: change.key, values: change.values,
           expectedVersion: live.version, selection: { ...command.payload, expectedVersion: live.version },
           resolves: { operationId: original.operation.operationId, receiptDigest: command.target.receiptDigest } });
       if (receipt.state !== "applied") rejectCommandRequest(command, "invalid-state", "The selected row cannot accept the captured change; operator-owned cells remain protected.");

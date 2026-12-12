@@ -9,7 +9,6 @@ import { mirrorDebugEvent } from "../storage/events/local-debug-log.js";
 import { assertSameClientDebugReport, type DebugTimelineAppend } from "../storage/events/log-mutations.js";
 import { serializeErrorCauses } from "../../models/failures/error-origins.js";
 
-/** Optional producers can skip a full diagnostic budget. Required writers keep their durable receipt contract. */
 export function emitOptionalDiagnostic(emit: () => unknown, onQueuedBudgetFull?: () => void): "emitted" | "budget-full" {
   try {
     const result = emit();
@@ -31,6 +30,22 @@ type DebugEventWriterOptions = { clock: Clock; build: string; development?: bool
 type QueuedDebugEvents = { enqueue(record: DebugTimelineAppend): Promise<"inserted" | "existing"> };
 type StoredDebugEvents = { repository: Pick<TimelineRepository, "append" | "get"> };
 
+function safeEvent(input: unknown, scope: TimelineAppend["scope"], build: string) {
+  const fields = Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([, value]) => value !== undefined));
+  const event = DebugEventSchema.parse({ ...fields, build, pid: process.pid });
+  for (const identity of [event.correlationId, event.cursor, scope.kind === "client" ? scope.clientId : scope.kind === "transport" ? scope.connectionId : undefined]) {
+    if (identity !== undefined && sanitizeDebugText(identity) !== identity) throw new Error("debug-identity-contains-credential-material");
+  }
+  const safe = DebugEventSchema.parse(Object.fromEntries(Object.entries(event).map(([key, value]) => {
+    if (typeof value !== "string" || key === "correlationId" || key === "cursor") return [key, value];
+    const text = sanitizeDebugText(value);
+    return [key, key === "route" ? text.split(/[?#]/u)[0] : text];
+  })));
+  const limits = { session: 32, duo: 16, worker: 32, http: 64, sse: 8, client: 64, boot: 64 };
+  if (Buffer.byteLength(JSON.stringify(safe)) > limits[safe.category] * 1024) throw new Error("debug-event-size-exceeded");
+  return safe;
+}
+
 export function createDebugEventWriter(deps: DebugEventWriterOptions & QueuedDebugEvents): DebugEventEmitter<Promise<void>>;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & StoredDebugEvents): DebugEventEmitter<ReturnType<TimelineRepository["append"]>>;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDebugEvents | StoredDebugEvents)): DebugEventEmitter;
@@ -38,18 +53,7 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
   return Object.freeze({
     emit(input: unknown, scope: TimelineAppend["scope"] = { kind: "transport", connectionId: "local" }, workflow?: TimelineAppend["workflow"]) {
       if (scope.kind === "run" && workflow === undefined) throw new Error("debug-run-workflow-required");
-      const fields = Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([, value]) => value !== undefined));
-      const event = DebugEventSchema.parse({ ...fields, build: deps.build, pid: process.pid });
-      for (const identity of [event.correlationId, event.cursor, scope.kind === "client" ? scope.clientId : scope.kind === "transport" ? scope.connectionId : undefined]) {
-        if (identity !== undefined && sanitizeDebugText(identity) !== identity) throw new Error("debug-identity-contains-credential-material");
-      }
-      const safe = DebugEventSchema.parse(Object.fromEntries(Object.entries(event).map(([key, value]) => {
-        if (typeof value !== "string" || key === "correlationId" || key === "cursor") return [key, value];
-        const text = sanitizeDebugText(value);
-        return [key, key === "route" ? text.split(/[?#]/u)[0] : text];
-      })));
-      const limits = { session: 32, duo: 16, worker: 32, http: 64, sse: 8, client: 64, boot: 64 };
-      if (Buffer.byteLength(JSON.stringify(safe)) > limits[safe.category] * 1024) throw new Error("debug-event-size-exceeded");
+      const safe = safeEvent(input, scope, deps.build);
       const now = deps.clock.now();
       const eventId = safe.category === "client" ? deriveStableUuid("dashboard-report", safe.correlationId) : randomUUID();
       const at = IsoInstantSchema.parse(now.toISOString());
@@ -61,7 +65,6 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
         const committed = deps.enqueue(record).then(state => {
           if (state === "inserted") mirrorDebugEvent({ ...record, event: safe }, deps);
         });
-        // Optional diagnostics do not wait for a receipt. Required reports await this same promise.
         void committed.catch(() => {});
         return committed;
       }
@@ -71,16 +74,14 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
         return { state: "existing" as const, record: existing };
       }
       const result = deps.repository.append(record);
-      // The worker hands queued rows to the log writer and mirrors them here.
       if (result.state !== "existing") mirrorDebugEvent({ ...record, event: safe }, deps);
       return result;
     },
   });
 }
 
-/** Emits one fault event plus one closed cause row per cause (its closed reason), sharing its correlation; stderr gets the same value-free rows. */
 export function emitFaultWithCauses(debugEvents: Readonly<{ emit(input: unknown, scope?: TimelineAppend["scope"]): unknown }>, faultSink: ((line: string) => void) | undefined, error: unknown,
-  fault: Readonly<{ category: "worker" | "http"; area: string; code: string; reason: string; message?: string }>, scope?: TimelineAppend["scope"]): void {
+  { scope, ...fault }: Readonly<{ category: "worker" | "http"; area: string; code: string; reason: string; message?: string; scope?: TimelineAppend["scope"] }>): void {
   const correlationId = randomUUID(), causes = serializeErrorCauses(error);
   const event = { ...fault, phase: "failed", correlationId };
   debugEvents.emit(event, scope);
