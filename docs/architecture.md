@@ -25,6 +25,36 @@ The dashboard read host runs read-only worker threads. The timeline observer use
 
 Read snapshots and background readers leave durable authority unchanged. A destructive sweep rechecks eligibility under the lock that performs deletion. Diagnostic retention, for example, rechecks whether the run and its writes have settled before removing the bundle's bytes. [Authority read snapshots and diagnostic sweep](../src/backend/storage/sqlite/authority-database.ts), [background reader](../src/backend/storage/sqlite/dashboard-background-read-worker.ts).
 
+## Dashboard read model
+
+The `model` read lane builds an in-memory view of committed SQLite rows in pages. It follows
+`authority_changes`, checks each page for contiguous sequence numbers, and reads the affected
+records in one admitted snapshot. Notifications, notification states, worker pools, worker slots,
+and authentication leases invalidate their dependent views at table granularity.
+
+The lane publishes JSON strings and their change sequence to the BFF. Both caches account for UTF-8
+bytes, evict least-recently-used bodies at 64 MiB, and retain pinned active and open run bodies.
+On a cache hit the BFF sends the view key to the worker on the same channel as opens and releases.
+The worker promotes the key without scheduling a database read or acknowledging a new open.
+Both caches check the final pinned size of a frame before replacing any bodies.
+An open resolves only after the lane acknowledges the request that pinned its view. Authentication
+leases refresh from the lease table alone. A changed run rereads only the evidence families its change
+entries name. The lane sends a frame only after that step's closing source proof succeeds. After a commit, a caller can wait for the model to reach the committed sequence. The existing Queue
+projection takes its startup baseline from the model lane. It checks for run changes from the start
+of the transfer, so unrelated commits can advance the sequence between pages. A generation change,
+a changed run or an unprovable interval restarts the transfer. Dashboard routes continue to use their
+existing read implementations until each surface moves to the model.
+
+A change-log gap, schema-cookie change, authority reset, or invalid entry starts a new generation and
+clears every published body. A rebuild ends at its first published frame. The lane restarts a scan
+when its source moves. It drops a moved history view on both sides and retries it on the next page
+without a new generation.
+A failed rebuild reports degraded. The two-minute rebuild deadline includes change-log catch-up. A model read can wait for
+the new generation within the caller's deadline. A failed rebuild or expired deadline reports
+`DASHBOARD_READ_MODEL_UNAVAILABLE`.
+[Read lane](../src/backend/storage/sqlite/read-model/model-lane.ts),
+[BFF model](../src/backend/storage/sqlite/read-model/read-model.ts).
+
 ## A workflow declaration connects execution and explanation
 
 A workflow definition declares inputs, graph nodes, task contracts, presentation metadata, and outcomes. Compilation produces a descriptor. Backend registration combines that descriptor with executable task stores. Steps organize the workflow; tasks provide the operations they use. System tasks own browser work, processing tasks own document and data work, and workflow tasks own workflow-specific decisions. [Person Lookup definition](../src/workflows/person-lookup/workflow.ts), [compiler](../src/workflow-kit/workflow-definition.ts), [workflow registry](../src/backend/app/registries/workflow-registry.ts), [task registry](../src/backend/app/registries/task-registry.ts).

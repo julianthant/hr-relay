@@ -518,6 +518,7 @@
       "private": ["src/backend/runs/projections/run-queue-projection/**"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
@@ -643,7 +644,10 @@
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
       ],
-      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -871,7 +875,8 @@
         "tests/backend/storage/sqlite/dashboard-read-host.admission.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.ordering.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.worker-protocol.integration.test.ts",
-        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts"
+        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts"
       ],
       "frozenImports": []
     },
@@ -883,6 +888,8 @@
         "src/backend/storage/sqlite/dashboard-read-host.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-warm.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "src/backend/storage/sqlite/dashboard-read-checkpoint-host.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts",
         "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
       ],
       "frozenImports": []
@@ -1620,7 +1627,18 @@
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
-      "private": ["src/backend/profiles/profile-runtime-logout.ts", "src/backend/profiles/logout-activity.ts"],
+      "private": [
+        "src/backend/profiles/profile-runtime-drain.ts",
+        "src/backend/profiles/profile-runtime-logout.ts",
+        "src/backend/profiles/profile-runtime-storage.ts"
+      ],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-runtime.ts"],
+      "private": ["src/backend/profiles/logout-activity.ts"],
       "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts"],
       "frozenImports": []
     },

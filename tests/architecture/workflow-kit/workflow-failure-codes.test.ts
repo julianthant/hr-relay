@@ -71,20 +71,20 @@ function unwrapped(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
-function canonicalSymbol(checker: ts.TypeChecker, node: ts.Node, name: string, owner: string, seen = new Set<ts.Symbol>()): boolean {
+function canonicalSymbol(checker: ts.TypeChecker, node: ts.Node, target: { name: string; owner: string }, seen = new Set<ts.Symbol>()): boolean {
   let symbol = checker.getSymbolAtLocation(node);
   if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
   if (symbol === undefined || seen.has(symbol)) return false;
   seen.add(symbol);
-  return symbol.name === name && symbol.declarations?.some(declaration =>
-    resolve(declaration.getSourceFile().fileName) === resolve(REPO_ROOT, owner)) === true
+  return symbol.name === target.name && symbol.declarations?.some(declaration =>
+    resolve(declaration.getSourceFile().fileName) === resolve(REPO_ROOT, target.owner)) === true
     || symbol.declarations?.some(declaration => ts.isVariableDeclaration(declaration)
-      && declaration.initializer !== undefined && canonicalSymbol(checker, unwrapped(declaration.initializer), name, owner, seen)) === true;
+      && declaration.initializer !== undefined && canonicalSymbol(checker, unwrapped(declaration.initializer), target, seen)) === true;
 }
 
 function sealedContract(checker: ts.TypeChecker, expression: ts.Expression, seen = new Set<ts.Symbol>()): ts.CallExpression | undefined {
   expression = unwrapped(expression);
-  if (ts.isCallExpression(expression)) return canonicalSymbol(checker, expression.expression, "defineTaskContract", CONTRACT_OWNER)
+  if (ts.isCallExpression(expression)) return canonicalSymbol(checker, expression.expression, { name: "defineTaskContract", owner: CONTRACT_OWNER })
     ? expression : undefined;
   let symbol = checker.getSymbolAtLocation(expression);
   if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
@@ -105,7 +105,7 @@ function finiteCodes(type: ts.Type): boolean {
 
 function factoryContract(checker: ts.TypeChecker, expression: ts.Expression, seen = new Set<ts.Symbol>()): ts.Expression | undefined {
   expression = unwrapped(expression);
-  if (ts.isCallExpression(expression) && canonicalSymbol(checker, expression.expression, "taskFailer", TASK_OWNER)) return expression.arguments[0];
+  if (ts.isCallExpression(expression) && canonicalSymbol(checker, expression.expression, { name: "taskFailer", owner: TASK_OWNER })) return expression.arguments[0];
   let symbol = checker.getSymbolAtLocation(expression);
   if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
   if (symbol === undefined || seen.has(symbol)) return undefined;
@@ -124,7 +124,7 @@ function ownerContracts(node: ts.Node, checker: ts.TypeChecker, calls: readonly 
   seen.add(node);
   let helper: ts.FunctionDeclaration | undefined;
   for (let ancestor: ts.Node | undefined = node.parent; ancestor !== undefined; ancestor = ancestor.parent) {
-    if (ts.isCallExpression(ancestor) && canonicalSymbol(checker, ancestor.expression, "defineTask", TASK_OWNER)) {
+    if (ts.isCallExpression(ancestor) && canonicalSymbol(checker, ancestor.expression, { name: "defineTask", owner: TASK_OWNER })) {
       const contracts = ancestor.arguments.slice(0, 2).filter(argument => sealedContract(checker, argument));
       return contracts.length === 0 ? [undefined] : contracts;
     }
@@ -161,32 +161,32 @@ function failureIssues(source: ts.SourceFile, checker: ts.TypeChecker, calls: re
     return ownerContracts(node, checker, calls).every(owner => owner === undefined
       || sealedContract(checker, owner) === identity);
   };
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const signature = checker.getResolvedSignature(node);
-      const declaration = signature?.declaration;
-      if (declaration !== undefined && resolve(declaration.getSourceFile().fileName) === resolve(REPO_ROOT, TASK_OWNER)) {
-        const contextFail = ts.isFunctionTypeNode(declaration) && ts.isPropertySignature(declaration.parent)
-          && declaration.parent.name.getText() === "fail";
-        const factoryFail = ts.isArrowFunction(declaration) && ts.isReturnStatement(declaration.parent)
-          && ts.isBlock(declaration.parent.parent) && ts.isFunctionDeclaration(declaration.parent.parent.parent)
-          && declaration.parent.parent.parent.name?.text === "taskFailer";
-        if (contextFail || factoryFail) {
-          const factory = factoryFail ? factoryContract(checker, node.expression) : undefined;
-          const contracts = factoryFail ? (factory === undefined ? [] : [factory]) : ownerContracts(node, checker, calls);
-          if (contracts.length === 0 || contracts.some(contract => contract === undefined || !sealedContract(checker, contract))) {
-            report(node, "failure authority does not resolve to an owning sealed contract");
-          } else if (factory !== undefined && !matchesOwner(node, factory)) {
-            report(node, "failure authority differs from the owning task contract");
-          } else {
-            for (const contract of contracts) {
-              if (contract !== undefined) checkCode(node, node.arguments[0], contractCodes(contract));
-            }
-          }
-        }
+  const checkFailure = (node: ts.CallExpression, factoryFail: boolean): void => {
+    const factory = factoryFail ? factoryContract(checker, node.expression) : undefined;
+    const contracts = factoryFail ? (factory === undefined ? [] : [factory]) : ownerContracts(node, checker, calls);
+    if (contracts.length === 0 || contracts.some(contract => contract === undefined || !sealedContract(checker, contract))) {
+      report(node, "failure authority does not resolve to an owning sealed contract");
+    } else if (factory !== undefined && !matchesOwner(node, factory)) {
+      report(node, "failure authority differs from the owning task contract");
+    } else {
+      for (const contract of contracts) {
+        if (contract !== undefined) checkCode(node, node.arguments[0], contractCodes(contract));
       }
     }
-    if (ts.isNewExpression(node) && canonicalSymbol(checker, node.expression, "TaskError", ERROR_OWNER)) {
+  };
+  const checkCall = (node: ts.CallExpression): void => {
+    const declaration = checker.getResolvedSignature(node)?.declaration;
+    if (declaration === undefined || resolve(declaration.getSourceFile().fileName) !== resolve(REPO_ROOT, TASK_OWNER)) return;
+    const contextFail = ts.isFunctionTypeNode(declaration) && ts.isPropertySignature(declaration.parent)
+      && declaration.parent.name.getText() === "fail";
+    const factoryFail = ts.isArrowFunction(declaration) && ts.isReturnStatement(declaration.parent)
+      && ts.isBlock(declaration.parent.parent) && ts.isFunctionDeclaration(declaration.parent.parent.parent)
+      && declaration.parent.parent.parent.name?.text === "taskFailer";
+    if (contextFail || factoryFail) checkFailure(node, factoryFail);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) checkCall(node);
+    if (ts.isNewExpression(node) && canonicalSymbol(checker, node.expression, { name: "TaskError", owner: ERROR_OWNER })) {
       const identity = node.arguments?.[0];
       const contract = identity !== undefined && ts.isPropertyAccessExpression(unwrapped(identity))
         ? unwrapped(identity) : undefined;

@@ -1,3 +1,4 @@
+import { cardRows, taskFailures } from "./explorer-traversal.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -54,7 +55,7 @@ const blocks = <Kind extends ExplorerReviewSpec["steps"][number]["blocks"][numbe
 
 it("serves a fictional sample and traceable source for every Separations page row", async () => {
   const { reviewSpec: spec } = await served();
-  for (const entry of spec.steps) for (const card of entry.blocks) if (card.kind === "card") for (const row of card.rows) {
+  for (const { entry, card, row } of cardRows(spec.steps)) {
     assert.ok(row.value !== undefined, `${entry.title} / ${card.title} / ${row.label} needs a sample`);
     assert.notEqual(valueOf(row.value, walk(spec).values).trim(), "");
     const source = spec.sources[row.source]; assert.ok(source, row.label);
@@ -161,7 +162,6 @@ it("shows the real clicks and filling pages only for the work the chosen transac
 it("serves the default run and every Start run step choice with matching labels and session chips", async () => {
   const workflow = await served();
   const spec = workflow.reviewSpec;
-  // Every step but the reference check can be turned off in Start run.
   const skippable = [["kuali-extraction", "Kuali extraction"], ["identity-check", "Identity check"], ["kronos-timecard", "Kronos timecard"], ["identity-review", "Identity approval"],
     ["pending-termination", "Pending terminations"], ["ucpath-transaction", "UCPath transaction"], ["kuali-finalization", "Kuali finalization"]] as const;
   assert.deepEqual(spec.options, [
@@ -177,7 +177,6 @@ it("serves the default run and every Start run step choice with matching labels 
   for (const dry of ["false", "true"]) for (const [id] of skippable) {
     const skipped = walk(spec, { [`skip-${id}`]: "skip", "dry-run": dry });
     assert.deepEqual(skipped.steps.map(entry => entry.id), all.filter(candidate => candidate !== id));
-    // Kronos is the only system a single step owns; Kuali and UCPath each serve other steps too.
     assert.deepEqual(systems(skipped.values), id === "kronos-timecard" ? ["kuali", "ucpath"] : ["kuali", "ucpath", "new-kronos"]);
   }
   const byHand = walk(spec, { "skip-identity-check": "skip", "skip-pending-termination": "skip", "skip-ucpath-transaction": "skip", "skip-kuali-finalization": "skip" });
@@ -199,8 +198,8 @@ it("lists every declared task failure explicitly; the unlisted rule is reserved 
   const dry = walk(spec, { "dry-run": "true" }).values;
   for (const group of workflow.timeline) {
     const decisions = blocks(spec, group.key, "decision");
-    for (const node of workflow.nodes.filter(candidate => group.nodes.includes(candidate.id))) {
-      for (const task of node.tasks) for (const code of task.errorCodes) {
+    workflow.nodes.filter(candidate => group.nodes.includes(candidate.id)).forEach(node => {
+      for (const { task, code } of taskFailures([node])) {
         if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
         const decision = decisions.find(candidate => candidate.outcomes.some(outcome => outcome.value === code)); assert.ok(decision, `${group.label}: ${code}`);
         const outcome = decision.outcomes.find(candidate => candidate.value === code); assert.ok(outcome);
@@ -212,10 +211,10 @@ it("lists every declared task failure explicitly; the unlisted rule is reserved 
       }
       const commitOnly = node.tasks.flatMap(task => task.arm === "commit" ? task.errorCodes : [])
         .filter(code => !node.tasks.some(task => task.arm !== "commit" && task.errorCodes.includes(code)));
-      for (const code of commitOnly) for (const decision of decisions) for (const outcome of decision.outcomes.filter(candidate => candidate.value === code)) {
+      for (const code of commitOnly) for (const outcome of decisions.flatMap(decision => decision.outcomes).filter(candidate => candidate.value === code)) {
         assert.equal(applies(outcome, dry), false, `${code}: a dry run never commits`);
       }
-    }
+    });
     for (const decision of decisions) for (const outcome of decision.outcomes) {
       assert.ok(outcome.label.trim()); assert.ok(outcome.then.trim());
       assert.notEqual(outcome.label, "Anything else");

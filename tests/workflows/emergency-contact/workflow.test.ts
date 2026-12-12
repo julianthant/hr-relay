@@ -19,7 +19,6 @@ const descriptor = compileWorkflow(emergencyContactWorkflow).descriptor;
 const members = descriptorRuntimeNodes(descriptor).find(node => node.id === "members");
 assert.ok(members?.kind === "child-run" && members.cardinality === "many");
 const first = EMERGENCY_CONTACT_MEMBER_EXAMPLE.record;
-// The OCR review seed is where a record's source page lives; the members delegate files that page.
 const reviewed = (recordIds: readonly string[], pageOf = (index: number) => index + 2) => ({ ...ReadOcrReviewSeed.example, records: recordIds.map((recordId, index) => ({ recordId, sourcePage: pageOf(index),
   extractionId: "c".repeat(64), subjectName: null, assertedEid: null, identitySource: "document" as const, rosterMatch: null,
   lookup: { state: "unavailable" as const, reason: "missing-identity" as const }, issues: ["identity-unverified" as const] })) });
@@ -36,6 +35,11 @@ function scope(different = false, pageOf?: (index: number) => number, onbaseFili
     "approved-records": { snapshot: { ...ReadApprovedOcrSnapshot.example.snapshot, records: [first, second], selectedRecordIds: [first.recordId, second.recordId] } },
   } };
 }
+it("describes live UCPath saves, dry runs and optional OnBase filing", () => {
+  assert.match(descriptor.summary ?? "", /saves .*in UCPath.*optionally files .*to OnBase.*Dry runs .*without saving or filing/u);
+  assert.equal(descriptor.timeline.find(step => step.key === "members")?.label, "Save approved emergency contacts in UCPath");
+});
+
 it("preserves equal primary effects for the same employee as two ordered approved members", () => {
   const inputs = z.array(EmergencyContactMemberInputSchema).parse(members.bind(scope()));
   assert.equal(inputs.length, 2);
