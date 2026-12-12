@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import type { CheckpointMode } from "./dashboard-checkpoint-options.js";
 import type { CheckpointTargets } from "./dashboard-checkpoint-screens.js";
 import { readCheckpointTargets } from "./dashboard-checkpoint-targets.js";
-import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
+import { withBenchProfileClone } from "./profile-clone.js";
 import { nativeStatePath, withSeededStore } from "./seeded-store.js";
 import type { SeededStoreSize } from "./seeded-store-options.js";
 import { readSeededSignin, type SeededSignin } from "./seeded-store-signin.js";
@@ -19,8 +19,7 @@ export async function openSeededStore(directory: string, size: SeededStoreSize, 
 
 export function withCheckpointStore<T>(mode: Exclude<CheckpointMode, { kind: "compare" }>, use: (store: CheckpointStore) => Promise<T>): Promise<T> {
   if (mode.kind === "seeded") return withSeededStore(mode.size, async (directory, retain) => await use(await openSeededStore(directory, mode.size, retain)), { signin: true });
-  return withBenchProfileClone(mode.profile, async (workspace, retainClone) => {
-    const { stateRoot, activeProfileId } = await prepareBenchProfile(workspace);
+  return withBenchProfileClone(mode.profile, async (workspace, retainClone, { stateRoot, activeProfileId }) => {
     return await use({ workspace, profileId: activeProfileId, targets: await readCheckpointTargets(stateRoot), retainClone });
   });
 }
