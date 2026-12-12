@@ -1,6 +1,6 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { createModelBodyCache } from "./body-cache.js";
-import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
+import type { ModelFrame, ModelRequest, QueueInput, ViewKey } from "./model-protocol.js";
 
 interface ModelPosition {
   readonly generation: number;
@@ -11,12 +11,14 @@ interface ReadyBody {
   readonly generation: number;
   readonly seq: number;
   readonly body: string;
+  readonly processRevision?: number | undefined;
+  readonly validUntil?: number | undefined;
 }
 export interface ReadModel {
   position(): ModelPosition;
   body(view: ViewKey): ReadyBody | undefined;
   whenAt(seq: number, signal: AbortSignal): Promise<void>;
-  open(view: ViewKey, signal: AbortSignal): Promise<string>;
+  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string>;
 }
 
 const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
@@ -24,9 +26,10 @@ function unavailable(cause?: unknown): Error {
   return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
 }
 
-type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey };
+type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey; readonly queue?: QueueInput };
 interface Host {
   position: ModelPosition;
+  queue?: QueueInput;
   issued: number;
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
@@ -74,19 +77,26 @@ function release(host: Host, key: ViewKey): void {
   issue(host, { kind: "model-release", key });
 }
 
-function openView(host: Host, key: ViewKey, signal: AbortSignal): Promise<string> {
+function openRequest(host: Host, key: ViewKey): RequestBody {
+  const queue = key.startsWith("queue-day:") ? host.queue : undefined;
+  return { kind: "model-open", key, ...(queue === undefined ? {} : { queue }) };
+}
+
+function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
+    if (queue !== undefined) host.queue = queue;
     host.opens.set(key, (host.opens.get(key) ?? 0) + 1);
     signal.addEventListener("abort", () => { release(host, key); }, { once: true });
   }
-  return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, { kind: "model-open", key });
+  return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, openRequest(host, key));
 }
 
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
   if (frame.state === "live") {
-    host.bodies.apply(frame.removed, frame.views.map(({ key, body, pinned }) => ({
-      key, pinned, value: Object.freeze({ generation, seq: frame.seq, body }),
+    host.bodies.apply(frame.removed, frame.views.map(({ key, body, pinned, processRevision, validUntil }) => ({
+      key, pinned, value: Object.freeze({ generation, seq: frame.seq, body, ...(processRevision === undefined ? {} : { processRevision }),
+        ...(validUntil === undefined ? {} : { validUntil }) }),
     })));
     host.acknowledged = frame.acknowledged;
     host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });
@@ -100,7 +110,7 @@ function publish(host: Host, frame: ModelFrame): void {
 
 function reopen(host: Host): void {
   for (const [key, count] of host.opens) {
-    for (let index = 0; index < count; index += 1) issue(host, { kind: "model-open", key });
+    for (let index = 0; index < count; index += 1) issue(host, openRequest(host, key));
   }
 }
 
@@ -112,7 +122,7 @@ export function createReadModel(send: (request: ModelRequest) => void, maxBodyBy
     body: (view: ViewKey) => bodyOf(host, view),
     whenAt: (seq: number, signal: AbortSignal) => wait(host, () => host.position.state === "live" && host.position.seq >= seq ? true : undefined,
       signal, { kind: "model-tick" }).then(() => undefined),
-    open: (key: ViewKey, signal: AbortSignal) => openView(host, key, signal),
+    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput) => openView(host, key, signal, queue),
   });
   return { readModel, publish: (frame: ModelFrame) => { publish(host, frame); }, reopen: () => { reopen(host); }, tick: () => { issue(host, { kind: "model-tick" }); } };
 }

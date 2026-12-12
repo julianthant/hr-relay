@@ -33,7 +33,7 @@ export interface ServedSummaryQueries {
 type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources"];
 
 export interface QueueProjectionReadDeps {
-  readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries };
+  readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
   readonly authority: {
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;

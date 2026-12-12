@@ -400,8 +400,11 @@ or `change` sent on that connection, and may carry one queue-row replacement, re
 The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
 updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
 batch presentation have to move together, the fold publishes a day snapshot. A family is a
-delegating run with its children, an OCR run, or a continued run. For a family, the navigation lane
-reads the family's facts and builds that snapshot, so the backend's main thread reads no siblings.
+delegating run with its children, an OCR run, or a continued run. The model lane builds the day from committed runs, worker slots, pools and batches. It reads
+additional evidence and archived rows in a snapshot at the same change sequence. The backend
+serves the published body only while the model is live and the worker revision still matches.
+A rebuild clears cached days. A read waits up to ten seconds or the caller’s earlier deadline
+and fails with `DASHBOARD_READ_MODEL_UNAVAILABLE` if the model stays unavailable.
 A heartbeat is a claimed run whose heartbeat time moved and whose storage changes touched only its
 run row; any other revision is a substantive change. A family heartbeat publishes an
 `advance-queue-revision` patch that carries the run, its new row revision and update time, and no

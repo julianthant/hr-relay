@@ -22,4 +22,4 @@ const search = new Map<string, () => Promise<unknown>>([
 
 runReadLaneWorker(new Map([...navigation, ...search]), {
   navigation: [...navigation.keys()], search: [...search.keys()], prerequisites: new Map([[activityModule, taskRegistry]]),
-});
+}, async () => (await import("./queue.js")).createQueueView);

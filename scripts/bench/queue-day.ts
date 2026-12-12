@@ -12,6 +12,7 @@ import { z } from "zod";
 import { runReadBenchOnClone } from "./profile-clone.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import type { AuthorityDatabase as QueueDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
 
 const STALL_LIMIT_MS = 20;
@@ -57,14 +58,31 @@ function listen(server: Server): Promise<number> {
   });
 }
 
+function requireModel(model: import("../../src/backend/storage/sqlite/read-model/read-model.js").ReadModel | undefined) {
+  if (model === undefined) throw new Error("queue-day-bench-model-required");
+  return model;
+}
+
 async function measure(workspace: string, lockPort: number, requestedDay: string | undefined): Promise<Run> {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { createCredentialStore } = await import("../../src/backend/storage/configuration/credential-store.js");
   const { AuthorityDatabase } = await import("../../src/backend/storage/sqlite/authority-database.js");
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
-  const { createOperatorProjection, queueDayRead } = await import("../../src/backend/app/composition/dashboard/queue.js");
-  const { admitReadLane, openReadLane, prepareReadLaneStart, readLaneLogSources } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { createOperatorProjection, createQueueView } = await import("../../src/backend/app/composition/dashboard/queue.js");
+  const { admitReadLane, openReadLane, prepareReadLaneStart } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { startColdModel, readColdModelPage } = await import("../../src/backend/storage/sqlite/read-model/model-entities.js");
+  function loadEntities(native: QueueDatabase, history: QueueDatabase) {
+    const entities = startColdModel(native);
+    let offset: number | undefined = 0;
+    do {
+      const page = readColdModelPage(native, history, offset);
+      for (const entity of page.rows) entities.runs.set(entity.run.envelope.runId, entity);
+      for (const { runId, ...row } of page.archive) entities.archived.set(runId, row);
+      offset = page.next;
+    } while (offset !== undefined);
+    return entities;
+  }
   const { composeQueueSummaries } = await import("../../src/backend/app/composition/dashboard/queue-summaries.js");
   const { composeNotificationReads } = await import("../../src/backend/app/composition/dashboard/notification-wiring.js");
   const { RunRecordService } = await import("../../src/backend/runs/lifecycle/run-record-service.js");
@@ -101,20 +119,17 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
             descriptors, reader: servedReader, listNotifications: composeNotificationReads(database, history).list, workerMembers: () => [] };
 
           const laneReadPath = (readDay: string): z.infer<typeof BuildPhasesSchema> => {
-            const lane = admitReadLane(prepareReadLaneStart(admission, database, "navigation"));
+            const lane = admitReadLane(prepareReadLaneStart(admission, database, "model"));
             try {
               const opened = openReadLane(lane, 5000);
               try {
-                const retain = () => { throw new Error("queue-day-bench-retain-unserved"); };
-                const context = { start: lane.start, native: opened.native, history: opened.history, nowMs: systemClock.nowMs(),
-                  processFacts: { workers: [], startupPending: [] }, snapshotAt: () => {}, retain, logs: readLaneLogSources(lane.start, 5000, retain) };
                 const inSnapshot = <T>(read: () => T): T => opened.history.withAuthorityReadSnapshot(() => lane.withProvedSource(read));
                 const folding = performance.now();
-                inSnapshot(() => queueDayRead.warm?.(context));
+                const entities = inSnapshot(() => loadEntities(opened.native, opened.history));
                 const foldMs = performance.now() - folding;
-                try { inSnapshot(() => queueDayRead.prebuild?.(context)); } catch (error) { void error; }
+                const render = createQueueView(opened.history, lane.start.stateRoot);
                 const building = performance.now();
-                const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay })));
+                const body = inSnapshot(() => render({ entities, key: `queue-day:${readDay}`, seq: opened.native.changes.capturedChangeKey().changeLogSeq }).value);
                 const buildMs = performance.now() - building;
                 const serializing = performance.now();
                 JSON.stringify(body);
@@ -140,10 +155,11 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
 
           await delay(SETTLE_MS);
           const booting = performance.now();
-          const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"],
+          const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation", "model"],
             entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
           try {
             await lanes.ready;
+            await requireModel(lanes.model).whenAt(0, AbortSignal.timeout(120_000));
             const laneReadyMs = performance.now() - booting;
             const main = createOperatorProjection({ ...options, readLanes: lanes });
             main.ingestAuthority();

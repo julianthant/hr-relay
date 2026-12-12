@@ -81,22 +81,19 @@ export function notificationScanBarrier() {
 export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
 runReadLaneWorker(new Map<string, () => Promise<unknown>>([
   [import.meta.resolve("../../src/backend/runs/queries/bootstrap.js"), () => import("../../src/backend/runs/queries/bootstrap.js")],
-  [import.meta.resolve("../../src/backend/app/composition/dashboard/queue.js"), () => import("../../src/backend/app/composition/dashboard/queue.js")],
-]));
+]), {}, async () => (await import("../../src/backend/app/composition/dashboard/queue.js")).createQueueView);
 
-async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Promise<number> {
-  const [{ laneAuthorityMeta }, { queueDayRead }] = await Promise.all([
-    import("../../src/backend/runs/queries/bootstrap.js"),
-    import("../../src/backend/app/composition/dashboard/queue.js"),
-  ]);
+async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read" | "model">): Promise<number> {
+  const { laneAuthorityMeta } = await import("../../src/backend/runs/queries/bootstrap.js");
+  const { model } = lanes;
+  if (model === undefined) throw new Error("notification-scan-bench-model-required");
   const started = systemClock.monotonicMs();
   await laneAuthorityMeta(lanes)();
-  const day = searchPartitionDay(systemClock.now());
-  const reply = await lanes.read(queueDayRead, queueDayRead.args.parse({ day }), {
-    initialSnapshot: true, processFacts: { revision: 1, facts: { workers: [], startupPending: [] } },
-  });
-  if (reply.cached) throw new Error("notification-scan-bench-cached-startup-day");
-  decodeLaneDay(reply.body);
+  const key = `queue-day:${searchPartitionDay(systemClock.now())}` as const;
+  if (model.body(key) !== undefined) throw new Error("notification-scan-bench-cached-startup-day");
+  const owner = new AbortController();
+  try { decodeLaneDay(await model.open(key, AbortSignal.any([owner.signal, AbortSignal.timeout(BARRIER_TIMEOUT_MS)]))); }
+  finally { owner.abort(); }
   return systemClock.monotonicMs() - started;
 }
 
@@ -107,7 +104,7 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   if (target === undefined) throw new Error("notification-scan-bench-native-runs-required");
   const samples = [];
   for (let sample = 0; sample < runs; sample++) {
-    const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
+    const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation", "model"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
     const barrier = notificationScanBarrier();
     try {
       await lanes.ready;

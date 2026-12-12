@@ -84,7 +84,7 @@ function readGlobals(database: AuthorityDatabase) {
 
 export interface ModelEntities {
   readonly runs: Map<string, RunEntity>;
-  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string }>;
+  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string; readonly parentId?: string | undefined }>;
   globals: ReturnType<typeof readGlobals>;
 }
 
@@ -99,7 +99,7 @@ export function readColdModelPage(database: AuthorityDatabase, history: Authorit
     for (const run of page) {
       const { runId, enqueuedAt } = run.envelope;
       const native = database === history ? run : database.authority.runs.get(runId);
-      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version });
+      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version, parentId: run.envelope.parent?.runId });
       else rows.push(runEvidence(database.authority, native));
     }
     return { rows, archive, next: page.length === RUN_PAGE ? offset + RUN_PAGE : undefined };

@@ -138,16 +138,17 @@ function summaryMonthCounts(
   return counts;
 }
 
-function fixtureDayRows(input: DayBuildInput, monthPrefix: string) {
+function projectedDayRows(input: DayBuildInput, monthPrefix: string, summaries?: ServedSummaryQueries) {
   const { day, deps } = input;
-  const fixtureRuns = listCanonicalRuns(deps.reader, "live");
+  const fixtureRuns = deps.reader.dayRuns?.(day) ?? listCanonicalRuns(deps.reader, "live");
   const read = openQueueRowRead(deps, { runs: fixtureRuns });
   const children = canonicalRunChildren(fixtureRuns);
   const surfaces: QueueSurfaceWire[] = [];
-  const monthCounts = new Map<string, number>();
+  const monthCounts = summaries !== undefined && input.omitMonthCounts !== true
+    ? summaryMonthCounts(input, summaries, monthWindow(day), surfaces) : new Map<string, number>();
   for (const run of fixtureRuns) {
     const rowDay = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-    if (input.omitMonthCounts !== true && rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: read.parentFact(run) })) {
+    if (summaries === undefined && input.omitMonthCounts !== true && rowDay.startsWith(monthPrefix) && isQueueTopLevel({ parent: read.parentFact(run) })) {
       monthCounts.set(rowDay, (monthCounts.get(rowDay) ?? 0) + 1);
     }
     if (rowDay !== day) continue;
@@ -158,7 +159,7 @@ function fixtureDayRows(input: DayBuildInput, monthPrefix: string) {
 
 function readDayRows(input: DayBuildInput, month: ReturnType<typeof monthWindow>, summaries: ServedSummaryQueries | undefined) {
   const { deps } = input;
-  if (summaries === undefined) return fixtureDayRows(input, month.prefix);
+  if (summaries === undefined || deps.reader.dayRuns !== undefined) return projectedDayRows(input, month.prefix, summaries);
   const read = openQueueRowRead(deps, { cacheReview: true });
   const surfaces = selectedDaySurfaces(input, summaries, read);
   const monthCounts = input.omitMonthCounts === true ? new Map<string, number>() : summaryMonthCounts(input, summaries, month, surfaces);
@@ -207,7 +208,7 @@ function readAttemptHistory(input: DayBuildInput, dayRows: ReturnType<typeof rea
   const itemKey = (workflowId: string, itemId: string) => JSON.stringify([workflowId, itemId]);
   const visibleItems = new Map(surfaces.map(surface => [itemKey(storedWorkflowId(read, surface, patch), surface.itemId),
     { workflowId: storedWorkflowId(read, surface, patch), itemId: surface.itemId }]));
-  const attempts = visibleItems.size === 0 ? [] : summaries === undefined ? fixtureRuns?.filter(candidate =>
+  const attempts = visibleItems.size === 0 ? [] : summaries === undefined || fixtureRuns !== undefined ? fixtureRuns?.filter(candidate =>
     searchPartitionDay(new Date(candidate.envelope.enqueuedAt)) === day)
     : summaries.itemAttempts(day, [...visibleItems.values()]);
   if (attempts === undefined) throw new ProjectionDegradedError("queue-attempt-history-unavailable");

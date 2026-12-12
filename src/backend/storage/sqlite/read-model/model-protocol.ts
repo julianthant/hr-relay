@@ -8,7 +8,11 @@ const ViewKeySchema = z.union([
 ]);
 export type ViewKey = z.infer<typeof ViewKeySchema>;
 
-const ViewBodySchema = z.strictObject({ key: ViewKeySchema, body: z.string(), pinned: z.boolean() });
+const QueueInputSchema = z.strictObject({ revision: z.int().nonnegative(), facts: z.string().min(1) });
+export type QueueInput = z.infer<typeof QueueInputSchema>;
+
+const ViewBodySchema = z.strictObject({ key: ViewKeySchema, body: z.string(), pinned: z.boolean(),
+  processRevision: z.int().nonnegative().optional(), validUntil: z.number().optional() });
 export type ViewBody = z.infer<typeof ViewBodySchema>;
 
 export const ModelFrameSchema = z.discriminatedUnion("state", [
@@ -23,7 +27,7 @@ const request = z.int().positive();
 export const ModelRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("model-touch"), key: ViewKeySchema }),
   z.strictObject({ kind: z.literal("model-tick"), request }),
-  z.strictObject({ kind: z.literal("model-open"), key: ViewKeySchema, request }),
+  z.strictObject({ kind: z.literal("model-open"), key: ViewKeySchema, request, queue: QueueInputSchema.optional() }),
   z.strictObject({ kind: z.literal("model-release"), key: ViewKeySchema, request }),
 ]);
 export type ModelRequest = z.infer<typeof ModelRequestSchema>;

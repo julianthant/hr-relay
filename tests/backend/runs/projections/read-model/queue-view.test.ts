@@ -4,7 +4,7 @@ import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-
 
 const day = "2026-09-09";
 const key = "queue-day:2026-09-09";
-const process = { revision: 1, facts: { workers: [], startupPending: [] } };
+const workers = { revision: 1, facts: { workers: [], startupPending: [] } };
 
 it("drops a cached Queue day during rebuild and waits for the live generation", async () => {
   const host = createReadModel(vi.fn());
@@ -13,7 +13,7 @@ it("drops a cached Queue day during rebuild and waits for the live generation", 
   publish("old", 1);
   host.publish({ state: "rebuilding" });
   const settled = vi.fn();
-  const read = readQueueDay(host.readModel, day, {}, process).then(settled);
+  const read = readQueueDay(host.readModel, day, {}, workers).then(settled);
   await Promise.resolve();
   expect(settled).not.toHaveBeenCalled();
   publish("new", 2);
@@ -24,7 +24,28 @@ it("drops a cached Queue day during rebuild and waits for the live generation", 
 it("fails a rebuilding Queue day at the caller's deadline with the catalogued error", async () => {
   const host = createReadModel(vi.fn());
   const owner = new AbortController();
-  const read = readQueueDay(host.readModel, day, { signal: owner.signal }, process);
+  const read = readQueueDay(host.readModel, day, { signal: owner.signal }, workers);
   owner.abort();
   await expect(read).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+});
+
+it("reuses a pushed day until worker facts change and rejects the old generation", async () => {
+  const send = vi.fn();
+  const host = createReadModel(send);
+  const publish = (revision: number) => host.publish({ state: "live", seq: 7, acknowledged: revision,
+    views: [{ key, body: String(revision), pinned: false, processRevision: revision }], removed: [] });
+  publish(1);
+  const first = await readQueueDay(host.readModel, day, {}, workers);
+  expect(first.body).toBe("1");
+  expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "model-touch", key });
+  const changed = readQueueDay(host.readModel, day, {}, { ...workers, revision: 2 });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "model-open", key, queue: {
+    revision: 2, facts: JSON.stringify(workers.facts),
+  } }));
+  publish(2);
+  const fresh = await changed;
+  expect(fresh.body).toBe("2");
+  expect(fresh.current()).toBe(true);
+  host.publish({ state: "rebuilding" });
+  expect(fresh.current()).toBe(false);
 });

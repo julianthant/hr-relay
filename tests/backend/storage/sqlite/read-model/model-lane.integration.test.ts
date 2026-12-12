@@ -118,7 +118,7 @@ it("advances the model generation after the authority generation resets", async 
 function lane(database: Database, options: { history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
   const frames: ModelFrame[] = [];
   const host = createReadModel(request => { replica.request(request); }, options.limit);
-  const replica = createModelReplica({ database, queueView: () => [], history: options.history ?? database, limit: options.limit, clock: options.clock,
+  const replica = createModelReplica({ database, queueView: () => ({ value: [] }), history: options.history ?? database, limit: options.limit, clock: options.clock,
     emit: frame => { frames.push(frame); host.publish(frame); } });
   const settle = () => {
     for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
