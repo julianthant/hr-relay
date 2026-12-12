@@ -864,7 +864,6 @@
     "tests/backend/transports/http/routes/explorer.integration.test.ts": 6,
     "tests/backend/transports/http/routes/explorer.onboarding-work-study.integration.test.ts": 8,
     "tests/backend/transports/http/routes/explorer.separations.integration.test.ts": 7,
-    "tests/backend/transports/http/routes/shell.integration.test.ts": 3,
     "tests/dashboard/surfaces/run-start/run-dialog-model.test.ts": 2,
     "tests/dashboard/surfaces/shell/onboarding.test.ts": 1,
     "tests/models/events/timeline.integration.test.ts": 1,
