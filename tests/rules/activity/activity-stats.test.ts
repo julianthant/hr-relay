@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { activityMedian, activityOutcomeClass } from "../../../src/rules/activity/activity-stats.js";
+import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
+import { activityErrorRatePercent, activityMedian, activityOutcomeClass, activityStatusRuns } from "../../../src/rules/activity/activity-stats.js";
 
 describe("Activity durations", () => {
   it.each([-1, 30.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
@@ -39,4 +40,11 @@ describe("Activity outcomes", () => {
   ] as const)("classifies %s while %s", (status, lifecycle, expected) => {
     assert.equal(activityOutcomeClass(status, lifecycle), expected);
   });
+});
+
+it("counts missing statuses as zero and uses only terminal runs for the error rate", () => {
+  const { EMPTY, FILLED } = createActivityReportFixtures();
+  assert.equal(activityStatusRuns(EMPTY, "failed"), 0);
+  assert.equal(activityErrorRatePercent(EMPTY), 0);
+  assert.equal(activityErrorRatePercent(FILLED), 50);
 });
