@@ -247,10 +247,10 @@ export function queuePauseLabel(surface: QueueSurfaceWire): "Paused" | "Pausing"
 }
 
 export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string): string {
-  return `${queueRowTitle(surface)} — ${(queuePauseLabel(surface) ?? statusAccessibleName(
-    dsStatusOf(surface.status),
-    queueGateAge(surface, nowIso),
-  )).toLowerCase()}`;
+  const label = isNeedsDuo(surface) ? NEEDS_DUO_LABEL : isStarting(surface) ? STARTING_LABEL : queuePauseLabel(surface);
+  const age = queueGateAge(surface, nowIso);
+  const status = label ?? statusAccessibleName(dsStatusOf(surface.status));
+  return `${queueRowTitle(surface)} — ${status.toLowerCase()}${age ? ` · ${age}` : ""}`;
 }
 
 export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {

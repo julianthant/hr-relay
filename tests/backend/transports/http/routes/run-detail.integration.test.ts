@@ -132,7 +132,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   const refusalCopy = new Map<string, string>();
   let stepLabels: readonly string[] | undefined;
-  for (const [index, lastName] of ["Hand", "Page", "Run", "Step", "Logs", "Search"].entries()) {
+  const assertProtectedRun = async (index: number, lastName: string) => {
     const canarySeed = 62 + index;
     const firstName = "Saffrin";
     const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
@@ -159,24 +159,27 @@ it("serves run routes and the stream panel through the composed navigation lane"
     });
     const canaryPath = `${origin}/api/v1/runs/${canary.envelope.runId}`;
     const canaryBody = await get("", canaryPath);
-    const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
-    const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
-    assert.ok(typedFields);
-    assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
-      { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
-      { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
-    ]);
-    assert.deepEqual(typedFields.find(field => field.key === "city"),
-      { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
-    assert.doesNotMatch(canaryBody, /saffrin/iu);
-    const uses = canaryDetail.timeline.steps?.find(step => step.key === "ucpath-search")?.usesTyped;
-    assert.ok(uses);
-    assert.ok(uses.labels.includes("First name"));
-    assert.equal(uses.line, `Uses values typed by hand: ${uses.labels.join(", ")}`);
-    const servedLabels = canaryDetail.timeline.steps?.map(step => step.label);
-    assert.ok(servedLabels);
-    stepLabels ??= servedLabels;
-    assert.deepEqual(servedLabels, stepLabels);
+    const assertTypedValues = () => {
+      const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
+      const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
+      assert.ok(typedFields);
+      assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
+        { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
+        { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
+      ]);
+      assert.deepEqual(typedFields.find(field => field.key === "city"),
+        { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
+      assert.doesNotMatch(canaryBody, /saffrin/iu);
+      const uses = canaryDetail.timeline.steps?.find(step => step.key === "ucpath-search")?.usesTyped;
+      assert.ok(uses);
+      assert.ok(uses.labels.includes("First name"));
+      assert.equal(uses.line, `Uses values typed by hand: ${uses.labels.join(", ")}`);
+      const servedLabels = canaryDetail.timeline.steps?.map(step => step.label);
+      assert.ok(servedLabels);
+      stepLabels ??= servedLabels;
+      assert.deepEqual(servedLabels, stepLabels);
+    };
+    assertTypedValues();
 
     const authored = "Run this step by hand. Search the logs on this page.";
     const address = { runId: canary.envelope.runId, traceId: canary.envelope.traceId, spanPath: canary.envelope.traceId, attempt: canary.envelope.attempt };
@@ -219,26 +222,30 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.deepEqual(runDetails.readCommittedRunNotes(detailDeps, canary.envelope.runId, committed).map(({ message, fields }) => ({ message, fields })),
       canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })));
 
-    const history = ItemAttemptHistoryResponseSchema.parse(JSON.parse(await get("/attempt-history", canaryPath)));
-    assert.equal(history.state, "available");
-    const context = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/context-attempts", canaryPath)));
-    assert.ok(context.section === "context-attempts");
-    assert.deepEqual(context.payload.entries.map(entry => entry.label), ["current-attempt", "requeues", "enqueued-day"]);
-    for (const section of ["context-data", "receipt", "failure"] as const) {
-      const response = RunDetailSectionResponseSchema.parse(JSON.parse(await get(`/${section}`, canaryPath)));
-      assert.equal(response.section, section);
-      const body = JSON.stringify(response).replaceAll(canary.envelope.runId, "run-id");
-      if (index === 0) refusalCopy.set(section, body);
-      else assert.equal(body, refusalCopy.get(section), section);
-    }
-    for (const suffix of ["captures", "review", "parked-write", "identity-gate", "workbook-writes", "people", "context-evidence", `rerun-values?expectedVersion=${canary.version}`,
-      `ocr/commands/${UUID_5}`, "ocr/pages/1?revision=1"]) {
-      const response = await fetch(`${canaryPath}/${suffix}`);
-      assert.ok(response.status >= 400 && response.status < 500, `${suffix}: ${response.status}`);
-      const copy = (await response.text()).replaceAll(canary.envelope.runId, "run-id");
-      if (index === 0) refusalCopy.set(suffix, copy);
-      else assert.equal(copy, refusalCopy.get(suffix), suffix);
-    }
+    const assertCanarySections = async () => {
+      const history = ItemAttemptHistoryResponseSchema.parse(JSON.parse(await get("/attempt-history", canaryPath)));
+      assert.equal(history.state, "available");
+      const context = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/context-attempts", canaryPath)));
+      assert.ok(context.section === "context-attempts");
+      assert.deepEqual(context.payload.entries.map(entry => entry.label), ["current-attempt", "requeues", "enqueued-day"]);
+      for (const section of ["context-data", "receipt", "failure"] as const) {
+        const response = RunDetailSectionResponseSchema.parse(JSON.parse(await get(`/${section}`, canaryPath)));
+        assert.equal(response.section, section);
+        const body = JSON.stringify(response).replaceAll(canary.envelope.runId, "run-id");
+        if (index === 0) refusalCopy.set(section, body);
+        else assert.equal(body, refusalCopy.get(section), section);
+      }
+      for (const suffix of ["captures", "review", "parked-write", "identity-gate", "workbook-writes", "people", "context-evidence", `rerun-values?expectedVersion=${canary.version}`,
+        `ocr/commands/${UUID_5}`, "ocr/pages/1?revision=1"]) {
+        const response = await fetch(`${canaryPath}/${suffix}`);
+        assert.ok(response.status >= 400 && response.status < 500, `${suffix}: ${response.status}`);
+        const copy = (await response.text()).replaceAll(canary.envelope.runId, "run-id");
+        if (index === 0) refusalCopy.set(suffix, copy);
+        else assert.equal(copy, refusalCopy.get(suffix), suffix);
+      }
+    };
+    await assertCanarySections();
+
     const search = CrossDateSearchPageSchema.parse(JSON.parse(await get(`/search?q=${canary.envelope.runId}&scope=run`, `${origin}/api/v1`)));
     assert.equal(search.results.find(row => row.runId === canary.envelope.runId)?.displayTitle, "Protected test subject");
     const day = searchPartitionDay(new Date(NOW));
@@ -247,6 +254,9 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.ok(queued);
     assert.equal(queued.title, "Protected test subject");
     assert.deepEqual(queued.facts, { state: "absent", reason: "run is queued and has not produced a terminal result" });
+  };
+  for (const [index, lastName] of ["Hand", "Page", "Run", "Step", "Logs", "Search"].entries()) {
+    await assertProtectedRun(index, lastName);
   }
   for (let index = 0; index < 201; index++) {
     notes.emitRunLog({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
@@ -354,24 +364,32 @@ it("serves run routes and the stream panel through the composed navigation lane"
   for (const [suffix, body] of expected) assert.equal(await get(suffix), body, suffix);
   assert.equal(await get("/failure", `${origin}/api/v1/runs/${failedId}`), JSON.stringify(failed));
 
-  const logs = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/logs")));
-  assert.ok(logs.section === "logs" && logs.payload.nextCursor.state === "present");
-  assert.equal(logs.payload.nextCursor.value, cursor);
-  const hits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=orded%20note%20199")));
-  const expectedSearchRow = logs.payload.rows?.find(row => row.kind === "note" && row.note.message === "Recorded note 199");
-  assert.ok(expectedSearchRow);
-  assert.equal(hits.indexedNoteIds.length, 201);
-  assert.deepEqual(hits.matchedNoteIds, [expectedSearchRow.logId]);
+  const assertLogSearch = async () => {
+    const logs = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/logs")));
+    assert.ok(logs.section === "logs" && logs.payload.nextCursor.state === "present");
+    assert.equal(logs.payload.nextCursor.value, cursor);
+    const hits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=orded%20note%20199")));
+    const expectedSearchRow = logs.payload.rows?.find(row => row.kind === "note" && row.note.message === "Recorded note 199");
+    assert.ok(expectedSearchRow);
+    assert.equal(hits.indexedNoteIds.length, 201);
+    assert.deepEqual(hits.matchedNoteIds, [expectedSearchRow.logId]);
+  };
+  await assertLogSearch();
+
   guardHttp = false;
   const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-  const activity = ActivityPopulationSelectionSchema.parse(JSON.parse(await get(`?from=${day}&to=${day}`, `${origin}/api/v1/reports/activity/population`)));
-  const timed = activity.population.find(row => row.runId === runId);
-  assert.ok(timed?.terminal);
-  assert.equal(timed.durationMs, Date.parse(NOW) - Date.parse(run.envelope.enqueuedAt));
-  const measured = await measureRunDetailReads(origin, runId, day);
-  assert.equal(measured.panel.value.detail.runId, runId);
-  assert.equal(measured.panel.value.logs.rows?.length, 201);
-  assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
+  const assertActivityAndPanel = async () => {
+    const activity = ActivityPopulationSelectionSchema.parse(JSON.parse(await get(`?from=${day}&to=${day}`, `${origin}/api/v1/reports/activity/population`)));
+    const timed = activity.population.find(row => row.runId === runId);
+    assert.ok(timed?.terminal);
+    assert.equal(timed.durationMs, Date.parse(NOW) - Date.parse(run.envelope.enqueuedAt));
+    const measured = await measureRunDetailReads(origin, runId, day);
+    assert.equal(measured.panel.value.detail.runId, runId);
+    assert.equal(measured.panel.value.logs.rows?.length, 201);
+    assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
+  };
+  await assertActivityAndPanel();
+
   const panelRefusedBefore = refused;
   const stream = new AbortController();
   const events = await fetch(`${origin}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day},run:${runId}`)}`, { signal: stream.signal });

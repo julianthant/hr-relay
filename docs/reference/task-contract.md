@@ -313,6 +313,8 @@ including fields the first consumer ignores. Business judgments belong in pure f
 ### 2.9 New Kronos reads
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
+Employee Search waits for every result card to show a nonblank label with no unresolved template
+bindings. It refuses a row with multiple employee IDs before matching or selecting a candidate.
 The timecard driver returns observed page identity, applied range, raw rows, and extraction metadata.
 
 `readVirtualizedGrid` in `src/backend/systems/new-kronos/driver/grid-scroll.ts` collects virtualized
