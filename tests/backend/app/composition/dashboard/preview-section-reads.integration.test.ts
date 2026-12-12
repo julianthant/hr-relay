@@ -169,11 +169,20 @@ async function notificationStatus(base: string, day: string): Promise<string> {
 it("retains invalid readiness and the child exit status after IPC shutdown", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
   try {
-    const entry = 'process.once("message", message => process.exit(message === "stop" ? 17 : 18)); process.send({ type: "invalid" });';
+    const entry = `
+      const send = process.send.bind(process);
+      process.send = message => send({ ...message, lockPort: 0 });
+      process.once("message", message => {
+        if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
+      });
+      ${previewEntry}
+    `;
     await assert.rejects(startPreview(directory, entry), (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.equal(error.errors.length, 2);
-      assert.ok(error.errors[0] instanceof z.ZodError);
+      const readiness: unknown = error.errors[0];
+      assert.ok(readiness instanceof z.ZodError);
+      assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
       assert.equal(error.cause, error.errors[1]);
       assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
       return true;
