@@ -78,6 +78,47 @@ function containsCaptured(bytes: Uint8Array, secrets: readonly Uint8Array[]): bo
   return secrets.some((secret) => secret.byteLength > 0 && haystack.includes(secret));
 }
 
+type InventoryInput = Parameters<typeof assessCredentialInventory>[0];
+type Captured = readonly Buffer[];
+
+function holdsCaptured(copy: CopyClass, path: string, captured: Captured): boolean {
+  return captured.length > 0 && copy !== "absent" && copy !== "unreadable" && containsCaptured(readCredentialInventoryBytes(path), captured);
+}
+
+function isMissingDirectory(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
+function scanStages(input: InventoryInput, captured: Captured): { readonly stagePlaintext: boolean; readonly byteHit: boolean } {
+  let stagePlaintext = false;
+  let byteHit = false;
+  try {
+    for (const name of readdirSync(join(input.profileRoot, "credentials"))) {
+      if (!name.startsWith(".protected.") || !name.endsWith(".tmp")) continue;
+      const path = join(input.profileRoot, "credentials", name);
+      const stageClass = classifyPath(path, input.inspectEncrypted);
+      if ((stageClass !== "clean" && stageClass !== "absent") || (stageClass === "clean" && !input.capturedSecretsComplete)) stagePlaintext = true;
+      if (holdsCaptured(stageClass, path, captured)) byteHit = true;
+    }
+  } catch (error) {
+    if (!isMissingDirectory(error)) throw error;
+  }
+  return { stagePlaintext, byteHit };
+}
+
+function scanBackups(input: InventoryInput, captured: Captured): { readonly backupPlaintext: string[]; readonly unknownFormats: string[]; readonly byteHit: boolean } {
+  const backupPlaintext: string[] = [];
+  const unknownFormats: string[] = [];
+  let byteHit = false;
+  for (const path of input.backupPaths ?? []) {
+    const copy = classifyPath(path, input.inspectEncrypted);
+    if (copy === "holds" || copy === "plaintext") backupPlaintext.push(path);
+    if (copy === "unknown" || copy === "unreadable" || (copy === "clean" && !input.capturedSecretsComplete)) unknownFormats.push(path);
+    if (holdsCaptured(copy, path, captured)) byteHit = true;
+  }
+  return { backupPlaintext, unknownFormats, byteHit };
+}
+
 export function assessCredentialInventory(input: {
   readonly profileRoot: string;
   readonly inspectEncrypted?: (path: string) => Readonly<{ containsUcsd: boolean; containsCaptured: boolean }>;
@@ -91,45 +132,26 @@ export function assessCredentialInventory(input: {
   const captured = (input.capturedSecrets ?? []).map((secret) => Buffer.from(secret, "utf8"));
   const protectedPath = join(input.profileRoot, "credentials", "protected.json");
   const protectedClass = classifyPath(protectedPath, input.inspectEncrypted);
-  let stagePlaintext = false;
-  let byteHit = protectedClass !== "absent" && protectedClass !== "unreadable" && captured.length > 0
-    && containsCaptured(readCredentialInventoryBytes(protectedPath), captured);
-  try {
-    for (const name of readdirSync(join(input.profileRoot, "credentials"))) {
-      if (!name.startsWith(".protected.") || !name.endsWith(".tmp")) continue;
-      const path = join(input.profileRoot, "credentials", name);
-      const stageClass = classifyPath(path, input.inspectEncrypted);
-      if ((stageClass !== "clean" && stageClass !== "absent") || (stageClass === "clean" && !input.capturedSecretsComplete)) stagePlaintext = true;
-      if (captured.length > 0 && stageClass !== "absent" && stageClass !== "unreadable" && containsCaptured(readCredentialInventoryBytes(path), captured)) {
-        byteHit = true;
-      }
-    }
-  } catch (error) {
-    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error;
-  }
-  const backupPaths = input.backupPaths ?? [];
-  const backupPlaintext: string[] = [];
-  const unknownFormats: string[] = [];
-  for (const path of backupPaths) {
-    const copy = classifyPath(path, input.inspectEncrypted);
-    if (copy === "holds" || copy === "plaintext") backupPlaintext.push(path);
-    if (copy === "unknown" || copy === "unreadable" || (copy === "clean" && !input.capturedSecretsComplete)) unknownFormats.push(path);
-    if (captured.length > 0 && copy !== "absent" && copy !== "unreadable" && containsCaptured(readCredentialInventoryBytes(path), captured)) {
-      byteHit = true;
-    }
-  }
+  const protectedHit = holdsCaptured(protectedClass, protectedPath, captured);
+  const stages = scanStages(input, captured);
+  const backups = scanBackups(input, captured);
+  const byteHit = protectedHit || stages.byteHit || backups.byteHit;
   const loginDataUcSdRows = input.loginDataPaths === undefined ? "absent" : countProfileCredentialLoginRows(input.loginDataPaths);
   const loginClean = loginDataUcSdRows === "absent" || loginDataUcSdRows === 0;
   const protectedClean = protectedClass === "absent" || protectedClass === "clean";
+  const clean = protectedClean && !stages.stagePlaintext && cleanBackups(backups);
   return {
     entriesAbsent: input.entriesAbsent,
     protectedPlaintext: protectedClass === "holds" || protectedClass === "plaintext",
-    stagePlaintext,
-    backupPlaintext,
-    unknownFormats,
+    stagePlaintext: stages.stagePlaintext,
+    backupPlaintext: backups.backupPlaintext,
+    unknownFormats: backups.unknownFormats,
     inventoryMissing,
-    loginDataUcSdRows: input.loginDataPaths === undefined ? "absent" : loginDataUcSdRows,
-    logoutComplete: !inventoryMissing && input.entriesAbsent && protectedClean && !stagePlaintext
-      && backupPlaintext.length === 0 && unknownFormats.length === 0 && loginClean && !byteHit,
+    loginDataUcSdRows,
+    logoutComplete: !inventoryMissing && input.entriesAbsent && clean && loginClean && !byteHit,
   };
+}
+
+function cleanBackups(backups: ReturnType<typeof scanBackups>): boolean {
+  return backups.backupPlaintext.length === 0 && backups.unknownFormats.length === 0;
 }
