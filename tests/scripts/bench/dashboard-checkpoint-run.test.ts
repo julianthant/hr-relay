@@ -129,7 +129,7 @@ function traceBrowser(scenario: string) {
   const locator = { first: () => ({ waitFor: vi.fn() }), waitFor: vi.fn() };
   const page = {
     setDefaultTimeout: vi.fn(), on: vi.fn(), goto: vi.fn(), locator: () => locator, getByRole: () => ({ click: vi.fn() }),
-    evaluate: (_callback: unknown, arg: unknown) => typeof arg === "string" ? [] : 1,
+    evaluate: (_callback: unknown, arg: unknown) => Promise.resolve(typeof arg === "string" ? [] : 1),
   };
   const context = { addInitScript: vi.fn(), newCDPSession: () => cdp };
   browser.mockImplementation(async ({ probeSocket, signal }: { probeSocket: string; signal: AbortSignal }, use: (session: object) => Promise<unknown>) => {
