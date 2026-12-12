@@ -189,16 +189,21 @@ async function runBenchmark(built: boolean) {
   if (!passed) process.exitCode = 1;
 }
 
+async function main() {
+  const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" }, built: { type: "boolean" } } });
+  if (values.help) {
+    process.stdout.write(`${usage}\n`);
+    return;
+  }
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  if (values.serve !== undefined) await serveCloneDashboard(values.serve);
+  else await runBenchmark(values.built === true);
+}
+
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
   try {
-    const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" }, built: { type: "boolean" } } });
-    if (values.help) process.stdout.write(`${usage}\n`);
-    else {
-      process.env[RUNTIME_PROFILE_ENV] = profile;
-      if (values.serve !== undefined) await serveCloneDashboard(values.serve);
-      else await runBenchmark(values.built === true);
-    }
+    await main();
   } catch (error) {
     const ownError = error instanceof Error ? /^footprint-[\w-]+(?: \d+)?$/u.exec(error.message)?.[0] : undefined;
     const kind = error instanceof Error && /^(?:TimeoutError|ZodError|TypeError|SyntaxError)$/u.test(error.name) ? ` (${error.name})` : "";
