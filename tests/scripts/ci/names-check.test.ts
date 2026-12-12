@@ -171,9 +171,9 @@ describe("task PR declarations", () => {
       const result = draftResult(root, body, [shape]);
       expect(result.status).toBe(1);
       for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
-      const move = ["src/old.ts", "Move the old module.", "src/new.ts", "Keep its callers working."];
-      const complete = [body, missing[0], scan, "Register the moved module.", ...move].join("\n");
-      expect(draftResult(root, complete.replace("Register the moved module.", ""), [shape]).stderr).toContain(`missing reason for ${scan}`);
+      const move = ["src/old.ts", "Reason: Move the old module.", "src/new.ts", "Reason: Keep its callers working."];
+      const complete = [body, missing[0], scan, "Reason: Register the moved module.", ...move].join("\n");
+      expect(draftResult(root, complete.replace("Reason: Register the moved module.", ""), [shape]).stderr).toContain(`missing reason for ${scan}`);
       expect(draftResult(root, complete, [shape]).status).toBe(0);
     });
   });
@@ -196,12 +196,12 @@ describe("task PR declarations", () => {
         "src/importer.ts",
       ];
       for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
-      const body = [draft, ...declarations, "Update the moved import."].join("\n");
+      const body = [draft, ...declarations, "Reason: Update the moved import."].join("\n");
       const unexplained = draftResult(root, body);
       expect(unexplained.status).toBe(1);
       for (const path of [kept, inventory]) expect(unexplained.stderr).toContain(`missing reason for ${path}`);
-      const explained = body.replace("Vendor limit", "Vendor limit\nDocument the vendor constraint.")
-        .replace("added second", "added second\nRegister the new guards.");
+      const explained = body.replace("Vendor limit", "Vendor limit\nReason: Document the vendor constraint.")
+        .replace("added second", "added second\nReason: Register the new guards.");
       expect(draftResult(root, explained).status).toBe(0);
     });
   });
@@ -244,6 +244,60 @@ describe("pre-review draft boundaries", () => {
     });
   });
 
+  it("requires each changed coverage and ratchet setting in an owned inventory", () => {
+    withTask(root => {
+      const path = "docs/guard-inventory.json";
+      const inventory = (floor: number, state: string) => ({
+        coveragePolicy: {
+          minimumFloors: { global: floor, safetyCritical: 80 },
+          branchPolicy: { phase2Global: floor },
+          exclusionListSha256: String(floor),
+        },
+        rebuildRatchetActivation: { requiredGuardNames: ["first"], state, sourceRoot: state },
+      });
+      commitFiles(root, { [path]: inventory(60, "before") });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [path]: inventory(61, "after") });
+      const settings = [
+        "coveragePolicy.minimumFloors.global", "coveragePolicy.branchPolicy.phase2Global",
+        "coveragePolicy.exclusionListSha256", "rebuildRatchetActivation.state", "rebuildRatchetActivation.sourceRoot",
+      ].map(key => `${path} changed ${key}`);
+      const draft = ["Closes #2706", ...settings.slice(1)].join("\n");
+      const missing = draftResult(root, "Closes #2706", [path]);
+      expect(missing.status).toBe(1);
+      for (const setting of settings) expect(missing.stderr).toContain(`missing ${setting}\n`);
+      expect(draftResult(root, draft, [path]).stderr.trim()).toBe(`PR_BODY: missing ${settings[0]}`);
+      expect(draftResult(root, `${draft}\n${settings[0]}`, [path]).status).toBe(0);
+    });
+  });
+
+  it("ignores multiline code spans but accepts a backtick-wrapped filename", () => {
+    withTask(root => {
+      const path = "tests/architecture/example.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const hidden = ["Example: `", "Closes #2706", path, "`"].join("\n");
+      const result = draftResult(root, hidden, [path]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("expected only Closes #2706");
+      expect(result.stderr).toContain(`missing ${path}`);
+      expect(draftResult(root, "Closes #2706\n- `" + path + "`", [path]).status).toBe(0);
+    });
+  });
+
+  it.each(["**Checks passed**", "docs/guard-inventory.json removed stale", "Reason:   "])(
+    "rejects %s as an implied edit explanation",
+    following => {
+      withTask(root => {
+        commitFiles(root, { "src/implied.ts": "export {};" });
+        const draft = "Closes #2706\nsrc/implied.ts\n";
+        const result = draftResult(root, draft + following);
+        expect(result.status).toBe(1);
+        expect(result.stderr.trim()).toBe("PR_BODY: missing reason for src/implied.ts");
+        expect(draftResult(root, draft + "Reason: Update the import.").status).toBe(0);
+      });
+    },
+  );
+
   it("ignores ordered-list fences and keeps declarations after inline comment examples", () => {
     withTask(root => {
       const path = "tests/architecture/logs/helpers/assistant-tool-egress.ts";
@@ -261,7 +315,7 @@ describe("pre-review draft boundaries", () => {
       const bare = "Closes #2706\nsrc/implied.ts";
       expect(draftResult(root, bare).stderr).toContain("reason for src/implied.ts");
       expect(draftResult(root, `${bare}\n<!-- Update the import. -->`).status).toBe(1);
-      expect(draftResult(root, `    ~~~\n${bare}\nUpdate the moved import.`).status).toBe(0);
+      expect(draftResult(root, `    ~~~\n${bare}\nReason: Update the moved import.`).status).toBe(0);
     });
   });
 
@@ -270,7 +324,7 @@ describe("pre-review draft boundaries", () => {
       commitFiles(root, { "scripts/ci/sub/check.ts": "export {};", "scripts/ci-extra/task.ts": "export {};" });
       const result = draftResult(root, "Closes #2706", ["scripts/ci/"]);
       expect(result.stderr.trim()).toBe("PR_BODY: missing scripts/ci-extra/task.ts");
-      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts\nUpdate the moved import.", ["scripts/ci/"]).status).toBe(0);
+      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts\nReason: Update the moved import.", ["scripts/ci/"]).status).toBe(0);
     });
   });
 
@@ -282,7 +336,7 @@ describe("pre-review draft boundaries", () => {
   ])("ignores declarations inside %s and accepts visible lines", (_, start, end) => {
     withTask(root => {
       commitFiles(root, { "src/implied.ts": "export {};" });
-      const visible = "Closes #2706\nsrc/implied.ts\nUpdate the moved import.";
+      const visible = "Closes #2706\nsrc/implied.ts\nReason: Update the moved import.";
       const hidden = [start, visible, end].join("\n");
       const result = draftResult(root, hidden);
       expect(result.status).toBe(1);
