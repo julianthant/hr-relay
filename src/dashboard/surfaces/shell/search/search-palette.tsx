@@ -38,7 +38,8 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMa
     const sync = () => {
       const input = root.querySelector("[cmdk-input]");
       const selected = root.querySelector('[cmdk-item][aria-selected="true"]');
-      if (input && selected) input.setAttribute("aria-activedescendant", selected.id);
+      if (selected) input?.setAttribute("aria-activedescendant", selected.id);
+      else input?.removeAttribute("aria-activedescendant");
     };
     sync();
     const observer = new MutationObserver(sync);
@@ -72,7 +73,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, runs, runsMa
               {[0, 1, 2].map(index => <div key={index} aria-hidden className="search-palette-row search-palette-skeleton-row"><Skeleton className="size-4 shrink-0 rounded-full" /><Skeleton className="h-3 flex-1" /><Skeleton className="h-3 w-16" /></div>)}
             </div>}
           </Command.List>
-          <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => event.stopPropagation()}>
+          <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>
             {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>
