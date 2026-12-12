@@ -33,7 +33,8 @@ if (fault === "queue-day-get-overtaken") {
   mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown, transfer?: Parameters<Worker["postMessage"]>[1]) {
     postMessage.call(this, message, transfer);
     if (queueDayGet.getStore() !== true || typeof message !== "object" || message === null
-      || !("kind" in message) || message.kind !== "read" || !("name" in message) || message.name !== "dashboard-queue-day") return;
+      || !("kind" in message) || (message.kind !== "model-open" && message.kind !== "model-touch")
+      || !("key" in message) || typeof message.key !== "string" || !message.key.startsWith("queue-day:")) return;
     if (replayWorkerActivity === undefined) throw new Error("queue-day fixture has no worker activity to replay");
     queueDayGet.exit(replayWorkerActivity);
   });

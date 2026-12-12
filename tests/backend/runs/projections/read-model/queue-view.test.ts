@@ -1,0 +1,30 @@
+import { expect, it, vi } from "vitest";
+import { readQueueDay } from "../../../../../src/backend/runs/projections/read-model/queue-view.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+
+const day = "2026-09-09";
+const key = "queue-day:2026-09-09";
+const process = { revision: 1, facts: { workers: [], startupPending: [] } };
+
+it("drops a cached Queue day during rebuild and waits for the live generation", async () => {
+  const host = createReadModel(vi.fn());
+  const publish = (body: string, seq: number) => host.publish({ state: "live", seq, acknowledged: seq,
+    views: [{ key, body, pinned: false, processRevision: 1 }], removed: [] });
+  publish("old", 1);
+  host.publish({ state: "rebuilding" });
+  const settled = vi.fn();
+  const read = readQueueDay(host.readModel, day, {}, process).then(settled);
+  await Promise.resolve();
+  expect(settled).not.toHaveBeenCalled();
+  publish("new", 2);
+  await read;
+  expect(settled).toHaveBeenCalledWith(expect.objectContaining({ body: "new" }));
+});
+
+it("fails a rebuilding Queue day at the caller's deadline with the catalogued error", async () => {
+  const host = createReadModel(vi.fn());
+  const owner = new AbortController();
+  const read = readQueueDay(host.readModel, day, { signal: owner.signal }, process);
+  owner.abort();
+  await expect(read).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+});
