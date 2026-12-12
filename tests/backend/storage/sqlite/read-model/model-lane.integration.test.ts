@@ -28,6 +28,7 @@ async function start() {
   cleanups.push(() => lanes.close());
   const model = lanes.model;
   if (model === undefined) throw new Error("fixture missing model lane");
+  await lanes.ready;
   await model.whenAt(0, AbortSignal.timeout(5_000));
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
