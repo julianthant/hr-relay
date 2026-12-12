@@ -3,6 +3,10 @@ import type { WorkflowSourcePolicy } from "../../src/models/config/dashboard-wor
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
+export class G4ClosureUnprovedError extends Error {
+  override readonly name = "G4ClosureUnprovedError";
+}
+
 export type G4Backend = Readonly<{ origin: string; session: string; stop: () => Promise<boolean> }>;
 export type G4WorkloadDeps = Readonly<{
   withCopy: <T>(use: (workspace: string, retainClone: () => void) => Promise<T>) => Promise<T>;
@@ -13,11 +17,15 @@ export type G4WorkloadDeps = Readonly<{
 
 async function readOnAdmissionCopy(days: readonly string[], deps: G4WorkloadDeps): Promise<readonly G4DayRead[]> {
   return await deps.withCopy(async (workspace, retainClone) => {
-    const backend = await deps.startBackend(workspace, await deps.admit(workspace));
+    const profileId = await deps.admit(workspace);
+    const backend = await deps.startBackend(workspace, profileId).catch((cause: unknown) => {
+      if (cause instanceof G4ClosureUnprovedError) retainClone();
+      throw cause;
+    });
     const [work] = await Promise.allSettled([deps.fetchDays({ origin: backend.origin, session: backend.session, days, timeoutMs: REQUEST_TIMEOUT_MS })]);
     if (!await backend.stop()) {
       retainClone();
-      throw new Error("read-lanes-g4-admission-closure-unproved", { cause: work.status === "rejected" ? work.reason : undefined });
+      throw new G4ClosureUnprovedError("read-lanes-g4-admission-closure-unproved", { cause: work.status === "rejected" ? work.reason : undefined });
     }
     if (work.status === "rejected") throw work.reason;
     return work.value;

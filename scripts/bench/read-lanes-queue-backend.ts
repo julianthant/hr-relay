@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { CloneDashboardReadySchema } from "./clone-dashboard.js";
-import type { G4Backend } from "./read-lanes-queue-admission.js";
+import { G4ClosureUnprovedError, type G4Backend } from "./read-lanes-queue-admission.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const BACKEND_TIMEOUT_MS = 660_000;
@@ -55,6 +55,6 @@ export async function startG4AdmissionBackend({ profile, workspace, profileId, e
   })]);
   clearTimeout(timer);
   if (started.status === "fulfilled") return started.value;
-  if (!await stop()) throw new Error("read-lanes-g4-admission-closure-unproved", { cause: started.reason });
+  if (!await stop()) throw new G4ClosureUnprovedError("read-lanes-g4-admission-closure-unproved", { cause: started.reason });
   throw started.reason;
 }
