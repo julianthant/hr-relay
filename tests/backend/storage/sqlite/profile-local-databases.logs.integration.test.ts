@@ -454,8 +454,8 @@ it("refuses a current dashboard with a missing schema object without repairing i
 it("keeps settled operation evidence in state and refuses it through log ingress", async () => {
   const profile = await createBoundProfileFixture();
   try {
-    const { database } = openConfirmedRetentionDatabase(profile.path, "2026-09-08T12:00:00.000Z",
-      currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT), WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT);
+    const { database } = openConfirmedRetentionDatabase({ path: profile.path, ts: "2026-09-08T12:00:00.000Z",
+      commit: currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT), intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
     try {
       const confirmation = database.authority.timelineEvents.page({ limit: 100 }).find(row => row.payload.kind === "operation-confirmed");
       assert.ok(confirmation !== undefined);
