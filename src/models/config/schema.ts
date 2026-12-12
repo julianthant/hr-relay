@@ -1,112 +1,14 @@
 import { z } from "zod";
-import { LocalOperatorActorSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
-import type { ProviderCapabilityId } from "../../rules/identity/ids.js";
-import { deepFreeze } from "../../rules/validation/immutability.js";
+import { LocalOperatorActorSchema, LOCAL_OPERATOR_ACTOR_ID, type ProviderCapabilityId } from "../../rules/identity/ids.js";
 import { PersonPreferencesOverrideSchema } from "./person-preferences.js";
 import { ordinarySettingsObject } from "./catalog.js";
+import {
+  FiscalYearKeySchema, KualiRoutesSchema, NewKronosRoutesSchema, CrmRoutesSchema, OnBaseRoutesSchema,
+  UcpathRoutesSchema, I9RoutesSchema, OldKronosRoutesSchema, ServiceNowRoutesSchema,
+  SharePointRoutesSchema, endpoints, AnnualDateEntrySchema, ProviderInvocationConfigSchema,
+  ProviderInvocationSettingsSchema, PROVIDER_CAPABILITY_CONFIG_KEYS, ConfigPathsSchema,
+} from "./config-fields.js";
 
-export const ONBOARDING_DOCUMENTS_DIRECTORY_NAME = "onboarding";
-
-const UrlSchema = z.url();
-
-/** Fully qualified path. Browser-safe: the dashboard imports this model. Drive-relative (`C:foo`) and a current-drive root (`\foo`) stay rejected. */
-function isAbsolutePath(value: string): boolean {
-  if (value.startsWith("/")) return true;
-  if (/^[A-Za-z]:[\\/]/u.test(value)) return true;
-  return value.startsWith("\\\\") && value.length > 2 && value[2] !== "\\" && value[2] !== "/";
-}
-
-export const AbsolutePathSchema = z.string().min(1).refine(isAbsolutePath, "path must be absolute");
-export const FiscalYearKeySchema = z.string().regex(/^FY\d{4}$/, "fiscal-year key must be FY<year>");
-export const UsDateSchema = z.string().regex(
-  /^(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{4}$/,
-  "date must be M/D/YYYY or MM/DD/YYYY",
-);
-
-export const KualiRoutesSchema = z.strictObject({ entry: UrlSchema });
-export const NewKronosRoutesSchema = z.strictObject({ entry: UrlSchema });
-export const CrmRoutesSchema = z.strictObject({
-  entry: UrlSchema,
-  onboardingSearch: UrlSchema,
-  ucPathEntrySheet: UrlSchema,
-  onboardingHistory: UrlSchema,
-  idocsViewer: UrlSchema,
-});
-export const OnBaseRoutesSchema = z.strictObject({ entry: UrlSchema });
-export const UcpathRoutesSchema = z.strictObject({
-    /* The UCPath SSO entry portal: deep PeopleSoft routes are not reachable unauthenticated, so login starts here. */
-  login: UrlSchema,
-  smartHr: UrlSchema,
-  jobSummary: UrlSchema,
-  personalData: UrlSchema,
-  personProfile: UrlSchema,
-});
-export const I9RoutesSchema = z.strictObject({ entry: UrlSchema, app: UrlSchema });
-export const OldKronosRoutesSchema = z.strictObject({ entry: UrlSchema });
-export const ServiceNowRoutesSchema = z.strictObject({ entry: UrlSchema });
-export const SharePointRoutesSchema = z.strictObject({ entry: UrlSchema });
-
-export const CONFIG_ROUTE_SCHEMAS = {
-  kuali: KualiRoutesSchema,
-  newKronos: NewKronosRoutesSchema,
-  crm: CrmRoutesSchema,
-  onbase: OnBaseRoutesSchema,
-  ucpath: UcpathRoutesSchema,
-  i9: I9RoutesSchema,
-  oldKronos: OldKronosRoutesSchema,
-  servicenow: ServiceNowRoutesSchema,
-  sharepoint: SharePointRoutesSchema,
-} as const;
-
-export const CONFIG_ROUTE_KEYS = {
-  kuali: KualiRoutesSchema.keyof().options,
-  newKronos: NewKronosRoutesSchema.keyof().options,
-  crm: CrmRoutesSchema.keyof().options,
-  onbase: OnBaseRoutesSchema.keyof().options,
-  ucpath: UcpathRoutesSchema.keyof().options,
-  i9: I9RoutesSchema.keyof().options,
-  oldKronos: OldKronosRoutesSchema.keyof().options,
-  servicenow: ServiceNowRoutesSchema.keyof().options,
-  sharepoint: SharePointRoutesSchema.keyof().options,
-} as const satisfies { readonly [Key in keyof typeof CONFIG_ROUTE_SCHEMAS]: readonly string[] };
-
-function endpoints<Shape extends z.ZodRawShape>(routes: z.ZodObject<Shape>) {
-  return z.strictObject({ prod: routes });
-}
-
-export const AnnualDateEntrySchema = z.strictObject({
-  jobEndDate: UsDateSchema,
-  kronosDefaultEndDate: UsDateSchema.optional(),
-  kronosDefaultStartDate: UsDateSchema.optional(),
-});
-
-export const ProviderInvocationConfigSchema = z.strictObject({ timeoutMs: z.number().int().positive() });
-export const ProviderInvocationSettingsSchema = z.strictObject({
-  geocodeCensus: ProviderInvocationConfigSchema,
-  geocodeNominatim: ProviderInvocationConfigSchema,
-}).default({ geocodeCensus: { timeoutMs: 15_000 }, geocodeNominatim: { timeoutMs: 15_000 } });
-
-export const PROVIDER_CAPABILITY_CONFIG_KEYS = deepFreeze({
-  "geocode.census": "geocodeCensus",
-  "geocode.nominatim": "geocodeNominatim",
-} as const satisfies Record<Exclude<ProviderCapabilityId, "ocr.extract" | "workbooks.library" | "ocr.approved-snapshot" | "ocr.review">, keyof z.output<typeof ProviderInvocationSettingsSchema>>);
-
-/** The absolute filesystem locations the runtime reads and writes — pure contract with no default, because a browser has no working directory to resolve against. */
-export const ConfigPathsSchema = z.strictObject({
-  reportsDir: AbsolutePathSchema,
-  downloadsDir: AbsolutePathSchema,
-  onboardingDocsDir: AbsolutePathSchema,
-  i9CheckTrackerPath: AbsolutePathSchema,
-  stateRoot: AbsolutePathSchema,
-  artifactRoot: AbsolutePathSchema,
-  /** Every worker browser profile is namespaced BENEATH this root. */
-  browserProfileRoot: AbsolutePathSchema,
-  duoCredential: AbsolutePathSchema,
-  /** Fast Duo source folder staged for workflow browser sessions. */
-  duoExtensionDir: AbsolutePathSchema,
-});
-
-/** The headless fallback viewport; a host that reports a primary display never sees it. */
 export const DEFAULT_DISPLAY = Object.freeze({ screenWidth: 2560, screenHeight: 1440 });
 
 export const ConfigSchema = z.strictObject({
@@ -150,9 +52,9 @@ export const ConfigSchema = z.strictObject({
     longNavigationMs: z.number().int().positive(),
     ukgNavigationMs: z.number().int().positive(),
     taskMs: z.number().int().positive(),
-      /* The bound on ACQUIRING a usable driver for one system — launching or attaching the browser context plus that system's login recipe — deliberately distinct from `taskMs`. */
+
     sessionAcquireMs: z.number().int().positive(),
-      /* The Duo ceremony lease's TTL is `sessionAcquireMs` PLUS this grace, so a waiter cannot take the lease while the holder runs its proven cleanup. */
+
     duoCeremonyLeaseGraceMs: z.number().int().positive(),
     transactionMs: z.number().int().positive(),
     duoApprovalSeconds: z.number().int().positive(),
@@ -170,12 +72,10 @@ export const ConfigSchema = z.strictObject({
     duoApprovalCrmSeconds: 60,
     retryDelayMs: 5_000,
   }),
-  // REQUIRED, not defaulted: `./runtime-paths.ts` owns the filesystem defaults
-  // and `./resolve.ts` supplies them. See `ConfigPathsSchema`.
+
   paths: ConfigPathsSchema,
   annualDates: z.record(FiscalYearKeySchema, AnnualDateEntrySchema).default({}),
-  // The CONTRACT default, used only for a host with no display to report; the runtime default
-  // is the host's primary display.
+
   display: z.strictObject({ screenWidth: z.number().int().positive(), screenHeight: z.number().int().positive() })
     .default(DEFAULT_DISPLAY),
   performance: z.strictObject({
@@ -208,7 +108,7 @@ export const ConfigSchema = z.strictObject({
     maxAutoRefresh: z.number().int().nonnegative(),
     maxReopen: z.number().int().nonnegative(),
   }).default({ monitorTickMs: 30_000, maxAutoRefresh: 10, maxReopen: 3 }),
-    /* Worker browser-session launch policy; `closeProofMs` bounds the teardown that must PROVE page and context closure. */
+
   browser: z.strictObject({
     headless: z.boolean(),
     closeProofMs: z.number().int().positive(),
@@ -221,7 +121,6 @@ export const ConfigSchema = z.strictObject({
   providers: ProviderInvocationSettingsSchema,
 });
 
-/** Resolve the current timeout for one connected capability. */
 export function providerInvocationConfig(
   config: { readonly providers: z.output<typeof ProviderInvocationSettingsSchema> },
   capability: Exclude<ProviderCapabilityId, "ocr.extract" | "workbooks.library" | "ocr.approved-snapshot" | "ocr.review">,
@@ -234,7 +133,6 @@ function partialEndpoints<Shape extends z.ZodRawShape>(routes: z.ZodObject<Shape
   return z.strictObject({ prod: routes.optional(), test: routes.partial().optional() });
 }
 
-/** The catalog selects the ordinary members; templates supply their existing value schemas. */
 export const SettingsOverrideSchema = ordinarySettingsObject("", z.strictObject({
   preferences: PersonPreferencesOverrideSchema.optional(),
   actor: ordinarySettingsObject("actor", ConfigSchema.shape.actor.unwrap()).partial().optional(),
@@ -263,7 +161,6 @@ export const SettingsOverrideSchema = ordinarySettingsObject("", z.strictObject(
   providers: ordinarySettingsObject("providers", ConfigSchema.shape.providers.unwrap()).partial().optional(),
 }));
 
-/** The resolver and persisted document have the same closed catalog-generated boundary. */
 export const EditableSettingsOverrideSchema = SettingsOverrideSchema;
 
 export const SettingsOverrideInputSchema = SettingsOverrideSchema.optional().default({});
@@ -274,3 +171,11 @@ export type SettingsOverride = z.output<typeof SettingsOverrideSchema>;
 export type EditableSettingsOverride = z.output<typeof EditableSettingsOverrideSchema>;
 export type AnnualDateEntry = z.output<typeof AnnualDateEntrySchema>;
 export type ProviderInvocationConfig = z.output<typeof ProviderInvocationConfigSchema>;
+
+export {
+  ONBOARDING_DOCUMENTS_DIRECTORY_NAME, AbsolutePathSchema, FiscalYearKeySchema, UsDateSchema,
+  KualiRoutesSchema, NewKronosRoutesSchema, CrmRoutesSchema, OnBaseRoutesSchema, UcpathRoutesSchema,
+  I9RoutesSchema, OldKronosRoutesSchema, ServiceNowRoutesSchema, SharePointRoutesSchema,
+  CONFIG_ROUTE_SCHEMAS, CONFIG_ROUTE_KEYS, AnnualDateEntrySchema, ProviderInvocationConfigSchema,
+  ProviderInvocationSettingsSchema, PROVIDER_CAPABILITY_CONFIG_KEYS, ConfigPathsSchema,
+} from "./config-fields.js";
