@@ -9,6 +9,8 @@ it("requires imported URL exports for child process fixtures", () => {
   expect(files.filter(file => hiddenFixturePath(file, readFileSync(join(REPO_ROOT, file), "utf8")))).toEqual([]);
 });
 
+const parentPath = ["tests/support", "processes/parent.ts"].join("/");
+
 it.each([
   'join(process.cwd(), "tests", "support", "processes", "child.ts")',
   'path.resolve(root, "tests/support/processes/child.ts")',
@@ -16,7 +18,7 @@ it.each([
   'new URL("./child.ts", import.meta.url)',
   'join(root, "processes", name)',
 ])("rejects a hidden process edge in %s", expression => {
-  expect(hiddenFixturePath(["tests/support", "processes/parent.ts"].join("/"), expression)).toBe(true);
+  expect(hiddenFixturePath(parentPath, expression)).toBe(true);
 });
 
 it("accepts the URL owner and its consumer but refuses a different target", () => {
@@ -28,7 +30,6 @@ it("accepts the URL owner and its consumer but refuses a different target", () =
 });
 
 it("distinguishes a graph-visible sibling import from a child launch", () => {
-  const path = "tests/support/processes/parent.ts";
-  expect(hiddenFixturePath(path, 'await import("./cases.js")')).toBe(false);
-  expect(hiddenFixturePath(path, 'fork("./cases.js")')).toBe(true);
+  expect(hiddenFixturePath(parentPath, 'await import("./cases.js")')).toBe(false);
+  expect(hiddenFixturePath(parentPath, 'fork("./cases.js")')).toBe(true);
 });
