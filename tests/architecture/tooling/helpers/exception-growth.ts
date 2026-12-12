@@ -1,13 +1,21 @@
 import ts from "typescript";
-import { assertionGrowth, exceptionEntries, previousCount, rulings, rulingUrl } from "./exception-entries.js";
+import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
   if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
-  const prior = exceptionEntries(path, before);
+  return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
+}
+
+export function auditModuleGrowth(before: string, after: string, targets: readonly string[], ledger: unknown) {
+  const { prior, current } = moduleEntries(before, after, targets);
+  return compareEntries("tests/architecture/tooling/helpers/module-interfaces.json", prior, current, ledger);
+}
+
+function compareEntries(path: string, prior: Map<string, number>, current: Map<string, number>, ledger: unknown) {
   const permits = rulings.parse(ledger).filter(row => row.path === path);
   const errors: string[] = [];
-  for (const [id, count] of exceptionEntries(path, after)) {
-    const previous = previousCount(prior, id);
+  for (const [id, count] of current) {
+    const previous = prior.get(id) ?? 0;
     if (count <= previous) continue;
     const message = `${path}: ${id} ${previous} -> ${count}`;
     if (previous && /(?:baseline|ceilings)\.json$/u.test(path)) {

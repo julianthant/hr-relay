@@ -26,6 +26,13 @@ function addedLines(base: string, path: string) {
     Array.from({ length: Number(match[2] ?? 1) }, (_, offset) => Number(match[1]) + offset));
 }
 
+function survivingTargets(base: string, readGit = git) {
+  const files = (revision: string) => readGit(["ls-tree", "-rz", "--name-only", revision, "--", "src", "scripts", "tests"])
+    .toString().split("\0").filter(path => /\.tsx?$/u.test(path));
+  const previous = new Set(files(base));
+  return files("HEAD").filter(path => previous.has(path));
+}
+
 function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
   const body = process.env.PR_BODY;
   const messages = listRulingFiles(lists, body).map(path => path + " requires a Ruling: link in the PR body");
@@ -163,7 +170,10 @@ describe("exception growth", () => {
     ]);
     assert.deepEqual(auditModuleGrowth(restricted, open, [target], [{ path, key, count: 1, ruling }]), []);
     assert.deepEqual(auditModuleGrowth(open, restricted, [target], []), []);
-    assert.deepEqual(auditModuleGrowth(restricted, open, [], []), []);
+    const deleted = survivingTargets("base", args => Buffer.from(args.includes("base") ? target + "\0" : "src/step.ts\0"));
+    assert.deepEqual(auditModuleGrowth(restricted, open, deleted, []), []);
+    const kept = survivingTargets("base", () => Buffer.from(target + "\0"));
+    assert.equal(auditModuleGrowth(restricted, open, kept, []).length, 1);
   });
 
   it("compares concrete files across private pattern changes and overlapping owners", () => {
@@ -293,7 +303,10 @@ describe("exception growth", () => {
       .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
     for (const path of json) {
       const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
-      violations.push(...auditGrowth(path, old, read(path), permits));
+      const errors = path === helpers + "module-interfaces.json"
+        ? auditModuleGrowth(old, read(path), survivingTargets(base), permits)
+        : auditGrowth(path, old, read(path), permits);
+      violations.push(...errors);
     }
     const audited = new Set([...json, ...changes.map(change => change.path).filter(path => path.endsWith("/reviewed-catch-defaults.ts"))]);
     for (const row of permits) {

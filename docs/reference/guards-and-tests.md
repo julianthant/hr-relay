@@ -463,7 +463,9 @@ The inventory and package scripts identify entry points. Workflow text is outsid
 The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
 JSON pins and the reviewed catch register against the development merge base. It checks SQL
 counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
-and compares caller access per private target. Reductions need no ruling.
+and compares caller access for files present at both revisions. All matching private owners
+must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
+Adding protection or deleting the file needs no ruling for private access.
 Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
 copy the reported identity array into `key` in
 [`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).

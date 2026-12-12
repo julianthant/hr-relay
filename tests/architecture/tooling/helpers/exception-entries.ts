@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 
 type Entries = Map<string, number>;
@@ -33,25 +34,54 @@ export const rulings = z.array(z.strictObject({
   ruling: rulingUrl,
 }));
 
-function moduleEntries(entries: Entries, value: unknown) {
-  const data = z.object({
-    frozenReexportFiles: z.array(z.string()),
-    modules: z.array(z.object({
-      folder: z.string(),
-      private: z.array(z.string()).min(1),
-      privateImporters: z.array(z.string()).optional(),
-      frozenImports: z.array(z.object({ importer: z.string(), target: z.string() })),
-    })),
-  }).parse(value);
-  for (const file of data.frozenReexportFiles) pin(entries, ["frozenReexportFiles", file]);
-  for (const row of data.modules) {
-    for (const target of row.private) {
-      for (const importer of row.privateImporters ?? [row.folder + "/**"]) {
-        pin(entries, ["privateImporters", row.folder, target, importer]);
-      }
+const moduleManifest = z.object({
+  frozenReexportFiles: z.array(z.string()),
+  modules: z.array(z.object({
+    folder: z.string(),
+    interfaces: z.array(z.string()),
+    private: z.array(z.string()).min(1),
+    privateImporters: z.array(z.string()).min(1).optional(),
+    frozenImports: z.array(z.object({ importer: z.string(), target: z.string() })),
+  })),
+});
+
+type Owner = z.infer<typeof moduleManifest>["modules"][number];
+
+function ownersFor(modules: Owner[], target: string) {
+  return modules.filter(row => target.startsWith(row.folder + "/") && !row.interfaces.includes(target)
+    && row.private.some(pattern => posix.matchesGlob(target, pattern)));
+}
+
+function allows(owners: Owner[], target: string, caller: string) {
+  return owners.every(row => row.privateImporters?.includes(caller) ?? (caller.startsWith(row.folder + "/")
+    || row.frozenImports.some(edge => edge.target === target && edge.importer === caller)));
+}
+
+function effectiveCallers(owners: Owner[], target: string) {
+  if (!owners.length) return ["**"];
+  const named = new Set(owners.flatMap(row => row.privateImporters ??
+    row.frozenImports.filter(edge => edge.target === target).map(edge => edge.importer)));
+  const callers = [...named].filter(caller => allows(owners, target, caller));
+  if (owners.some(row => row.privateImporters)) return callers;
+  const folder = owners.map(row => row.folder).sort((a, b) => b.length - a.length)[0];
+  return [folder + "/**", ...callers.filter(caller => !caller.startsWith(folder + "/"))];
+}
+
+export function moduleEntries(before: string, after: string, targets: readonly string[]) {
+  const base = before ? moduleManifest.parse(JSON.parse(before)) : { modules: [], frozenReexportFiles: [] };
+  const head = moduleManifest.parse(JSON.parse(after));
+  const prior: Entries = new Map();
+  const current: Entries = new Map();
+  for (const file of base.frozenReexportFiles) pin(prior, ["frozenReexportFiles", file]);
+  for (const file of head.frozenReexportFiles) pin(current, ["frozenReexportFiles", file]);
+  for (const target of targets) {
+    const previous = ownersFor(base.modules, target);
+    if (!previous.length) continue;
+    for (const caller of effectiveCallers(ownersFor(head.modules, target), target)) {
+      if (!allows(previous, target, caller)) pin(current, ["privateImporters", target, caller]);
     }
-    for (const edge of row.frozenImports) pin(entries, ["frozenImports", row.folder, edge.target, edge.importer]);
   }
+  return { prior, current };
 }
 
 function selectorEntries(entries: Entries, value: unknown) {
@@ -68,9 +98,7 @@ function selectorEntries(entries: Entries, value: unknown) {
 }
 
 function jsonEntries(entries: Entries, path: string, value: unknown) {
-  if (path.endsWith("/module-interfaces.json")) {
-    moduleEntries(entries, value);
-  } else if (path.endsWith("/pending-wire-bindings.json")) {
+  if (path.endsWith("/pending-wire-bindings.json")) {
     const data = z.object({ bindings: z.array(z.object({ binding: z.string(), direction: z.string() })) }).parse(value);
     for (const row of data.bindings) pin(entries, [row.binding, row.direction]);
   } else if (path.endsWith("/dashboard-presentation-file-set.json")) {
@@ -105,15 +133,6 @@ export function exceptionEntries(path: string, source: string): Entries {
     catchEntries(entries, JSON.parse(match[1]));
   }
   return entries;
-}
-
-export function previousCount(entries: Entries, id: string) {
-  const exact = entries.get(id);
-  if (exact !== undefined) return exact;
-  const [kind, folder, target, caller] = z.array(z.string()).parse(JSON.parse(id));
-  if (kind !== "privateImporters" || !entries.has(JSON.stringify([kind, folder, target, folder + "/**"]))) return 0;
-  if (caller.startsWith(folder + "/")) return 1;
-  return entries.get(JSON.stringify(["frozenImports", folder, target, caller])) ?? 0;
 }
 
 const assertions = z.array(z.strictObject({
