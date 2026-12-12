@@ -1851,7 +1851,6 @@
   "shape/component-props": {
     "src/dashboard/app/dashboard-takeovers.tsx": 1,
     "src/dashboard/app/loaded-app.tsx": 1,
-    "src/dashboard/ds/primitives/primitives-date.tsx": 2,
     "src/dashboard/ds/primitives/primitives-layout.tsx": 1,
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 3,
     "src/dashboard/surfaces/activity/activity-view.tsx": 1,
