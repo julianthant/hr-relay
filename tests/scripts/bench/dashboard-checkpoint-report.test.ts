@@ -57,6 +57,28 @@ it("resolves trace samples across chunks before ranking threads", () => {
   expect(() => parseTraceProfile([sample, nodes, { ...sample, id: 2 }])).toThrow("checkpoint-profile-node-missing");
 });
 
+it("requires the sampled stack to resolve before attributing a trace", () => {
+  const sample = { name: "ProfileChunk", args: { data: {
+    cpuProfile: { nodes: [{ id: 3, parent: 2, callFrame: frame("render") }], samples: [3] }, timeDeltas: [1000],
+  } } };
+  const parent = { name: "ProfileChunk", args: { data: { cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame: frame("dispatch") }] } } } };
+  const root = { name: "ProfileChunk", args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }] } } } };
+  expect(() => parseTraceProfile([sample, parent])).toThrow("checkpoint-profile-node-missing: 1");
+  expect(topInclusive(parseTraceProfile([sample, parent, root]), { checkout })).toEqual([
+    { name: "render", ms: 1 }, { name: "dispatch", ms: 1 },
+  ]);
+});
+
+it("rejects a cycle above a sampled trace node before attribution", () => {
+  const nodes = [
+    { id: 3, parent: 2, callFrame: frame("render") },
+    { id: 2, parent: 1, callFrame: frame("dispatch") },
+    { id: 1, parent: 2, callFrame: frame("loop") },
+  ];
+  const chunk = { name: "ProfileChunk", args: { data: { cpuProfile: { nodes, samples: [3] }, timeDeltas: [1000] } } };
+  expect(() => parseTraceProfile([chunk])).toThrow("checkpoint-profile-cycle: 2");
+});
+
 it("refuses a trace that exhausted its chunks without samples", () => {
   expect(() => parseTraceProfile([{ name: "Profile", args: { data: { startTime: 1 } } }])).toThrow("checkpoint-trace-profile-missing");
 });
