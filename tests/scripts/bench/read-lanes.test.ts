@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
-import { admitG4Queue, g4QueueDayRows, runWithG4QueueAdmission } from "../../../scripts/bench/read-lanes-queue-rows.js";
+import { admitG4Queue, G4AdmissionError, g4QueueDayRows, runG4Selection } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
@@ -231,7 +231,6 @@ it("counts only the rows the selected workflow's Queue draws at its top level", 
 });
 
 it("refuses a G4 day whose selected workflow draws no top-level Queue row", async () => {
-  const nested = [queueRow("emergency-contact"), queueRow("person-lookup", "inline")];
   await expect(admit("person-lookup", read(nested, [queueRow("person-lookup")])))
     .rejects.toThrow("read-lanes-g4-workflow-has-no-queue-rows workflow=person-lookup day=2026-12-05 rows=2 selected=1");
   await expect(admit("person-lookup", read([queueRow("person-lookup")], nested)))
@@ -251,13 +250,34 @@ it("surfaces an HTTP refusal of a day read", async () => {
   await expect(admit("person-lookup", refused)).rejects.toThrow("read-lanes-g4-day-read-failed day=2026-12-06 status=503");
 });
 
-it("starts the measurement only after every day is admitted", async () => {
-  const measure = vi.fn(() => Promise.resolve("measured"));
-  const input = { days, policy };
-  await expect(runWithG4QueueAdmission({ ...input, workflow: "person-lookup", readDays: read([queueRow("person-lookup", "inline")], [queueRow("person-lookup")]) }, measure))
-    .rejects.toThrow("read-lanes-g4-workflow-has-no-queue-rows");
-  expect(measure).not.toHaveBeenCalled();
-  await expect(runWithG4QueueAdmission({ ...input, workflow: "person-lookup", readDays: read([queueRow("person-lookup")], [queueRow("person-lookup")]) }, measure))
-    .resolves.toBe("measured");
-  expect(measure).toHaveBeenCalledTimes(1);
+const nested = [queueRow("emergency-contact"), queueRow("person-lookup", "inline")];
+const selection = (perDay: ReturnType<typeof read>, workflow = "person-lookup") => {
+  const events: string[] = [];
+  let copies = 0;
+  const input = {
+    days, workflow, policy, runs: ["A", "B"],
+    readDays: (listed: readonly string[]) => { events.push(`admission ${listed.join(",")} after ${String(copies)} measured copies`); return perDay(listed); },
+    withMeasuredCopy: <U>(use: (workspace: string, retain: () => void) => Promise<U>) => use(`measured-${String(++copies)}`, () => undefined),
+    measure: (run: string, workspace: string) => { events.push(`measure ${run} on ${workspace}`); return Promise.resolve(run); },
+  };
+  return { events, input };
+};
+
+it("admits both days on the admission copy before any measured copy starts, then measures each run on a fresh copy", async () => {
+  const { events, input } = selection(read([queueRow("person-lookup")], [queueRow("person-lookup")]));
+  await expect(runG4Selection(input)).resolves.toEqual(["A", "B"]);
+  expect(events).toEqual(["admission 2026-12-05,2026-12-06 after 0 measured copies", "measure A on measured-1", "measure B on measured-2"]);
+});
+
+it("launches no measured copy when the selected workflow is inline-only on a day", async () => {
+  const { events, input } = selection(read([queueRow("person-lookup")], nested));
+  await expect(runG4Selection(input)).rejects.toBeInstanceOf(G4AdmissionError);
+  expect(events).toEqual(["admission 2026-12-05,2026-12-06 after 0 measured copies"]);
+});
+
+it("launches no measured copy when a day read is refused", async () => {
+  const refused = () => Promise.resolve([{ day: days[0], status: 503, queueSurfaces: [] }, { day: days[1], status: 200, queueSurfaces: [] }]);
+  const { events, input } = selection(refused);
+  await expect(runG4Selection(input)).rejects.toThrow("read-lanes-g4-day-read-failed day=2026-12-05 status=503");
+  expect(events).toEqual(["admission 2026-12-05,2026-12-06 after 0 measured copies"]);
 });
