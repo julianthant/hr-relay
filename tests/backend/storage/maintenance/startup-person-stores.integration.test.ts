@@ -2,7 +2,9 @@ import { createOperatorProjection } from "../../../../src/backend/app/compositio
 import { createOperatorRunDetail, detailDescriptors } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
 import { readRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { admitReadLane, openReadLane, prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { randomUUID } from "node:crypto";
@@ -21,6 +23,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const clock = manualClock(new Date(NOW));
@@ -58,7 +61,7 @@ async function bootAndCountRestores(fixture: Awaited<ReturnType<typeof createBou
   } finally { closed.mockRestore(); restore.mockRestore(); }
 }
 
-async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, digest = false) {
+async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, damage: "overflow" | "digest" | "two" | "reference" | "write" = "overflow") {
   const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
   {
@@ -66,26 +69,42 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
       boundProfileCredentials(fixture.admission));
     writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     await backup(fixture, writer);
-    writer.authority.runs.enqueue(damaged);
     writer.authority.runs.enqueue(healthy);
-    if (terminal) {
-      const ended = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: damaged.envelope.runId,
-        expectedVersion: damaged.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
-      expect(ended.state).toBe("applied");
+    const seed = (target: typeof damaged, marker: string) => {
+      writer.authority.runs.enqueue(target);
+      if (terminal) {
+        const ended = testRunService(writer, clock).transition({ commandId: randomUUID(), runId: target.envelope.runId,
+          expectedVersion: target.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
+        expect(ended.state).toBe("applied");
+      }
+      const run = target.envelope;
+      const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
+        attempt: run.attempt, claimGeneration: target.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value: marker.repeat(300_000) },
+        descriptorVersion: run.descriptorVersion, contractFingerprint: run.contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: NOW });
+      expect(checkpoint.state).toBe("inserted");
+    };
+    seed(damaged, "Z");
+    if (damage === "write") {
+      const { OBSERVED_PRESENT_WRITE_INTENT } = createAuthorityAccountingTestWorld();
+      expect(writer.authority.writeIntents.recordObservedPresent({ ...OBSERVED_PRESENT_WRITE_INTENT,
+        workflowId: damaged.envelope.workflow, itemId: damaged.envelope.itemId }).state).toBe("recorded-observed-present");
     }
-    const run = damaged.envelope;
-    const checkpoint = writer.authority.runCheckpoints.insert({ workflowId: run.workflow, itemId: run.itemId, nodeId: "crm-dates",
-      attempt: run.attempt, claimGeneration: damaged.claimGeneration, runId: run.runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) },
-      descriptorVersion: run.descriptorVersion, contractFingerprint: run.contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: NOW });
-    expect(checkpoint.state).toBe("inserted");
+    if (damage === "two") seed(runRecordOf({ seed: 894, enqueuedAt: NOW, claimGeneration: 1 }), "Q");
   }
   fixture.admission.release();
   fixture.machine.release();
-  if (digest) {
+  if (damage !== "overflow") {
     const bytes = readFileSync(fixture.path);
-    const offset = bytes.indexOf(Buffer.alloc(512, "Z"));
-    expect(offset).toBeGreaterThan(0);
-    bytes[offset + 256] = 89;
+    for (const marker of damage === "two" ? ["Z", "Q"] : ["Z"]) {
+      const offset = bytes.indexOf(Buffer.alloc(512, marker));
+      expect(offset).toBeGreaterThan(0);
+      bytes[offset + 256] = 89;
+    }
+    if (damage === "reference") {
+      const at = bytes.indexOf('"nodeId":"crm-dates","outputDigest"');
+      expect(at).toBeGreaterThan(0);
+      bytes[at + '"nodeId":"'.length] = 100;
+    }
     writeFileSync(fixture.path, bytes);
   } else corruptCheckpointOverflow(fixture.path);
   return { damaged, healthy };
@@ -95,10 +114,12 @@ it("keeps a damaged run on the live database and still reads a healthy run added
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
   try {
-    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, true);
+    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, "digest");
     const before = readFileSync(fixture.path);
-    await withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine =>
-      AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId));
+    await withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine => {
+      expect(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId)).toEqual({ kind: "confined-run" });
+      AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
+    });
     expect(readFileSync(fixture.path)).toEqual(before);
     const inode = statSync(fixture.path).ino;
     expect(await bootAndCountRestores(fixture)).toBe(0);
@@ -109,8 +130,17 @@ it("keeps a damaged run on the live database and still reads a healthy run added
       const profile = machine.profiles.admitProfile(profileId);
       try {
         using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-          boundProfileCredentials(profile));
-        database.authority.runs.enqueue(runRecordOf({ seed: 893, enqueuedAt: NOW }));
+          createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+        const lane = admitReadLane(prepareReadLaneStart(profile, database, "navigation"));
+        try {
+          using native = openReadLane(lane, 250).native;
+          const peer = runRecordOf({ seed: 893, enqueuedAt: NOW });
+          database.authority.runs.enqueue(peer);
+          expect(native.authority.runs.get(peer.envelope.runId)?.envelope.runId).toBe(peer.envelope.runId);
+          expect(() => native.authority.runs.get(damaged.envelope.runId)).toThrow(/Run unreadable/u);
+        } finally { lane.admission.release(); }
+        const { workflow, itemId, runId } = damaged.envelope;
+        expect(() => database.authority.runCheckpoints.listByItem(workflow, itemId, runId)).toThrow(/Run unreadable/u);
         const reader = createRunReadLaneReader(database);
         const projection = createOperatorProjection({ stateRoot: fixture.stateRoot, clock, database, reader,
           appVersion: "0.0.0", descriptorSetHash: FingerprintSchema.parse(HASH_A), ledger: createTransactionHistory(database.authority), descriptors: detailDescriptors });
@@ -123,11 +153,11 @@ it("keeps a damaged run on the live database and still reads a healthy run added
   } finally { await fixture.close(); }
 });
 
-it("holds a nonterminal owner of a mismatched checkpoint digest", async () => {
+it.each(["nonterminal", "two", "reference", "write"] as const)("holds unconfined checkpoint damage (%s)", async damage => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
   try {
-    await seedDamagedCheckpoint(fixture, false, true);
+    await seedDamagedCheckpoint(fixture, damage !== "nonterminal", damage === "nonterminal" ? "digest" : damage);
     expect(await bootAndCountRestores(fixture)).toBe(0);
     expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(true);
   } finally { await fixture.close(); }
