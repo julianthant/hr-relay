@@ -237,7 +237,10 @@ describe("control-command-single-path", () => {
 
     const commandPaths = [KERNEL_PATH, ...movedAuthorityCalls.keys(),
       "src/backend/runs/commands/command-application.ts", "src/backend/runs/commands/command-arms.ts",
+      "src/backend/runs/commands/command-assistant.ts", "src/backend/runs/commands/command-serialization.ts",
       "src/backend/runs/commands/command-refusal.ts", "src/backend/runs/commands/gate-command.ts",
+      "src/backend/runs/commands/gate-evidence.ts", "src/backend/runs/commands/intake-enqueue.ts",
+      "src/backend/runs/commands/start-workbooks.ts",
       "src/backend/runs/commands/intake-commands.ts", "src/backend/runs/commands/notification-commands.ts",
       "src/backend/runs/commands/run-command-context.ts", RUN_LIFECYCLE_COMMANDS_PATH,
       "src/backend/runs/commands/write-resolution-command.ts"];
