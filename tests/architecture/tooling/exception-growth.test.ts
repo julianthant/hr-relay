@@ -7,39 +7,32 @@ import inventory from "../../../docs/guard-inventory.json" with { type: "json" }
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
-import { auditGrowth, auditInventory, auditShapeChanges } from "./helpers/exception-growth.js";
+import { auditGrowth, auditInventory, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
 const helpers = "tests/architecture/tooling/helpers/";
-const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.ts";
+const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.json";
 const shape = helpers + "shape-baseline.json";
 const ruling = "https://github.com/julianthant/hr-relay/issues/123#issuecomment-456";
 const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
 
-function sqlSource(tables: string) {
-  return [
-    'const SQLITE = "src/backend/storage/sqlite/";',
-    "export const EXTRA_SQL = {",
-    '  [`${SQLITE}authority-inspection.ts`]: { reason: "Inspection", tables: {',
-    tables,
-    "  } },",
-    "};",
-  ].join("\n");
+function sqlSource(tables: Record<string, number>) {
+  return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
 }
 
 describe("exception growth", () => {
   it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
-    const before = sqlSource("commands: 1, run_search: 1");
-    const grown = sqlSource("commands: 1, run_search: 1, run_references: 1");
+    const before = sqlSource({ commands: 1, run_search: 1 });
+    const grown = sqlSource({ commands: 1, run_search: 1, run_references: 1 });
     assert.deepEqual(auditGrowth(sql, before, grown, []), [
-      sql + ': ["EXTRA_SQL","src/backend/storage/sqlite/authority-inspection.ts","tables","run_references"] 0 -> 1 requires a ruling',
+      sql + ': ["src/backend/storage/sqlite/authority-inspection.ts","tables","run_references"] 0 -> 1 requires a ruling',
     ]);
-    assert.deepEqual(auditGrowth(sql, before, sqlSource("run_search: 1, commands: 1"), []), []);
+    assert.deepEqual(auditGrowth(sql, before, sqlSource({ run_search: 1, commands: 1 }), []), []);
   });
 
   it("compares counts even when the total decreases", () => {
-    assert.equal(auditGrowth(sql, sqlSource("a: 3, b: 1"), sqlSource("b: 2"), []).length, 1);
-    assert.deepEqual(auditGrowth(sql, sqlSource("a: 3, b: 1"), sqlSource("a: 2"), []), []);
+    assert.equal(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ b: 2 }), []).length, 1);
+    assert.deepEqual(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ a: 2 }), []), []);
   });
 
   it("requires an exact new entry ruling and never permits raising a baseline", () => {
@@ -67,26 +60,42 @@ describe("exception growth", () => {
     assert.equal(auditShapeChanges("src/example.ts", "", source).length, 1);
   });
 
-  it("reads the current split SQL pins without executing fixture code", () => {
+  it("reads the migrated register with the same audit as the historical case", () => {
     const source = read(sql);
-    const grown = source.replace("export const EXTRA_SQL = {", 'export const EXTRA_SQL = { "added.ts": { tables: { extra: 1 } },');
+    const grown = source.replace("{", '{"added.ts":{"tables":{"extra":1}},');
     assert.deepEqual(auditGrowth(sql, source, grown, []), [
-      sql + ': ["EXTRA_SQL","added.ts","tables","extra"] 0 -> 1 requires a ruling',
+      sql + ': ["added.ts","tables","extra"] 0 -> 1 requires a ruling',
     ]);
   });
 
   it.each([
-    ["workflow-kit/no-workflow-id-branches.test.ts", 'const ALLOWED_SITES = [{ path: "a", workflowIds: ITEMS, reason: "ok" }];'],
-    ["rules/separations-exports.test.ts", 'const FROZEN_UNUSED_EXPORTS = { "a": ITEMS } as const;'],
-    ["tooling/helpers/module-interfaces.json", '{"frozenReexportFiles":[],"modules":[{"folder":"a","private":["a/item.ts"],"privateImporters":ITEMS,"frozenImports":[]}]}'],
-  ])("tracks each owner and member in %s", (file, template) => {
-    const path = "tests/architecture/" + file;
-    const one = template.replace("ITEMS", '["first"]');
-    const both = template.replace("ITEMS", '["first","second"]');
-    assert.equal(auditGrowth(path, one, both, []).length, 1);
-    assert.equal(auditGrowth(path, one, one.replace("first", "second"), []).length, 1);
-    assert.equal(auditGrowth(path, one, one.replace('"a"', '"b"'), []).length, 1);
-    assert.deepEqual(auditGrowth(path, both, one, []), []);
+    ["untwinned-sources.json", '{"A":"covered"}', '{"A":"covered","B":"covered"}', '{"B":"covered"}'],
+    ["shape-baseline.json", '{"a":1}', '{"a":1,"b":1}', '{"b":1}'],
+    ["pending-wire-bindings.json", '{"bindings":[{"binding":"a","direction":"x"}]}',
+      '{"bindings":[{"binding":"a","direction":"x"},{"binding":"a","direction":"y"}]}', '{"bindings":[{"binding":"a","direction":"y"}]}'],
+  ])("checks additions, replacements and reductions in %s", (file, one, both, other) => {
+    assert.equal(auditGrowth(helpers + file, one, both, []).length, 1);
+    assert.equal(auditGrowth(helpers + file, one, other, []).length, 1);
+    assert.deepEqual(auditGrowth(helpers + file, both, one, []), []);
+  });
+
+  it("checks reviewed catch fingerprints and counts independently", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const source = (sha256: string, occurrences: number) => "export const REVIEWED_CATCH_DEFAULTS = " +
+      JSON.stringify([{ path: "a", statements: [{ kind: "try", sha256, occurrences }] }]) + " as const;";
+    assert.equal(auditGrowth(file, source("a", 1), source("b", 1), []).length, 1);
+    assert.equal(auditGrowth(file, source("a", 1), source("a", 2), []).length, 1);
+    assert.deepEqual(auditGrowth(file, source("a", 2), source("a", 1), []), []);
+  });
+
+  it("requires a fresh link when an assertion ruling changes identity", () => {
+    const file = helpers + "loosened-assertion-rulings.json";
+    const row = (line: string, link = ruling) => JSON.stringify([{ path: "a", title: "t", line, ruling: link }]);
+    assert.deepEqual(auditGrowth(file, "[]", row("a"), []), []);
+    assert.equal(auditGrowth(file, row("a"), row("b"), []).length, 1);
+    assert.deepEqual(auditGrowth(file, row("a"), row("b", ruling + "7"), []), []);
+    assert.deepEqual(auditGrowth(file, row("a"), "[]", []), []);
+    assert.throws(() => auditGrowth(file, "[]", row("a", "invalid"), []));
   });
 
   it("tracks caller transfers between private targets and folder-wide access", () => {
@@ -99,6 +108,10 @@ describe("exception growth", () => {
       modules: [row("src/installation/**", first), row("src/flat-worker-custody.ts", second)],
     });
     const before = manifest(["a.ts", "caller.ts"]);
+    assert.deepEqual(auditGrowth(path, manifest(), manifest(["src/kit.ts"]), []), []);
+    assert.equal(auditGrowth(path, manifest(), manifest(["external.ts"]), []).length, 1);
+    assert.equal(auditGrowth(path, before, manifest(["a.ts", "other.ts"]), []).length, 1);
+    assert.equal(auditGrowth(path, before, manifest(["a.ts", "caller.ts", "other.ts"]), []).length, 1);
     assert.equal(auditGrowth(path, before, manifest(["a.ts"], ["b.ts", "caller.ts"]), []).length, 1);
     assert.equal(auditGrowth(path, before, manifest(), []).length, 1);
     assert.deepEqual(auditGrowth(path, before, manifest(["a.ts"]), []), []);
@@ -132,26 +145,38 @@ describe("exception growth", () => {
     assert.deepEqual(auditInventory(files, guards, command + "\nnode scripts/ci/helper.ts"), ["scripts/ci/helper.ts"]);
   });
 
-  it("resolves workflow entry points without registering comments, filters or command arguments", () => {
-    const workflow = [
-      "on: { push: { paths: [scripts/ci/filter.ts] } }",
-      "# node scripts/ci/comment.ts",
-      "jobs:",
-      "  audit:",
-      "    runs-on: ubuntu-latest",
-      "    steps:",
-      "      - working-directory: scripts/ci",
-      "        run: node check.ts",
-      "      - run: echo scripts/ci/helper.ts",
-      "      - uses: actions/github-script@v9",
-      "        with:",
-      "          script: |",
-      '            await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/full-run.ts`);',
-    ].join("\n");
-    const guards = ["scripts/ci/check.ts", "scripts/ci/full-run.ts"];
-    const files = [...guards, "scripts/ci/filter.ts", "scripts/ci/comment.ts", "scripts/ci/helper.ts"];
-    assert.deepEqual(auditInventory(files, [], "", [workflow]), guards);
-    assert.deepEqual(auditInventory(files, guards, "", [workflow]), []);
+  it("uses inventory entries and package executables without counting script arguments", () => {
+    const files = ["scripts/ci/check.ts", "scripts/ci/helper.ts", "scripts/ci/full-run.ts"];
+    const command = "npx tsx scripts/ci/check.ts scripts/ci/helper.ts";
+    assert.deepEqual(auditInventory(files, [files[2]], command), [files[0]]);
+    assert.deepEqual(auditInventory(files, [files[2], files[0]], command), []);
+    assert.deepEqual(auditInventory(files, ["scripts/ci/missing.ts"], ""), ["scripts/ci/missing.ts"]);
+  });
+
+  it.each([
+    'export const list = ["new"] as const;',
+    'const list = new Set(["new"]);',
+    'export default Object.freeze(["new"]);',
+    'const map = { file: ["new"] };',
+    'const list = [\n  "new",\n];',
+  ])("reports added architecture list lines in %s", source => {
+    const path = helpers + "sample.ts";
+    const change = { path, source, added: [source.includes("\n") ? 2 : 1] };
+    assert.deepEqual(listRulingFiles([change]), [path]);
+    assert.deepEqual(listRulingFiles([change], ""), [path]);
+    assert.deepEqual(listRulingFiles([change], path + " Ruling: " + ruling), []);
+    assert.deepEqual(listRulingFiles([change], path + ".other Ruling: " + ruling), [path]);
+    assert.deepEqual(listRulingFiles([change], path + " Ruling: invalid"), [path]);
+    assert.deepEqual(listRulingFiles([{ ...change, added: [] }]), []);
+  });
+
+  it("ignores local lists, unrelated lines and nonarchitecture files", () => {
+    const path = helpers + "sample.ts";
+    assert.deepEqual(listRulingFiles([
+      { path, source: "function f() { return []; }", added: [1] },
+      { path, source: "const a = [];\nconst b = 1;", added: [2] },
+      { path: "src/a.ts", source: "const a = [];", added: [1] },
+    ]), []);
   });
 
   it.each([
@@ -178,8 +203,7 @@ describe("exception growth", () => {
     const manifest = z.object({ scripts: z.record(z.string(), z.string()) });
     const { scripts } = manifest.parse(JSON.parse(read("package.json")));
     const commands = Object.values(scripts).join("\n");
-    const workflows = gitVisibleFiles([".github/workflows"]).map(read);
-    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands, workflows), []);
+    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands), []);
   });
 
   it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
