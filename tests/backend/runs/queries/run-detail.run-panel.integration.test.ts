@@ -216,7 +216,7 @@ describe("the run panel read", () => {
       const observed = () => timeline.page({ after: 0, limit: 100, runId, spanTypes: ["data.observed"] });
       try {
         logs.apply(captured.mutations.splice(0));
-        const lane = createComposedDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["navigation"] });
+        const lane = createComposedDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["navigation", "model"] });
         try {
           const deps = { ...fixture.deps, operatorName: () => "Fixture operator" };
           bindRunDetailReadLane(deps, lane, runDetailLane);

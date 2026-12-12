@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { createRunDetailView } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openLogDatabases } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { prepareReadLaneStart, readLaneLogSources } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel, setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
@@ -31,19 +33,24 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     const logSources = readLaneLogSources(start, 500, resource => sources.push(resource));
     const timeline = logSources.timeline();
     const requestedRuns: (string | undefined)[] = [];
-    const read = (runId: typeof original.envelope.runId) => runDetailLane.run({
-      start, native: database, history: database, nowMs: clock.nowMs(),
-      processFacts: { operatorName: "Fixture operator", workers: [] },
-      snapshotAt() {},
-      retain: resource => sources.push(resource),
+    const runView = createRunDetailView({
+      start, native: database, history: database,
       logs: { ...logSources, timeline: () => ({ ...timeline, page: request => {
         requestedRuns.push(request.runId);
         return timeline.page(request);
       } }) },
-    }, { kind: "detail", runId, captures: { state: "absent", reason: "no captures" } });
+    });
+    const host = createReadModel(request => replica.request(request));
+    const replica = createModelReplica({ database, history: database, runView, emit: host.publish });
+    setRunViewFacts(host.readModel, JSON.stringify({ operatorName: "Fixture operator", workers: [] }));
+    const read = async (id: string) => {
+      const pending = host.readModel.open(`run-detail:${id}`, AbortSignal.timeout(5000));
+      while (replica.step()) continue;
+      return JSON.parse(await pending) as { state: string; body: string };
+    };
     const { runId } = original.envelope;
     listing.mockClear();
-    const reply = read(runId);
+    const reply = await read(runId);
 
     assert.equal(reply.state, "served");
     if (reply.state !== "served") assert.fail("Run Detail refused");
@@ -53,7 +60,7 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     assert.equal(listing.mock.calls.length, 0);
 
     requestedRuns.length = 0;
-    assert.equal(read(peer.envelope.runId).state, "served");
+    assert.equal((await read(peer.envelope.runId)).state, "served");
     assert.equal(listing.mock.calls.length, 0);
     assert.deepEqual([...new Set(requestedRuns)], [peer.envelope.runId]);
   } finally {

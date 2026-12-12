@@ -28,7 +28,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
   const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => faults.push(error) });
-  const lanes = createComposedDashboardReadHost({ admission: profile.admission, database, clock });
+  const lanes = createComposedDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["navigation", "model"] });
   const child = createWorkerLogChannel();
   const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
