@@ -70,9 +70,7 @@ class TestDataUsageError extends Error {
   override readonly name = "TestDataUsageError";
 }
 
-function parseArguments(args: readonly string[]): ParsedCheck {
-  const [command, ...rest] = args;
-  if (command !== "check") throw new TestDataUsageError(`unknown test-data command ${String(command)}; usage:\n  ${TEST_DATA_USAGE.join("\n  ")}`);
+function parseCheckOptions(rest: readonly string[]) {
   let json = false;
   const values = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 1) {
@@ -86,6 +84,13 @@ function parseArguments(args: readonly string[]): ParsedCheck {
     if (values.has(token)) throw new TestDataUsageError(`${token} given twice`);
     values.set(token, value);
   }
+  return { json, values };
+}
+
+function parseArguments(args: readonly string[]): ParsedCheck {
+  const [command, ...rest] = args;
+  if (command !== "check") throw new TestDataUsageError(`unknown test-data command ${String(command)}; usage:\n  ${TEST_DATA_USAGE.join("\n  ")}`);
+  const { json, values } = parseCheckOptions(rest);
   const subject = values.get("--subject"), workflow = values.get("--workflow"), file = values.get("--file");
   if (!json) throw new TestDataUsageError("test-data check requires --json");
   if (workflow !== undefined && subject === undefined) throw new TestDataUsageError("--workflow requires --subject");
