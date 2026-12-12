@@ -1,12 +1,14 @@
+import { z } from "zod";
+import { readStoredNotificationSummary } from "../../../runs/queries/stored-run-read.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
-import { notificationReadsOnModel, openNotificationList } from "./notification-sources.js";
+import { notificationReadsOnModel, openNotificationBody, openNotificationList } from "./notification-sources.js";
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
-import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
+import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema, notificationCollectionTarget, type NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
@@ -101,8 +103,32 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
   };
 }
 
+type Publications = NonNullable<Parameters<typeof composeShell>[0]["notificationPublications"]>;
+const PublicationViewSchema = z.strictObject({ listed: NotificationWireSchema, target: NotificationTargetSchema, standing: z.literal(true).optional() });
+
+export function composeModelPublications(input: Pick<DashboardRuntimeResources, "notificationInbox" | "clock"> & {
+  readLanes: Pick<DashboardReadLanes, "model">;
+}): Extract<Publications, { resolve: unknown }> {
+  const model = input.readLanes.model;
+  if (model === undefined) throw new Error("notification-model-missing");
+  return { subscribe: input.notificationInbox.onPublication, resolve: async (arrival, signal) => {
+    const { notification: record, event, durable, sourceId } = arrival;
+    const { actorId, notificationId } = record;
+    const body = await openNotificationBody(model, `notification-publication:${notificationId}`, signal);
+    const result: unknown = JSON.parse(body);
+    if (result === null) throw new Error(`NOTIFICATION_PUBLICATION_NOT_LISTED: ${notificationId}`);
+    const { listed, target, standing } = PublicationViewSchema.parse(result);
+    const context = listed.kind === "backfill-gap" ? { state: "not-applicable" } as const : listed.context;
+    const workflowId = "workflowId" in event ? event.workflowId : undefined;
+    const summary = readStoredNotificationSummary(record.summary, notificationDescriptors.resolve, workflowId, context);
+    const source = notificationSourceEventOf(record, { actorId, notificationId, adopted: false, event });
+    const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), context, source, undefined, standing);
+    return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target };
+  } };
+}
+
 export function composeNotificationPublications(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "notificationInbox">
-  & { target: ReturnType<typeof composeNotificationRoutes>["target"] }): NonNullable<Parameters<typeof composeShell>[0]["notificationPublications"]> {
+  & { target: ReturnType<typeof composeNotificationRoutes>["target"] }): Extract<Publications, { project: unknown }> {
   const { database, clock, notificationInbox, target } = input;
   const projectionDependencies = createProjectionDependencies(input);
   return { subscribe: notificationInbox.onPublication,
@@ -190,7 +216,19 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     const expiry = Date.parse(record.snooze.until);
     if (expiry > now) until = Math.min(until, expiry);
   }
-  return { from: now, until, view: { list: notificationListProjection(records, now, deps()), targets, collections } };
+  const standing = new Set<string>();
+  const list = notificationListProjection(records, now, deps(), (record, at, dependencies) => {
+    const row = notificationProjection(record, at, dependencies);
+    if (row.kind !== "backfill-gap" && row.standing) standing.add(row.notificationId);
+    return row;
+  });
+  const listed = new Map<string, NotificationWire>();
+  for (const row of list) {
+    listed.set(row.notificationId, row);
+    if (row.kind !== "notification" || row.group === undefined) continue;
+    for (const member of row.group.members) listed.set(member.notificationId, row);
+  }
+  return { from: now, until, view: { list, listed, standing, targets, collections } };
 }
 
 const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
@@ -211,6 +249,12 @@ export const notificationView = {
     if (key === "notifications") return notificationCandidates(entities, native);
     const view = notificationInboxView(entities, native, history);
     if (key === "notification-list") return view.list;
+    if (key.startsWith("notification-publication:")) {
+      const id = key.slice("notification-publication:".length);
+      const listed = view.listed.get(id);
+      if (listed === undefined) return null;
+      return { listed, target: view.targets.get(id), standing: view.standing.has(id) || undefined };
+    }
     if (key.startsWith("notification-target:")) return view.targets.get(key.slice("notification-target:".length))
       ?? NotificationTargetSchema.parse({ kind: "refused", reason: "notification-unavailable" });
     const operation = NotificationCollectionOperationSchema.parse(key.slice("notification-collection:".length));

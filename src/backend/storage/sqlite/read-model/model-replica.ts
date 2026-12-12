@@ -147,7 +147,7 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   const { dirty, bodies, observed, opened } = replica;
   const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
   for (const key of dirty) {
-    const released = key.startsWith("startup:") && !opened.has(key);
+    const released = (key.startsWith("startup:") || key.startsWith("notification-publication:")) && !opened.has(key);
     const item = released ? undefined : renderView(replica, model, key);
     if (item !== undefined) { rendered.push(item); continue; }
     if (!released) retry.add(key);
