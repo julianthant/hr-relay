@@ -16,6 +16,9 @@ import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
+import { runG4Workload } from "./read-lanes-queue-admission.js";
+import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
+import { fetchG4Days, G4AdmissionError, g4DayEvidence } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 import { LANES, measure, RunSchema, ShapeSchema, type Run, type Shape } from "./read-lanes-measure.js";
@@ -139,13 +142,13 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   const [
     { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
-    { FrontendBootstrapWireSchema }, { DashboardDayWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
+    { FrontendBootstrapWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
   ] = await Promise.all([
     import("playwright"), import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
     import("../../src/models/dashboard/search.js"), import("../../src/models/dashboard/calendar.js"),
     import("../../src/models/dashboard/subscription.js"), import("../../src/rules/commands/commands.js"),
     import("../../src/models/config/settings.js"),
-    import("../../src/models/dashboard/bootstrap.js"), import("../../src/models/dashboard/projection.js"),
+    import("../../src/models/dashboard/bootstrap.js"),
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
   const startLoad = loadavg();
@@ -216,12 +219,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
       const sound = "preferences.notifications.sound";
       try { await queue.locator(readyQueueRow).first().waitFor(); }
       catch (cause) {
-        const evidence = await Promise.all(input.days.map(async day => {
-          const response = await fetch(`${origin}/api/v1/dashboard?day=${day}`, { headers: { "x-relay-session": session }, signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
-          if (!response.ok) return { day, status: response.status };
-          const { queueSurfaces } = DashboardDayWireSchema.parse(await response.json());
-          return { day, status: response.status, rows: queueSurfaces.length, selected: queueSurfaces.filter(row => row.workflowId === input.workflow).length };
-        }));
+        const evidence = g4DayEvidence(await fetchG4Days({ origin, session, days: input.days, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
         const loadFailed = await queue.getByText("Couldn't load the queue.", { exact: true }).isVisible();
         throw new Error(`read-lanes-g4-initial-queue-unavailable ${JSON.stringify({ loadFailed, evidence })}`, { cause });
       }
@@ -435,19 +433,17 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
   const writeReport = (outcome: object) => {
     writeFileSync(path, `${JSON.stringify({ ...report, ...outcome }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   };
+  const plan = Array.from({ length: repetitions }, (_, index) => selected.map(shape => ({ shape, index }))).flat();
   try {
-    for (let index = 0; index < repetitions; index++) {
-      for (const shape of selected) {
-        process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
-        const result = await withBenchProfileClone(profile, async (clone, retainClone) => {
-          const profileId = await admitG4Copy(clone);
-          return await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
-            ...(logRun === undefined ? {} : { logRun }) });
-        });
-        results[shape].push(result);
-      }
-    }
+    await runG4Workload({ days, workflow, runs: plan, async measure({ shape, index }, clone, retainClone) {
+      process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
+      const profileId = await admitG4Copy(clone);
+      results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+        ...(logRun === undefined ? {} : { logRun }) }));
+    } }, { withCopy: use => withBenchProfileClone(profile, use), admit: admitG4Copy, fetchDays: fetchG4Days,
+      startBackend: (workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) }) });
   } catch (cause) {
+    if (cause instanceof G4AdmissionError) throw cause;
     writeReport({ decision: "inconclusive" });
     throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
   }
