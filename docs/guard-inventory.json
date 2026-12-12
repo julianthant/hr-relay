@@ -145,6 +145,12 @@
   },
   "repositoryChecks": [
     {
+      "name": "read-order",
+      "command": "npm test -- tests/backend/storage/sqlite/readonly-authority-snapshot.test.ts tests/backend/app/composition/dashboard/notification-health.integration.test.ts tests/dashboard/app/commands/command-readback.test.ts",
+      "owner": "docs/reference/guards-and-tests.md",
+      "invariant": "To prevent late reads from displacing current results, reject replaced snapshots, publish command outcomes only for the current day request and reuse heartbeat retries only under the successful authority key."
+    },
+    {
       "name": "docs-existence",
       "command": "npx vitest run --project unit tests/scripts/ci/docs-existence.test.ts",
       "owner": "docs/reference/guards-and-tests.md",

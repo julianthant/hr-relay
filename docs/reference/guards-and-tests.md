@@ -464,6 +464,12 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
+pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
+publish. The command executor publishes only the current day request, even when an older
+unslotted readback succeeds last. An unchanged authority reuses
+the successful heartbeat retry. The stale-key control must repeat the walk and fail the reuse check.
+
 The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
 restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
 Read deadlines abort the underlying request.
