@@ -4,7 +4,7 @@ import { resolveTaskTicket, requiredTests } from "../../../scripts/test/affected
 import { createCiPlan, verifyProofs } from "../../../scripts/test/ci-plan.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "../../../scripts/test/ci-files.js";
 
-import { createFixture } from "../../support/helpers/scripts/affected-tests.js";
+import { createFixture } from "../../support/helpers/scripts/affected-planner.js";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];

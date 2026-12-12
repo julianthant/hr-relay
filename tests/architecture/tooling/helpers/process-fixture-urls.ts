@@ -34,6 +34,7 @@ function hiddenLiteral(node: ts.Node, path: string): boolean {
   if (/(?:^|\/)processes(?:\/|$)/u.test(value) && !/\s/u.test(value)) {
     return !/\.(?:toThrow|includes|startsWith|replace)$/u.test(parent.expression.getText());
   }
+  if (parent.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteralLike(node)) return false;
   return path.startsWith(processes) && /^\.\/[\w.-]+\.[cm]?[jt]s$/u.test(value);
 }
 

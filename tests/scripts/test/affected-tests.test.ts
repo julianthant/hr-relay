@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
 
-import { createFixture, policy } from "../../support/helpers/scripts/affected-tests.js";
+import { createFixture, policy } from "../../support/helpers/scripts/affected-planner.js";
 const roots: string[] = [];
 const fixture = (durations?: Record<string, number>) => createFixture(roots, durations);
 const processes = "tests/support/processes";

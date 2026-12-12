@@ -227,8 +227,8 @@ if (isDirectExecution(import.meta.url)) {
   if (!base || !head || extra.length > 0 || (flag !== undefined && !mergeDelta)) {
     throw new Error("Usage: affected-tests <base-ref> <head-ref> [--merge-delta]");
   }
-  const ticket = !mergeDelta && process.env.GITHUB_EVENT_NAME === "push"
-    ? await resolveTaskTicket(z.string().startsWith("task/").parse(process.env.GITHUB_REF_NAME)) : undefined;
+  const branch = !mergeDelta && head === "HEAD" ? execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim() : "";
+  const ticket = branch.startsWith("task/") ? await resolveTaskTicket(branch) : undefined;
   const output = mergeDelta ? planMergeDelta(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd(), isolatedTests, ticket)(base, head);
   process.stdout.write(JSON.stringify(output) + "\n");
 }
