@@ -52,7 +52,7 @@ class RouteHistory {
     if (!scheduled) queueMicrotask(() => {
       const write = this.pendingWrite;
       this.pendingWrite = undefined;
-      if (write) this.commit(write);
+      if (write) this.writeHistory(write);
     });
   };
 
@@ -94,7 +94,7 @@ class RouteHistory {
     this.cursor = target.cursor;
     const queued = this.queuedWrite;
     this.queuedWrite = undefined;
-    if (queued !== undefined) this.commit(queued);
+    if (queued !== undefined) this.writeHistory(queued);
     else if (traversal.kind === "restore") traversal.afterRestore();
     else this.settle(target);
   }
@@ -110,7 +110,7 @@ class RouteHistory {
     this.show(route);
   }
 
-  private commit({ route, mode }: RouteWrite): void {
+  private writeHistory({ route, mode }: RouteWrite): void {
     if (routeAdvancesHistory(route, window.location.search)) {
       if (mode === "push") this.cursor += 1;
       window.history[mode === "replace" ? "replaceState" : "pushState"]({ [ROUTE_CURSOR_KEY]: this.cursor }, "", `${window.location.pathname}${routeToSearch(route)}`);

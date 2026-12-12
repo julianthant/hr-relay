@@ -5,7 +5,7 @@ import { PreflightRerunCommandRequestSchema, type PreflightReadinessWire, type P
 import type { PreflightQueries } from "./preflight-queries.js";
 
 type Report = Extract<PreflightReadinessWire, { state: "present" }>["report"];
-export type PreflightReadinessState = PreflightReadinessWire | Readonly<{ state: "idle" }>
+type PreflightReadinessState = PreflightReadinessWire | Readonly<{ state: "idle" }>
   | Readonly<{ state: "running"; lastCompleted?: Report; previous?: PreflightReadinessWire }>;
 export type PreflightReadinessIdentity = Readonly<{
   configFingerprint: string; descriptorFingerprint: string; selection?: PreflightSelection;

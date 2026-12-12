@@ -56,10 +56,10 @@ export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }
     setRoute(current => ({ ...current, run: undefined, section: undefined, view: { ...current.view, workflow: next } }));
     return true;
   }, [activeWorkflowId, setRoute, activate]);
-  const statusCounts = useMemo(() => workflowStatusCounts(shown?.workflowCounts ?? [], activeWorkflowId, unavailableScopes), [shown, activeWorkflowId, unavailableScopes]);
+  const statusBuckets = useMemo(() => workflowStatusCounts(shown?.workflowCounts ?? [], activeWorkflowId, unavailableScopes), [shown, activeWorkflowId, unavailableScopes]);
   const servedCounts = useMemo(() => {
     const childWorkflows = new Set(shown?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
     return shown?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
   }, [shown, dataSources]);
-  return { labelOf, activate, select, statusCounts, servedCounts };
+  return { labelOf, activate, select, statusBuckets, servedCounts };
 }

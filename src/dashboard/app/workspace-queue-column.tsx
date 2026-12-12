@@ -53,7 +53,7 @@ export function WorkspaceQueueColumn({ workspace }: { workspace: Workspace }) {
     <h1 className="sr-only">{activeLabel} queue</h1>
     <QueueHeader title={activeLabel} ask={<AssistantLauncher />} startId={RUN_START_DOOR_ID} onStartRun={launch.openStart}
       day={day} today={today} onDay={next => setRoute({ ...route, day: next, run: undefined })} dayMark={kept !== undefined ? <KeptDayMark /> : undefined}
-      sort={queueView.sort} order={queueView.order} onSort={queueView.onSort} active={queueView.filter} counts={workflow.statusCounts} onFilter={queueView.onFilter} />
+      sort={queueView.sort} order={queueView.order} onSort={queueView.onSort} active={queueView.filter} counts={workflow.statusBuckets} onFilter={queueView.onFilter} />
     <WorkspaceQueue workspace={workspace} />
   </div>;
 }

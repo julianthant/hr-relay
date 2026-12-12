@@ -26,7 +26,7 @@ interface AccountOwner {
   readonly duoKeys: NonNullable<AccountPage["duoKeys"]>;
 }
 export type DashboardSession = ReturnType<typeof useDashboardSession>;
-type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "sign-in" | "onboarding" | "boot-failure" | "workspace";
+type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "sign-in" | "profile-onboarding" | "boot-failure" | "workspace";
 
 function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefined) {
   const profileId = active?.profileId, epoch = active?.epoch;
@@ -64,7 +64,7 @@ export function useDashboardSession(client: DashboardClient) {
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 
-function useOnboardingExit(profile: PublicProfileState | undefined, onboardingRoute: AppRouteState["onboarding"], setRoute: RouteSetter): void {
+function useOnboardingExit(profile: PublicProfileState | undefined, onboardingRoute: string | undefined, setRoute: RouteSetter): void {
   const onboarded = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (profile?.state === PROFILE_ONBOARDING_STATE) onboarded.current = profile.profileId;
@@ -108,7 +108,7 @@ export function dashboardScreen(session: DashboardSession, route: AppRouteState)
   if (route.onboardingSetup !== undefined && profile?.state === PROFILE_ONBOARDING_STATE) return "duo-setup";
   if (session.startup.loading) return "startup";
   if (needsSignIn(session)) return "sign-in";
-  if (route.onboarding !== undefined) return "onboarding";
+  if (route.onboarding !== undefined) return "profile-onboarding";
   if (active !== undefined && session.owner === undefined || bootstrap.state === "loading") return "startup";
   return bootstrap.state === "failed" ? "boot-failure" : "workspace";
 }

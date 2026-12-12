@@ -57,7 +57,7 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
       return <Onboarding step={onboardingStep(session, route)} authenticated={active !== undefined} port={publicProfile.port}
         {...signInProblems(session.profile, Boolean(publicProfile.failure) || startup.unavailable, publicProfile.signInRefusal)}
         onStep={onboarding => { session.setSignUpChosen(onboarding === "signup"); setRoute({ start: false, onboarding }); }} onDashboard={openDashboard} />;
-    case "onboarding":
+    case "profile-onboarding":
       return <Onboarding step={route.onboarding ?? "login"} port={publicProfile.port} authenticated={active !== undefined} onStep={onboarding => setRoute({ start: false, onboarding })} onDashboard={openDashboard} />;
     case "boot-failure":
       return <BootFailure code={bootstrap.state === "failed" ? bootstrap.error.code : undefined} />;
