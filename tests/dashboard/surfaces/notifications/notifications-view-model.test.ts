@@ -81,10 +81,15 @@ describe("notification row lead", () => {
 });
 
 it.each([
+  ["2026-08-02T00:00:00Z"],
+  ["2026-08-02T23:59:59Z"],
+])("shows one elapsed day in the singular at %s", now => {
+  assert.equal(notificationAge("2026-08-01T00:00:00Z", now), "1 day ago");
+});
+
+it.each([
   ["2026-08-01T23:59:59Z", "23 hr ago"],
-  ["2026-08-02T00:00:00Z", "1 day ago"],
-  ["2026-08-02T23:59:59Z", "1 day ago"],
   ["2026-08-03T00:00:00Z", "2 days ago"],
-])("shows the elapsed notification age at %s", (now, expected) => {
+])("keeps hours and plural days beside the singular day at %s", (now, expected) => {
   assert.equal(notificationAge("2026-08-01T00:00:00Z", now), expected);
 });
