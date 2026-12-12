@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { bundleViolations, withBundleBreach } from "./descriptor-bundle.js";
+import { bundleViolations, stepBundleViolations, withBundleBreach } from "./descriptor-bundle.js";
+import { unsafeHelperImports } from "../../support/fixtures/workflow-layout-fixtures.js";
 import { detailFixture, harnessFixture, noTimelineFixture, pendingTask } from "./descriptor-specimens.js";
 import { describe, it } from "vitest";
 import { z } from "zod";
@@ -40,8 +41,8 @@ import {
   intakeFixtureDescriptor,
   intakeFixtureProjection,
 } from "../../support/fixtures/intake-workflow-fixture.js";
-import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
+import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { isStepHelperPath, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
 
 const ALL: readonly AnyWorkflowDescriptor[] = [...DESCRIPTORS, ...CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor), fixtureDescriptor];
 
@@ -245,12 +246,14 @@ describe("descriptor coverage", () => {
   });
 
   it("keeps every descriptor module's value-import closure bundle-safe", () => {
-    const importsByHash = new Map<string, readonly string[]>();
     for (const module of [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES]) {
       const entry = workflowSourcePath(String(module.descriptor.id), module.role);
-      assert.deepEqual(bundleViolations(entry, REPO_ROOT, importsByHash), [], entry);
+      assert.deepEqual(bundleViolations(entry), [], entry);
     }
-    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts", REPO_ROOT, importsByHash);
+    for (const helper of gitVisibleFiles(["src/workflows"]).filter(isStepHelperPath)) {
+      assert.deepEqual(bundleViolations(helper), [], helper);
+    }
+    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts");
     assert.ok(breach.length > 0, "a module reaching outside the bundle-safe roots must be caught");
   });
 
@@ -262,7 +265,6 @@ describe("descriptor coverage", () => {
       );
     });
   });
-
   it("rejects a workflow value closure reaching a browser-system task", () => {
     withBundleBreach("system", root => {
       assert.match(
@@ -270,6 +272,15 @@ describe("descriptor coverage", () => {
         /reaches src\/backend\/systems\/crm\/tasks\/read\.ts, which is outside the bundle-safe roots/u,
       );
     });
+  });
+
+  it("rejects a step that reaches a browser driver through a private helper", () => {
+    assert.match(stepBundleViolations('import "../../../../backend/systems/crm/driver.js";'),
+      /reaches src\/backend\/systems\/crm\/driver\.ts, which is outside the bundle-safe roots/u);
+  });
+
+  it.each(unsafeHelperImports)("rejects a private helper loading %s", (source, expected) => {
+    assert.match(stepBundleViolations(source), expected);
   });
 
   it("tracks every unbound contract explicitly, in both directions", () => {

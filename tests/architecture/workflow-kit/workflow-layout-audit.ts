@@ -1,22 +1,18 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import type { WorkflowModuleRole } from "../../../src/workflow-kit/validation/module-role.js";
-import { workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
-import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, posix, relative } from "node:path";
+import type { WorkflowLayoutModule } from "../../support/fixtures/workflow-layout-fixtures.js";
+import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
+import { declaredWorkflowId, moduleReferences, normalizeSourcePath } from "../../../scripts/build/workflow-source.js";
+import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
 const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
 
-export interface WorkflowLayoutModule {
-  readonly id: string;
-  readonly role: WorkflowModuleRole;
-  readonly timelineDeclared: boolean;
-  readonly timelineKeys: readonly string[];
-}
-
 type SourceDeclaration = { readonly value: string } | { readonly unreadable: string };
 
 interface WorkflowLayoutTree {
+  readonly helpers: ReadonlySet<string>;
+  readonly importViolations: readonly string[];
   readonly directories: readonly string[];
   readonly files: readonly string[];
   readonly declaredIds: ReadonlyMap<string, SourceDeclaration>;
@@ -26,7 +22,6 @@ function readDeclaration(read: () => string): SourceDeclaration {
   try {
     return { value: read() };
   } catch (error) {
-
     return { unreadable: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -52,7 +47,64 @@ export function collectWorkflowLayoutTree(root: string): WorkflowLayoutTree {
   }
 
   if (existsSync(join(root, WORKFLOWS_ROOT))) walk(WORKFLOWS_ROOT);
-  return { directories, files, declaredIds };
+  return { directories, files, declaredIds, ...stepImports(root, new Set(files.filter(isStepHelperPath))) };
+}
+
+export function importPath(path: string, specifier: string): string | undefined {
+  const target = specifier.replace(/[?#].*$/u, "");
+  if (target.startsWith(".")) return posix.join(posix.dirname(path), target);
+  if (target.startsWith("@/")) return posix.join("src/dashboard", target.slice(2));
+  if (target.startsWith("/src/")) return posix.normalize(target.slice(1));
+  return undefined;
+}
+
+function importedHelper(path: string, specifier: string, candidates: ReadonlySet<string>) {
+  const base = importPath(path, specifier);
+  if (base === undefined) return undefined;
+  const target = base.replace(/\.[jt]s$/u, "") + ".ts";
+  const helper = candidates.has(target) ? target : base + "/index.ts";
+  return candidates.has(helper) ? helper : undefined;
+}
+
+const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".mtsx", ".ctsx", ".mjsx", ".cjsx"];
+
+function stepImports(root: string, candidates: ReadonlySet<string>) {
+  const importViolations: string[] = [];
+  const folders = new Set([...candidates].map(path => posix.dirname(path)));
+  const names = ["workflows/", ...new Set([...candidates].map(path => posix.basename(path, ".ts")))];
+  const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root, { extensions }).map(path => relative(root, path));
+  const imports = new Map<string, string[]>();
+  for (const raw of paths) {
+    const path = normalizeSourcePath(raw);
+    if (!extensions.includes(posix.extname(path))) continue;
+    const workflow = path.startsWith(WORKFLOWS_ROOT + "/");
+    const content = readFileSync(join(root, path), "utf8");
+    if (!workflow && !content.includes("\\") && !names.some(name => content.includes(name))) continue;
+    const local: string[] = [];
+    const { references, violations } = moduleReferences(path, content, names);
+    importViolations.push(...violations);
+    for (const { specifier } of references) {
+      const helper = importedHelper(path, specifier, candidates);
+      if (helper === undefined) continue;
+      if (posix.dirname(helper) === posix.dirname(path)) local.push(helper);
+      else importViolations.push(`${path} imports private step helper ${helper} from outside its step folder`);
+    }
+    if (local.length) imports.set(path, local);
+  }
+  return { helpers: reachableHelpers(folders, imports), importViolations };
+}
+
+function reachableHelpers(folders: ReadonlySet<string>, imports: ReadonlyMap<string, string[]>) {
+  const helpers = new Set<string>();
+  const pending = [...folders].map(folder => folder + "/step.ts");
+  for (const path of pending) {
+    for (const helper of imports.get(path) ?? []) {
+      if (helpers.has(helper)) continue;
+      helpers.add(helper);
+      pending.push(helper);
+    }
+  }
+  return helpers;
 }
 
 function depth(path: string): number {
@@ -60,7 +112,7 @@ function depth(path: string): number {
 }
 
 export function childrenOf(paths: readonly string[], parent: string): readonly string[] {
-  return paths.filter((path) => dirname(path) === parent).map((path) => path.slice(parent.length + 1));
+  return paths.filter((path) => posix.dirname(path) === parent).map((path) => path.slice(parent.length + 1));
 }
 
 function auditEntries(
@@ -86,7 +138,7 @@ function auditEntries(
     if (!files.has(entryPath)) violations.push(`workflow ${module.id} must author ${entryPath}, which is missing`);
     const entryName = module.role.kind === "chunk-harness" ? "step.ts" : "workflow.ts";
     for (const name of childrenOf(tree.files, folder)) {
-      if (name === entryName) continue;
+      if (name === entryName || tree.helpers.has(folder + "/" + name)) continue;
       if (module.role.kind !== "chunk-harness" && name === "task-registry.ts") continue;
       if (module.role.kind !== "chunk-harness" && name === "index.ts") continue;
       violations.push(
@@ -181,7 +233,7 @@ export function auditWorkflowLayout(
   modules: readonly WorkflowLayoutModule[],
   tree: WorkflowLayoutTree,
 ): readonly string[] {
-  const violations: string[] = [];
+  const violations = [...tree.importViolations];
   const directories = new Set(tree.directories);
   const addressed = auditEntries(modules, tree, directories, violations);
   auditRoot(tree, addressed, violations);
