@@ -171,7 +171,7 @@ describe("task PR declarations", () => {
       const result = draftResult(root, body);
       expect(result.status).toBe(1);
       for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
-      expect(draftResult(root, [body, ...missing].join("\n")).status).toBe(0);
+      expect(draftResult(root, [body, ...missing.slice(0, 2), "src/old.ts", "Move the old module.", "src/new.ts", "Keep its callers working."].join("\n")).status).toBe(0);
     });
   });
 
@@ -195,7 +195,7 @@ describe("task PR declarations", () => {
         `${scan} added census src/a.ts`, `${scan} added census src/b.ts`, "src/importer.ts",
       ];
       for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
-      expect(draftResult(root, [draft, ...declarations].join("\n")).status).toBe(0);
+      expect(draftResult(root, [draft, ...declarations, "Update the moved import."].join("\n")).status).toBe(0);
     });
   });
 });
@@ -232,23 +232,67 @@ describe("pre-review draft boundaries", () => {
     });
   });
 
+  it("distinguishes flat and grouped origins by surface and path and tracks leaf tuples", () => {
+    withTask(root => {
+      const audit = "tests/architecture/logs/helpers/redaction-surface-audit";
+      const flat = `${audit}/assistant-surfaces.ts`;
+      const grouped = `${audit}/run-detail-surfaces.ts`;
+      const catalogs = (origin: string) => ({
+        [flat]: `const ASSISTANT_INLINE_LEAF_ORIGINS = [["label", "${origin}"]];
+          export const ASSISTANT_PART_LEAF_ORIGINS = [["label", "${origin}"]];
+          export const assistantCatalog = { surfaces: [], origins: [
+            { surface: "wire/assistant-history", path: "chats[].title", origin: "${origin}" },
+            { surface: "request/assistant-history", path: "chats[].title", origin: "${origin}" }
+          ] };`,
+        [grouped]: `export const runDetailCatalog = { surfaces: {}, origins: { decisionsAndAnswers: [
+          { surface: "wire/run-detail", path: "decision.label", origin: "${origin}" }
+        ] } };`,
+      });
+      commitFiles(root, catalogs("operator-authored"));
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, catalogs("external-text"));
+      const expected = [
+        `${flat} changed ASSISTANT_INLINE_LEAF_ORIGINS label`,
+        `${flat} changed ASSISTANT_PART_LEAF_ORIGINS label`,
+        `${flat} changed origins wire/assistant-history chats[].title`,
+        `${flat} changed origins request/assistant-history chats[].title`,
+        `${grouped} changed origins.decisionsAndAnswers wire/run-detail decision.label`,
+      ];
+      const result = draftResult(root, `Closes #2706\n${grouped}`, [flat]);
+      expect(result.status).toBe(1);
+      for (const line of expected) expect(result.stderr).toContain(`missing ${line}\n`);
+      expect(draftResult(root, ["Closes #2706", ...expected].join("\n"), [flat, grouped]).status).toBe(0);
+    });
+  });
+
+  it("requires visible reasoning immediately after an implied path and ignores an indented opener", () => {
+    withTask(root => {
+      commitFiles(root, { "src/implied.ts": "export {};" });
+      const bare = "Closes #2706\nsrc/implied.ts";
+      expect(draftResult(root, bare).stderr).toContain("reason for src/implied.ts");
+      expect(draftResult(root, `${bare}\n<!-- Update the import. -->`).status).toBe(1);
+      expect(draftResult(root, `    ~~~\n${bare}\nUpdate the moved import.`).status).toBe(0);
+    });
+  });
+
   it("uses Git directory claims without including adjacent paths", () => {
     withTask(root => {
       commitFiles(root, { "scripts/ci/sub/check.ts": "export {};", "scripts/ci-extra/task.ts": "export {};" });
       const result = draftResult(root, "Closes #2706", ["scripts/ci/"]);
       expect(result.stderr.trim()).toBe("PR_BODY: missing scripts/ci-extra/task.ts");
-      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts", ["scripts/ci/"]).status).toBe(0);
+      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts\nUpdate the moved import.", ["scripts/ci/"]).status).toBe(0);
     });
   });
 
   it.each([
     ["backticks", "````md", "````"],
     ["tildes", "  ~~~", "  ~~~~"],
+    ["indented false closer", "```md\n    ```", "```"],
     ["HTML comments", "<!--", "-->"],
   ])("ignores declarations inside %s and accepts visible lines", (_, start, end) => {
     withTask(root => {
       commitFiles(root, { "src/implied.ts": "export {};" });
-      const visible = "Closes #2706\nsrc/implied.ts";
+      const visible = "Closes #2706\nsrc/implied.ts\nUpdate the moved import.";
       const hidden = [start, visible, end].join("\n");
       const result = draftResult(root, hidden);
       expect(result.status).toBe(1);
