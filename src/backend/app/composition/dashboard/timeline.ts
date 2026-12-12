@@ -23,10 +23,9 @@ const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-export async function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
-  const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes, lifecycle, debugEvents } = input;
-  const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
+type TimelineInput = { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter };
 
+function scheduleRetention({ database, clock, startupCleanups, admission, lifecycle, debugEvents }: TimelineInput) {
   const cutoff = (days: number) => localDatePart(new Date(clock.nowMs() - days * 24 * 60 * 60 * 1000));
   const pruneLogs = () => { database.authority.timelineEvents.pruneLogs({
     timelineBefore: cutoff(EVENT_STREAM_RETENTION_DAYS), debugBefore: cutoff(DEBUG_EVENT_RETENTION_DAYS) }); };
@@ -67,18 +66,123 @@ export async function composeDashboardTimeline(input: { database: AuthorityDatab
   diagnosticRetentionTimer.unref();
   startupCleanups.push(() => clearInterval(diagnosticRetentionTimer));
 
+  return diagnosticRetentionTimer;
+}
+
+function timelineState({ database, clock, logs }: TimelineInput) {
   const workerTables = ["runs", "deleted_runs", "worker_slots", "worker_pools", "run_batches", "auth_leases", "write_intents"] as const;
   const revision = database.changes.trackAuthorityTables(["run_evidence", ...workerTables], "poll-hint");
   const workerRevision = database.changes.trackAuthorityTables(workerTables, "poll-hint");
   const startupTimelineRevision = database.changes.trackAuthorityTables(["run_evidence"], "poll-hint");
-  let key: ReturnType<AuthorityDatabase["changes"]["capturedChangeKey"]> | { state: "retry" } = database.changes.pollCapturedChangeKey();
+  const key = database.changes.pollCapturedChangeKey();
   const startupWorkers = workerRevision();
-  let startupTimeline = startupTimelineRevision();
-  let observed = revision();
-  let observedLog = input.logs?.committedRevision();
-  let lastWall = clock.nowMs(), leaseExpiry = Infinity;
-  let safetyAt = clock.monotonicMs() + 60_000;
+  const startupTimeline = startupTimelineRevision();
+  const observed = revision();
+  const observedLog = logs?.committedRevision();
+  const lastWall = clock.nowMs(), leaseExpiry = Infinity;
+  const safetyAt = clock.monotonicMs() + 60_000;
+  const state: { key: typeof key | { state: "retry" }; pending: Promise<void> | undefined; scheduledCheck: NodeJS.Immediate | undefined } = {
+    key, pending: undefined, scheduledCheck: undefined,
+  };
+  return { ...state, startupWorkers, startupTimeline, observed, observedLog, lastWall, leaseExpiry, safetyAt,
+    revision, workerRevision, startupTimelineRevision, stopped: false, checkAfterRead: false, initialRead: true };
+}
 
+type TimelineState = ReturnType<typeof timelineState>;
+
+function backgroundRead(input: TimelineInput, state: TimelineState, lanes: DashboardReadLanes, check: () => void) {
+  const { projection } = input;
+  const { workerRevision, startupWorkers } = state;
+  const reader = createDashboardBackgroundReader(lanes);
+  const stopping = new AbortController();
+  const startRead = (now: number, workersAtStart: number | undefined) => {
+    const observation = state.initialRead ? startStartupObservation("timeline-observer") : undefined;
+    const workerRevisionState = () => {
+      const current = workerRevision();
+      return { readUnchanged: current !== undefined && current === workersAtStart,
+        startupUnchanged: current !== undefined && current === startupWorkers };
+    };
+    state.pending = projection.pollBackground(async request => {
+      await input.logs?.ready;
+      return reader.read(input.logs === undefined ? request : { ...request, readLogFiles: true }, stopping.signal);
+    }, now, workerRevisionState).then(expiry => {
+      observation?.(expiry === undefined ? "superseded" : "completed");
+      if (expiry === undefined) {
+        state.key = { state: "retry" };
+        state.checkAfterRead = true;
+      } else state.leaseExpiry = expiry;
+    }).catch((error: unknown) => {
+      if (state.stopped) return;
+      if (error instanceof AuthoritySnapshotChangedError || (error instanceof Error && error.message === "dashboard-background-worker-cursor-stale")) {
+        observation?.("superseded");
+        state.key = { state: "retry" };
+      } else {
+        observation?.("failed");
+        projection.backgroundReadFailed(error);
+      }
+    }).finally(() => {
+      state.pending = undefined;
+      state.initialRead = false;
+      if (state.checkAfterRead && !state.stopped) {
+        state.checkAfterRead = false;
+        check();
+      }
+    });
+    return state.pending;
+  };
+  return { startRead, stopping };
+}
+
+function pollStatus(input: TimelineInput, state: TimelineState) {
+  const { database, clock, projection } = input;
+  const now = clock.nowMs(), elapsed = clock.monotonicMs();
+  const safety = elapsed >= state.safetyAt;
+  const leaseDue = now >= state.leaseExpiry || now < state.lastWall;
+  const degraded = projection.logHealth().state === "degraded" || projection.health().state === "degraded";
+  const current = safety || leaseDue || degraded ? database.changes.capturedChangeKey() : database.changes.pollCapturedChangeKey();
+  const unchanged = !("state" in state.key) && state.key.changeLogSeq === current.changeLogSeq && state.key.schemaCookie === current.schemaCookie;
+  const currentLog = input.logs?.committedRevision();
+  const logChanged = currentLog !== state.observedLog;
+  const refresh = safety || leaseDue || degraded || logChanged;
+  return { now, elapsed, safety, current, unchanged, currentLog, degraded, refresh };
+}
+
+function pollChanges(input: TimelineInput, state: TimelineState, startRead: ReturnType<typeof backgroundRead>["startRead"]) {
+  const { projection } = input;
+  const { revision, workerRevision } = state;
+  const { now, elapsed, safety, current, unchanged, currentLog, degraded, refresh } = pollStatus(input, state);
+  if (unchanged && !refresh) {
+    state.lastWall = now;
+    return;
+  }
+  if (!unchanged || projection.health().state === "degraded") projection.ingestAuthority();
+  if (state.pending !== undefined) {
+    state.checkAfterRead = true;
+    ingestPending(input, state, degraded, unchanged);
+    return;
+  }
+  state.lastWall = now;
+  const next = revision();
+  if (refresh || "state" in state.key || next === undefined || next !== state.observed) void startRead(now, workerRevision());
+  state.key = current;
+  state.observed = next;
+  state.observedLog = currentLog;
+  if (safety) state.safetyAt = elapsed + 60_000;
+}
+
+function ingestPending({ logs, projection }: TimelineInput, state: TimelineState, degraded: boolean, unchanged: boolean) {
+  if (logs === undefined && state.initialRead && !degraded && !unchanged) {
+    const nextTimeline = state.startupTimelineRevision();
+    if (nextTimeline === undefined || nextTimeline !== state.startupTimeline) projection.ingestFromTimeline();
+    state.startupTimeline = nextTimeline;
+  }
+}
+
+export async function composeDashboardTimeline(input: TimelineInput) {
+  const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes } = input;
+  const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
+  const diagnosticRetentionTimer = scheduleRetention(input);
+  const state = timelineState(input);
   const fold = startStartupObservation("timeline-fold");
   await projection.rebuildFromAuthority(yieldToTimersAndRequests);
   const initialHealth = projection.health();
@@ -88,98 +192,32 @@ export async function composeDashboardTimeline(input: { database: AuthorityDatab
   }
   projection.rebuildFromTimeline();
   const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation"] });
-  const reader = createDashboardBackgroundReader(lanes);
-  const stopping = new AbortController();
-  let pending: Promise<void> | undefined, stopped = false, checkAfterRead = false, initialRead = true;
-  let scheduledCheck: NodeJS.Immediate | undefined;
-  const startRead = (now: number, workersAtStart: number | undefined) => {
-    const observation = initialRead ? startStartupObservation("timeline-observer") : undefined;
-    const workerRevisionState = () => {
-      const current = workerRevision();
-      return { readUnchanged: current !== undefined && current === workersAtStart,
-        startupUnchanged: current !== undefined && current === startupWorkers };
-    };
-    pending = projection.pollBackground(async request => {
-      await input.logs?.ready;
-      return reader.read(input.logs === undefined ? request : { ...request, readLogFiles: true }, stopping.signal);
-    }, now, workerRevisionState).then(expiry => {
-      observation?.(expiry === undefined ? "superseded" : "completed");
-      if (expiry === undefined) {
-        key = { state: "retry" };
-        checkAfterRead = true;
-      } else leaseExpiry = expiry;
-    }).catch((error: unknown) => {
-      if (stopped) return;
-      if (error instanceof AuthoritySnapshotChangedError || (error instanceof Error && error.message === "dashboard-background-worker-cursor-stale")) {
-        observation?.("superseded");
-        key = { state: "retry" };
-      } else {
-        observation?.("failed");
-        projection.backgroundReadFailed(error);
-      }
-    }).finally(() => {
-      pending = undefined;
-      initialRead = false;
-      if (checkAfterRead && !stopped) {
-        checkAfterRead = false;
-        check();
-      }
-    });
-    return pending;
-  };
+  const { startRead, stopping } = backgroundRead(input, state, lanes, check);
   function check() {
-    clearImmediate(scheduledCheck);
-    scheduledCheck = undefined;
-    if (stopped) return;
+    clearImmediate(state.scheduledCheck);
+    state.scheduledCheck = undefined;
+    if (state.stopped) return;
     try {
-      const now = clock.nowMs(), elapsed = clock.monotonicMs();
-      const safety = elapsed >= safetyAt;
-      const leaseDue = now >= leaseExpiry || now < lastWall;
-      const degraded = projection.logHealth().state === "degraded" || projection.health().state === "degraded";
-      const current = safety || leaseDue || degraded ? database.changes.capturedChangeKey() : database.changes.pollCapturedChangeKey();
-      const unchanged = !("state" in key) && key.changeLogSeq === current.changeLogSeq && key.schemaCookie === current.schemaCookie;
-      const currentLog = input.logs?.committedRevision();
-      const logChanged = currentLog !== observedLog;
-      if (unchanged && !logChanged && !safety && !leaseDue && !degraded) {
-        lastWall = now;
-        return;
-      }
-      if (!unchanged || projection.health().state === "degraded") projection.ingestAuthority();
-      if (pending !== undefined) {
-        checkAfterRead = true;
-        if (input.logs === undefined && initialRead && !degraded && !unchanged) {
-          const nextTimeline = startupTimelineRevision();
-          if (nextTimeline === undefined || nextTimeline !== startupTimeline) projection.ingestFromTimeline();
-          startupTimeline = nextTimeline;
-        }
-        return;
-      }
-      lastWall = now;
-      const next = revision();
-      if (safety || leaseDue || degraded || logChanged || "state" in key || next === undefined || next !== observed) void startRead(now, workerRevision());
-      key = current;
-      observed = next;
-      observedLog = currentLog;
-      if (safety) safetyAt = elapsed + 60_000;
+      pollChanges(input, state, startRead);
     } catch (error) {
       projection.backgroundReadFailed(error);
     }
   }
-  void startRead(lastWall, startupWorkers);
-  const unsubscribe = input.logs?.onTimelineCommitted(() => { scheduledCheck ??= setImmediate(check); });
+  void startRead(state.lastWall, state.startupWorkers);
+  const unsubscribe = input.logs?.onTimelineCommitted(() => { state.scheduledCheck ??= setImmediate(check); });
   const timelineTimer = setInterval(check, TIMELINE_POLL_MS);
   timelineTimer.unref();
   const settled = async () => {
-    while (scheduledCheck !== undefined || pending !== undefined) {
-      if (scheduledCheck !== undefined) check();
-      if (pending !== undefined) await pending;
+    while (state.scheduledCheck !== undefined || state.pending !== undefined) {
+      if (state.scheduledCheck !== undefined) check();
+      if (state.pending !== undefined) await state.pending;
     }
   };
   const stopTimeline = async () => {
-    stopped = true;
+    state.stopped = true;
     unsubscribe?.();
-    clearImmediate(scheduledCheck);
-    scheduledCheck = undefined;
+    clearImmediate(state.scheduledCheck);
+    state.scheduledCheck = undefined;
     clearInterval(timelineTimer);
     stopping.abort(new Error("dashboard-background-read-cancelled"));
     await settled();

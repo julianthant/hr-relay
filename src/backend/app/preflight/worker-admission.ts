@@ -25,15 +25,58 @@ class PreparationRequired extends Error {
   constructor(readonly scope: PreflightAdmissionScope, readonly run: RunRecord) { super("Selected run needs preflight preparation."); }
 }
 const CLAIM_ATTEMPTS = 4;
-export async function claimWithPreflight(input: Readonly<{
+type ClaimInput = Readonly<{
   preflight: RuntimePreflight; signal: AbortSignal;
   prepareRun(run: RunRecord, signal: AbortSignal): Promise<void>;
   claim(admit: (run: RunRecord) => void): RunMutationOutcome;
   beforeConfirmedWrite?(): Promise<void>;
   candidateCurrent(run: RunRecord): boolean;
   onObservationChanged?(attempt: number): void;
-}>): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
-  let prepared: Readonly<{ runId: string; version: number }> | undefined;
+}>;
+type Prepared = Readonly<{ runId: string; version: number }>;
+
+function assertPrepared(input: ClaimInput, run: RunRecord, prepared: Prepared | undefined) {
+  if (run.pause !== undefined) throw new PreflightAdmissionRefusal("stale", "Paused work cannot prepare or acquire a claim.");
+  const scope = input.preflight.runScope(run.envelope);
+  try { input.preflight.admission.assertReady(scope); }
+  catch (error) {
+    if (error instanceof PreflightAdmissionRefusal && (error.reason === "unavailable" || error.reason === "stale")) throw new PreparationRequired(scope, run);
+    throw error;
+  }
+  if (prepared?.runId !== run.envelope.runId || prepared.version !== run.version) throw new PreparationRequired(scope, run);
+}
+
+async function prepareCandidate(input: ClaimInput, error: PreparationRequired, prepared: Prepared | undefined, attempt: number):
+  Promise<{ refusal?: WorkerPreflightRefusal; retry?: "lost-race" | "refused"; prepared?: Prepared }> {
+  try {
+    await input.preflight.admission.prepare(error.scope, input.signal);
+    input.preflight.admission.assertReady(error.scope);
+    if (prepared?.runId !== error.run.envelope.runId || prepared.version !== error.run.version) {
+      await input.prepareRun(error.run, input.signal);
+      prepared = { runId: error.run.envelope.runId, version: error.run.version };
+    }
+    return { prepared };
+  } catch (preparationError) {
+    const refusal = workerPreflightRefusal(preparationError, error.run.envelope.runId);
+    if (!input.candidateCurrent(error.run)) {
+      input.onObservationChanged?.(attempt + 1);
+      return { retry: "lost-race" };
+    }
+    if (refusal === undefined) throw preparationError;
+    if (refusal.code === "PREFLIGHT_BLOCKED" || refusal.code === "PREFLIGHT_TIMEOUT" || attempt === CLAIM_ATTEMPTS - 1) return { refusal };
+    input.onObservationChanged?.(attempt + 1);
+  }
+  return { retry: "refused" };
+}
+
+function claimRefusal(error: unknown, selected: RunRecord | undefined) {
+  const refusal = workerPreflightRefusal(error, selected?.envelope.runId);
+  if (refusal !== undefined) return refusal;
+  throw error;
+}
+
+export async function claimWithPreflight(input: ClaimInput): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
+  let prepared: Prepared | undefined;
   let lastPreparation: "lost-race" | "refused" | undefined;
   for (let attempt = 0; attempt <= CLAIM_ATTEMPTS; attempt += 1) {
     if (input.signal.aborted) throw input.signal.reason;
@@ -45,41 +88,17 @@ export async function claimWithPreflight(input: Readonly<{
     try {
       return input.claim(run => {
         selected = run;
-        if (run.pause !== undefined) throw new PreflightAdmissionRefusal("stale", "Paused work cannot prepare or acquire a claim.");
-        const scope = input.preflight.runScope(run.envelope);
-        try { input.preflight.admission.assertReady(scope); }
-        catch (error) {
-          if (error instanceof PreflightAdmissionRefusal && (error.reason === "unavailable" || error.reason === "stale")) throw new PreparationRequired(scope, run);
-          throw error;
-        }
-        if (prepared?.runId !== run.envelope.runId || prepared.version !== run.version) throw new PreparationRequired(scope, run);
+        assertPrepared(input, run, prepared);
       });
     } catch (error) {
       if (!(error instanceof PreparationRequired)) {
-        const refusal = workerPreflightRefusal(error, selected?.envelope.runId);
-        if (refusal !== undefined) return refusal;
-        throw error;
+        return claimRefusal(error, selected);
       }
       if (attempt === CLAIM_ATTEMPTS) return lastPreparation === "lost-race" ? { state: "refused", refusal: { reason: "none-eligible" } } : { state: "preflight-refused", code: "PREFLIGHT_OBSERVATION_CHANGED", runId: error.run.envelope.runId };
-      try {
-        await input.preflight.admission.prepare(error.scope, input.signal);
-        input.preflight.admission.assertReady(error.scope);
-        if (prepared?.runId !== error.run.envelope.runId || prepared.version !== error.run.version) {
-          await input.prepareRun(error.run, input.signal);
-          prepared = { runId: error.run.envelope.runId, version: error.run.version };
-        }
-      } catch (preparationError) {
-        const refusal = workerPreflightRefusal(preparationError, error.run.envelope.runId);
-        if (!input.candidateCurrent(error.run)) {
-          lastPreparation = "lost-race";
-          input.onObservationChanged?.(attempt + 1);
-          continue;
-        }
-        if (refusal === undefined) throw preparationError;
-        lastPreparation = "refused";
-        if (refusal.code === "PREFLIGHT_BLOCKED" || refusal.code === "PREFLIGHT_TIMEOUT" || attempt === CLAIM_ATTEMPTS - 1) return refusal;
-        input.onObservationChanged?.(attempt + 1);
-      }
+      const result = await prepareCandidate(input, error, prepared, attempt);
+      if (result.refusal !== undefined) return result.refusal;
+      if (result.retry !== undefined) lastPreparation = result.retry;
+      else prepared = result.prepared;
     }
   }
   return { state: "preflight-refused", code: "PREFLIGHT_OBSERVATION_CHANGED" };

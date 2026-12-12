@@ -84,7 +84,7 @@ binds its process custody, then runs `runWorkerLoop`. The dashboard launches
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
-`parseWorkerArgumentSyntax` validates the launch fields.
+`parseWorkerArgumentSyntax` in `src/backend/app/composition/worker-startup.ts` validates the launch fields.
 
 The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
 preparation loads the selected workflow’s task stores before the synchronous claim transaction.
@@ -470,9 +470,9 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners, then closes
-the database before releasing its runtime custody. Database closure failure retains custody;
-aggregated cleanup preserves the runtime error.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
+`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and

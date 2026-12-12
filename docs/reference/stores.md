@@ -443,7 +443,7 @@ composes `geocode.census` and `geocode.nominatim` adapters from
 Nominatim when the first provider is unavailable or invalid. Other addresses use Nominatim.
 The result distinguishes complete advice, ambiguous fields, and unavailable advice.
 
-`src/backend/app/composition/worker-compose.ts` creates the ChatGPT OCR adapter and
+`src/backend/app/composition/worker-services.ts` creates the ChatGPT OCR adapter and
 `src/backend/app/composition/worker/run-resources.ts` injects it for `ocr.extract`. A usable
 ChatGPT connection remains an execution requirement.
 `tests/support/fixtures/backend/deterministic-provider.ts` is a scripted test harness.
@@ -451,7 +451,7 @@ ChatGPT connection remains an execution requirement.
 ## 3 · Workflow consumers
 
 `src/workflows/registry.ts` lists public, Assistant-only, and child-only workflows.
-`src/backend/app/registries/workflow-registry.ts` composes their modules from compiled contract
+`src/backend/app/registries/workflow-bindings.ts` composes their modules from compiled contract
 namespaces. These examples show two of those compositions.
 
 | Workflow | Stores used | Composition |

@@ -18,7 +18,7 @@
       "folder": "src/backend/app/composition",
       "interfaces": ["src/backend/app/composition/worker-compose.ts"],
       "private": ["src/backend/app/composition/worker/profile-slot-acquisition.ts"],
-      "privateImporters": ["src/backend/app/composition/worker-compose.ts"],
+      "privateImporters": ["src/backend/app/composition/worker-startup.ts"],
       "frozenImports": []
     },
     {

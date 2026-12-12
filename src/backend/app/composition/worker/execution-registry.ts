@@ -85,11 +85,12 @@ export function createWorkerExecution(workflowId: string, selected?: WorkerExecu
     for (const parentId of admitted) child = resolve(id, parentId);
     return child;
   };
+  return Object.freeze({ descriptor, systems, resolveDescriptor, ...executionStores(resolveDescriptor, selected) });
+}
+
+function executionStores(resolveDescriptor: (id: string) => AnyWorkflowDescriptor | undefined, selected?: WorkerExecutionRegistry) {
   const preparedStores = new Map<string, TaskStoreRegistry>();
   return Object.freeze({
-    descriptor,
-    systems,
-    resolveDescriptor,
     initialStores: selected?.stores ?? emptyStores,
     async prepareStores(id: string) {
       const target = resolveDescriptor(id);

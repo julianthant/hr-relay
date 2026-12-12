@@ -1,4 +1,3 @@
-
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import {
   readTestDataFileBytes,
@@ -40,7 +39,6 @@ export interface TestDataCommandOutcome {
 }
 
 export interface TestDataComposeDependencies {
-  /** Every registered T1b manifest, for bidirectional subject/manifest correspondence. */
   readonly loadManifests: () => Promise<readonly TestTargetManifestView[]>;
   readonly now?: () => Date;
 }
@@ -74,31 +72,25 @@ class TestDataUsageError extends Error {
 
 function parseArguments(args: readonly string[]): ParsedCheck {
   const [command, ...rest] = args;
-  if (command === "check") {
-    let json = false;
-    let subject: string | undefined;
-    let workflow: string | undefined;
-    let file: string | undefined;
-    for (let index = 0; index < rest.length; index += 1) {
-      const token = rest[index];
-      if (token === "--json") { json = true; continue; }
-      if (token === "--subject" || token === "--workflow" || token === "--file") {
-        const value = rest[index + 1];
-        if (value === undefined || value.startsWith("--")) throw new TestDataUsageError(`${token} needs a value`);
-        if (token === "--subject") { if (subject !== undefined) throw new TestDataUsageError("--subject given twice"); subject = value; }
-        if (token === "--workflow") { if (workflow !== undefined) throw new TestDataUsageError("--workflow given twice"); workflow = value; }
-        if (token === "--file") { if (file !== undefined) throw new TestDataUsageError("--file given twice"); file = value; }
-        index += 1;
-        continue;
-      }
+  if (command !== "check") throw new TestDataUsageError(`unknown test-data command ${String(command)}; usage:\n  ${TEST_DATA_USAGE.join("\n  ")}`);
+  let json = false;
+  const values = new Map<string, string>();
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index];
+    if (token === "--json") { json = true; continue; }
+    if (token !== "--subject" && token !== "--workflow" && token !== "--file") {
       throw new TestDataUsageError(`unknown test-data check option ${String(token)}`);
     }
-    if (!json) throw new TestDataUsageError("test-data check requires --json");
-    if (workflow !== undefined && subject === undefined) throw new TestDataUsageError("--workflow requires --subject");
-    return { command: "check", json: true, ...(subject === undefined ? {} : { subject }),
-      ...(workflow === undefined ? {} : { workflow }), ...(file === undefined ? {} : { file }) };
+    const value = rest[++index];
+    if (value === undefined || value.startsWith("--")) throw new TestDataUsageError(`${token} needs a value`);
+    if (values.has(token)) throw new TestDataUsageError(`${token} given twice`);
+    values.set(token, value);
   }
-  throw new TestDataUsageError(`unknown test-data command ${String(command)}; usage:\n  ${TEST_DATA_USAGE.join("\n  ")}`);
+  const subject = values.get("--subject"), workflow = values.get("--workflow"), file = values.get("--file");
+  if (!json) throw new TestDataUsageError("test-data check requires --json");
+  if (workflow !== undefined && subject === undefined) throw new TestDataUsageError("--workflow requires --subject");
+  return { command: "check", json: true, ...(subject === undefined ? {} : { subject }),
+    ...(workflow === undefined ? {} : { workflow }), ...(file === undefined ? {} : { file }) };
 }
 
 function sourceFor(local: TestDataLocalReadOutcome): TestDataInputSource {
@@ -167,7 +159,6 @@ function localFileReport(local: TestDataLocalReadOutcome, name: string): FileRep
   if (privatePath === undefined) {
     return { name, source: "local", state: "not-declared", reason: `no file named ${name} in ${TEST_DATA_CONFIG_PATH} or ${TEST_DATA_LOCAL_CONFIG_PATH}` };
   }
-  // Private paths are never echoed: the declared name and state are the whole report.
   return { name, source: "local", state: readPdfHead(privatePath) };
 }
 
@@ -175,8 +166,7 @@ export async function composeTestDataCommand(
   _admission: import("../../storage/admission/admission.js").RuntimeAdmission,
   _isolation: RuntimeIsolation,
   args: readonly string[],
-  repoRoot: string,
-  dependencies: TestDataComposeDependencies,
+  ...[repoRoot, dependencies]: [repoRoot: string, dependencies: TestDataComposeDependencies]
 ): Promise<TestDataCommandOutcome> {
   let parsed: ParsedCheck;
   try {
@@ -193,6 +183,11 @@ export async function composeTestDataCommand(
     if (!(error instanceof TestDataConfigError) && !(error instanceof TestTargetRegistryDefectError)) throw error;
     return { output: `${JSON.stringify({ command: "test-data check", status: "defect", shared: { path: TEST_DATA_CONFIG_PATH, state: "invalid", reason: error.message } }, null, 2)}\n`, exitCode: 2 };
   }
+  const reports = sharedReports(shared, parsed);
+  return reports.blocked ?? localOutcome(repoRoot, shared, parsed, reports);
+}
+
+function sharedReports(shared: TestDataShared, parsed: ParsedCheck) {
   const sharedFiles = shared.files.map(({ name, kind }) => ({ kind, report: sharedFileReport(shared, name) }));
   const requestedSharedFile = sharedFiles.find(({ report }) => report.name === parsed.file)?.report;
   const sharedReport = {
@@ -212,11 +207,16 @@ export async function composeTestDataCommand(
     const subjects = subjectReports(shared, parsed.subject, parsed.workflow, absentTestDataInputSource());
     const file = parsed.file === undefined ? undefined : requestedSharedFile ?? { name: parsed.file, source: "local", state: "not-read" };
     const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(entry => entry.state !== "readable");
-    return { output: `${JSON.stringify({ command: "test-data check", status: defect ? "defect" : "blocked", shared: sharedReport,
+    const blocked: TestDataCommandOutcome = { output: `${JSON.stringify({ command: "test-data check", status: defect ? "defect" : "blocked", shared: sharedReport,
       local: { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" }, subjects,
       ...(file === undefined ? {} : { file }),
     }, null, 2)}\n`, exitCode: defect ? 2 : 1 };
+    return { sharedReport, requestedSharedFile, blocked };
   }
+  return { sharedReport, requestedSharedFile, blocked: undefined };
+}
+
+function readLocal(repoRoot: string) {
   let local: TestDataLocalReadOutcome;
   let localReport: Record<string, unknown>;
   let localDefect: string | undefined;
@@ -229,20 +229,36 @@ export async function composeTestDataCommand(
     localDefect = error.message;
     localReport = { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "invalid", reason: error.message };
   }
+  return { local, localReport, localDefect };
+}
+
+function localOutcome(repoRoot: string, shared: TestDataShared, parsed: ParsedCheck,
+  { sharedReport, requestedSharedFile }: ReturnType<typeof sharedReports>): TestDataCommandOutcome {
+  const { local, localReport, localDefect } = readLocal(repoRoot);
   const subjects = parsed.subject === undefined ? undefined
-    : localDefect !== undefined && parsed.subject !== undefined
+    : localDefect !== undefined
       ? subjectReports(shared, parsed.subject, parsed.workflow, {
-        has: () => { throw new TestDataLocalConfigError(localDefect ?? "private test-data file is invalid"); },
-        read: () => { throw new TestDataLocalConfigError(localDefect ?? "private test-data file is invalid"); },
+        has: () => { throw new TestDataLocalConfigError(localDefect); },
+        read: () => { throw new TestDataLocalConfigError(localDefect); },
       })
       : subjectReports(shared, parsed.subject, parsed.workflow, sourceFor(local));
   const file = parsed.file === undefined ? undefined : requestedSharedFile ?? localFileReport(local, parsed.file);
+  return formatOutcome({ localDefect, subjects, sharedReport, file, localReport });
+}
 
+function formatOutcome({ localDefect, subjects, sharedReport, file, localReport }: {
+  localDefect: string | undefined;
+  subjects: readonly SubjectReport[] | undefined;
+  sharedReport: ReturnType<typeof sharedReports>["sharedReport"];
+  file: FileReport | undefined;
+  localReport: Record<string, unknown>;
+}): TestDataCommandOutcome {
+  const reports = subjects ?? [];
   const defect = localDefect !== undefined
-    || (subjects?.some((subject) => subject.state === "defect") ?? false)
+    || reports.some(subject => subject.state === "defect")
     || sharedReport.files.some((entry) => entry.state !== "readable")
     || file?.state === "invalid";
-  const blocked = (subjects?.some((subject) => subject.state === "blocked") ?? false)
+  const blocked = reports.some(subject => subject.state === "blocked")
     || (file !== undefined && file.state !== "readable");
   const status = defect ? "defect" : blocked ? "blocked" : "ok";
   const output = {

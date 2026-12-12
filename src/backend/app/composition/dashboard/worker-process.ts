@@ -1,59 +1,20 @@
-import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
-import { lstatSync, rmdirSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { ConfigSchema } from "../../../../models/config/schema.js";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
+import { type ChildProcess } from "node:child_process";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { BrowserSessionIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../../rules/identity/identifiers.js";
-import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import type { WorkerMemberState, WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
-import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
-import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
-import { createNativeBrowserProbe } from "../../../runtime/browser/native-browser.js";
-import { connectWorkflowBrowserChild, type createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
-import { createIpcRouter, createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../runtime/workers/worker-ipc-router.js";
-import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, type WorkerLogAck } from "../../../runtime/workers/worker-messages.js";
-import type { LogWriter } from "../../../storage/events/log-writer.js";
-import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember,
-  type WorkerProcessPort } from "../../../runtime/workers/worker-pool.js";
-import { reconcileExitEffects } from "../../../runtime/workers/worker-pool-settlement.js";
+import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
-import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
-import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
-export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
-export interface WorkerCliLaunchSpec {
-  readonly command: string;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly prefixArgs: readonly string[];
-  readonly cwd: string;
-}
-export interface WorkerSpawnRequest {
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly environment: NodeJS.ProcessEnv;
-}
-export type WorkerProcessSpawner = (request: WorkerSpawnRequest) => WorkerProcessPort & { readonly nativeProcess?: ChildProcess };
-export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
-  return Object.freeze({
-    command: process.execPath,
-    environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
-      ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
-      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
-    cwd: repoRoot,
-  });
-}
+import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
+
+export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
 export interface WorkerPoolCompositionInput {
   readonly admission: RuntimeAdmission;
@@ -79,36 +40,44 @@ export interface WorkerPoolCompositionInput {
 function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
-export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
-  pool: WorkerPool;
-  seam: WorkerPoolRuntimeSeam;
-  running(workflowId: string): boolean;
-  setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
-  queuedWorkflows(workflowIds: readonly string[]): readonly string[];
-  nextRosterSize(workflowId: string): number;
-  ensureRunning(workflowId: string): Promise<void>;
-  own(work: Promise<void>): void;
-}> {
+export { realWorkerProcessSpawner, productionWorkerLaunch, type WorkerCliLaunchSpec, type WorkerSpawnRequest, type WorkerProcessSpawner } from "./worker-spawner.js";
+
+function poolState(input: WorkerPoolCompositionInput) {
   const profileId = input.admission.profileBinding.profileId;
   const children = new Map<string, ChildProcess>(), respawned = new Set<string>(), waiting = new Set<string>(), claimedAtExit = new Set<string>();
   const control: NonNullable<WorkerPoolCompositionInput["browserControl"]> = input.browserControl ?? ((_workerId, work) => work());
-  let respawnOpen = true;
+  const lifecycle = { respawnOpen: true };
   const starts = new AbortController();
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
-  const queuedWork = (workflowId: string): boolean => demand.queuedWorkflows([workflowId]).length !== 0;
+  const own = (work: Promise<void>): void => {
+    owned.add(work);
+    void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });
+  };
+  return { profileId, children, respawned, waiting, claimedAtExit, control, starts, owned, ownedFailures, assertStartsOpen, own, lifecycle };
+}
+
+type PoolState = ReturnType<typeof poolState>;
+type Demand = ReturnType<typeof createWorkerDemand>;
+
+function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
+  demand(): Demand; serviceWaiting(): void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"];
+}) {
+  const { profileId, children, claimedAtExit, waiting, respawned, own, assertStartsOpen, lifecycle } = state;
+  const { serviceWaiting, settleProfiles } = work;
+  const queuedWork = (workflowId: string): boolean => work.demand().queuedWorkflows([workflowId]).length !== 0;
   const respawn = ({ member, member: { workerId, workflowId } }: WorkerMemberView): void => {
     if ((!claimedAtExit.delete(workerId) && respawned.has(workerId)) || !queuedWork(workflowId)) return;
     respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
   };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
-    if (!respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
+    if (!lifecycle.respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId } = view.member;
     if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
-    if (reason === "crashed") try { demand.settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
+    if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
   };
   const pool: WorkerPool = createWorkerPool({
@@ -132,12 +101,37 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     onFault: (member, error, pid) => { input.onFault(workerFault(error), { workerId: member.workerId, ...(pid === undefined ? {} : { pid }) }); },
     onStopChannelClosed: (_member, error) => { input.onStopChannelClosed?.(workerFault(error)); },
   });
+  return { pool, queuedWork };
+}
+
+function memberTargets(pool: WorkerPool) {
   const viewOf = (workerId: string): WorkerMemberView | undefined => pool.snapshot().find(view => view.member.workerId === workerId);
   const targetOf = (view: WorkerMemberView) => ({ workerId: view.member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version });
+  return { viewOf, targetOf };
+}
+
+function admissionCommand(input: WorkerPoolCompositionInput, starts: AbortController): WorkerPoolRuntimeSeam["admit"] {
+  return async (commandId, options) => {
+    let preflightFailure: { readonly error: unknown } | undefined;
+    if (options.preflight) {
+      try { await prepareWorkerLaunch(input.preflight, starts.signal, options.retryLaunchTimeout === true); }
+      catch (error) { preflightFailure = { error }; }
+    }
+    input.assertAssistantEffect?.(commandId);
+    if (preflightFailure !== undefined) throw preflightFailure.error;
+  };
+}
+
+function memberCommands(input: WorkerPoolCompositionInput, state: PoolState, pool: WorkerPool, work: {
+  demand(): Demand; serviceWaiting(): void; removeProfiles: ReturnType<typeof profileCleanup>["removeProfiles"];
+}) {
+  const { starts, assertStartsOpen, respawned } = state;
+  const { serviceWaiting, removeProfiles } = work;
+  const { viewOf, targetOf } = memberTargets(pool);
   const ensure = async (member: WorkerPoolMember): Promise<void> => {
     const view = viewOf(member.workerId);
     if (view !== undefined && view.state !== "exited") return;
-    const failure = claimFailure(view, at => demand.admittedSince(member.workflowId, at)); if (failure !== undefined) throw new WorkerPoolError(failure);
+    const failure = claimFailure(view, at => work.demand().admittedSince(member.workflowId, at)); if (failure !== undefined) throw new WorkerPoolError(failure);
     assertStartsOpen();
     respawned.delete(member.workerId);
     await pool.start(member);
@@ -147,39 +141,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (view === undefined) return;
     await pool.stop(targetOf(view), reason);
   };
-  const settleProfiles = async (member: WorkerPoolMember, mode: "recover" | "remove"): Promise<void> => {
-    const roots = createBrowserRoots(input.admission), lifetime = input.admission.lifetime;
-    const stoppedProcess = children.get(member.workerId);
-    const retained = roots.inventory().roots.filter(row => row.profileId === profileId && row.owner.kind === "worker" && row.owner.workerId === member.workerId
-      && (mode === "remove" || row.launch.state !== "closed" || row.native !== undefined));
-    if (retained.length !== 0 && (stoppedProcess === undefined || !(lifetime instanceof RuntimeLifetimeLock))) throw new WorkerPoolError("WORKER_REMOVAL_CHILD_CLOSE_UNPROVED");
-    if (stoppedProcess !== undefined && lifetime instanceof RuntimeLifetimeLock) await lifetime.awaitOwnedChildClosed(stoppedProcess);
-    for (const row of retained) {
-      const profileDirectory = join(input.admission.browserRegistry.captureBrowserRegistryContext().machineRoot, row.directory);
-      await roots.withUnused(profileDirectory, createNativeBrowserProbe({ clock: input.clock, scheduler: input.scheduler,
-        closeProofMs: ConfigSchema.shape.browser.parse(undefined).closeProofMs, launchTimeoutMs: ConfigSchema.shape.timeouts.parse(undefined).sessionAcquireMs,
-        signal: new AbortController().signal }), async ({ remove }) => { if (mode === "remove") remove(); },
-      { profileId: row.profileId, profileRoot: input.profileRoot, profileDirectory, credentialFingerprint: row.credentialFingerprint,
-        owner: { kind: "worker", database: input.database, workerId: member.workerId, ...(stoppedProcess === undefined ? {} : { stoppedProcess }) } });
-    }
-  };
-  const removeProfiles = async (member: WorkerPoolMember): Promise<void> => {
-    await settleProfiles(member, "remove");
-    const directory = join(input.profileRoot, `w${String(member.ordinal)}`);
-    assertPrivateProfilePath(input.profileRoot, directory);
-    if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) rmdirSync(directory);
-    children.delete(member.workerId);
-  };
-  const seam: WorkerPoolRuntimeSeam = {
-    async admit(commandId, options) {
-      let preflightFailure: { readonly error: unknown } | undefined;
-      if (options.preflight) {
-        try { await prepareWorkerLaunch(input.preflight, starts.signal, options.retryLaunchTimeout === true); }
-        catch (error) { preflightFailure = { error }; }
-      }
-      input.assertAssistantEffect?.(commandId);
-      if (preflightFailure !== undefined) throw preflightFailure.error;
-    },
+  return {
+    admit: admissionCommand(input, starts),
     assertMember(target): WorkerMemberState {
       const view = viewOf(target.workerId);
       if (view === undefined ? target.lifetimeId !== null : view.lifetimeId !== target.lifetimeId || view.version !== target.expectedVersion) {
@@ -200,6 +163,12 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       await stop(member.workerId, "remove");
       await removeProfiles(member);
     },
+  } satisfies Omit<WorkerPoolRuntimeSeam, "direct" | "browser" | "checkParkedWrite">;
+}
+
+function workerControls(input: WorkerPoolCompositionInput, { control }: PoolState, { pool, queuedWork }: ReturnType<typeof openPool>, demand: () => Demand) {
+  const { viewOf, targetOf } = memberTargets(pool);
+  return {
     async direct(workerId, directive) {
       const view = viewOf(workerId);
       try {
@@ -207,7 +176,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
           await (directive === "pause" ? pool.pause(targetOf(view)) : pool.resume(targetOf(view)));
         } else if (directive === "run") {
           const slot = input.database.authority.workerSlots.get(workerId);
-          if (slot !== undefined && queuedWork(slot.workflow)) await demand.ensureRunning(slot.workflow);
+          if (slot !== undefined && queuedWork(slot.workflow)) await demand().ensureRunning(slot.workflow);
         }
       } catch (error) { input.onFault(workerFault(error), { workerId }); }
     },
@@ -218,25 +187,43 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       return await control(target.workerId, () => pool.request({ workerId: target.workerId, lifetimeId: target.lifetimeId, expectedVersion: target.expectedVersion },
         { type: "check-parked-write", command: JsonValueSchema.parse(command) }, WORKER_REQUEST_DEADLINE_MS));
     },
+  } satisfies Pick<WorkerPoolRuntimeSeam, "direct" | "browser" | "checkParkedWrite">;
+}
+
+export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
+  pool: WorkerPool;
+  seam: WorkerPoolRuntimeSeam;
+  running(workflowId: string): boolean;
+  setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
+  queuedWorkflows(workflowIds: readonly string[]): readonly string[];
+  nextRosterSize(workflowId: string): number;
+  ensureRunning(workflowId: string): Promise<void>;
+  own(work: Promise<void>): void;
+}> {
+  const state = poolState(input);
+  const { starts, owned, ownedFailures, waiting, own, lifecycle } = state;
+  const cleanup = profileCleanup(input, state);
+  const work = { ...cleanup, demand: (): Demand => demand, serviceWaiting };
+  const opened = openPool(input, state, work);
+  const { pool } = opened;
+  const seam: WorkerPoolRuntimeSeam = {
+    ...memberCommands(input, state, pool, work),
+    ...workerControls(input, state, opened, work.demand),
   };
   const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
     preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
-  const own = (work: Promise<void>): void => {
-    owned.add(work);
-    void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });
-  };
-  const serviceWaiting = (): void => {
-    if (!respawnOpen || openWorkerSlots(input.maxWorkers, pool.snapshot()) <= 0) return;
+  function serviceWaiting(): void {
+    if (!lifecycle.respawnOpen || openWorkerSlots(input.maxWorkers, pool.snapshot()) <= 0) return;
     for (const workflowId of [...waiting]) {
       waiting.delete(workflowId);
       own(demand.ensureRunning(workflowId).catch((error: unknown) => { input.onFault(workerFault(error)); }));
     }
-  };
+  }
   return Object.freeze({
     pool: Object.freeze({
       ...pool,
       stopAll: async (reason: Parameters<WorkerPool["stopAll"]>[0]) => {
-        respawnOpen = false;
+        lifecycle.respawnOpen = false;
         starts.abort(new WorkerControlRefusal("worker-starts-closed"));
         const views = await pool.stopAll(reason);
         while (owned.size > 0) await Promise.allSettled([...owned]);
@@ -248,78 +235,4 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     ...demand,
     own,
   });
-}
-export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
-  logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
-  services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
-  return (request) => {
-    lock.assertHeld();
-    const child = spawnChildProcess(request.command, [...request.args], {
-      cwd: request.cwd,
-      env: request.environment,
-      stdio: ["inherit", "inherit", "inherit", "ipc"],
-    });
-    let workerMessage: (message: unknown) => void = () => undefined;
-    let reconcileExit: WorkerProcessPort["reconcileExit"];
-    if (child.pid !== undefined) {
-      let logEnabled = false;
-      const failLog = (error: unknown) => {
-        if (!child.connected) return;
-        child.emit("error", new Error("worker-log-channel-failed", { cause: error }));
-        if (child.connected) child.disconnect();
-      };
-      const sendLog = (message: WorkerLogAck | { kind: "worker-log-enabled" }) => {
-        if (child.connected) child.send(message, error => {
-          if (error !== null && !isWorkerIpcChannelClosed(error)) failLog(error);
-        });
-      };
-      const logReceiver = logWriter === undefined ? undefined : createWorkerLogReceiver(logWriter, sendLog, failLog);
-      const router = createIpcRouter({ on: (event, listener) => child.on(event, listener), off: (event, listener) => child.off(event, listener),
-        disconnect: () => { if (child.connected) child.disconnect(); } }, error => { child.emit("error", error); });
-      router.register(WORKER_MESSAGE_PREFIX, message => {
-        if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
-          try {
-            if (logReceiver === undefined || !logEnabled) throw new Error("worker-log-channel-unavailable");
-            logReceiver.receive(message);
-          } catch (error) { failLog(error); }
-          return;
-        }
-        if (message.kind === "worker-ready" && logWriter !== undefined && !logEnabled) {
-          logEnabled = true;
-          sendLog({ kind: "worker-log-enabled" });
-        }
-        workerMessage(message);
-      });
-      nominatim.attach(child, router);
-      if (services?.readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, services.readOcrMode);
-      const releaseBrowser = services?.browser === undefined ? undefined : connectWorkflowBrowserChild(services.browser, child,
-        request.args[request.args.indexOf("--worker-id") + 1], { router, fail: failLog });
-      if (logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async ({ code, signal }) => {
-        const logged = logWriter === undefined || (logReceiver?.drained === true && code === 0 && signal === null) ? undefined
-          : logWriter.reconcile().catch((error: unknown) => { logWriter.reportFault(error); throw error; });
-        await reconcileExitEffects(releaseBrowser?.(), logged);
-      };
-      child.once("close", () => router.close());
-      let transfer: Promise<void>;
-      try { transfer = lock.share(child); lock.observeOwnedChildClosure(child); }
-      catch (error) { transfer = Promise.reject(error instanceof Error ? error : new Error("worker lifetime transfer failed", { cause: error })); }
-      void transfer.catch((error: unknown) => {
-        child.kill("SIGKILL");
-        child.emit("error", error);
-      });
-    }
-    const port: ReturnType<WorkerProcessSpawner> = {
-      nativeProcess: child,
-      pid: child.pid,
-      send: (message, callback) => { child.send(message, error => { callback(error ?? null); }); },
-      kill: signal => signal === undefined ? child.kill() : child.kill(signal),
-      disconnect: () => { if (child.connected) child.disconnect(); },
-      onDisconnect: listener => { child.on("disconnect", listener); },
-      onExit: listener => { child.once("exit", listener); },
-      ...(reconcileExit === undefined ? {} : { reconcileExit }),
-      onError: listener => { child.on("error", listener); },
-      onWorkerMessage: listener => { workerMessage = listener; },
-    };
-    return Object.freeze(port);
-  };
 }

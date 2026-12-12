@@ -24,12 +24,10 @@ export interface TestDataSharedFileResolution {
   readonly name: TestDataFileName;
   readonly kind: TestDataFileKind;
   readonly purpose: string;
-  /** Absolute path, proven to live inside the repository that declares it. */
   readonly path: string;
 }
 
 export interface TestDataShared {
-  /** Absolute path of the tracked config file. */
   readonly configPath: string;
   readonly repoRoot: string;
   readonly subjects: TestTargetRegistry;
@@ -80,7 +78,6 @@ function readJsonDocument(path: string, label: string): unknown {
   }
 }
 
-/** Read the tracked config that belongs to `repoRoot`. No search, no default root. */
 export function readTestDataShared(
   repoRoot: string,
   manifests: readonly TestTargetManifestView[] = [],
@@ -95,7 +92,6 @@ const COMMITTED_CONFIG_PATH = resolve(
   "../../../../",
   TEST_DATA_CONFIG_PATH,
 );
-/** The checked-in shared data of THIS checkout, parsed and frozen at module load. */
 export const TEST_DATA: TestDataShared = parseTestDataSharedConfig(
   readJsonDocument(COMMITTED_CONFIG_PATH, TEST_DATA_CONFIG_PATH),
   COMMITTED_CONFIG_PATH,
@@ -109,7 +105,6 @@ export function testDataFile(shared: TestDataShared, name: string): TestDataShar
   return file;
 }
 
-// Recheck shared-file realpaths inside the repository; empty bytes are a defect.
 export function readTestDataFileBytes(shared: TestDataShared, name: string): Readonly<{ file: TestDataSharedFileResolution; bytes: Buffer }> {
   const file = testDataFile(shared, name);
   let real: string;
@@ -136,7 +131,6 @@ export function readTestDataFileBytes(shared: TestDataShared, name: string): Rea
   return Object.freeze({ file, bytes });
 }
 
-/** Isolated, mutable copies of frozen shared samples; callers never share an instance. */
 export function testDataSamples(shared: TestDataShared = TEST_DATA): {
   eids: string[]; kualiDocumentNumbers: string[]; timekeeperNames: string[];
 } {
@@ -148,21 +142,12 @@ export function testDataSamples(shared: TestDataShared = TEST_DATA): {
 }
 
 
-export {
-  absentTestDataInputSource,
-  assertNoDuplicateKeys,
-  createTestDataInputSource,
-  planTestDataLocalMerge,
-  readTestDataLocalConfig,
-  testDataInputSourceFrom,
-  testDataLocalFilePath,
-  testDataLocalPath,
-  testDataLocalPresence,
-  writeTestDataLocalConfig,
-  type TestDataLocalAccess,
-  type TestDataLocalInputCandidate,
-  type TestDataLocalInputDisposition,
-  type TestDataLocalMergePlan,
-  type TestDataLocalReadOutcome,
-  type TestDataLocalWriteAccess,
+export type {
+  TestDataLocalAccess,
+  TestDataLocalInputCandidate,
+  TestDataLocalInputDisposition,
+  TestDataLocalMergePlan,
+  TestDataLocalReadOutcome,
+  TestDataLocalWriteAccess,
 } from "../../storage/configuration/test-data-local.js";
+export * from "../../storage/configuration/test-data-local.js";

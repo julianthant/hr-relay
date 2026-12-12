@@ -75,7 +75,7 @@ redactor.
 `src/backend/logs/debug-events.ts`, `src/backend/logs/emergency-faults.ts`,
 `src/backend/runtime/execution/run-failure.ts`, and the note/timeline writers under
 `src/backend/storage/events/` apply that sanitizer at their respective text boundaries.
-The worker logger in `src/backend/app/composition/worker-compose.ts` sanitizes its message and
+The worker logger in `src/backend/app/composition/worker-startup.ts` sanitizes its message and
 string-valued fields. Local diagnostic-field retention is a separate path.
 
 `src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Failed import or readback keeps the bytes. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.

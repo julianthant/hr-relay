@@ -440,7 +440,7 @@
   "types": {
     "src/backend/app/composition/dashboard/compose.ts": 2,
     "src/backend/app/composition/dashboard/runtime-contracts.ts": 1,
-    "src/backend/app/composition/runtime-composition.ts": 3,
+    "src/backend/app/composition/runtime-composition.ts": 1,
     "src/backend/app/registries/test-data.ts": 4,
     "src/backend/assistant/plugins/plugin.ts": 1,
     "src/backend/assistant/separations-cross-check.ts": 1,

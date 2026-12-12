@@ -15,31 +15,33 @@ function result(check: PreflightRunner["check"], ready: boolean, summary: string
     : { check, state: "unhealthy", summary, impact: "The selected capability cannot run until this prerequisite is verified." });
 }
 
+async function inspectBrowser(input: RuntimePreflightRunnerInput, check: "browser.assets") {
+  try {
+    const executable = input.browserExecutablePath === undefined
+      ? (await import("../../runtime/browser/executable-path.js")).bundledChromiumExecutablePath()
+      : input.browserExecutablePath();
+    if (!statSync(executable).isFile()) return result(check, false, "Chromium executable is unavailable.");
+    accessSync(executable, constants.R_OK | constants.X_OK);
+  } catch {
+    return result(check, false, "Chromium executable is unavailable.");
+  }
+  if (!input.config.features.duoWebAuthn) return result(check, true, "Chromium is installed; Fast Duo is disabled in the retained settings.");
+  try {
+    const manifest = join(input.config.paths.duoExtensionDir, "workflow-manifest.json");
+    if (!statSync(manifest).isFile()) return result(check, false, "Duo extension manifest is unavailable.");
+    accessSync(manifest, constants.R_OK);
+  } catch {
+    return result(check, false, "Duo extension manifest is unavailable.");
+  }
+  return result(check, true, "Chromium and the Duo extension are installed.");
+}
+
 export function createWorkflowPreflightRunners(input: RuntimePreflightRunnerInput): readonly PreflightRunner[] {
   return requiredPreflightChecks(input.scope.requestedCapabilities).flatMap(check => {
     const spec = PREFLIGHT_CHECKS.find(candidate => candidate.id === check);
     if (spec === undefined) throw new Error(`preflight registry omits ${check}`);
     let inspect: (() => ReturnType<typeof result> | Promise<ReturnType<typeof result>>) | undefined;
-    if (check === "browser.assets") inspect = async () => {
-      try {
-        const executable = input.browserExecutablePath === undefined
-          ? (await import("../../runtime/browser/executable-path.js")).bundledChromiumExecutablePath()
-          : input.browserExecutablePath();
-        if (!statSync(executable).isFile()) return result(check, false, "Chromium executable is unavailable.");
-        accessSync(executable, constants.R_OK | constants.X_OK);
-      } catch {
-        return result(check, false, "Chromium executable is unavailable.");
-      }
-      if (!input.config.features.duoWebAuthn) return result(check, true, "Chromium is installed; Fast Duo is disabled in the retained settings.");
-      try {
-        const manifest = join(input.config.paths.duoExtensionDir, "workflow-manifest.json");
-        if (!statSync(manifest).isFile()) return result(check, false, "Duo extension manifest is unavailable.");
-        accessSync(manifest, constants.R_OK);
-      } catch {
-        return result(check, false, "Duo extension manifest is unavailable.");
-      }
-      return result(check, true, "Chromium and the Duo extension are installed.");
-    };
+    if (check === "browser.assets") inspect = () => inspectBrowser(input, check);
     if (check === "browser.duo-key") inspect = () => {
       if (!input.config.features.duoWebAuthn) return result(check, true, "Fast Duo is disabled in the retained settings.");
       const readiness = readDuoKeyReadiness(input.duo);

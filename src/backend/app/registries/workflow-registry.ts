@@ -1,41 +1,19 @@
 import { FingerprintSchema, type Fingerprint } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-
 import { readFileSync } from "node:fs";
-import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { PendingImplBindingsSchema } from "../../../workflow-kit/validation/impl-bindings.js";
 import type { PendingImplBindings } from "../../../workflow-kit/validation/impl-bindings.js";
-import {
-  auditWorkflowCodes,
-  auditWorkflowModuleBindings,
-  auditWorkflowModuleRoles,
-  intakeProjectionRegistry,
-  workflowCodeRegistry,
-  workflowDefinitionRegistry,
-  workflowRoleRegistry,
-} from "../../../workflow-kit/validation/workflow-module-audit.js";
+import { auditWorkflowCodes, auditWorkflowModuleBindings, auditWorkflowModuleRoles, intakeProjectionRegistry, workflowCodeRegistry, workflowDefinitionRegistry, workflowRoleRegistry } from "../../../workflow-kit/validation/workflow-module-audit.js";
 import { taskStoreRegistry } from "./task-registry.js";
-import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { createWorkflowDescriptorRegistry } from "../../../workflows/registry.js";
 
-declare const RELAY_WORKFLOW_FINGERPRINTS: Readonly<Record<string, string>> | undefined;
-const BUILT_FINGERPRINTS = typeof RELAY_WORKFLOW_FINGERPRINTS === "undefined" ? undefined : RELAY_WORKFLOW_FINGERPRINTS;
+import { WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES } from "./workflow-bindings.js";
 
-function builtIdentity(definition: AnyWorkflowDefinition): PrecomputedWorkflowIdentity | undefined {
-  if (BUILT_FINGERPRINTS === undefined) return undefined;
-  const id = String(definition.id);
-  if (!Object.hasOwn(BUILT_FINGERPRINTS, id)) throw new Error(`relay-workflow-fingerprint-unbuilt: ${id}`);
-  return { contractFingerprint: FingerprintSchema.parse(BUILT_FINGERPRINTS[id]) };
-}
+export * from "./workflow-bindings.js";
 
-export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): WorkflowModule {
-  return composeWorkflowModule(compileWorkflow(definition, builtIdentity(definition)), taskStoreRegistry.stores);
-}
-
-export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]
-  .map(({ definition }) => composeRegisteredWorkflow(definition)));
-export const CHILD_ONLY_WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(CHILD_ONLY_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
 export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
   publicEntries: readonly PublicModule[],
   childOnlyEntries: readonly WorkflowModule[],
@@ -73,22 +51,25 @@ export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
 const registry = createWorkflowRegistry(WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES);
 export const workflowModuleOf = registry.moduleOf;
 
-export function workflowQueueCapabilities(workflowId: string): Readonly<{
-  sessionItemScope?: boolean;
-  groupedBatchLayout?: boolean;
-  retryBatchMembers?: boolean;
-}> | undefined {
-  const registration = WORKFLOW_REGISTRATIONS.find(({ definition }) => String(definition.id) === workflowId);
-  return registration !== undefined && "queueCapabilities" in registration ? registration.queueCapabilities : undefined;
-}
-
 export const childWorkflowModuleOf = registry.childModuleOf;
 
 export const DESCRIPTORS: readonly AnyWorkflowDescriptor[] = registry.descriptors;
-export const READABLE_WORKFLOW_MODULES = Object.freeze([...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES]);
 
 export const SERVER_REGISTRY = registry.publicRegistry;
 
+export const WORKFLOW_DEFINITIONS = workflowDefinitionRegistry(WORKFLOW_MODULES);
+
+export const INTAKE_PROJECTIONS = intakeProjectionRegistry(WORKFLOW_MODULES);
+
+export const WORKFLOW_ROLES = workflowRoleRegistry(WORKFLOW_MODULES);
+
+export const WORKFLOW_IDS_BY_CODE = workflowCodeRegistry(DESCRIPTORS);
+
+export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint {
+  return FingerprintSchema.parse(
+    sha256Hex(`hrauto:descriptor-set:v1\0${[...fingerprints].sort().join("\n")}`),
+  );
+}
 
 export const PENDING_IMPL_BINDINGS_PATH = "src/backend/app/registries/pending-impl-bindings.json";
 
@@ -104,16 +85,6 @@ export function boundTaskIds(): readonly string[] {
   return Object.freeze(taskStoreRegistry.stores.flatMap((store) =>
     Object.values(store.tasks).map((task) => task.contract.id)));
 }
-
-export const WORKFLOW_DEFINITIONS = workflowDefinitionRegistry(WORKFLOW_MODULES);
-
-
-export const INTAKE_PROJECTIONS = intakeProjectionRegistry(WORKFLOW_MODULES);
-
-export const WORKFLOW_ROLES = workflowRoleRegistry(WORKFLOW_MODULES);
-
-export const WORKFLOW_IDS_BY_CODE = workflowCodeRegistry(DESCRIPTORS);
-
 
 export function auditImplBindings(bindings: PendingImplBindings): readonly string[] {
   const allModules = [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES];
@@ -153,12 +124,3 @@ export function auditImplBindings(bindings: PendingImplBindings): readonly strin
   }
   return violations;
 }
-
-export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint {
-  return FingerprintSchema.parse(
-    sha256Hex(`hrauto:descriptor-set:v1\0${[...fingerprints].sort().join("\n")}`),
-  );
-}
-
-export const DASHBOARD_CATALOG_MODULES = Object.freeze(READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module)
-  || module.descriptor.capabilities?.review === true));

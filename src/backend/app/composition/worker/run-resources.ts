@@ -47,7 +47,7 @@ const duoLoadDiagnosticWorkflows = Object.freeze(WORKFLOW_REGISTRATIONS
   .filter(registration => "duoLoadDiagnostics" in registration && registration.duoLoadDiagnostics === true)
   .map(({ definition }) => definition.id));
 
-export function createRunResourcesFactory(input:Readonly<{
+type ResourcesInput = Readonly<{
  preflight?:RuntimePreflight;
  duo?:DuoSigningSource;
  nominatim:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["geocode.nominatim"]> & { stop():Promise<void> };
@@ -64,13 +64,10 @@ export function createRunResourcesFactory(input:Readonly<{
  assertBrowserRoot:(root:string)=>void;
  createSessionFactory?:(profileAuthority:BrowserProfileAuthority)=>WorkerBrowserSessionFactory;
  onDebug?:(category:"session"|"duo",workerId:WorkerId,event:Pick<DebugEvent,"phase"|"correlationId">&Partial<Pick<DebugEvent,"code"|"durationMs"|"pinned"|"message"|"stack"|"reason">>)=>void;
-}>) {
- if(input.sessionFactory!==undefined&&input.createSessionFactory!==undefined)throw new Error("browser-session-factory-owner-conflict");
- const profiles=createBrowserProfileAuthority(input);
- const resolveDescriptor=input.resolveDescriptor??registeredWorkerDescriptor;
- const runWorkbooks=createRunWorkbookService({database:input.database,clock:input.clock,resolveDescriptor});
- const nominatim=input.nominatim;
- const compose=(config:Config)=>{
+}>;
+
+function baselineComposer(input: ResourcesInput, profiles: BrowserProfileAuthority) {
+ return (config:Config)=>{
   input.assertBrowserRoot(config.paths.browserProfileRoot);
   const composeCeremony=()=>composeDuoCeremonyGateFactory({config,...(input.duo===undefined?{}:{duo:input.duo}),leases:input.authority.duoCeremonyLeases,clock:input.clock,scheduler:input.scheduler,
    ...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("duo",workerId,event)})});
@@ -82,10 +79,19 @@ export function createRunResourcesFactory(input:Readonly<{
    duoCeremony,
    taskDeadlineMs:config.timeouts.taskMs,sessionAcquireMs:config.timeouts.sessionAcquireMs,
    defaultBrowserMode:config.browser.headless?"headless":"headed",
-   providers:{adapters:Object.freeze({"ocr.extract":input.ocr,"geocode.census":createCensusGeocodeAdapter({clock:input.clock}),"geocode.nominatim":nominatim}),
+   providers:{adapters:Object.freeze({"ocr.extract":input.ocr,"geocode.census":createCensusGeocodeAdapter({clock:input.clock}),"geocode.nominatim":input.nominatim}),
     configSnapshots:input.authority.configSnapshots,idFactory:{next:()=>input.ids.uuid()}},
   });
  };
+}
+
+export function createRunResourcesFactory(input: ResourcesInput) {
+ if(input.sessionFactory!==undefined&&input.createSessionFactory!==undefined)throw new Error("browser-session-factory-owner-conflict");
+ const profiles=createBrowserProfileAuthority(input);
+ const resolveDescriptor=input.resolveDescriptor??registeredWorkerDescriptor;
+ const runWorkbooks=createRunWorkbookService({database:input.database,clock:input.clock,resolveDescriptor});
+ const nominatim=input.nominatim;
+ const compose=baselineComposer(input, profiles);
  let cachedBaseline:{fingerprint:string;resources:ReturnType<typeof compose>}|undefined;
  return Object.freeze({
   baseline:compose,
