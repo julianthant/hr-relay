@@ -10,7 +10,7 @@ import { createSettingsApplicationExecutor } from "../../../../../src/backend/ru
 import { readSettings } from "../../../../../src/backend/runtime/settings/settings-runtime.js";
 
 import { readFile } from "node:fs/promises";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import { extname, join, normalize } from "node:path";
 import { launchHarness } from "../../../fixtures/run-launch-fixtures.js";
@@ -60,7 +60,9 @@ export async function startSeparationsStartServer() {
   catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
 }
 
-async function serveLaunchAuthority<Source>(h: Awaited<ReturnType<typeof launchHarness>>, source: Source, catalog: FrontendBootstrapWire | undefined, held: { harness: Awaited<ReturnType<typeof launchHarness>>; primary?: unknown; server?: ReturnType<typeof createServer> }) {
+type LaunchHarness = Awaited<ReturnType<typeof launchHarness>>;
+
+function launchDashboard(h: LaunchHarness, catalog: FrontendBootstrapWire | undefined) {
   const stateRoot = h.profile.stateRoot;
   const database = h.database; const descriptorHash = catalog?.descriptorHash ?? descriptorSetHash([h.descriptor.contractFingerprint]);
   const day = h.clock.now().toISOString().slice(0, 10);
@@ -98,21 +100,24 @@ async function serveLaunchAuthority<Source>(h: Awaited<ReturnType<typeof launchH
         inputRun: h.descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...h.descriptor.requiredWorkbookFields] } }],
   });
   const fixtures = createFixtureBff({ profile: { bootstrap, descriptorHash, day: snapshot() } });
+  return { stateRoot, day, descriptorHash, projection, snapshot, fixtures };
+}
+
+async function launchRequest(req: IncomingMessage, url: URL) {
+  const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : new Uint8Array(Buffer.concat(chunks));
+  return new Request(url, { method: req.method, headers: Object.fromEntries(Object.entries(req.headers)
+    .filter((entry): entry is [string, string] => typeof entry[1] === "string")), ...(body === undefined ? {} : { body }) });
+}
+
+function launchServer(h: LaunchHarness, dashboard: ReturnType<typeof launchDashboard>) {
+  const { descriptorHash, projection, snapshot, fixtures } = dashboard;
   const streams = new Set<ServerResponse>();
   const commands: unknown[] = []; let loseNextResponse = false;
   const encode = (input: unknown) => `data: ${JSON.stringify(DashboardStreamEnvelopeSchema.parse(input))}\n\n`;
   function publish() {
     const payload = snapshot(); const value = encode({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: projection.cursor(), payload });
     for (const stream of streams) stream.write(value);
-  }
-  const settings = createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value,
-    hostConfigFacts({ HRAUTO_HOST_PRIMARY_DISPLAY: "2560x1440" }), h.clock, { stateRoot, artifactRoot: h.profile.admission.artifactRoot }), boundProfileCredentials(h.profile.admission));
-  function saveSettings(patch: SettingsPatch) {
-    return executeSettingsCommand({ authority: h.database, clock: h.clock, ids: h.ids, settings }, {
-      commandId: h.ids.uuid(), family: "settings", type: "apply-settings", requestedAt: h.clock.now().toISOString(),
-      requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: readSettings(h.database.authority).revision },
-      payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
-    });
   }
   const server = createServer((req, res) => {
     void (async () => {
@@ -125,10 +130,7 @@ async function serveLaunchAuthority<Source>(h: Awaited<ReturnType<typeof launchH
       }
       if (url.pathname === "/api/v1/dashboard") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(snapshot())); return; }
       if (url.pathname.startsWith("/api/")) {
-        const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
-        const body = req.method === "GET" || req.method === "HEAD" ? undefined : new Uint8Array(Buffer.concat(chunks));
-        const request = new Request(url, { method: req.method, headers: Object.fromEntries(Object.entries(req.headers)
-          .filter((entry): entry is [string, string] => typeof entry[1] === "string")), ...(body === undefined ? {} : { body }) });
+        const request = await launchRequest(req, url);
         const launch = /^\/api\/v1\/(?:commands|start-plans|rerun-warnings|runs\/[^/]+(?:\/[^/]+)?)$/u.test(url.pathname);
         if (url.pathname === "/api/v1/commands") commands.push(await request.clone().json());
         const response = await (launch ? h.app : fixtures.app).fetch(request);
@@ -143,12 +145,28 @@ async function serveLaunchAuthority<Source>(h: Awaited<ReturnType<typeof launchH
       res.writeHead(200, { "content-type": types[extname(target)] ?? "application/octet-stream" }).end(await readFile(target));
     })().catch((error: unknown) => { if (res.headersSent) res.destroy(); else res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: String(error) })); });
   });
+  return { server, streams, commands, publish, loseResponse: () => { loseNextResponse = true; } };
+}
+
+async function serveLaunchAuthority<Source>(h: LaunchHarness, source: Source, catalog: FrontendBootstrapWire | undefined, held: { harness: LaunchHarness; primary?: unknown; server?: ReturnType<typeof createServer> }) {
+  const dashboard = launchDashboard(h, catalog);
+  const { stateRoot, day, descriptorHash, projection, snapshot } = dashboard;
+  const settings = createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value,
+    hostConfigFacts({ HRAUTO_HOST_PRIMARY_DISPLAY: "2560x1440" }), h.clock, { stateRoot, artifactRoot: h.profile.admission.artifactRoot }), boundProfileCredentials(h.profile.admission));
+  function saveSettings(patch: SettingsPatch) {
+    return executeSettingsCommand({ authority: h.database, clock: h.clock, ids: h.ids, settings }, {
+      commandId: h.ids.uuid(), family: "settings", type: "apply-settings", requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: readSettings(h.database.authority).revision },
+      payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+    });
+  }
+  const { server, streams, commands, publish, loseResponse } = launchServer(h, dashboard);
   held.server = server;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); if (address === null || typeof address === "string") throw new Error("launch server failed to bind");
   let closePromise: Promise<void> | undefined;
   return { h, source, day, descriptorHash, projection, snapshot, commands, publish, saveSettings, baseUrl: `http://127.0.0.1:${address.port}`,
-    loseResponse: () => { loseNextResponse = true; },
+    loseResponse,
     async close() {
       if (closePromise !== undefined) return closePromise;
       closePromise = (async () => {

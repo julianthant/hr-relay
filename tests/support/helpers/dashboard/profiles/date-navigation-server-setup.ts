@@ -7,6 +7,14 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../synthetic-storage-admission.js";
 
+function daySnapshot(block: string) {
+  const data = block.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
+  if (!data) return undefined;
+  const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(data));
+  if (envelope.type === "snapshot" && envelope.topic === "dashboard-day") return envelope.payload;
+  return undefined;
+}
+
 export function createDateNavigationServerSetup() {
   const DATE_HISTORY = ["2024-12-31", "2025-01-02", "2026-06-15", "2026-07-01", "2026-07-30"] as const;
 
@@ -51,10 +59,8 @@ export function createDateNavigationServerSetup() {
         let end: number;
         while ((end = buffered.indexOf("\n\n")) >= 0) {
           const block = buffered.slice(0, end); buffered = buffered.slice(end + 2);
-          const data = block.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
-          if (!data) continue;
-          const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(data));
-          if (envelope.type === "snapshot" && envelope.topic === "dashboard-day") return envelope.payload;
+          const snapshot = daySnapshot(block);
+          if (snapshot !== undefined) return snapshot;
         }
       }
     } finally { await reader.cancel(); }

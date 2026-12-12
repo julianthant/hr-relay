@@ -27,7 +27,6 @@ import { projectFailureDisplay } from "../../../src/models/dashboard/failure-dis
 import { ErrorCodeSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 
-// The served shape of a run that failed in its first step: every planned step is served pending, only the failure is recorded.
 const RUN = "00000000-0000-4000-8000-000000000024";
 const AT = "2026-08-03T10:58:45.000Z";
 const FAILURE = "00000000-0000-4000-8000-0000000000f3";
@@ -72,13 +71,11 @@ function servedClient(hold?: () => Promise<void>, failed = failure()): Dashboard
   return client;
 }
 
-/** A command binding whose day state streams run panels into its own row store. */
-/** The writers behind the stores the fixtures hand out, so a test can stream a panel into the store a binding reads. */
 const writers = new WeakMap<RowStore, RowStoreWriter>();
 function openStore(): RowStoreWriter { const writer = createRowStore(); writers.set(writer, writer); return writer; }
 function serveRows(rows: RowStore, client: Parameters<typeof serveRunPanel>[1], runId: string, panel?: RunPanel) {
   const writer = writers.get(rows); assert.ok(writer, "the binding's row store was not made by the fixture");
-  return serveRunPanel(writer, client, runId, panel);
+  return serveRunPanel(writer, client, runId, { panel });
 }
 function commandBindingFixture(client: DashboardClient) {
   const bootstrap = FrontendBootstrapWireSchema.parse({ ...FIXTURE_BOOTSTRAP, serverClock: { ...FIXTURE_BOOTSTRAP.serverClock, now: NOW, zone: "America/Los_Angeles" } });
@@ -97,7 +94,6 @@ function commandBindingFixture(client: DashboardClient) {
 let root: Root | undefined;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0)); vi.stubGlobal("cancelAnimationFrame", clearTimeout); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.unstubAllGlobals(); });
-// LogActionButton's Tooltip needs the app's provider; the bare renders here have none.
 const TipClient = (props: ComponentProps<typeof DashboardClientProvider>) => createElement(TooltipProvider, null, createElement(DashboardClientProvider, props));
 async function mount(element: ReturnType<typeof createElement>) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root?.render(element)); }
 
@@ -111,7 +107,6 @@ describe("Logs of a run that failed in its first step", () => {
     function Probe({ selection }: { selection: LogSelection }) { state = useRunWiring(client, selection, h.binding); return null; }
     await mount(createElement(Probe, { selection: { row: failedRow(), workflowLabel: "Onboarding" } }));
     assert.equal(state?.state, "loaded");
-    // Each dashboard-day frame parses a fresh, equal row.
     for (let frame = 0; frame < 3; frame++) await act(async () => root?.render(createElement(Probe, { selection: { row: failedRow(), workflowLabel: "Onboarding" } })));
     assert.equal(state?.state, "loaded");
     assert.equal(client.calls, 0);
