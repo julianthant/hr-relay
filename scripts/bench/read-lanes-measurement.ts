@@ -164,37 +164,36 @@ async function openQueue({ resumeKey, FrontendBootstrapWireSchema }: Dependencie
 
 type Queue = Awaited<ReturnType<typeof openQueue>>;
 
-function settingChange(deps: Dependencies, page: Queue) {
+type SettingState = { current: Queue["soundValue"]; revision: number };
+
+async function changeSetting(deps: Dependencies, page: Queue, state: SettingState) {
   const { SettingsPatchSchema, SettingsCommandRequestSchema, deriveSettingsPatchFingerprint, CommandResultSchema } = deps;
-  const { queue, session, bootstrap, sound, settingsDocument, soundValue } = page;
-  let current = soundValue, revision = settingsDocument.revision;
-  const changeSetting = async () => {
-    const next = current === "default" ? "none" : "default";
-    const patch = SettingsPatchSchema.parse({ [sound]: { set: next } });
-    const command = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: systemClock.now().toISOString(),
-      requestedBy: bootstrap.actor.id, source: "settings-surface", family: "settings", type: "apply-settings",
-      target: { expectedRevision: revision }, payload: { settingsSchemaHash: settingsDocument.settingsSchemaHash,
-        patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
-    const { start, end, payload } = await queue.evaluate(async ({ command, token, timeout }) => {
-      const started: unknown = Reflect.get(window, "relayG4WorkStart");
-      if (!(started instanceof Promise)) throw new Error("read-lanes-g4-work-start-missing");
-      await started;
-      const start = performance.timeOrigin + performance.now();
-      const response = await fetch("/api/v1/commands", { method: "POST", body: JSON.stringify(command),
-        headers: { "content-type": "application/json", "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
-      if (!response.ok) throw new Error(`read-lanes-g4-settings-http-${String(response.status)}`);
-      const payload: unknown = await response.json();
-      return { start, end: performance.timeOrigin + performance.now(), payload };
-    }, { command, token: session, timeout: G4_TIMEOUT_MS });
-    const result = CommandResultSchema.parse(payload);
-    if (result.state !== "applied" || result.commandId !== command.commandId || result.settingsRevision !== revision + 1) {
-      throw new Error("read-lanes-g4-settings-save-failed");
-    }
-    revision = result.settingsRevision;
-    current = next;
-    return { start, end };
-  };
-  return changeSetting;
+  const { queue, session, bootstrap, sound, settingsDocument } = page;
+  const { current, revision } = state;
+  const next = current === "default" ? "none" : "default";
+  const patch = SettingsPatchSchema.parse({ [sound]: { set: next } });
+  const command = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: systemClock.now().toISOString(),
+    requestedBy: bootstrap.actor.id, source: "settings-surface", family: "settings", type: "apply-settings",
+    target: { expectedRevision: revision }, payload: { settingsSchemaHash: settingsDocument.settingsSchemaHash,
+      patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
+  const { start, end, payload } = await queue.evaluate(async ({ command, token, timeout }) => {
+    const started: unknown = Reflect.get(window, "relayG4WorkStart");
+    if (!(started instanceof Promise)) throw new Error("read-lanes-g4-work-start-missing");
+    await started;
+    const start = performance.timeOrigin + performance.now();
+    const response = await fetch("/api/v1/commands", { method: "POST", body: JSON.stringify(command),
+      headers: { "content-type": "application/json", "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
+    if (!response.ok) throw new Error(`read-lanes-g4-settings-http-${String(response.status)}`);
+    const payload: unknown = await response.json();
+    return { start, end: performance.timeOrigin + performance.now(), payload };
+  }, { command, token: session, timeout: G4_TIMEOUT_MS });
+  const result = CommandResultSchema.parse(payload);
+  if (result.state !== "applied" || result.commandId !== command.commandId || result.settingsRevision !== revision + 1) {
+    throw new Error("read-lanes-g4-settings-save-failed");
+  }
+  state.revision = result.settingsRevision;
+  state.current = next;
+  return { start, end };
 }
 
 async function restoreSetting({ SettingsPatchSchema, deriveSettingsPatchFingerprint }: Dependencies, page: Queue) {
@@ -218,7 +217,7 @@ async function collectSamples({ deps, input, startLoad, receive, page }: {
 }) {
   const { queue, session, readyQueueRow } = page;
   const { snapshot, workload } = companionReads(queue, session, input.query, deps);
-  const changeSetting = settingChange(deps, page);
+  const setting = { current: page.soundValue, revision: page.settingsDocument.revision };
   type Snapshot = Awaited<ReturnType<typeof snapshot>>;
   const baseline: Span[] = [], uncontendedSse: Snapshot[] = [];
   const contention: { click: Span; search: Span; calendar: Span; settings: Span; sse: Snapshot }[] = [];
@@ -232,7 +231,7 @@ async function collectSamples({ deps, input, startLoad, receive, page }: {
     for (let index = 0; index < G4_SAMPLES; index++) {
       const day = input.days[index % 2 === 0 ? 1 : 0];
       const clickDayNow = await clickDay(queue, day, readyQueueRow);
-      const [click, companions, sse, changed] = await Promise.allSettled([clickDayNow(), workload(day), snapshot(day, true), changeSetting()]);
+      const [click, companions, sse, changed] = await Promise.allSettled([clickDayNow(), workload(day), snapshot(day, true), changeSetting(deps, page, setting)]);
       if (click.status !== "fulfilled" || companions.status !== "fulfilled" || sse.status !== "fulfilled" || changed.status !== "fulfilled") {
         const failed = Object.entries({ click, companions, sse, changed }).flatMap(([name, result]) =>
           result.status === "rejected" ? [new Error(name, { cause: result.reason })] : []);

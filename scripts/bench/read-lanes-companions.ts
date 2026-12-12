@@ -16,17 +16,19 @@ export async function clickDay(queue: Page, day: string, readyQueueRow: string) 
   const label = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
   const cell = calendar.getByRole("button", { name: new RegExp(label, "u") });
   await cell.evaluate(armG4QueueClick, { day, readySelector: readyQueueRow, timeout: G4_TIMEOUT_MS });
-  return async () => {
-    const stream = queue.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.pathname === "/events/v1" && url.searchParams.get("topics") === `dashboard-day:${day}`;
-    });
-    await cell.click();
-    if (!(await stream).ok()) throw new Error("read-lanes-g4-queue-stream-http");
-    await queue.waitForURL(url => url.searchParams.get("day") === day);
-    await queue.locator(readyQueueRow).first().waitFor();
-    return queue.evaluate(readG4QueueClick);
-  };
+  return () => measureClick(queue, cell, day, readyQueueRow);
+}
+
+async function measureClick(queue: Page, cell: import("playwright").Locator, day: string, readyQueueRow: string) {
+  const stream = queue.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/events/v1" && url.searchParams.get("topics") === `dashboard-day:${day}`;
+  });
+  await cell.click();
+  if (!(await stream).ok()) throw new Error("read-lanes-g4-queue-stream-http");
+  await queue.waitForURL(url => url.searchParams.get("day") === day);
+  await queue.locator(readyQueueRow).first().waitFor();
+  return queue.evaluate(readG4QueueClick);
 }
 
 type PageRead = { path: string; token: string; stream: boolean; contended: boolean; timeout: number };
@@ -80,30 +82,40 @@ async function readInPage({ path, token, stream, contended, timeout }: PageRead)
   return frames.snapshot();
 }
 
-export function companionReads(queue: Page, session: string, query: string, schemas: {
+type CompanionSchemas = {
   DashboardStreamEnvelopeSchema: typeof import("../../src/models/dashboard/subscription.js").DashboardStreamEnvelopeSchema;
   CalendarWireSchema: typeof import("../../src/models/dashboard/calendar.js").CalendarWireSchema;
   CrossDateSearchPageSchema: typeof import("../../src/models/dashboard/search.js").CrossDateSearchPageSchema;
-}) {
-  const { DashboardStreamEnvelopeSchema, CalendarWireSchema, CrossDateSearchPageSchema } = schemas;
-  const read = (path: string, stream = false, contended = false) =>
-    queue.evaluate(readInPage, { path, token: session, stream, contended, timeout: G4_TIMEOUT_MS });
-  const snapshot = async (day: string, contended = false) => {
-    const result = await read(`/events/v1?topics=dashboard-day:${day}`, true, contended);
-    const envelope = DashboardStreamEnvelopeSchema.parse(result.payload);
-    if (envelope.type !== "snapshot" || envelope.payload.day !== day || envelope.payload.queueSurfaces.length === 0) {
-      throw new Error("read-lanes-g4-empty-or-mismatched-snapshot");
-    }
-    return { start: result.start, end: result.end, firstFrameMs: z.number().nonnegative().parse("firstFrameMs" in result ? result.firstFrameMs : undefined) };
-  };
-  const workload = async (day: string) => {
-    const [found, calendarRead] = await Promise.all([
-      read(`/api/v1/search?${new URLSearchParams({ q: query })}`, false, true),
-      read(`/api/v1/calendar?${new URLSearchParams({ month: day.slice(0, 7), day })}`, false, true),
-    ]);
-    if (CrossDateSearchPageSchema.parse(found.payload).results.length === 0
-      || CalendarWireSchema.parse(calendarRead.payload).day !== day) throw new Error("read-lanes-g4-empty-or-mismatched-search");
-    return { search: { start: found.start, end: found.end }, calendar: { start: calendarRead.start, end: calendarRead.end } };
-  };
-  return { snapshot, workload };
+};
+
+type Companions = { queue: Page; session: string; query: string; schemas: CompanionSchemas };
+
+function read({ queue, session }: Companions, path: string, stream: boolean, contended: boolean) {
+  return queue.evaluate(readInPage, { path, token: session, stream, contended, timeout: G4_TIMEOUT_MS });
+}
+
+async function snapshot(source: Companions, day: string, contended = false) {
+  const { DashboardStreamEnvelopeSchema } = source.schemas;
+  const result = await read(source, `/events/v1?topics=dashboard-day:${day}`, true, contended);
+  const envelope = DashboardStreamEnvelopeSchema.parse(result.payload);
+  if (envelope.type !== "snapshot" || envelope.payload.day !== day || envelope.payload.queueSurfaces.length === 0) {
+    throw new Error("read-lanes-g4-empty-or-mismatched-snapshot");
+  }
+  return { start: result.start, end: result.end, firstFrameMs: z.number().nonnegative().parse("firstFrameMs" in result ? result.firstFrameMs : undefined) };
+}
+
+async function workload(source: Companions, day: string) {
+  const { query, schemas: { CalendarWireSchema, CrossDateSearchPageSchema } } = source;
+  const [found, calendarRead] = await Promise.all([
+    read(source, `/api/v1/search?${new URLSearchParams({ q: query })}`, false, true),
+    read(source, `/api/v1/calendar?${new URLSearchParams({ month: day.slice(0, 7), day })}`, false, true),
+  ]);
+  if (CrossDateSearchPageSchema.parse(found.payload).results.length === 0
+    || CalendarWireSchema.parse(calendarRead.payload).day !== day) throw new Error("read-lanes-g4-empty-or-mismatched-search");
+  return { search: { start: found.start, end: found.end }, calendar: { start: calendarRead.start, end: calendarRead.end } };
+}
+
+export function companionReads(queue: Page, session: string, query: string, schemas: CompanionSchemas) {
+  const source = { queue, session, query, schemas };
+  return { snapshot: snapshot.bind(undefined, source), workload: workload.bind(undefined, source) };
 }

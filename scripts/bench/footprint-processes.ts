@@ -165,25 +165,28 @@ async function measure(rows: Classified[], signal: AbortSignal): Promise<Measure
   return rows.map(row => ({ ...row, privateBytes: z.int().nonnegative().parse(charges.get(row.pid)) }));
 }
 
-export function processSampler(pid: number, dashboardDirectory: string, workspace: string, assertWindow: () => void) {
-  const sample = async (checkpoint: Sample["checkpoint"], signal: AbortSignal): Promise<Sample> => {
-    signal.throwIfAborted();
-    assertWindow();
-    const inventory = await processes(pid, dashboardDirectory, workspace, signal);
-    if (inventory.some(row => row.role.startsWith("workflow Chromium"))) throw new Error("footprint-unexpected-workflow-browser");
-    const load = loadavg();
-    const [measured] = await Promise.allSettled([measure(inventory, signal)]);
-    const after = await processes(pid, dashboardDirectory, workspace, signal);
-    const changes = inventoryChanges(inventory, after);
-    if (changes.length > 0) throw new UnstableProcessSampleError(changes.join(", "));
-    if (measured.status === "rejected") throw measured.reason;
-    assertWindow();
-    return { checkpoint, processes: measured.value, load };
-  };
-  return sample;
+type SampleSource = { pid: number; dashboardDirectory: string; workspace: string; assertWindow: () => void };
+type Sampler = (checkpoint: Sample["checkpoint"], signal: AbortSignal) => Promise<Sample>;
+
+export function processSampler(pid: number, dashboardDirectory: string, workspace: string, assertWindow: () => void): Sampler {
+  return sampleProcesses.bind(undefined, { pid, dashboardDirectory, workspace, assertWindow });
 }
 
-type Sampler = ReturnType<typeof processSampler>;
+async function sampleProcesses({ pid, dashboardDirectory, workspace, assertWindow }: SampleSource,
+  checkpoint: Sample["checkpoint"], signal: AbortSignal): Promise<Sample> {
+  signal.throwIfAborted();
+  assertWindow();
+  const inventory = await processes(pid, dashboardDirectory, workspace, signal);
+  if (inventory.some(row => row.role.startsWith("workflow Chromium"))) throw new Error("footprint-unexpected-workflow-browser");
+  const load = loadavg();
+  const [measured] = await Promise.allSettled([measure(inventory, signal)]);
+  const after = await processes(pid, dashboardDirectory, workspace, signal);
+  const changes = inventoryChanges(inventory, after);
+  if (changes.length > 0) throw new UnstableProcessSampleError(changes.join(", "));
+  if (measured.status === "rejected") throw measured.reason;
+  assertWindow();
+  return { checkpoint, processes: measured.value, load };
+}
 
 export async function idleSample(sample: Sampler, readyAt: number, active: AbortSignal): Promise<Sample> {
   const idleAt = readyAt + initialIdleMs;

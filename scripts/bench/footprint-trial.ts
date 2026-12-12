@@ -110,29 +110,32 @@ function startBackend({ workspace, builtServe, entry, signal, retainClone }: Tri
   const stopped = new AbortController();
   void closed.then(() => stopped.abort(new Error("footprint-backend-exited")));
   const active = AbortSignal.any([signal, stopped.signal]);
-  let browser: OwnedBrowserProcess | undefined;
-  const dashboardDirectory = join(workspace, "dashboard-browser");
-  const shutdown = async () => {
-    startup.removeEventListener("abort", expire);
-    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill("SIGTERM");
-    const browserClosed = browser === undefined || await browser.stop(timeoutMs, true).then(() => true, () => false);
-    const wait = new AbortController();
-    const backendClosed = await Promise.race([closed, delay(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs, false, { signal: wait.signal })]);
-    wait.abort();
-    if (!browserClosed || !backendClosed && child.pid !== undefined) {
-      retainClone();
-      throw new Error(!browserClosed ? "footprint-dashboard-Chromium-closure-unproved" : "footprint-backend-clean-shutdown-unproved");
-    }
-  };
-  async function listen() {
-    const port = await Promise.race([ready.promise, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })]);
-    startup.removeEventListener("abort", expire);
-    const backendReadyMs = systemClock.monotonicMs() - start;
-    const pid = z.int().positive().parse(child.pid);
-    const origin = `http://127.0.0.1:${String(port)}`;
-    return { backendReadyMs, pid, origin };
+  return { child, ready, closed, startup, expire, startLoad, start, active, retainClone, SHUTDOWN_BACKUP_WAIT_MS,
+    dashboardDirectory: join(workspace, "dashboard-browser") };
+}
+
+type Backend = ReturnType<typeof startBackend> & { browser?: OwnedBrowserProcess };
+
+async function shutdown({ startup, expire, child, browser, closed, SHUTDOWN_BACKUP_WAIT_MS, retainClone }: Backend) {
+  startup.removeEventListener("abort", expire);
+  if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill("SIGTERM");
+  const browserClosed = browser === undefined || await browser.stop(timeoutMs, true).then(() => true, () => false);
+  const wait = new AbortController();
+  const backendClosed = await Promise.race([closed, delay(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs, false, { signal: wait.signal })]);
+  wait.abort();
+  if (!browserClosed || !backendClosed && child.pid !== undefined) {
+    retainClone();
+    throw new Error(!browserClosed ? "footprint-dashboard-Chromium-closure-unproved" : "footprint-backend-clean-shutdown-unproved");
   }
-  return { startLoad, start, active, dashboardDirectory, shutdown, listen, own: (owned: OwnedBrowserProcess) => { browser = owned; } };
+}
+
+async function listen({ ready, closed, startup, expire, start, child }: Backend) {
+  const port = await Promise.race([ready.promise, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })]);
+  startup.removeEventListener("abort", expire);
+  const backendReadyMs = systemClock.monotonicMs() - start;
+  const pid = z.int().positive().parse(child.pid);
+  const origin = `http://127.0.0.1:${String(port)}`;
+  return { backendReadyMs, pid, origin };
 }
 
 async function signIn({ createDashboardClient, credentials }: TrialDependencies, origin: string, active: AbortSignal, profileId: string) {
@@ -153,8 +156,6 @@ async function signIn({ createDashboardClient, credentials }: TrialDependencies,
   return proof;
 }
 
-type Backend = ReturnType<typeof startBackend>;
-
 async function openWindow(deps: TrialDependencies, backend: Backend, origin: string, { profileId, logTarget }: TrialOptions) {
   const { DEFAULT_BROWSER_LAUNCHER, resumeKey, FrontendBootstrapWireSchema } = deps;
   const { dashboardDirectory, active, start } = backend;
@@ -162,7 +163,7 @@ async function openWindow(deps: TrialDependencies, backend: Backend, origin: str
   const context = await DEFAULT_BROWSER_LAUNCHER.launch({
     profileDirectory: dashboardDirectory, headless: false, nativeOnly: true,
     extensionDirectory: "", acceptDownloads: false, downloadsPath: dashboardDirectory,
-    viewport: { width: 1280, height: 800 }, timeoutMs, ownedProcess: backend.own,
+    viewport: { width: 1280, height: 800 }, timeoutMs, ownedProcess: owned => { backend.browser = owned; },
   });
   context.setDefaultTimeout(timeoutMs);
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -187,24 +188,26 @@ async function openWindow(deps: TrialDependencies, backend: Backend, origin: str
   const readyAt = systemClock.monotonicMs();
   const readyMs = readyAt - start;
   process.stderr.write("Dashboard ready; starting the 120-second idle window\n");
-  const assertWindow = () => {
-    if (browserFailure !== undefined) throw new IncompleteTrialError(browserFailure);
-    if (context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
-      throw new IncompleteTrialError("footprint-dashboard-window-lost");
-    }
-  };
-  return { page, readyAt, readyMs, assertWindow };
+  return { page, readyAt, readyMs, context, origin, get failure() { return browserFailure; } };
+}
+
+function assertWindow({ failure, context, page, origin }: Awaited<ReturnType<typeof openWindow>>) {
+  if (failure !== undefined) throw new IncompleteTrialError(failure);
+  if (context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
+    throw new IncompleteTrialError("footprint-dashboard-window-lost");
+  }
 }
 
 export async function trial(options: TrialOptions): Promise<Trial> {
   const deps = await trialDependencies();
   const backend = startBackend(options, deps.SHUTDOWN_BACKUP_WAIT_MS);
-  const { startLoad, active, dashboardDirectory, shutdown } = backend;
+  const { startLoad, active, dashboardDirectory } = backend;
   const { workspace, logTarget } = options;
   try {
-    const { backendReadyMs, pid, origin } = await backend.listen();
-    const { page, readyAt, readyMs, assertWindow } = await openWindow(deps, backend, origin, options);
-    const sample = processSampler(pid, dashboardDirectory, workspace, assertWindow);
+    const { backendReadyMs, pid, origin } = await listen(backend);
+    const dashboard = await openWindow(deps, backend, origin, options);
+    const { page, readyAt, readyMs } = dashboard;
+    const sample = processSampler(pid, dashboardDirectory, workspace, () => assertWindow(dashboard));
     const samples: Sample[] = [];
     try {
       samples.push(await idleSample(sample, readyAt, active));
@@ -221,6 +224,6 @@ export async function trial(options: TrialOptions): Promise<Trial> {
     }
     return { readyMs, backendReadyMs, startLoad, samples };
   } finally {
-    await shutdown();
+    await shutdown(backend);
   }
 }

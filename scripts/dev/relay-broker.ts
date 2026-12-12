@@ -151,28 +151,36 @@ type Control = {
   writeError(message: string): void;
 };
 
+type Broker = { token: string; control: Control; outcome: Promise<StopResult>; sockets: Set<Socket> };
+
+function acceptSocket(broker: Broker, socket: Socket) {
+  const { sockets } = broker;
+  sockets.add(socket);
+  socket.on("close", () => { sockets.delete(socket); });
+  socket.on("error", () => { socket.destroy(); });
+  socket.setTimeout(5000, () => { socket.destroy(new Error("relay-control-request-timeout")); });
+  readFrame(socket, value => handleRequest(broker, socket, value));
+}
+
+function handleRequest({ token, control, outcome }: Broker, socket: Socket, value: unknown) {
+  const destroy = () => { socket.destroy(); };
+  const request = RequestSchema.safeParse(value);
+  if (!request.success || !equalProof(request.data.proof, proof(token, ["relay-control", request.data.action, request.data.nonce]))) {
+    socket.destroy(new Error("relay-control-refused")); return;
+  }
+  socket.setTimeout(0);
+  const { action, nonce } = request.data;
+  if (action === "stop") control.stop();
+  const response: Promise<StopResult> = action === "stop" ? outcome : control.reopen().then(() => ({ type: "relay-window-opened" as const }), error => {
+    const reason = relayFailureReason(error); control.writeError(reason); return { type: "relay-launcher-failed" as const, reason };
+  });
+  void response.then(result => { socket.end(`${JSON.stringify({ nonce, result, proof: proof(token, ["relay-result", action, nonce, result]) })}\n`, destroy); });
+}
+
 function brokerServer(token: string, control: Control, outcome: Promise<StopResult>) {
   const sockets = new Set<Socket>();
-  const server = createServer(socket => {
-    sockets.add(socket);
-    socket.on("close", () => { sockets.delete(socket); });
-    socket.on("error", () => { socket.destroy(); });
-    socket.setTimeout(5000, () => { socket.destroy(new Error("relay-control-request-timeout")); });
-    const destroy = () => { socket.destroy(); };
-    readFrame(socket, value => {
-      const request = RequestSchema.safeParse(value);
-      if (!request.success || !equalProof(request.data.proof, proof(token, ["relay-control", request.data.action, request.data.nonce]))) {
-        socket.destroy(new Error("relay-control-refused")); return;
-      }
-      socket.setTimeout(0);
-      const { action, nonce } = request.data;
-      if (action === "stop") control.stop();
-      const response: Promise<StopResult> = action === "stop" ? outcome : control.reopen().then(() => ({ type: "relay-window-opened" as const }), error => {
-        const reason = relayFailureReason(error); control.writeError(reason); return { type: "relay-launcher-failed" as const, reason };
-      });
-      void response.then(result => { socket.end(`${JSON.stringify({ nonce, result, proof: proof(token, ["relay-result", action, nonce, result]) })}\n`, destroy); });
-    });
-  });
+  const broker = { token, control, outcome, sockets };
+  const server = createServer(socket => acceptSocket(broker, socket));
   server.maxConnections = 16;
   return { sockets, server };
 }
