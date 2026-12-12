@@ -35,6 +35,7 @@ const guarded = new Set([...Array.from(owners.values()).flat(), "mkdtemp", "mkdt
   "cp", "cpSync", "spawnSync", "execSync", "execFile", "startBackend"]);
 
 function member(node: ts.Node): string {
+  if (ts.isStringLiteral(node)) return node.text;
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
   return node.getText();
@@ -54,18 +55,36 @@ function environmentWrite(node: ts.Node, file: string): boolean {
 
 function field(node: ts.Node | undefined, key: string) {
   if (!node || !ts.isObjectLiteralExpression(node)) return undefined;
-  const property = node.properties.find(value => ts.isPropertyAssignment(value) && value.name.getText() === key);
-  return property && ts.isPropertyAssignment(property) ? property.initializer : undefined;
+  return node.properties.find((value): value is ts.PropertyAssignment => ts.isPropertyAssignment(value) && value.name.getText() === key)?.initializer;
 }
 
+const backendArgs = new Map([
+  ["footprint-bench", 'built ? [workspace] : ["--serve", workspace]'],
+  ["read-lanes", '[profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs]'],
+  ["read-lanes-queue-backend", '[profile, "--g4-backend", "A", "--cloned-workspace", workspace]'],
+  ["clone-browser", '["--serve-clone", workspace, ...(probeSocket === undefined ? [] : [probeSocket])]'],
+]);
+
 function isolatedChild(call: ts.CallExpression, file: string): boolean {
-  const env = field(call.arguments[2], "env");
+  const env = objectValue(call.arguments[2], "env");
+  const expected = backendArgs.get(file);
+  if (expected && call.arguments[1]?.getText() !== expected) return false;
   if (file === "clone-browser") return env?.getText() === "benchServeEnvironment(workspace, seeded !== undefined)";
   if (file === "seeded-store") return env?.getText() === "seededStoreBuilderEnvironment()";
-  return env !== undefined && ts.isObjectLiteralExpression(env) && env.properties.length === 3
-    && env.properties[0]?.getText() === "...workerBootstrapEnvironment()"
-    && field(env, "[RUNTIME_PROFILE_ENV]")?.getText() === "profile"
-    && field(env, "[DISPOSABLE_PROFILE_WORKSPACE_ENV]")?.getText() === "workspace";
+  return env?.getText() === "{ ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }";
+}
+
+function unguardedChildImport(node: ts.Node): boolean {
+  if (!ts.isStringLiteral(node) || !["child_process", "node:child_process"].includes(node.text)) return false;
+  const parent = node.parent;
+  if (ts.isImportDeclaration(parent)) {
+    const bindings = parent.importClause?.namedBindings;
+    return !!parent.importClause?.name || !bindings || !ts.isNamedImports(bindings)
+      || bindings.elements.some(item => (item.propertyName ?? item.name).text === "exec");
+  }
+  if (!ts.isCallExpression(parent) || !["import", "require"].includes(parent.expression.getText())) return false;
+  const declaration = ts.isAwaitExpression(parent.parent) ? parent.parent.parent : parent.parent;
+  return !ts.isVariableDeclaration(declaration) || declaration.name.getText() !== "{ spawn }";
 }
 
 function inheritedEnvironment(node: ts.Node, file: string): boolean {
@@ -85,7 +104,7 @@ function directAwait(statement: ts.Statement | undefined) {
 function objectValue(object: ts.Node | undefined, key: string) {
   if (!object || !ts.isObjectLiteralExpression(object)) return undefined;
   if (object.properties.some(p => ts.isSpreadAssignment(p) || (p.name && ts.isComputedPropertyName(p.name)))) return undefined;
-  const matches = object.properties.filter(p => p.name?.getText() === key);
+  const matches = object.properties.filter(p => p.name && member(p.name) === key);
   const value = matches[0];
   if (matches.length !== 1 || !value) return undefined;
   if (ts.isShorthandPropertyAssignment(value)) return value.name;
@@ -123,7 +142,6 @@ function localConstant(node: ts.Node, name: string) {
       if (declaration) return list.flags & ts.NodeFlags.Const ? declaration.initializer : undefined;
     }
   }
-  return undefined;
 }
 
 function checkpointOptions(call: ts.CallExpression, options: ts.Expression): boolean {
@@ -157,13 +175,96 @@ function ownedUrl(node: ts.TemplateExpression, file: string): boolean {
     return server !== undefined && ts.isCallExpression(server) && server.expression.getText() === "createServer"
       && localConstant(node, "port")?.getText() === "await listen(server)";
   }
-  return ["clone-browser", "read-lanes", "read-lanes-queue-backend", "footprint-bench"].includes(file);
+  return readyPort(node, file);
+}
+
+function childReady(node: ts.Node): boolean {
+  const child = localConstant(node, "child");
+  if (!child || !ts.isCallExpression(child) || child.expression.getText() !== "fork") return false;
+  if (localConstant(node, "ready")?.getText() !== "Promise.withResolvers<number>()") return false;
+  return ts.findAncestor(child, ts.isBlock)?.statements.some(statement => {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return false;
+    const call = statement.expression, listener = call.arguments[1];
+    if (call.expression.getText() !== "child.on" || call.arguments[0]?.getText() !== '"message"') return false;
+    return listener && ts.isArrowFunction(listener) && ts.isBlock(listener.body)
+      && listener.body.statements[0]?.getText() === "const parsed = CloneDashboardReadySchema.safeParse(message);"
+      && listener.body.statements[1]?.getText() === "if (parsed.success) ready.resolve(parsed.data.port);";
+  }) === true;
+}
+function readyPort(node: ts.TemplateExpression, file: string): boolean {
+  const block = ts.findAncestor(node, ts.isBlock);
+  if (!block) return false;
+  if (file === "read-lanes") return block.statements[0]?.getText() === 'const { port } = CloneDashboardReadySchema.parse(await receive("hrauto-dashboard-ready", undefined, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS));';
+  if (!childReady(node)) return false;
+  if (file === "read-lanes-queue-backend") {
+    const callback = block.parent;
+    return ts.isArrowFunction(callback) && callback.parameters[0]?.name.getText() === "port"
+      && ts.isCallExpression(callback.parent) && callback.parent.expression.getText() === "ready.promise.then"
+      && !localConstant(node, "port");
+  }
+  const value = localConstant(node, "port")?.getText();
+  if (file === "clone-browser") return value === "await ready.promise";
+  return file === "footprint-bench" && value === 'await Promise.race([ready.promise, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })])';
 }
 
 function sharedUrl(node: ts.Node, file: string): boolean {
   const loopback = /https?:\/\/(?:localhost|127\.0\.0\.1):/u;
   if (ts.isTemplateExpression(node)) return loopback.test(node.head.text) && !ownedUrl(node, file);
   return ts.isStringLiteralLike(node) && loopback.test(node.text);
+}
+
+function directRebase(call: ts.CallExpression, file: string): boolean {
+  const footprint = file === "footprint-bench";
+  const owner = ts.findAncestor(call, ts.isFunctionDeclaration), block = ts.findAncestor(call, ts.isBlock);
+  if (!block || !owner || owner.name?.text !== (footprint ? "admitCopy" : "admitG4Copy")) return false;
+  if (objectValue(call.arguments[0], "workspace")?.getText() !== "workspace") return false;
+  const statement = block.statements.at(footprint ? -3 : -2);
+  if (!statement || !unconditionalReturn(block, owner)) return false;
+  return footprint ? ts.isVariableStatement(statement) && statement.declarationList.declarations[0]?.initializer === call
+    : ts.isExpressionStatement(statement) && statement.expression === call;
+}
+function unconditionalReturn(block: ts.Block, owner: ts.FunctionDeclaration): boolean {
+  const last = block.statements.at(-1);
+  if (!last || !ts.isReturnStatement(last) || owner.parameters[0]?.name.getText() !== "workspace") return false;
+  for (let scope = block; scope !== owner.body;) {
+    const parent = scope.parent;
+    if (!ts.isTryStatement(parent) || parent.tryBlock !== scope || !ts.isBlock(parent.parent)) return false;
+    scope = parent.parent;
+  }
+  return true;
+}
+
+function admittedWorkspace(call: ts.CallExpression, file: string, name: string): boolean {
+  if (name === "rebaseCloneSettings" && ["read-lanes", "footprint-bench"].includes(file)) return directRebase(call, file);
+  if (name === "withBenchProfileClone" && file === "footprint-bench") {
+    const callback = call.arguments[1];
+    if (!callback || !ts.isArrowFunction(callback) || !ts.isBlock(callback.body)) return false;
+    return callback.parameters[0]?.name.getText() === "workspace"
+      && callback.body.statements[0]?.getText() === "const admitted = await admitCopy(workspace, retainClone);"
+      && directAwait(callback.body.statements[1])?.getText() === "trial(workspace, admitted, built, stop.signal, retainClone)";
+  }
+  return admittedBackend(call, file, name);
+}
+
+function admittedMeasurement(call: ts.CallExpression): boolean {
+  const method = ts.findAncestor(call, ts.isMethodDeclaration);
+  return method?.name.getText() === "measure" && method.parameters[1]?.name.getText() === "clone"
+    && method.body?.statements[1]?.getText() === "const profileId = await admitG4Copy(clone);"
+    && method.body.statements[2]?.getText() === `results[shape].push(await ${call.getText()});`
+    && call.getText().startsWith("measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,");
+}
+
+function admittedBackend(call: ts.CallExpression, file: string, name: string): boolean {
+  if (name === "measureG4") return admittedMeasurement(call);
+  if (file === "read-lanes" && name === "withBenchProfileClone") return call.parent.getText() === "use => withBenchProfileClone(profile, use)"
+    && objectValue(call.parent.parent.parent, "admit")?.getText() === "admitG4Copy";
+  if (name === "startG4AdmissionBackend") return call.parent.getText() === "(workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) })";
+  if (file !== "read-lanes-queue-admission" || name !== "withCopy") return true;
+  const callback = call.arguments[0];
+  if (!callback || !ts.isArrowFunction(callback) || callback.parameters[0]?.name.getText() !== "workspace") return false;
+  if (!ts.isBlock(callback.body)) return callback.body.getText() === "measure(run, workspace, retainClone)";
+  return callback.body.statements[0]?.getText() === "const profileId = await deps.admit(workspace);"
+    && directAwait(callback.body.statements[1])?.getText().startsWith("deps.startBackend(workspace, profileId).catch(") === true;
 }
 
 function auditCall(call: ts.CallExpression, name: string, file: string): string[] {
@@ -190,23 +291,17 @@ function auditPort(call: ts.CallExpression, name: string, file: string): string[
 
 function audit(file: string, source: string): string[] {
   const tree = ts.createSourceFile(file + ".ts", source, ts.ScriptTarget.Latest, true);
-  const aliases = new Map<string, string>();
-  const calls: string[] = [];
-  const failures: string[] = [];
+  const aliases = new Map<string, string>(), calls: string[] = [], failures: string[] = [];
   function visit(node: ts.Node): void {
-    if ((ts.isImportSpecifier(node) || ts.isBindingElement(node)) && node.propertyName) {
-      aliases.set(node.name.getText(), node.propertyName.getText());
-    }
+    if ((ts.isImportSpecifier(node) || ts.isBindingElement(node)) && node.propertyName) aliases.set(node.name.getText(), node.propertyName.getText());
     if (ts.isCallExpression(node)) {
-      const raw = member(node.expression);
-      const name = aliases.get(raw) ?? raw;
-      if (name === "execFileSync" && node.arguments[0]?.getText() === '"git"') {
-        ts.forEachChild(node, visit);
-        return;
-      }
+      const raw = member(node.expression), name = aliases.get(raw) ?? raw;
+      if (name === "execFileSync" && node.arguments[0]?.getText() === '"git"') return ts.forEachChild(node, visit);
       if (guarded.has(name)) calls.push(name);
+      if (!admittedWorkspace(node, file, name)) failures.push("workspace must be admitted before use");
       failures.push(...auditCall(node, name, file));
     }
+    if (unguardedChildImport(node)) failures.push("unapproved child_process import");
     if (inheritedEnvironment(node, file)) failures.push("inherited environment");
     if (sharedUrl(node, file)) failures.push("shared backend URL");
     ts.forEachChild(node, visit);
@@ -285,6 +380,7 @@ it.each([
   ["read-lanes", "rebaseCloneSettings({ person", "if (false) rebaseCloneSettings({ person"],
   ["footprint-bench", "const outside = rebaseCloneSettings", "const outside = false && rebaseCloneSettings"],
   ["footprint-bench", "await trial(workspace,", "await trial(otherWorkspace,"],
+  ["read-lanes", "admit: admitG4Copy", "admit: other"],
   ["read-lanes", "measureG4(shape, profile, clone,", "measureG4(shape, profile, other,"],
   ["read-lanes", "startG4AdmissionBackend({ profile, workspace,", "startG4AdmissionBackend({ profile, workspace: other,"],
   ["read-lanes-queue-admission", "deps.startBackend(workspace,", "deps.startBackend(other,"],
