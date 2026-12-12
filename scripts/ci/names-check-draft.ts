@@ -54,6 +54,9 @@ function addSettings(entries: Entries, prefix: string, settings: Record<string, 
 function inventoryEntries(data: unknown): Entries {
   const entries: Entries = new Map();
   const inventory = record(data);
+  for (const key of ["architectureRoot", "testScript"]) {
+    if (inventory[key] !== undefined) entries.set(key, field(inventory, key));
+  }
   for (const group of ["guards", "repositoryChecks"]) {
     const rows = inventory[group];
     if (rows === undefined) continue;
@@ -142,7 +145,7 @@ function declarations(owned: string[]) {
 
 function visibleLines(body: string): string[] {
   const lines = body.split(/\r?\n/u);
-  const hidden = new Set(["codeFenced", "codeIndented", "htmlFlow", "htmlText"]);
+  const hidden = new Set(["codeFenced", "codeIndented", "definition", "htmlFlow", "htmlText"]);
   const events = postprocess(parse().document().write(preprocess()(body, "utf8", true)));
   for (const [action, token] of events) {
     if (action !== "enter") continue;
