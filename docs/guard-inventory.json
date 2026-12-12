@@ -146,7 +146,7 @@
     "state": "active-with-target-family"
   },
   "repositoryChecks": [
-    {"name": "docs-impact", "command": "npx vitest run --project unit tests/scripts/ci/names-check.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "Migration and scheduling changes left stale instructions in reference passages. Require an edit to each affected passage or a reason for leaving its page unchanged."},
+    {"name": "docs-impact", "command": "npx vitest run --project unit tests/scripts/ci/names-check.docs-impact.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "Migration and scheduling changes left stale instructions in reference passages. Require an edit to each affected passage or a reason for leaving its page unchanged."},
     {
       "name": "read-order",
       "command": "npm test -- tests/backend/storage/sqlite/readonly-authority-snapshot.test.ts tests/backend/app/composition/dashboard/notification-health.integration.test.ts tests/dashboard/app/commands/command-readback.test.ts",

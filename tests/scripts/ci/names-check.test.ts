@@ -1,13 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  compose, corrected, dashboardMap, diagnosticsMap, discovery, discoveryMap, discoveryText,
-  explanation, git, initRepo, invalidDrafts, linked, linkedText, MAP_PAGE, planSections, rolloutSections, stale, upgrade,
-} from "../../support/fixtures/docs-existence.js";
-import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
+  ceilings, commitFiles, draftArgs, draftResult, explorer, git, initRepo, inventoryChanges, nameCases, runNamesCheck, withTask,
+} from "../../support/helpers/names-check-cases.js";
 
 function snapshot(root: string): { branches: string; worktrees: string; status: string } {
   return {
@@ -87,251 +84,306 @@ describe("names:check", () => {
   });
 });
 
-describe("names:check draft documentation impact", () => {
-  function prepare(root: string, page: string, extraPage = "", source = upgrade): void {
-    initRepo(root);
-    mkdirSync(join(root, dirname(source)), { recursive: true });
-    mkdirSync(join(root, "docs/reference"), { recursive: true });
-    writeFileSync(join(root, source), "store(59)\n");
-    writeFileSync(join(root, MAP_PAGE), page);
-    if (extraPage) writeFileSync(join(root, linked), extraPage);
-    git(root, ["add", "."]);
-    git(root, ["commit", "-qm", "base"]);
-    git(root, ["branch", "origin/development"]);
-    git(root, ["switch", "-qc", "task/docs/check"]);
-  }
-
-  function checkDraft(root: string, body: string) {
-    writeFileSync(join(root, "pr-body.md"), body);
-    return runNamesCheck(["--base", "development", "--draft", "pr-body.md"], root);
-  }
-
-  it.each(["edit", "rename", "delete"])("resolves a dashboard row member on %s", (change) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-row-"));
-    try {
-      prepare(root, dashboardMap, "", compose);
-      if (change === "edit") writeFileSync(join(root, compose), "export {};");
-      else git(root, change === "rename" ? ["mv", compose, "src/new.ts"] : ["rm", compose]);
-      git(root, ["commit", "-qam", change]);
-      const result = checkDraft(root, "");
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:7: ${compose} changed`);
-      expect(checkDraft(root, explanation).status).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+describe("task PR declarations", () => {
+  it("rejects the missing Explorer reduction from #2706 b17018f518 and accepts its correction", () => {
+    withTask(root => {
+      commitFiles(root, { [ceilings]: { files: { [explorer]: 731, "src/other.ts": 410 } }, "src/owned.ts": "export {};" });
+      const draft = `Title: Explorer: shorten turns\nCloses #2706\n${ceilings}\n`;
+      const missing = `${ceilings}#/files`;
+      const rejected = draftResult(root, draft);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr.trim()).toBe(`PR_BODY: missing ${missing}`);
+      expect(draftResult(root, draft + `${ceilings} files ${explorer} 735 -> 732`).status).toBe(1);
+      expect(draftResult(root, draft + missing).status).toBe(0);
+    });
   });
 
-  it.each(["edit", "delete", "add"])("checks every shortened discovery passage on %s", (change) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-short-"));
-    try {
-      prepare(root, discoveryMap, discoveryText, change === "add" ? upgrade : discovery);
-      if (change === "delete") git(root, ["rm", discovery]);
-      else {
-        mkdirSync(join(root, dirname(discovery)), { recursive: true });
-        writeFileSync(join(root, discovery), "export {};");
-        git(root, ["add", discovery]);
+  it("requires the budget version even when the draft lists the changed ceiling", () => {
+    withTask(root => {
+      const files = { [explorer]: 735 };
+      commitFiles(root, { [ceilings]: { roleBudgetVersion: 1, files } });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [ceilings]: { roleBudgetVersion: 2, files: { [explorer]: 731 } } });
+      const draft = `Closes #2706\n${ceilings}#/files`;
+      const version = `${ceilings}#/roleBudgetVersion`;
+      expect(draftResult(root, draft).stderr.trim()).toBe(`PR_BODY: missing ${version}`);
+      expect(draftResult(root, draft + "\n" + version).status).toBe(0);
+    });
+  });
+
+  it("requires a draft and the task's own closing line", () => {
+    withTask(root => {
+      expect(runNamesCheck(["--issue", "2706"], root).stderr).toContain("--draft");
+      expect(runNamesCheck(draftArgs, root).stderr).toContain("pr-body.md");
+      expect(draftResult(root, "Closes #2661").stderr).toContain("Closes #2706");
+      expect(draftResult(root, "Closes #2706\nCloses #2661").status).toBe(1);
+      expect(draftResult(root, "Closes #2706\r\n").status).toBe(0);
+    });
+  });
+
+  it.each(["Closes #2706\n---", "Closes #2706\n===", "> Quote\nCloses #2706", "- Item\nCloses #2706", "1. Item\nCloses #2706"])(
+    "requires a top-level paragraph instead of %s",
+    nested => {
+      withTask(root => {
+        const rejected = draftResult(root, nested);
+        expect(rejected.status).toBe(1);
+        expect(rejected.stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+        expect(draftResult(root, nested + "\n\nCloses #2706").status).toBe(0);
+      });
+    },
+  );
+
+  it("distinguishes rules for the same source and both sides of an implied move", () => {
+    withTask(root => {
+      const shape = "tests/architecture/tooling/helpers/shape-baseline.json";
+      const scan = "tests/architecture/logs/helpers/redaction-surface-audit/surface-module-inventory.ts";
+      commitFiles(root, {
+        [shape]: { complexity: { [explorer]: 2 }, depth: { [explorer]: 1 } },
+        [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "audited" }];',
+        "src/old.ts": "export {};",
+      });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      git(root, ["mv", "src/old.ts", "src/new.ts"]);
+      commitFiles(root, {
+        [shape]: { complexity: { [explorer]: 1 } },
+        [scan]: 'const SURFACE_MODULE_DISPOSITIONS = [{ module: "src/a.ts", state: "no-surface" }];',
+      });
+      const body = `Closes #2706\n${shape}#/complexity`;
+      const missing = [`${shape}#/depth`, scan, "src/old.ts", "src/new.ts"];
+      const result = draftResult(root, body, [shape]);
+      expect(result.status).toBe(1);
+      for (const line of missing) expect(result.stderr).toContain(`missing ${line}\n`);
+      const move = ["src/old.ts", "Reason: Move the old module.", "src/new.ts", "Reason: Keep its callers working."];
+      const complete = [body, missing[0], scan, "Reason: Register the moved module.", ...move].join("\n");
+      expect(draftResult(root, complete.replace("Reason: Register the moved module.", ""), [shape]).stderr).toContain(`missing reason for ${scan}`);
+      expect(draftResult(root, complete, [shape]).status).toBe(0);
+    });
+  });
+
+  it("reports added and removed inventories and an implied path together", () => {
+    withTask(root => {
+      const kept = "tests/architecture/tooling/helpers/kept-comments.json";
+      const inventory = "docs/guard-inventory.json";
+      commitFiles(root, { [inventory]: { guards: [{ name: "first" }] } });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      git(root, ["rm", "-q", inventory]);
+      commitFiles(root, {
+        [kept]: [{ path: "src/vendor.ts", text: "// Vendor limit" }],
+        "src/importer.ts": "export {};",
+      });
+      const draft = `Closes #2706\n${inventory}#/guards\nsrc/importer.tsx`;
+      const result = draftResult(root, draft);
+      expect(result.status).toBe(1);
+      const declarations = [kept, inventory, "src/importer.ts"];
+      for (const declaration of declarations) expect(result.stderr).toContain(`missing ${declaration}\n`);
+      const body = [draft, ...declarations, "Reason: Update the moved import."].join("\n");
+      const unexplained = draftResult(root, body);
+      expect(unexplained.status).toBe(1);
+      for (const path of [kept, inventory]) expect(unexplained.stderr).toContain(`missing reason for ${path}`);
+      const explained = body.replace(kept, `${kept}\nReason: Document the vendor constraint.`)
+        .replace(`\n${inventory}\n`, `\n${inventory}\nReason: Remove the inventory.\n`);
+      expect(draftResult(root, explained).status).toBe(0);
+    });
+  });
+});
+
+describe("pre-review draft boundaries", () => {
+  it.each(inventoryChanges)("isolates $label", ({ before, after, changes, path = "docs/guard-inventory.json" }) => {
+    withTask(root => {
+      commitFiles(root, { [path]: before });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [path]: after });
+      const lines = changes.map(change => `${path}${change}`);
+      const missing = draftResult(root, "Closes #2706", [path]);
+      expect(missing.status).toBe(1);
+      for (const line of lines) expect(missing.stderr).toContain(`missing ${line}\n`);
+      expect(draftResult(root, ["Closes #2706", ...lines].join("\n"), [path]).status).toBe(0);
+    });
+  });
+
+  it("requires owned architecture helpers, tests and fixtures by filename alone", () => {
+    withTask(root => {
+      const paths = [
+        "tests/architecture/logs/helpers/redaction-surface-audit/notification-surfaces.ts",
+        "tests/architecture/logs/helpers/run-panel-leaf-origins.ts",
+        "tests/architecture/workflow-kit/task-contract-sealing.test.ts",
+        "tests/architecture/dashboard/fixtures/violation.tsx",
+      ];
+      commitFiles(root, Object.fromEntries(paths.map(path => [path, 'const target = ["request.reason"];'])));
+      const owned = ["tests/architecture/"];
+      const result = draftResult(root, "Closes #2706", owned);
+      expect(result.status).toBe(1);
+      for (const path of paths) expect(result.stderr).toContain(`missing ${path}\n`);
+      expect(draftResult(root, ["Closes #2706", ...paths].join("\n"), owned).status).toBe(0);
+    });
+  });
+
+  it("requires each changed coverage and ratchet setting in an owned inventory", () => {
+    withTask(root => {
+      const path = "docs/guard-inventory.json";
+      const inventory = (floor: number, state: string) => ({
+        coveragePolicy: {
+          minimumFloors: { global: floor, safetyCritical: 80 },
+          branchPolicy: { phase2Global: floor },
+          exclusionListSha256: String(floor),
+        },
+        rebuildRatchetActivation: { requiredGuardNames: ["first"], state, sourceRoot: state },
+      });
+      commitFiles(root, { [path]: inventory(60, "before") });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [path]: inventory(61, "after") });
+      const settings = [`${path}#/coveragePolicy`, `${path}#/rebuildRatchetActivation`];
+      const draft = ["Closes #2706", ...settings.slice(1)].join("\n");
+      const missing = draftResult(root, "Closes #2706", [path]);
+      expect(missing.status).toBe(1);
+      for (const setting of settings) expect(missing.stderr).toContain(`missing ${setting}\n`);
+      expect(draftResult(root, draft, [path]).stderr.trim()).toBe(`PR_BODY: missing ${settings[0]}`);
+      expect(draftResult(root, `${draft}\n${settings[0]}`, [path]).status).toBe(0);
+    });
+  });
+
+  it.each(["architectureRoot", "testScript", "future/setting~1"])("requires a declaration when only %s changes", key => {
+    withTask(root => {
+      const path = "docs/guard-inventory.json";
+      const inventory = { architectureRoot: "tests/architecture", testScript: "test:architecture", "future/setting~1": true };
+      commitFiles(root, { [path]: inventory });
+      git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+      commitFiles(root, { [path]: { ...inventory, [key]: "replacement" } });
+      const declaration = `${path}#/${key === "future/setting~1" ? "future~1setting~01" : key}`;
+      const result = draftResult(root, "Closes #2706", [path]);
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim()).toBe(`PR_BODY: missing ${declaration}`);
+      expect(draftResult(root, `Closes #2706\n${declaration}`, [path]).status).toBe(0);
+    });
+  });
+
+  it("ignores a reference destination and multiline title but accepts the same lines in prose", () => {
+    withTask(root => {
+      const path = "tests/architecture/example.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const destination = `[example]:\n${path}\n\nCloses #2706`;
+      const title = `[example]: /example "Title\nCloses #2706\n"\n\n${path}`;
+      const missing = draftResult(root, destination, [path]);
+      expect(missing.status).toBe(1);
+      expect(missing.stderr.trim()).toBe(`PR_BODY: missing ${path}`);
+      const unclosed = draftResult(root, title, [path]);
+      expect(unclosed.status).toBe(1);
+      expect(unclosed.stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+      expect(draftResult(root, `${destination}\n${path}`, [path]).status).toBe(0);
+      expect(draftResult(root, `${title}\nCloses #2706`, [path]).status).toBe(0);
+    });
+  });
+
+  it("ignores both multiline and single-line code spans", () => {
+    withTask(root => {
+      const path = "tests/architecture/example.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const hidden = ["Example: `", "Closes #2706", path, "`"].join("\n");
+      const result = draftResult(root, hidden, [path]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("expected only Closes #2706");
+      expect(result.stderr).toContain(`missing ${path}`);
+      expect(draftResult(root, "Closes #2706\n- `" + path + "`", [path]).status).toBe(1);
+      for (const closing of ["# Closes #2706", "Closes #27`x`06", "Closes #2706`x`", "- Closes #2706"]) {
+        expect(draftResult(root, closing + "\n\n" + path, [path]).stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
       }
-      git(root, ["commit", "-qm", change]);
-      const result = checkDraft(root, "");
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:1: ${discovery} changed`);
-      expect(result.stderr).toContain(`${MAP_PAGE}:3: ${discovery} changed`);
-      expect(result.stderr).toContain(`${linked}:1: ${discovery} changed`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      expect(draftResult(root, "Closes #2706\n- **" + path + "**", [path]).status).toBe(1);
+      expect(draftResult(root, "Closes #2706\n# " + path, [path]).status).toBe(1);
+      expect(draftResult(root, "Closes #2706\ntests/`x`architecture/example.ts", [path]).status).toBe(1);
+      expect(draftResult(root, "Closes #2706\ntests&#47;architecture&sol;example.ts", [path]).status).toBe(0);
+    });
   });
 
-  it("does not guess which file an ambiguous bare name describes", () => {
-    const root = mkdtempSync(join(tmpdir(), "docs-ambiguous-"));
-    try {
-      prepare(root, discoveryText, "", discovery);
-      mkdirSync(join(root, "other"));
-      writeFileSync(join(root, "other/runner-source-discovery.ts"), "export {};");
-      git(root, ["add", "other"]);
-      git(root, ["commit", "-qm", "second discovery file"]);
-      git(root, ["branch", "-f", "origin/development"]);
-      writeFileSync(join(root, discovery), "export const value = 1;");
-      git(root, ["commit", "-qam", "edit one file"]);
-      expect(checkDraft(root, "").status).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it.each(["[link]", "![image]"])("ignores %s destinations and titles for all draft checks", label => {
+    withTask(root => {
+      const path = "tests/architecture/example.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const hidden = `${label}(\n${path}\n"Title\nCloses #2706\nReason: Hidden.\n")`;
+      const result = draftResult(root, hidden);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("expected only Closes #2706");
+      expect(result.stderr).toContain(`missing ${path}`);
+      const draft = `Closes #2706\n${path}\n${label}(/url "Title\n${path}\nReason: Hidden.\n")`;
+      expect(draftResult(root, draft).stderr.trim()).toBe(`PR_BODY: missing reason for ${path}`);
+      expect(draftResult(root, `${hidden}\n\nCloses #2706\n${path}\nReason: Visible.`).status).toBe(0);
+    });
   });
 
-  it.each(["move", "delete"])("checks a directory on %s but ignores child edits", (change) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-dir-"));
-    const folder = "src/backend/logs/diagnostics";
-    try {
-      prepare(root, diagnosticsMap, `[Storage source](../../${folder})`, `${folder}/capture.ts`);
-      writeFileSync(join(root, folder, "capture.ts"), "export {};");
-      git(root, ["commit", "-qam", "edit capture"]);
-      expect(checkDraft(root, "").status).toBe(0);
-      git(root, change === "move" ? ["mv", folder, "src/moved"] : ["rm", "-r", folder]);
-      git(root, ["commit", "-qm", change]);
-      const result = checkDraft(root, "");
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:7: ${folder}/ changed`);
-      expect(result.stderr).toContain(`${linked}:1: ${folder}/ changed`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it.each(["$path\n---", "> Quote\n$path", "- Item\n$path", "1. Item\n$path", "# $path"])(
+    "ignores nested declarations and reasons in %s",
+    template => {
+      withTask(root => {
+        const path = "src/implied.ts";
+        commitFiles(root, { [path]: "export {};" });
+        const draft = "Closes #2706\n\n";
+        const reason = "Reason: Update the import.";
+        const hidden = template.replace("$path", path + "\n" + reason);
+        expect(draftResult(root, draft + hidden).stderr).toContain(`missing ${path}`);
+        expect(draftResult(root, draft + hidden + "\n\n" + path + "\n" + reason).status).toBe(0);
+      });
+    },
+  );
+
+  it.each(["**Checks passed**", "docs/guard-inventory.json removed stale", "# Reason: Heading", "> Reason: Quote", "- Reason: Item", "Reason:   "])(
+    "rejects %s as an implied edit explanation",
+    following => {
+      withTask(root => {
+        commitFiles(root, { "src/implied.ts": "export {};" });
+        const draft = "Closes #2706\nsrc/implied.ts\n";
+        const result = draftResult(root, draft + following);
+        expect(result.status).toBe(1);
+        expect(result.stderr.trim()).toBe("PR_BODY: missing reason for src/implied.ts");
+        expect(draftResult(root, draft + "Reason: Update the import.").status).toBe(0);
+      });
+    },
+  );
+
+  it("ignores ordered-list fences and keeps declarations after inline comment examples", () => {
+    withTask(root => {
+      const path = "tests/architecture/logs/helpers/assistant-tool-egress.ts";
+      commitFiles(root, { [path]: "export {};" });
+      const hidden = `Closes #2706\n\n1. ~~~text\n   ${path}\n   ~~~`;
+      expect(draftResult(root, hidden, [path]).stderr.trim()).toBe(`PR_BODY: missing ${path}`);
+      const visible = "Use `<!--` for a comment.\n\nCloses #2706\n" + path;
+      expect(draftResult(root, visible, [path]).status).toBe(0);
+    });
   });
 
-  it.each(rolloutSections)("reports a retained rollout line across heading edits %#", ({ base, decorated, renamed, shifted, inserted, unchanged, corrected }) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-rollout-"));
-    try {
-      prepare(root, base, "", "src/plan.ts");
-      writeFileSync(join(root, "src/plan.ts"), "export {};");
-      for (const page of [decorated, renamed, shifted, inserted]) {
-        writeFileSync(join(root, MAP_PAGE), page);
-        git(root, ["commit", "-qam", "edit only the rollout heading in the map"]);
-        const stalePlan = checkDraft(root, "");
-        expect(stalePlan.status).toBe(1);
-        expect(stalePlan.stderr).toContain("src/plan.ts changed");
-      }
-      writeFileSync(join(root, MAP_PAGE), unchanged);
-      git(root, ["commit", "-qam", "add historical rollout"]);
-      const result = checkDraft(root, "");
-      expect(result.status).toBe(1);
-      expect(result.stderr.match(/src\/plan\.ts changed/gu)).toHaveLength(1);
-      writeFileSync(join(root, MAP_PAGE), corrected);
-      git(root, ["commit", "-qam", "correct current rollout"]);
-      expect(checkDraft(root, "").status).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it("requires visible reasoning immediately after an implied path and ignores an indented opener", () => {
+    withTask(root => {
+      commitFiles(root, { "src/implied.ts": "export {};" });
+      const bare = "Closes #2706\nsrc/implied.ts";
+      expect(draftResult(root, bare).stderr).toContain("reason for src/implied.ts");
+      expect(draftResult(root, `${bare}\n<!-- Update the import. -->`).status).toBe(1);
+      expect(draftResult(root, `    ~~~\n${bare}\nReason: Update the moved import.`).status).toBe(0);
+    });
+  });
+
+  it("uses Git directory claims without including adjacent paths", () => {
+    withTask(root => {
+      commitFiles(root, { "scripts/ci/sub/check.ts": "export {};", "scripts/ci-extra/task.ts": "export {};" });
+      const result = draftResult(root, "Closes #2706", ["scripts/ci/"]);
+      expect(result.stderr.trim()).toBe("PR_BODY: missing scripts/ci-extra/task.ts");
+      expect(draftResult(root, "Closes #2706\nscripts/ci-extra/task.ts\nReason: Update the moved import.", ["scripts/ci/"]).status).toBe(0);
+    });
   });
 
   it.each([
-    { owner: "section", page: "## A\nPaths relative to `src/a/`.\nRun `plan.ts`.\n", line: 3 },
-    { owner: "row", page: "| `src/a/` | Run `plan.ts`. |\n", line: 1 },
-    { owner: "row with plain text", page: "| `src/a/` | Run plan.ts. |\n", line: 1 },
-  ])("prefers the $owner owner over a repository-root namesake", ({ page, line }) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-owner-"));
-    const owned = "src/a/plan.ts";
-    try {
-      prepare(root, page, "", owned);
-      writeFileSync(join(root, "plan.ts"), "export {};\n");
-      git(root, ["add", "plan.ts"]);
-      git(root, ["commit", "-qm", "add root namesake"]);
-      git(root, ["branch", "-f", "origin/development"]);
-      writeFileSync(join(root, "plan.ts"), "export const value = 1;\n");
-      git(root, ["commit", "-qam", "edit the root file"]);
-      expect(checkDraft(root, "").status).toBe(0);
-      writeFileSync(join(root, owned), "export {};\n");
-      git(root, ["commit", "-qam", "edit the owned file"]);
-      expect(checkDraft(root, "").stderr).toContain(`${MAP_PAGE}:${line}: ${owned} changed`);
-      git(root, ["rm", owned]);
-      git(root, ["commit", "-qm", "remove the owned file"]);
-      const result = checkDraft(root, "");
+    ["backticks", "````md", "````"],
+    ["tildes", "  ~~~", "  ~~~~"],
+    ["indented false closer", "```md\n    ```", "```"],
+    ["HTML comments", "<!--", "-->"],
+    ["HTML blocks", "<div>", "</div>\n"],
+  ])("ignores declarations inside %s and accepts visible lines", (_, start, end) => {
+    withTask(root => {
+      commitFiles(root, { "src/implied.ts": "export {};" });
+      const visible = "Closes #2706\nsrc/implied.ts\nReason: Update the moved import.";
+      const hidden = [start, visible, end].join("\n");
+      const result = draftResult(root, hidden);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:${line}: ${owned} changed`);
-      expect(result.stderr).not.toContain(`${MAP_PAGE}:${line}: plan.ts changed`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("reports identical plan text only under the owner that lost its file", () => {
-    const root = mkdtempSync(join(tmpdir(), "docs-section-"));
-    try {
-      prepare(root, planSections, "", "src/a/plan.ts");
-      mkdirSync(join(root, "src/b"));
-      writeFileSync(join(root, "src/b/plan.ts"), "export {};");
-      writeFileSync(join(root, "src/a/keep.ts"), "export {};");
-      git(root, ["add", "src"]);
-      git(root, ["commit", "-qm", "both owners"]);
-      git(root, ["branch", "-f", "origin/development"]);
-      git(root, ["rm", "src/a/plan.ts"]);
-      git(root, ["commit", "-qm", "remove first plan"]);
-      const result = checkDraft(root, "");
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:3: src/a/plan.ts changed`);
-      expect(result.stderr).not.toContain(`${MAP_PAGE}:6:`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it.each(invalidDrafts)("does not exempt a page with $label", ({ body }) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-reason-"));
-    try {
-      prepare(root, stale);
-      git(root, ["rm", upgrade]);
-      git(root, ["commit", "-qm", "remove upgrade"]);
-      const result = checkDraft(root, body);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(MAP_PAGE);
-      const line = body.split("\n").findLastIndex((text) => text.includes("Docs unaffected"));
-      expect(result.stderr).toContain(`Invalid Docs unaffected declaration on line ${line + 1}`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects #2593 at 49b967df2d until the workbook migration passage changes", () => {
-    const root = mkdtempSync(join(tmpdir(), "docs-impact-"));
-    try {
-      prepare(root, `${stale}\nOther files are unchanged.\n`);
-      writeFileSync(join(root, upgrade), "capture(59)\nstore(61)\n");
-      writeFileSync(join(root, MAP_PAGE), `${stale}\nOther files moved.\n`);
-      git(root, ["commit", "-qam", "move storage to migration 61"]);
-      const rejected = checkDraft(root, "Title: Storage: carry versions");
-      expect(rejected.status).toBe(1);
-      expect(rejected.stderr).toContain(`${MAP_PAGE}:1`);
-      expect(rejected.stderr).toContain(upgrade);
-      expect(rejected.stderr).toContain("migration 59");
-      writeFileSync(join(root, MAP_PAGE), `${corrected}\nOther files moved.\n`);
-      git(root, ["commit", "-qam", "correct the map"]);
-      expect(checkDraft(root, "").status).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("checks the task merge against its first parent with only PR metadata arguments", () => {
-    const root = mkdtempSync(join(tmpdir(), "docs-merge-"));
-    try {
-      prepare(root, stale);
-      writeFileSync(join(root, upgrade), "store(61)\n");
-      git(root, ["commit", "-qam", "change migration"]);
-      git(root, ["switch", "-q", "main"]);
-      git(root, ["merge", "--no-ff", "-qm", "proposed merge", "task/docs/check"]);
-      git(root, ["branch", "-d", "origin/development"]);
-      const result = spawnSync(process.execPath, [
-        join(process.cwd(), "scripts/ci/names-check.ts"), "--branch", "task/docs/check",
-        "--base", "development", "--closing-line",
-      ], { cwd: root, input: "Closes #2972", encoding: "utf8" });
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${MAP_PAGE}:1: ${upgrade} changed`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it.each(["rename", "delete"])("checks both pages for a %s against the common ancestor", (change) => {
-    const root = mkdtempSync(join(tmpdir(), "docs-links-"));
-    try {
-      prepare(root, stale, linkedText);
-      git(root, ["switch", "-q", "main"]);
-      git(root, ["rm", upgrade]);
-      git(root, ["commit", "-qm", "remove on development too"]);
-      git(root, ["branch", "-f", "origin/development"]);
-      git(root, ["switch", "-q", "task/docs/check"]);
-      git(root, change === "rename" ? ["mv", upgrade, "src/new.ts"] : ["rm", upgrade]);
-      git(root, ["commit", "-qm", change]);
-      const reason = "The documented migration order stays the same.";
-      const first = `Docs unaffected: ${MAP_PAGE} — ${reason}`;
-      const second = `Docs unaffected: ${linked} — `;
-      expect(checkDraft(root, first).stderr).toContain(linked);
-      const rejected = checkDraft(root, `${first}\n${second}   `);
-      expect(rejected.status).toBe(1);
-      expect(rejected.stderr).toContain(linked);
-      expect(checkDraft(root, `${first}\n${second}${reason}`).status).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      expect(result.stderr).toContain("expected only Closes #2706");
+      expect(result.stderr).toContain("missing src/implied.ts");
+      expect(draftResult(root, `${hidden}\n${visible}`).status).toBe(0);
+    });
   });
 });
