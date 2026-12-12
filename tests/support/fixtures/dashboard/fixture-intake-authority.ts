@@ -60,7 +60,7 @@ function intakeState(profile: BoundProfileStorageFixture) {
     get database() { return database; },
     get descriptor() { return descriptor; },
     get artifactReads() { return artifactReads; },
-    setDescriptor(next: AnyWorkflowDescriptor) { descriptor = next; },
+    setDescriptor: (next: AnyWorkflowDescriptor) => { descriptor = next; },
     reopen() { database.close(); database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "intake-disposable-restart" }, clock); },
   };
 }

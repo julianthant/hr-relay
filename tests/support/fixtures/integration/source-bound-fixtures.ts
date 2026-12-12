@@ -108,7 +108,7 @@ function openHarness({ descriptor, childDescriptors, profile, held, initializeRu
     ids: planIds, planTtlMs: 600_000, configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, plannedBy: "local-operator" });
   return { descriptor, childDescriptors, profile, held, clock, database, descriptors, ids, planIds, lifecycleIds, slot, timeline, lifecycle, resolution, kernel, planner,
     get registeredDescriptor() { return registeredDescriptor; },
-    registerDescriptor(next: AnyWorkflowDescriptor) {
+    registerDescriptor: (next: AnyWorkflowDescriptor) => {
       bindWorkflowDelegationTargets([next, ...childDescriptors]);
       registeredDescriptor = next;
     } };

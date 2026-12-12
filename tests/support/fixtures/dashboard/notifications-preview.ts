@@ -26,7 +26,9 @@ export function useWorkspaceNotifications(scenario: string, input: PreviewInput)
   }), [scenario, day, anchorIso, minute, rows, workflowLabel, eventTimes, unavailable]);
 }
 
-function age(instant: string, nowIso: string): string {
+function runAge(row: QueueSurfaceWire, nowIso: string): string {
+  const instant = row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+  if (!instant) return "";
   const elapsed = Date.parse(nowIso) - Date.parse(instant);
   if (!Number.isFinite(elapsed)) throw new Error("NOTIFICATION_PREVIEW_TIME_INVALID");
   if (elapsed < 0) return "";
@@ -44,11 +46,10 @@ function runItem(row: QueueSurfaceWire, read: boolean, input: PreviewInput): Not
   const waiting = row.status === "awaiting-approval";
   const parked = row.status === "blocked";
   const partial = row.status === "partial";
-  const instant = waiting && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
   return { id: `queue:${input.day}:${row.runId}`, kind: "run" as const, subject: row.title, workflow: input.workflowLabel(row.workflowId), read, priority: failed || waiting || parked,
     title: failed ? "Run failed" : waiting ? "Approval waiting" : parked ? "Write parked" : partial ? "Run completed with issues" : "Run completed",
     detail: runDetail(row),
-    tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: instant ? age(instant, input.nowIso) : "",
+    tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: runAge(row, input.nowIso),
     action: waiting ? "Review run" : "Open log", destination: { kind: "run", runId: row.runId, day: input.day } };
 }
 

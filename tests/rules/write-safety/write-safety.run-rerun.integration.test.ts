@@ -1,5 +1,5 @@
-import { createMountedRerunWorld } from "../../support/helpers/dashboard/mounted-rerun-world.js";
 // @vitest-environment jsdom
+import { createMountedRerunWorld } from "../../support/helpers/dashboard/mounted-rerun-world.js";
 import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import { RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
