@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { READABLE_WORKFLOW_MODULES } from "../../src/backend/app/registries/workflow-registry.js";
 import type { ProfileRuntimeStorage } from "../../src/backend/profiles/profile-runtime.js";
@@ -12,7 +13,9 @@ import { createDurableChildRunExecutor } from "../../src/backend/runtime/executi
 import { executeClaimedRun } from "../../src/backend/runtime/execution/run-executor.js";
 import { createTimeoutDeadlineScheduler } from "../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { WorkerSessionManager, withBoundRunConfigFingerprint } from "../../src/backend/runtime/workers/worker-sessions.js";
+import { logAppendError } from "../../src/backend/storage/events/log-mutations.js";
 import { createTimelineEmitter } from "../../src/backend/storage/events/timeline-emitter.js";
+import { openLogDatabases } from "../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { createWorkbookLibraryService } from "../../src/backend/workbooks/workbook-library-service.js";
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../src/models/workflows/ocr/roster.js";
@@ -30,7 +33,7 @@ function roster(database: AuthorityDatabase) {
   const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: { withDownload: refuse } });
   const fields = [...OCR_ROSTER_FIELDS];
   const { libraryId } = workbooks.create({ name: "Checkpoint roster", themes: [], hasFormulas: false, sheets: [{
-    id: "people", name: "People", width: 2, hidden: false, headerRow: 1,
+    id: "people", name: "People", width: 2, hidden: [], headerRow: 1,
     columnBindings: fields.map((fieldId, index) => ({ id: `field-${String(index)}`, sourceColumn: index, sourceHeader: index === 0 ? "EID" : "Name", fieldId, basis: "manual" as const })),
     rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }],
   }] });
@@ -107,7 +110,7 @@ async function runStep(runtime: ReturnType<typeof execution>, lifecycle: RunReco
   if (outcome.state !== "done" && outcome.state !== "yielded-delegation") throw new Error(`checkpoint-ocr-${outcome.state}`);
 }
 
-export async function seedOcrReview(context: ReturnType<ProfileRuntimeStorage["selectedContext"]>) {
+async function executeReview(context: ReturnType<ProfileRuntimeStorage["selectedContext"]>) {
   const { database } = context;
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
   const lifecycle = new RunRecordService({ database, clock, ids, resolveDescriptor: resolve,
@@ -133,4 +136,20 @@ export async function seedOcrReview(context: ReturnType<ProfileRuntimeStorage["s
     await sessions.closeAll("worker-stop");
     database.authority.workerPools.retireMember({ workerId, requestedBy, now: now() });
   }
+}
+
+export async function seedOcrReview(context: ReturnType<ProfileRuntimeStorage["selectedContext"]>) {
+  const root = context.admission.stateRoot;
+  const logs = openLogDatabases(join(root, "state.db"), root);
+  try {
+    logs.reconcile(true);
+    const unbind = context.database.bindLogPublisher(mutation => {
+      const [result] = logs.apply([mutation]).results;
+      if (mutation.kind !== "append") return;
+      assert.ok(result, "checkpoint-ocr-log-receipt-missing");
+      const error = logAppendError(result);
+      if (error !== undefined) throw error;
+    });
+    try { await executeReview(context); } finally { unbind(); }
+  } finally { logs.close(); }
 }

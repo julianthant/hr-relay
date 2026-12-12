@@ -34,6 +34,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
   writeFileSync(join(snapshot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
   const output = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-test-"));
   try {
+    expect(readdirSync(output)).not.toContain("trace-ocr-review.json");
     const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
     const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
     const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
@@ -47,7 +48,9 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
       launches: z.array(z.object({ kind: z.string(), finisherMs: z.number().nonnegative() })) })
       .parse(JSON.parse(readFileSync(join(output, "report.json"), "utf8")));
     for (const read of ["first", "warm"]) {
-      expect(report.measures.find(row => row.name === `OCR review ${read} read`)).toMatchObject({ runs: 1, p95: expect.any(Number) });
+      const measure = report.measures.find(row => row.name === `OCR review ${read} read`);
+      expect(measure?.runs).toBe(1);
+      expect(measure?.p95).toBeGreaterThanOrEqual(0);
       expect(stdout).toContain(`| OCR review ${read} read | ms |`);
     }
     expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });

@@ -51,20 +51,20 @@ const seededRows = (paused: number, runs = 3) => Array.from({ length: runs }, (_
   id: uuid(String(index + 1)), day: "2026-12-09", at: "2026-12-09T10:00:00.000Z", workflow: "separations", pause: index < paused ? "paused" : null,
 }));
 
-const native = (rows: Row[]) => store([...rows,
+const nativeRows = (paused: number, runs = 3): Row[] => [...seededRows(paused, runs),
   { id: uuid("5"), day: "2026-12-10", at: "2026-12-10T09:00:00.000Z", workflow: "ocr" },
   { id: uuid("6"), day: "2026-12-10", at: "2026-12-10T09:00:01.000Z", workflow: "ocr-page", parent: uuid("5") },
-]);
+];
 
 it("counts the additional native review and page separately from the requested background size", () => {
-  expect(() => assertSeededCounts({ state: native(seededRows(1)), archive: store(seededRows(1)) }, SIZE)).not.toThrow();
+  expect(() => assertSeededCounts({ state: store(nativeRows(1)), archive: store(seededRows(1)) }, SIZE)).not.toThrow();
 });
 
 it.each([
-  [seededRows(1, 2), seededRows(1), "checkpoint-seeded-runs-mismatch"],
-  [seededRows(1), seededRows(1, 4), "checkpoint-seeded-runs-mismatch"],
-  [seededRows(0), seededRows(1), "checkpoint-seeded-paused-mismatch"],
-  [seededRows(1), seededRows(2), "checkpoint-seeded-paused-mismatch"],
+  [nativeRows(1, 2), seededRows(1), "checkpoint-seeded-runs-mismatch"],
+  [nativeRows(1), seededRows(1, 4), "checkpoint-seeded-runs-mismatch"],
+  [nativeRows(0), seededRows(1), "checkpoint-seeded-paused-mismatch"],
+  [nativeRows(1), seededRows(2), "checkpoint-seeded-paused-mismatch"],
 ])("refuses a seeded store whose counts differ from the requested size (%#)", (state, archive, reason) => {
-  expect(() => assertSeededCounts({ state: native(state), archive: store(archive) }, SIZE)).toThrow(reason);
+  expect(() => assertSeededCounts({ state: store(state), archive: store(archive) }, SIZE)).toThrow(reason);
 });
