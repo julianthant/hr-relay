@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { nativeStatePath, nativeTemplates, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
@@ -22,6 +22,15 @@ const tmp = () => realpathSync(tmpdir());
 const workerRoot = tmp();
 const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
 const entry = (name: string) => join(import.meta.dirname, "../../../scripts/bench", name);
+
+beforeEach(() => {
+  const root = mkdtempSync(join(workerRoot, "seed-"));
+  for (const key of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(key, root);
+  return () => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  };
+});
 
 it("counts owned stores without including concurrent workers' stores", () => {
   const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
