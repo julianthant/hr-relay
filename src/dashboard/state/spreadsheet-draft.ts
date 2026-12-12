@@ -29,45 +29,53 @@ const matchesOpened = (document: EditableWorkbook, opened: SavedWorkbook) => spr
 const settled = (document: EditableWorkbook, opened: SavedWorkbook | undefined, dirty: boolean): SpreadsheetDraft =>
   !dirty && opened ? { phase: 'saved', document, opened, dirty: false } : { phase: 'edited', document, opened, dirty: true };
 
+type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' }>;
+
+function startDraft(event: DraftEvent): SpreadsheetDraft | DraftRefusal {
+  if (event.type === 'opened') return { phase: 'saved', document: event.opened.workbook, opened: event.opened, dirty: false };
+  if (event.type === 'created') return { phase: 'edited', document: event.document, dirty: true };
+  return refuse('out-of-phase');
+}
+
+function changeDraft(draft: SpreadsheetDraft, event: Extract<DraftEvent, { type: 'changed' }>): SpreadsheetDraft {
+  const { document } = event;
+  if (draft.phase === 'saving' || draft.phase === 'unconfirmed') return { ...draft, document, dirty: true };
+  const dirty = event.dirty || !draft.opened || !matchesOpened(document, draft.opened);
+  return draft.phase === 'settling' ? { ...draft, document, dirty } : settled(document, draft.opened, dirty);
+}
+
+function startSave(draft: SpreadsheetDraft, event: Extract<DraftEvent, { type: 'save-started' }>): SpreadsheetDraft | DraftRefusal {
+  if (event.libraryPending) return refuse('library-pending');
+  if (draft.phase === 'saving' || draft.phase === 'settling') return draft;
+  if (draft.phase === 'unconfirmed') return { ...draft, phase: 'saving', saving: event.saving };
+  if (!event.readReady) return refuse('read-not-ready');
+  return { phase: 'saving', document: draft.document, opened: draft.opened, dirty: draft.dirty, saving: event.saving,
+    intent: { draft: structuredClone(event.document), libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0 } };
+}
+
+function confirmSave(draft: Extract<SpreadsheetDraft, { phase: 'saving' }>, { opened, refreshes }: Extract<DraftEvent, { type: 'confirmed' }>): SpreadsheetDraft {
+  const document = draft.document.libraryId === undefined ? { ...draft.document, libraryId: opened.libraryId } : draft.document;
+  if (!matchesOpened(document, opened)) return { phase: 'edited', document, opened, dirty: true };
+  return refreshes ? { phase: 'settling', document, opened, dirty: false, saving: draft.saving } : { phase: 'saved', document, opened, dirty: false };
+}
+
+function settleDraft(draft: SpreadsheetDraft, event: SettlementEvent): SpreadsheetDraft | DraftRefusal {
+  if (event.type === 'released') return draft.phase === 'settling' ? settled(draft.document, draft.opened, draft.dirty) : refuse('out-of-phase');
+  if (draft.phase !== 'saving') return refuse('out-of-phase');
+  if (event.type === 'confirmed') return confirmSave(draft, event);
+  return event.type === 'rejected' ? settled(draft.document, draft.opened, draft.dirty)
+    : { phase: 'unconfirmed', document: draft.document, opened: draft.opened, dirty: draft.dirty, intent: draft.intent };
+}
+
 export function draftTransition(draft: SpreadsheetDraft | undefined, event: DraftEvent): SpreadsheetDraft | undefined | DraftRefusal {
-  if (draft === undefined) {
-    if (event.type === 'opened') return { phase: 'saved', document: event.opened.workbook, opened: event.opened, dirty: false };
-    if (event.type === 'created') return { phase: 'edited', document: event.document, dirty: true };
-    return refuse('out-of-phase');
-  }
+  if (draft === undefined) return startDraft(event);
   switch (event.type) {
     case 'opened': return draft;
-    case 'changed': {
-      const { document } = event;
-      if (draft.phase === 'saving' || draft.phase === 'unconfirmed') return { ...draft, document, dirty: true };
-      const dirty = event.dirty || !draft.opened || !matchesOpened(document, draft.opened);
-      return draft.phase === 'settling' ? { ...draft, document, dirty } : settled(document, draft.opened, dirty);
-    }
-    case 'save-started':
-      if (event.libraryPending) return refuse('library-pending');
-      if (draft.phase === 'saving' || draft.phase === 'settling') return draft;
-      if (draft.phase === 'unconfirmed') return { ...draft, phase: 'saving', saving: event.saving };
-      if (!event.readReady) return refuse('read-not-ready');
-      return { phase: 'saving', document: draft.document, opened: draft.opened, dirty: draft.dirty, saving: event.saving,
-        intent: { draft: structuredClone(event.document), libraryId: draft.opened?.libraryId, expectedVersion: draft.opened?.version ?? 0 } };
-    case 'rejected':
-      return draft.phase === 'saving' ? settled(draft.document, draft.opened, draft.dirty) : refuse('out-of-phase');
-    case 'unknown': case 'readback-mismatch':
-      return draft.phase === 'saving' ? { phase: 'unconfirmed', document: draft.document, opened: draft.opened, dirty: draft.dirty, intent: draft.intent } : refuse('out-of-phase');
-    case 'confirmed': {
-      if (draft.phase !== 'saving') return refuse('out-of-phase');
-      const { opened } = event;
-      const document = draft.document.libraryId === undefined ? { ...draft.document, libraryId: opened.libraryId } : draft.document;
-      if (!matchesOpened(document, opened)) return { phase: 'edited', document, opened, dirty: true };
-      return event.refreshes ? { phase: 'settling', document, opened, dirty: false, saving: draft.saving } : { phase: 'saved', document, opened, dirty: false };
-    }
-    case 'released':
-      return draft.phase === 'settling' ? settled(draft.document, draft.opened, draft.dirty) : refuse('out-of-phase');
-    case 'closed':
-      return draftHoldsSave(draft) ? refuse('save-held') : undefined;
-    case 'library-settled':
-      return draft.phase === 'saved' ? undefined : draft;
-    case 'created':
-      return refuse('out-of-phase');
+    case 'created': return refuse('out-of-phase');
+    case 'changed': return changeDraft(draft, event);
+    case 'save-started': return startSave(draft, event);
+    case 'closed': return draftHoldsSave(draft) ? refuse('save-held') : undefined;
+    case 'library-settled': return draft.phase === 'saved' ? undefined : draft;
+    default: return settleDraft(draft, event);
   }
 }

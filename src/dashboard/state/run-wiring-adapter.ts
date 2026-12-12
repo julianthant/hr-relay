@@ -1,505 +1,173 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { RunPanel } from "../../models/dashboard/subscription.js";
-import type { StartPlanWire } from "../../models/dashboard/start-plan.js";
-import { createRunLaunchService } from "../surfaces/run-start/run-launch-model.js";
-import type { DashboardClient } from "../client/index.js";
-import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
-import type { CommandOutcome, CommandExecutionScope } from "../app/commands/command-executor.js";
-import { attemptUnresolved, commandAttemptView, type CommandAttemptView } from "../app/commands/command-outcome.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
-import { DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../rules/commands/commands.js";
 import type { DecisionOptionWire } from "../../models/dashboard/run-decision.js";
-import { answeredRow, decisionAnswerValid, lookupTyped, type LogDecisionAnswer } from "../surfaces/run-detail/logs/log-decision-model.js";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import type { ParkedWriteDetailWire } from "../../models/dashboard/run-detail.js";
+import type { RunPanel } from "../../models/dashboard/subscription.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
+import type { CommandAction } from "../app/commands/command-dispatch.js";
+import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
+import type { DashboardClient } from "../client/index.js";
+import { createRunLaunchService } from "../surfaces/run-start/run-launch-model.js";
+import type { LogDecisionAnswer } from "../surfaces/run-detail/logs/log-decision-model.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import type { PendingCommand } from "../surfaces/shared/actions/actions.js";
 import type { UcpathFoundDecision } from "../surfaces/run-detail/logs/ucpath-found-model.js";
-import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
-import {
-  gateOpen, keepRunLogs, keptRunLogsState, projectRunLogs, RunLogIdentityError,
-  runPanelSnapshot, sameHeldOccurrence, type RowIdentity, type RunLogAuthority, type RunLogSnapshot,
-} from "./run-log-adapter.js";
-import { identityRefusalReason } from "./run-log-notes.js";
 import { createRowWait } from "./row-wait.js";
+import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-answer-send.js";
+import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
+import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
+import { answerDecision } from "./run-decision-answer.js";
+import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
+import { RunLogIdentityError } from "./run-log-identity.js";
+import { identityRefusalReason } from "./run-log-notes.js";
+import { newestDecision, retainedDecision, shownCommand } from "./run-retained-command.js";
 
 export { projectRunLogs };
+export { commandRowRevision, runCommandRefreshesDay, runCommandState } from "./run-command-model.js";
+export type { RunWiringConfirm } from "./run-answer-send.js";
 
 export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; diagnostic?: unknown }>;
 
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
-  if (error.code === "LOGS_IDENTITY_REFUSED") return { state: "failed", retryable: false, diagnostic: error, error: identityRefusalReason(undefined) };
-  const catalog = error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED";
-  return { state: "failed", retryable: error.retryable, diagnostic: error, error: formatErrorCatalogFailure(createErrorCatalogFailure(catalog, {})).text };
+function failedState(diagnostic: unknown, error: string, retryable = false): RunWiringState {
+  return { state: "failed", retryable, diagnostic, error };
 }
 
-function streamedRunState(client: Pick<DashboardClient, "artifactUrl">, authority: RunLogAuthority, row: RowIdentity, panel: RunPanel | undefined, behind: boolean): RunWiringState {
+function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "DASHBOARD_READ_FAILED"): string {
+  return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
+}
+
+function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
+  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
+  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED"), error.retryable);
+}
+
+type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
+
+function streamedRunState({ client, authority, row, panel, behind }: StreamedRun): RunWiringState {
   if (panel === undefined) return keptRunLogsState(client, authority, row) ?? { state: "loading" };
   if (panel.state === "refused") return refusedPanelState(panel.error);
   try {
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
     projectRunLogs(snapshot, client);
-    if (snapshot.detail.rowRevision >= row.rowRevision) return { state: "loaded", snapshot };
-    return { state: "loading", snapshot };
+    return { state: snapshot.detail.rowRevision >= row.rowRevision ? "loaded" : "loading", snapshot };
   } catch (cause) {
-    if (cause instanceof RunLogIdentityError) return { state: "failed", retryable: false, diagnostic: cause, error: identityRefusalReason(cause) };
-    return { state: "failed", retryable: false, diagnostic: cause, error: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_READ_FAILED", {})).text };
+    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("DASHBOARD_READ_FAILED"));
   }
 }
 
-interface GateCommandOwner {
-  readonly client: DashboardClient;
-  readonly runId: string;
-  readonly day: string | undefined;
-  readonly epoch: DashboardCommandBinding["authority"]["epoch"] | undefined;
-  readonly dayRequest: object | undefined;
-  readonly scope: CommandExecutionScope | undefined;
+function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined): RunWiringState {
+  const rows = binding?.authority.dayState.rows, epoch = binding?.authority.epoch, actorId = binding?.scope.actorId;
+  const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
+  const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
+  const authority = useMemo<RunLogAuthority>(() => ({ epoch, actorId }), [epoch, actorId]);
+  const { runId, attempt, traceId, workflowId, rowRevision } = row;
+  const behind = panel !== undefined && rows?.deliveredBehindRow(panel) === true;
+  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, behind }),
+    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind]);
+  useEffect(() => { if (value.snapshot !== undefined && value.state === "loaded") keepRunLogs(client, authority, value.snapshot); }, [client, authority, value]);
+  return value;
 }
 
-export type RunWiringConfirm = (pending: PendingCommand, onConfirmed: () => void) => void;
-
-interface CorrectionLaunch { readonly envelope: DashboardCommandRequest; readonly sourceVersion: number; readonly source: string; readonly plan: StartPlanWire }
-const correctionLaunches = new WeakMap<CommandExecutionScope, Map<string, CorrectionLaunch>>();
-
-type RunCommandState = "pending" | "uncertain" | "refused" | "settled";
-
-export function runCommandState(view: CommandAttemptView): RunCommandState {
-  switch (view.view) {
-    case "pending": return "pending";
-    case "landed": return "settled";
-    case "unknown": return "uncertain";
-    case "superseded": case "conflict": case "confirmation-required": case "rejected": case "call-refused": case "not-sent": case "bulk": return "refused";
-  }
+function useCommandOwner(client: DashboardClient, runId: string, binding: DashboardCommandBinding | undefined): RunCommandOwner {
+  const authority = binding?.authority, scope = binding?.scope;
+  const day = authority?.day, epoch = authority?.epoch, dayRequest = authority?.dayState.request;
+  return useMemo(() => ({ client, runId, day, epoch, dayRequest, scope }), [client, runId, day, epoch, dayRequest, scope]);
 }
 
-export function runCommandRefreshesDay(view: CommandAttemptView, type: string): boolean {
-  return view.view === "landed" || (view.view === "rejected" || view.view === "call-refused")
-    && (type === "resolve-workbook-row" || type === "resolve-workbook-reference-row");
+function useMountedRowWait(): Pick<RunCommandSession, "mounted" | "rowWait"> {
+  const mounted = useRef(false);
+  const rowWait = useMemo(() => createRowWait(), []);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; rowWait.stop(); };
+  }, [rowWait]);
+  return useMemo(() => ({ mounted, rowWait }), [rowWait]);
 }
 
-export function commandRowRevision(envelope: DashboardCommandRequest, runId: string): number | undefined {
-  const target: unknown = "target" in envelope ? envelope.target : undefined;
-  if (typeof target !== "object" || target === null || !("runId" in target) || target.runId !== runId || !("expectedVersion" in target)) return undefined;
-  return typeof target.expectedVersion === "number" ? target.expectedVersion : undefined;
+function useCommandSession(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined) {
+  const owner = useCommandOwner(client, row.runId, binding);
+  const lifetime = useMountedRowWait();
+  const live = useRef<LiveRun | undefined>(undefined);
+  const [command, setCommand] = useState<RunCommandAttempt>();
+  const corrections = useMemo(() => binding === undefined ? undefined : correctionLaunchesFor(binding.scope), [binding]);
+  const launch = useMemo(() => binding === undefined ? undefined : createRunLaunchService(client, binding.scope.actorId,
+    { uuid: () => crypto.randomUUID(), now: () => binding.authority.now() }), [client, binding]);
+  const session = useMemo<RunCommandSession>(() => ({ client, row, owner, binding, launch, corrections, live, setCommand, ...lifetime }),
+    [client, row, owner, binding, launch, corrections, lifetime]);
+  return { session, command };
+}
+
+function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined): RunCommandAttempt | undefined {
+  const { owner, binding } = session;
+  const newest = newestDecision(binding, facts);
+  const kept = retainedDecision(newest, facts);
+  const envelope = kept?.envelope, state = kept?.state, feedback = kept?.feedback;
+  const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, feedback },
+    [owner, envelope, state, feedback]);
+  return shownCommand({ owner, command, retained, newest }, facts);
+}
+
+function useRetries(session: RunCommandSession, facts: RunDecisionFacts, loaded: boolean) {
+  const { binding, live } = session;
+  return useMemo(() => {
+    const retry = (action: CommandAction | undefined, extras: ComposeExtras) => {
+      if (!loaded || binding === undefined || action === undefined) return;
+      const envelope = composeAnswer(session, binding, action, extras);
+      if (envelope !== undefined) dispatchIfDecisionCurrent(live, envelope);
+    };
+    const childRetry = facts.detail?.childRetry;
+    return { onChildRetry: () => retry(childRetry, { childRetry }),
+      onBatchMemberRetry: () => retry(facts.batchRetry, { batchMemberRetry: session.row }) };
+  }, [loaded, session, binding, live, facts]);
+}
+
+function useDecisionAnswers(input: Readonly<{ session: RunCommandSession; facts: RunDecisionFacts; loaded: boolean; workflowLabel: string; confirm: RunWiringConfirm | undefined }>) {
+  const { session, facts, loaded, workflowLabel, confirm } = input;
+  const preparing = useRef(false);
+  const onDecision = useCallback((id: string, picked: DecisionOptionWire, answer: LogDecisionAnswer) => {
+    const { binding, live } = session, { detail } = facts;
+    if (live.current?.answerable !== true || !loaded || detail === undefined || binding === undefined || decisionHeld(session, facts)) return;
+    answerDecision({ session, binding, facts, detail, workflowLabel, confirm, preparing }, id, { picked, answer });
+  }, [session, facts, loaded, workflowLabel, confirm]);
+  const { parked } = facts;
+  const onUcpathDecision = useCallback((decision: UcpathFoundDecision) => {
+    if (decision.kind !== "check-again" || parked?.ucpathFindings === undefined
+      || decision.transactionNumber !== undefined && !parked.acceptsTransactionId) return;
+    const wanted = decision.transactionNumber === undefined ? "check-again" : "saved";
+    const option = parked.decision?.options.find(candidate => candidate.id === wanted);
+    if (option !== undefined) onDecision(parked.writeIntentId, option, decision.transactionNumber === undefined ? {} : { text: decision.transactionNumber });
+  }, [parked, onDecision]);
+  return { onDecision, onUcpathDecision };
+}
+
+type RunHandlers = ReturnType<typeof useRetries> & ReturnType<typeof useDecisionAnswers>;
+
+function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handlers: RunHandlers): Partial<RunHandlers> {
+  const checksParkedWrite = parked?.actions.some(action => action.kind === "command" && action.command === "check-parked-write") === true;
+  return { onDecision: handlers.onDecision,
+    ...(detail?.childRetry === undefined ? {} : { onChildRetry: handlers.onChildRetry }),
+    ...(batchRetry === undefined ? {} : { onBatchMemberRetry: handlers.onBatchMemberRetry }),
+    ...(checksParkedWrite ? { onUcpathDecision: handlers.onUcpathDecision } : {}) };
+}
+
+function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {
+  const envelope = facts.workflowAvailable && shown?.state === "uncertain" ? shown.envelope : undefined;
+  const replay = useCallback(() => { if (envelope !== undefined) void sendRunCommand(session, envelope, true); }, [envelope, session]);
+  return envelope === undefined || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {
-  const { row } = selection;
-  const rows = binding?.authority.dayState.rows;
-  const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
-  const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
-  const authority = useMemo<RunLogAuthority>(() => ({ epoch: binding?.authority.epoch, actorId: binding?.scope.actorId }), [binding?.authority.epoch, binding?.scope.actorId]);
-  const { runId, attempt, traceId, workflowId, rowRevision } = row;
-  const behind = panel !== undefined && rows?.deliveredBehindRow(panel) === true;
-  const value = useMemo(() => streamedRunState(client, authority, { runId, attempt, traceId, workflowId, rowRevision }, panel, behind), [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind]);
-  useEffect(() => { if (value.snapshot !== undefined && value.state === "loaded") keepRunLogs(client, authority, value.snapshot); }, [client, authority, value]);
-  const commandOwner = useMemo<GateCommandOwner>(() => ({ client, runId: row.runId, day: binding?.authority.day,
-    epoch: binding?.authority.epoch, dayRequest: binding?.authority.dayState.request, scope: binding?.scope }),
-  [client, row.runId, binding?.authority.day, binding?.authority.epoch, binding?.authority.dayState.request, binding?.scope]);
-  const currentCommandOwner = useRef(commandOwner);
-  currentCommandOwner.current = commandOwner;
-  const mounted = useRef(false);
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const bindingRef = useRef(binding);
-  bindingRef.current = binding;
-  const [command, setCommand] = useState<{ owner: GateCommandOwner; envelope: DashboardCommandRequest; state: RunCommandState; feedback?: string }>();
-  const rowWait = useMemo(() => createRowWait(), []);
-  const heldRevision = useRef(rowRevision);
-  heldRevision.current = rowRevision;
-  useEffect(() => { rowWait.observe(rowRevision); }, [rowWait, rowRevision]);
-  useEffect(() => () => rowWait.stop(), [rowWait, commandOwner]);
-  const commandRef = useRef(command);
-  commandRef.current = command;
-  const gate = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "identity-gate") : undefined;
-  const detail = value.snapshot?.detail;
-  const workflowAvailable = row.workflowUnavailable !== true && detail?.header.workflowUnavailable !== true;
-  const batchRetry = batchMemberRetryAction(row);
-  const detailGate = detail?.gate;
-  const parked = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "parked-write") : undefined;
-  const failure = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "failure" && section.payload.state === "available") : undefined;
-  const workbookWrites = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "workbook-writes") : undefined;
-  const correctionCommand = useMemo(() => {
-    if (binding === undefined) return undefined;
-    let launches = correctionLaunches.get(binding.scope);
-    if (launches === undefined) { launches = new Map(); correctionLaunches.set(binding.scope, launches); }
-    return launches;
-  }, [binding]);
-  const launch = useMemo(() => binding === undefined ? undefined : createRunLaunchService(client, binding.scope.actorId,
-    { uuid: () => crypto.randomUUID(), now: () => binding.authority.now() }), [client, binding]);
-  const matchesGate = useCallback((envelope: DashboardCommandRequest) => envelope.family === "gate" && envelope.type === "answer-gate-arm"
-    ? detailGate?.state === "open" && row.rowRevision.valueOf() === envelope.target.expectedVersion.valueOf()
-      && detailGate.decision?.options.some(({ send }) => send.via === "gate-arm" && send.gateNodeId === envelope.target.gateId.valueOf()
-        && send.expectedVersion === envelope.target.expectedVersion.valueOf() && send.arm === envelope.payload.arm) === true
-    : envelope.family === "gate" && gate?.section === "identity-gate" && gate.payload.state === "available"
-    && detailGate?.state === "open" && detailGate.nodeId?.valueOf() === envelope.target.gateId.valueOf() && gate.payload.value.expectedVersion === envelope.target.expectedVersion
-    && row.rowRevision.valueOf() === envelope.target.expectedVersion.valueOf(), [gate, detailGate, row.rowRevision]);
-  const matchesDecision = useCallback((envelope: DashboardCommandRequest) => {
-    if (!workflowAvailable) return false;
-    if (envelope.family === "gate") return matchesGate(envelope);
-    if (envelope.family === "run" && envelope.type === "retry" && detail?.childRetry?.kind === "command") {
-      const composed = composeCommandRequest(detail.childRetry, { runId: row.runId, expectedVersion: row.rowRevision }, {
-        actorId: envelope.requestedBy, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt, childRetry: detail.childRetry });
-      return composed.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-    }
-    if (envelope.family === "run" && envelope.type === "retry" && row.parent !== null) return envelope.target.runId === row.runId
-      && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf()
-      && row.actions.some(action => action.kind === "command" && action.command === "retry" && action.expectedVersion === row.rowRevision);
-    if (envelope.family === "run" && envelope.type === "retry" && batchRetry !== undefined) return envelope.target.runId === row.runId
-      && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf();
-    if (envelope.family === "run" && envelope.type === "resolve-workbook-reference-row") {
-      const choice = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.referenceChoices?.find(choice => choice.resolution.state === "available"
-        && canonicalJsonStringify(choice.resolution.target) === canonicalJsonStringify(envelope.target)) : undefined;
-      const composed = choice?.resolution.state === "available" && choice.resolution.action.kind === "command"
-        ? composeCommandRequest(choice.resolution.action, { runId: row.runId, expectedVersion: row.rowRevision }, {
-          actorId: envelope.requestedBy, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-          workbookReferenceChoice: choice, workbookReferenceAnswer: envelope.payload }) : undefined;
-      return composed?.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-    }
-    if (envelope.family === "run" && envelope.type === "resolve-workbook-row") {
-      const operation = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.operations.find(operation => operation.resolution.state === "available"
-        && canonicalJsonStringify(operation.resolution.target) === canonicalJsonStringify(envelope.target)) : undefined;
-      const composed = operation?.resolution.state === "available" && operation.resolution.action.kind === "command"
-        ? composeCommandRequest(operation.resolution.action, { runId: row.runId, expectedVersion: row.rowRevision }, {
-          actorId: envelope.requestedBy, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-          workbookWrite: operation, workbookAnswer: envelope.payload }) : undefined;
-      return composed?.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-    }
-    if (envelope.family === "failure-resolution") {
-      const served = failure?.section === "failure" && failure.payload.state === "available" ? failure.payload.value : undefined;
-      return served?.resolution !== undefined && envelope.target.runId === row.runId && envelope.target.failureId === served.failureId
-        && envelope.target.expectedVersion === served.resolution.capture.resolution.version
-        && served.decision?.options.some(option => option.send.via === "command" && option.send.family === envelope.family && option.send.type === envelope.type) === true;
-    }
-    if (failure?.section === "failure" && failure.payload.state === "available" && failure.payload.value.recovery !== undefined) {
-      const served = failure.payload.value;
-      if (envelope.family === "run" && envelope.type === "retry") return envelope.target.runId === row.runId
-        && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf() && served.recovery?.expectedVersion === row.rowRevision;
-      const prepared = correctionCommand?.get(row.runId);
-      if (envelope.family === "start" && prepared !== undefined) return prepared.sourceVersion === row.rowRevision
-        && prepared.source === served.failureId && canonicalJsonStringify(prepared.envelope) === canonicalJsonStringify(envelope);
-    }
-    const lookup = gate?.section === "identity-gate" && gate.payload.state === "available" ? gate.payload.value : undefined;
-    if (envelope.family === "start" && lookup?.correction !== undefined) {
-      const prepared = correctionCommand?.get(row.runId);
-      return prepared !== undefined && prepared.sourceVersion === row.rowRevision && lookup.correction.expectedVersion === row.rowRevision
-        && prepared.source === lookup.gateRef && canonicalJsonStringify(prepared.envelope) === canonicalJsonStringify(envelope);
-    }
-    const held = envelope.family === "worker-browser" && envelope.type === "check-parked-write";
-    if ((!held && (envelope.family !== "run" || (envelope.type !== "recheck-write" && envelope.type !== "resolve-write-absent" && envelope.type !== "fail-read-back")))
-      || parked?.section !== "parked-write") return false;
-    const descriptor = parked.payload.actions.find(action => action.kind === "command" && action.command === envelope.type);
-    const composed = descriptor?.kind === "command" ? composeCommandRequest(descriptor,
-      { runId: row.runId, expectedVersion: row.rowRevision }, { actorId: envelope.requestedBy, source: "run-detail", parkedWrite: parked.payload,
-        commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-        ...(envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) }) : undefined;
-    return composed?.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-  }, [workflowAvailable, matchesGate, gate, parked, failure, correctionCommand, row.runId, row.rowRevision, row.parent, row.actions, workbookWrites, detail, batchRetry]);
-  const commandApplies = useCallback((attempt: NonNullable<typeof command>) => attempt.state === "pending" || attempt.state === "uncertain"
-    || matchesDecision(attempt.envelope) || (attempt.state === "settled" && attempt.envelope.family === "run" && attempt.envelope.type !== "resolve-workbook-reference-row" && parked === undefined
-      && row.rowRevision > attempt.envelope.target.expectedVersion) || (attempt.state === "settled" && attempt.envelope.family === "gate" && detailGate?.state === "resolved"
-      && detailGate.nodeId?.valueOf() === attempt.envelope.target.gateId.valueOf()) || (attempt.state === "settled"
-      && (sameHeldOccurrence(attempt.envelope, parked?.section === "parked-write" ? parked.payload : undefined)
-        || workbookWrites?.section === "workbook-writes" && (workbookWrites.payload.operations.some(operation => operation.resolution.state === "resolved"
-          && workbookWriteMatchesReplay(operation, attempt.envelope)) || detail !== undefined && workbookWrites.payload.referenceChoices?.some(choice => workbookReferenceMatchesReplay(choice, attempt.envelope, detail))))), [matchesDecision, detail, detailGate, row.rowRevision, parked, workbookWrites]);
-  const commandBlocksDecision = useCallback((attempt: NonNullable<typeof command>) => attempt.state !== "refused"
-    && (attempt.state !== "settled" || matchesDecision(attempt.envelope)), [matchesDecision]);
-  const currentDecisionMatches = useRef(matchesDecision);
-  currentDecisionMatches.current = matchesDecision;
-  const currentParkedWrite = useRef<ParkedWriteDetailWire | undefined>(undefined);
-  currentParkedWrite.current = parked?.section === "parked-write" ? parked.payload : undefined;
-  const currentWorkbookWrites = useRef<readonly WorkbookWrite[]>([]);
-  currentWorkbookWrites.current = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.operations : [];
-  const currentReferenceChoices = useRef<readonly WorkbookReferenceChoice[]>([]);
-  currentReferenceChoices.current = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.referenceChoices ?? [] : [];
-  const currentDetail = useRef(detail);
-  currentDetail.current = detail;
-  const currentWorkflowAvailable = useRef(workflowAvailable);
-  currentWorkflowAvailable.current = workflowAvailable;
-  const send = useCallback(async (envelope: DashboardCommandRequest, replay = false) => {
-    const replayDetail = currentDetail.current;
-    if (!mounted.current || !currentWorkflowAvailable.current || currentCommandOwner.current !== commandOwner || binding === undefined
-      || binding.scope.client !== client || bindingRef.current?.scope !== binding.scope
-      || envelope.requestedBy !== binding.scope.actorId
-      || envelope.family === "run" && envelope.type === "retry" && bindingRef.current.authority.dayState.day.state !== "loaded") return;
-    const retainedChildRetry = envelope.family === "run" && envelope.type === "retry" && replayDetail !== undefined
-      && childRetrySourceMatches(replayDetail, envelope.target);
-    const retainedBatchRetry = envelope.family === "run" && envelope.type === "retry" && replayDetail?.rowRevision === row.rowRevision
-      && batchMemberRetrySourceMatches(row, envelope.target);
-    if (replay && envelope.family !== "gate" && !currentDecisionMatches.current(envelope)
-      && !retainedChildRetry
-      && !retainedBatchRetry
-      && !sameHeldOccurrence(envelope, currentParkedWrite.current)
-      && !currentWorkbookWrites.current.some(operation => workbookWriteMatchesReplay(operation, envelope))
-      && !(replayDetail !== undefined && currentReferenceChoices.current.some(choice => workbookReferenceMatchesReplay(choice, envelope, replayDetail)))) {
-      binding.feedback({ kind: "refused", commandId: envelope.commandId, reason: "not-attempted",
-        feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})) });
-      return;
-    }
-    setCommand({ owner: commandOwner, envelope, state: "pending" });
-    const options = { scope: binding.scope, readback: (input: DashboardCommandRequest, reply: Parameters<typeof verifyShellCommandEffect>[3]) => verifyShellCommandEffect(client, binding.authority.day, input, reply),
-      publish: (outcome: CommandOutcome) => {
-        if (!mounted.current) return;
-        const view = commandAttemptView(outcome);
-        setCommand(current => current?.owner !== commandOwner ? current : { owner: commandOwner, envelope,
-          state: runCommandState(view),
-          feedback: outcome.kind === "confirmed" ? "Decision confirmed" : "feedback" in outcome ? outcome.feedback.text : undefined });
-        if (currentCommandOwner.current !== commandOwner) return;
-        const currentBinding = bindingRef.current;
-        if (currentBinding === undefined) return;
-        currentBinding.feedback(outcome);
-        if (!runCommandRefreshesDay(view, envelope.type)) return;
-        const actedOn = view.view === "landed" ? commandRowRevision(envelope, row.runId) : undefined;
-        if (actedOn === undefined) currentBinding.authority.dayState.refresh();
-        else rowWait.wait(actedOn, heldRevision.current, () => {
-          if (mounted.current && currentCommandOwner.current === commandOwner && bindingRef.current?.scope === binding.scope) binding.authority.dayState.refresh();
-        });
-      } };
-    if (envelope.family === "start" && launch !== undefined) {
-      await launch.submit(envelope, binding, correctionCommand?.get(row.runId)?.plan, options.publish);
-      return;
-    }
-    if (replay) await binding.executor.replay(envelope.commandId, options);
-    else await binding.executor.execute(envelope, options);
-  }, [binding, client, commandOwner, launch, correctionCommand, row, rowWait]);
-  const dispatch = useCallback((envelope: DashboardCommandRequest) => {
-    commandRef.current = { owner: commandOwner, envelope, state: "pending" };
-    void send(envelope);
-  }, [commandOwner, send]);
-  const answerable = workflowAvailable && value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
-    && binding?.authority.dayState.day.state === "loaded";
-  const currentAnswerable = useRef(answerable);
-  currentAnswerable.current = answerable;
-  const dispatchIfDecisionCurrent = useRef<(envelope: DashboardCommandRequest) => void>(() => undefined);
-  dispatchIfDecisionCurrent.current = (envelope: DashboardCommandRequest) => {
-    if (mounted.current && currentCommandOwner.current === commandOwner && answerable && matchesDecision(envelope)
-      && (!(envelope.family === "run" && envelope.type === "retry") || bindingRef.current?.authority.dayState.day.state === "loaded")
-      && !(commandRef.current?.owner === commandOwner && commandBlocksDecision(commandRef.current))) {
-      dispatch(envelope);
-      return;
-    }
-    bindingRef.current?.feedback({ kind: "refused", commandId: envelope.commandId, reason: "not-attempted",
-      feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})) });
-  };
-  const onChildRetry = useCallback(() => {
-    if (value.state !== "loaded" || binding === undefined || detail?.childRetry?.kind !== "command") return;
-    const composed = composeCommandRequest(detail.childRetry, { runId: row.runId, expectedVersion: row.rowRevision }, {
-      actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now(), childRetry: detail.childRetry });
-    if (composed.state === "ready") dispatchIfDecisionCurrent.current(DashboardCommandRequestSchema.parse(composed.request));
-  }, [value.state, binding, detail, row.runId, row.rowRevision]);
-  const onBatchMemberRetry = useCallback(() => {
-    if (value.state !== "loaded" || binding === undefined || batchRetry === undefined) return;
-    const composed = composeCommandRequest(batchRetry, { runId: row.runId, expectedVersion: row.rowRevision }, {
-      actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now(), batchMemberRetry: row });
-    if (composed.state === "ready") dispatchIfDecisionCurrent.current(DashboardCommandRequestSchema.parse(composed.request));
-  }, [value.state, binding, batchRetry, row]);
-  const preparingCorrection = useRef(false);
-  const servedOption = (decision: Readonly<{ options: readonly DecisionOptionWire[] }> | undefined, option: DecisionOptionWire) => decision?.options.find(candidate => candidate.id === option.id);
-  const onDecision = useCallback((id: string, picked: DecisionOptionWire, answer: LogDecisionAnswer) => {
-    if (!currentAnswerable.current || value.state !== "loaded" || value.snapshot === undefined || binding === undefined || (commandRef.current?.owner === commandOwner && commandBlocksDecision(commandRef.current))) return;
-    const workbooks = value.snapshot.sections.find(section => section.section === "workbook-writes");
-    const reference = workbooks?.section === "workbook-writes" ? workbooks.payload.referenceChoices?.find(choice => workbookReferenceChoiceId(choice) === id) : undefined;
-    if (reference !== undefined) {
-      const choice = reference.resolution;
-      const option = choice.state === "available" ? servedOption(choice.decision, picked) : undefined;
-      const named = option === undefined ? undefined : answeredRow(option, answer);
-      const candidate = choice.state === "available" ? choice.candidates.find(candidate => candidate.sheetId === named?.sheetId && candidate.rowId === named?.rowId
-        && (candidate.referenceDigest === undefined || named?.id === `${candidate.referenceDigest}/${candidate.sheetId}/${candidate.rowId}`)) : undefined;
-      if (choice.state !== "available" || choice.action.kind !== "command" || option === undefined || option.send.via !== "action" || option.send.actionKey !== choice.action.key
-        || !decisionAnswerValid(option, answer) || candidate === undefined) return;
-      const composed = composeCommandRequest(choice.action, { runId: row.runId, expectedVersion: row.rowRevision }, {
-        actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now(), workbookReferenceChoice: reference,
-        workbookReferenceAnswer: { sheetId: candidate.sheetId, rowId: candidate.rowId,
-          ...(candidate.referenceDigest === undefined || candidate.workbookVersion === undefined ? {}
-            : { referenceDigest: candidate.referenceDigest, workbookVersion: candidate.workbookVersion }) } });
-      if (composed.state === "ready") dispatchIfDecisionCurrent.current(DashboardCommandRequestSchema.parse(composed.request));
-      return;
-    }
-    const operation = workbooks?.section === "workbook-writes" ? workbooks.payload.operations.find(operation => operation.native.eventId === id) : undefined;
-    if (operation !== undefined) {
-      const choice = operation.resolution;
-      const option = choice.state === "available" ? servedOption(choice.decision, picked) : undefined;
-      const named = option === undefined ? undefined : answeredRow(option, answer);
-      const candidate = choice.state === "available" ? choice.candidates.find(candidate => candidate.sheetId === named?.sheetId && candidate.rowId === named?.rowId) : undefined;
-      if (choice.state !== "available" || choice.action.kind !== "command" || option === undefined || option.send.via !== "action" || option.send.actionKey !== choice.action.key
-        || !decisionAnswerValid(option, answer) || candidate === undefined || confirm === undefined) return;
-      const composed = composeCommandRequest(choice.action, { runId: row.runId, expectedVersion: row.rowRevision }, {
-        actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now(), workbookWrite: operation,
-        workbookAnswer: { sheetId: candidate.sheetId, rowId: candidate.rowId } });
-      if (composed.state !== "ready") return;
-      const envelope = DashboardCommandRequestSchema.parse(composed.request);
-      confirm({ action: choice.action, target: { runId: row.runId, expectedVersion: row.rowRevision }, subject: row.title,
-        traceId: String(row.traceId), workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId,
-        requestedAt: envelope.requestedAt, triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null },
-        () => dispatchIfDecisionCurrent.current(envelope));
-      return;
-    }
-    const failed = value.snapshot.sections.find(section => section.section === "failure");
-    if (failed?.section === "failure" && failed.payload.state === "available" && failed.payload.value.failureId === id) {
-      const served = failed.payload.value;
-      const recovery = served.recovery;
-      const option = servedOption(served.decision, picked);
-      if (option?.send.via === "command") {
-        const resolution = served.resolution;
-        if (option.send.family !== "failure-resolution" || option.send.type !== "annotate-failure" || resolution === undefined
-          || !decisionAnswerValid(option, answer)) return;
-        dispatchIfDecisionCurrent.current(DashboardCommandRequestSchema.parse({ family: "failure-resolution", type: "annotate-failure", commandId: crypto.randomUUID(),
-          requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "run-detail",
-          target: { runId: row.runId, failureId: served.failureId, expectedVersion: resolution.capture.resolution.version },
-          payload: { action: "resolve" } }));
-        return;
-      }
-      if (recovery === undefined || option === undefined || !decisionAnswerValid(option, answer)
-        || recovery.expectedVersion !== row.rowRevision || confirm === undefined) return;
-      const retry = recovery.retry;
-      if (retry.kind !== "command") return;
-      const showConfirm = (envelope: DashboardCommandRequest, entering: boolean) => {
-        confirm({ action: { ...retry,
-          ...(entering ? { label: recovery.correction.actionLabel, confirm: recovery.confirm } : {}) },
-          target: { runId: row.runId, expectedVersion: row.rowRevision }, subject: row.title, traceId: String(row.traceId),
-          workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-          triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null },
-          () => dispatchIfDecisionCurrent.current(envelope));
-      };
-      if (option.send.via === "action" && option.send.actionKey === retry.key) {
-        const envelope = DashboardCommandRequestSchema.parse({ family: "run", type: "retry", commandId: crypto.randomUUID(), requestedAt: binding.authority.now(),
-          requestedBy: binding.scope.actorId, source: "run-detail", target: { runId: row.runId, expectedVersion: row.rowRevision } });
-        showConfirm(envelope, false);
-      } else if (option.send.via === "start-plan" && launch !== undefined && !preparingCorrection.current) {
-        preparingCorrection.current = true;
-        void launch.preview({ ...recovery.request, submissions: [{ [recovery.correction.inputField]: answer.text?.trim() }] }).then(plan => {
-          if (currentCommandOwner.current !== commandOwner) return;
-          const envelope = DashboardCommandRequestSchema.parse({ ...launch.prepareFinal(plan), source: "run-detail" });
-          correctionCommand?.set(row.runId, { envelope, sourceVersion: row.rowRevision, source: served.failureId, plan });
-          if (currentAnswerable.current && currentDecisionMatches.current(envelope)) showConfirm(envelope, true);
-        }).catch(() => {
-          if (currentCommandOwner.current !== commandOwner) return;
-          binding.feedback({ kind: "refused", commandId: crypto.randomUUID(), reason: "not-attempted",
-            feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})) });
-        }).finally(() => { preparingCorrection.current = false; });
-      }
-      return;
-    }
-    const write = value.snapshot.sections.find(section => section.section === "parked-write");
-    if (write?.section === "parked-write" && write.payload.writeIntentId === id) {
-      const option = servedOption(write.payload.decision, picked);
-      if (option === undefined || !decisionAnswerValid(option, answer)) return;
-      const key = option.send.via === "action" ? option.send.actionKey : undefined;
-      const descriptor = write.payload.actions.find(candidate => candidate.key === key);
-      if (descriptor?.kind !== "command" || descriptor.confirm === undefined || confirm === undefined) return;
-      const composed = composeCommandRequest(descriptor, { runId: row.runId, expectedVersion: row.rowRevision },
-        { actorId: binding.scope.actorId, source: "run-detail", requestedAt: binding.authority.now(), parkedWrite: write.payload,
-          ...(descriptor.command === "recheck-write" && write.payload.acceptsTransactionId && option.input?.kind === "text"
-            ? { transactionId: answer.text?.trim() } : {}) });
-      if (composed.state !== "ready") return;
-      const envelope = DashboardCommandRequestSchema.parse(composed.request);
-      confirm({ action: descriptor, target: { runId: row.runId, expectedVersion: row.rowRevision }, subject: row.title,
-        traceId: String(row.traceId), workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId,
-        requestedAt: envelope.requestedAt, triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null },
-        () => dispatchIfDecisionCurrent.current(envelope));
-      return;
-    }
-    const armGate = value.snapshot.detail.gate;
-    if (armGate.state === "open" && armGate.gateId === id && armGate.decision !== undefined) {
-      const option = servedOption(armGate.decision, picked);
-      if (option === undefined || option.send.via !== "gate-arm" || !decisionAnswerValid(option, answer)) return;
-      const rowId = answeredRow(option, answer)?.id;
-      const target = { runId: row.runId, gateId: option.send.gateNodeId, expectedVersion: option.send.expectedVersion };
-      const envelope = DashboardCommandRequestSchema.parse({ family: "gate", type: "answer-gate-arm", commandId: crypto.randomUUID(),
-        requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "run-detail", target,
-        payload: { arm: option.send.arm, ...(rowId === undefined ? {} : { rowId }) } });
-      if (option.confirm === undefined) { dispatch(envelope); return; }
-      if (confirm === undefined) return;
-      confirm({ action: { kind: "command", key: option.id, label: option.label, intent: option.confirm.tone === "destructive" ? "destructive" : "primary", placement: ["review"],
-        command: "resolve-gate", expectedVersion: option.send.expectedVersion, resolution: "approved", confirm: option.confirm },
-        target: { runId: row.runId, expectedVersion: option.send.expectedVersion }, subject: row.title, traceId: String(row.traceId),
-        workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-        triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null }, () => dispatchIfDecisionCurrent.current(envelope));
-      return;
-    }
-    const section = value.snapshot.sections.find(section => section.section === "identity-gate");
-    if (section?.section !== "identity-gate" || section.payload.state !== "available" || section.payload.value.gateRef !== id) return;
-    const gate = section.payload.value, openGate = value.snapshot.detail.gate;
-    if (!gateOpen(value.snapshot.detail) || openGate.state !== "open") return;
-    const option = servedOption(gate.decision, picked);
-    if (option === undefined || option.send.via !== "action" || !decisionAnswerValid(option, answer)) return;
-    const key = option.send.actionKey;
-    const descriptor = gate.actions.find(candidate => candidate.key === key);
-    if (descriptor?.kind !== "command") return;
-    const typed = option.input?.kind === "candidate" && answer.typed !== undefined ? lookupTyped(option.input.table, answer.typed) : undefined;
-    if (typed !== undefined) {
-      const correction = gate.correction;
-      if (correction === undefined || correction.expectedVersion !== row.rowRevision || launch === undefined || confirm === undefined || preparingCorrection.current) return;
-      preparingCorrection.current = true;
-      void launch.preview({ ...correction.request, submissions: [{ [correction.inputField]: typed }] }).then(plan => {
-        if (currentCommandOwner.current !== commandOwner) return;
-        const envelope = DashboardCommandRequestSchema.parse({ ...launch.prepareFinal(plan), source: "run-detail" });
-        correctionCommand?.set(row.runId, { envelope, sourceVersion: row.rowRevision, source: gate.gateRef, plan });
-        if (!currentAnswerable.current || !currentDecisionMatches.current(envelope)) return;
-        confirm({ action: { ...descriptor, label: correction.confirm.confirmLabel, confirm: correction.confirm }, target: { runId: row.runId, expectedVersion: row.rowRevision },
-          subject: row.title, traceId: String(row.traceId), workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId,
-          requestedAt: envelope.requestedAt, triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null },
-          () => dispatchIfDecisionCurrent.current(envelope));
-      }).catch(() => {
-        if (currentCommandOwner.current !== commandOwner) return;
-        binding.feedback({ kind: "refused", commandId: crypto.randomUUID(), reason: "not-attempted",
-          feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})) });
-      }).finally(() => { preparingCorrection.current = false; });
-      return;
-    }
-    const optionRef = answeredRow(option, answer)?.id;
-    const composed = composeCommandRequest(descriptor, { runId: row.runId, expectedVersion: gate.expectedVersion }, { actorId: binding.scope.actorId, source: "run-detail",
-      requestedAt: binding.authority.now(), gate: section.payload, gateId: openGate.nodeId,
-      ...(optionRef !== undefined ? { gateAnswer: { decision: "approved", optionRef } } : {}) });
-    if (composed.state !== "ready") return;
-    const envelope = DashboardCommandRequestSchema.parse(composed.request);
-    if (descriptor.confirm === undefined) { dispatch(envelope); return; }
-    if (confirm === undefined) return;
-    confirm({ action: descriptor, target: { runId: row.runId, expectedVersion: gate.expectedVersion }, subject: row.title, traceId: String(row.traceId),
-      workflowLabel: selection.workflowLabel, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt,
-      triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null }, () => dispatchIfDecisionCurrent.current(envelope));
-  }, [value, binding, commandOwner, row, selection.workflowLabel, dispatch, commandBlocksDecision, confirm, launch, correctionCommand]);
-  const onUcpathDecision = useCallback((decision: UcpathFoundDecision) => {
-    if (decision.kind !== "check-again" || parked?.section !== "parked-write" || parked.payload.ucpathFindings === undefined
-      || decision.transactionNumber !== undefined && !parked.payload.acceptsTransactionId) return;
-    const wanted = decision.transactionNumber === undefined ? "check-again" : "saved";
-    const option = parked.payload.decision?.options.find(candidate => candidate.id === wanted);
-    if (option !== undefined) onDecision(parked.payload.writeIntentId, option,
-      decision.transactionNumber === undefined ? {} : { text: decision.transactionNumber });
-  }, [parked, onDecision]);
-  const newest = binding?.executor.retainedAttempts().findLast(attempt => {
-    const request = attempt.request;
-    if ("targets" in request || request.requestedBy !== binding.scope.actorId || attempt.scope.client !== binding.scope.client
-      || attempt.scope.authority !== binding.scope.authority || attempt.scope.dayRequest !== binding.scope.dayRequest) return false;
-    if (request.family === "start") return correctionCommand?.get(row.runId)?.envelope.commandId === request.commandId;
-    return (request.family === "gate" || (request.family === "worker-browser" && request.type === "check-parked-write")
-      || (request.family === "run" && ["recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"].includes(request.type)))
-      && request.target.runId === row.runId;
-  });
-  const retained = newest !== undefined && !("targets" in newest.request) && (newest.request.family === "gate" || newest.request.family === "run" || newest.request.family === "start"
-    || newest.request.family === "worker-browser" && newest.request.type === "check-parked-write") && (attemptUnresolved(newest)
-    || (newest.outcome !== undefined && (commandAttemptView(newest).view !== "landed" || newest.request.family === "start") && matchesDecision(newest.request))) ? newest : undefined;
-  const retainedEnvelope = retained !== undefined && !("targets" in retained.request) && (retained.request.family === "gate" || retained.request.family === "run" || retained.request.family === "start"
-    || retained.request.family === "worker-browser" && retained.request.type === "check-parked-write") ? retained.request : undefined;
-  const retainedState = retained === undefined ? undefined : runCommandState(commandAttemptView(retained));
-  const retainedFeedback = retained?.outcome !== undefined && "feedback" in retained.outcome ? retained.outcome.feedback.text : undefined;
-  const retainedCommand = useMemo<typeof command>(() => retainedEnvelope === undefined || retainedState === undefined ? undefined
-    : { owner: commandOwner, envelope: retainedEnvelope, state: retainedState, feedback: retainedFeedback },
-  [commandOwner, retainedEnvelope, retainedState, retainedFeedback]);
-  const sampleRefusedId = newest?.outcome?.kind === "refused" && newest.outcome.feedback.code === "SAMPLE_RUN_REFUSED" ? newest.request.commandId : undefined;
-  const visibleCommand = command?.owner === commandOwner && command !== undefined && commandApplies(command)
-    && (command.state !== "refused" || newest === undefined || newest.request.commandId === command.envelope.commandId) ? command : retainedCommand;
-  const currentCommand = visibleCommand?.envelope.commandId === sampleRefusedId ? undefined : visibleCommand;
-  const replayEnvelope = workflowAvailable && currentCommand?.state === "uncertain" ? currentCommand.envelope : undefined;
-  const replay = useCallback(() => { if (replayEnvelope !== undefined) void send(replayEnvelope, true); }, [replayEnvelope, send]);
-  return { ...value, onDecision: answerable && binding !== undefined && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onDecision : undefined,
-    onChildRetry: answerable && binding?.authority.dayState.day.state === "loaded" && detail?.childRetry !== undefined
-      && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onChildRetry : undefined,
-    onBatchMemberRetry: answerable && binding?.authority.dayState.day.state === "loaded" && batchRetry !== undefined
-      && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onBatchMemberRetry : undefined,
-    onUcpathDecision: answerable && binding !== undefined && parked?.section === "parked-write"
-      && parked.payload.actions.some(action => action.kind === "command" && action.command === "check-parked-write")
-      && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onUcpathDecision : undefined,
-    command: currentCommand, replay: replayEnvelope === undefined || replayEnvelope.family === "run" && replayEnvelope.type === "retry" && binding?.authority.dayState.day.state !== "loaded" ? undefined : replay };
+  const { row, workflowLabel } = selection;
+  const value = useStreamedRun(client, row, binding);
+  const { session, command } = useCommandSession(client, row, binding);
+  const { snapshot } = value, { corrections, live } = session;
+  const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
+  const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const answerable = facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
+  live.current = { session, facts, answerable, command };
+  const shown = useShownCommand(session, facts, command);
+  const handlers = { ...useRetries(session, facts, loaded), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
+  const replay = useReplay(session, facts, shown, dayLoaded);
+  const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
+  const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
+  return { ...value, ...offered, command: shown, replay };
 }
