@@ -61,18 +61,17 @@ export function createNotificationTargetQuery(deps: {
 
 function runTarget(deps: Parameters<typeof createNotificationTargetQuery>[0],
   link: Extract<NotificationRecord["links"][number], { runId: string }>): NotificationTarget {
-    const current = deps.read(link.runId);
-    if (current.state !== "present") return refused("run-unavailable");
-    const host = deps.host?.(current.run);
-    if (host !== undefined) return NotificationTargetSchema.parse({ kind: "run", runId: host.envelope.runId, day: searchPartitionDay(new Date(host.envelope.enqueuedAt)), linkedRunId: link.runId });
-    const day = searchPartitionDay(new Date(current.run.envelope.enqueuedAt));
-    if (link.kind === "failure") {
-      const failure = deps.failure(link.failureId);
-      if (failure === undefined || failure.runId !== link.runId || current.run.lifecycle.state !== "terminal" || current.run.lifecycle.failureId !== link.failureId) return refused("failure-unavailable");
-      return NotificationTargetSchema.parse({ kind: "failure", runId: link.runId, failureId: link.failureId, day });
-    }
-    return NotificationTargetSchema.parse({ kind: "run", runId: link.runId, day });
-  } catch {
+  const current = deps.read(link.runId);
+  if (current.state !== "present") return refused("run-unavailable");
+  const host = deps.host?.(current.run);
+  if (host !== undefined) return NotificationTargetSchema.parse({ kind: "run", runId: host.envelope.runId, day: searchPartitionDay(new Date(host.envelope.enqueuedAt)), linkedRunId: link.runId });
+  const day = searchPartitionDay(new Date(current.run.envelope.enqueuedAt));
+  if (link.kind === "failure") {
+    const failure = deps.failure(link.failureId);
+    if (failure === undefined || failure.runId !== link.runId || current.run.lifecycle.state !== "terminal" || current.run.lifecycle.failureId !== link.failureId) return refused("failure-unavailable");
+    return NotificationTargetSchema.parse({ kind: "failure", runId: link.runId, failureId: link.failureId, day });
+  }
+  return NotificationTargetSchema.parse({ kind: "run", runId: link.runId, day });
 }
 
 function commandTarget(link: { kind: "recovery" | "command-result"; commandId: string }, command: CommandNotice | undefined, dayOf: (runId: string) => string | undefined,
