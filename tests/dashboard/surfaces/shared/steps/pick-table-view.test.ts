@@ -27,22 +27,22 @@ it("picks a plain row, shows the warning cell, and reports typed text", async ()
 });
 
 it.each([
-  ["ArrowDown", 0, 1, "typed"],
-  ["ArrowRight", 1, 0, "a"],
-  ["ArrowUp", 0, 1, "typed"],
-  ["ArrowLeft", 1, 0, "a"],
+  ["ArrowDown", 0, 1, "b"],
+  ["ArrowRight", 2, 0, "a"],
+  ["ArrowUp", 0, 2, "typed"],
+  ["ArrowLeft", 2, 1, "b"],
 ] as const)("selects and focuses the adjacent option with %s", async (key, start, end, expected) => {
   const choices: string[] = [];
   const host = await render(createElement(PickTableView, {
     title: "Matches", columns: [{ id: "name", label: "Name" }],
-    rows: [{ id: "a", label: "Alex", cells: [{ value: "Alex" }] }],
+    rows: [{ id: "a", label: "Alex", cells: [{ value: "Alex" }] }, { id: "b", label: "Blake", cells: [{ value: "Blake" }] }],
     typed: { id: "typed", label: "Enter ID", value: "" },
     chosen: start === 0 ? undefined : "typed", onChoose: id => choices.push(id), onText() {},
   }));
   const group = host.querySelector('[role="radiogroup"][aria-label="Matches"]');
   assert.ok(group);
   const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-  assert.deepEqual(radios.map(radio => radio.tabIndex), start === 0 ? [0, -1] : [-1, 0]);
+  assert.deepEqual(radios.map(radio => radio.tabIndex), start === 0 ? [0, -1, -1] : [-1, -1, 0]);
   radios[start].focus();
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
   await act(async () => { radios[start].dispatchEvent(event); });
