@@ -1252,7 +1252,6 @@
     "src/dashboard/surfaces/shell/assistant-panel-model.ts": 1,
     "src/dashboard/surfaces/shell/composer-model.ts": 1,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1,
     "src/models/config/settings.ts": 1,
     "src/models/dashboard/activity.ts": 1,
     "src/models/dashboard/explorer-review-spec.ts": 1,
@@ -1979,16 +1978,16 @@
     "src/dashboard/surfaces/shell/hub-shell-model.ts": 2,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 7,
     "src/dashboard/surfaces/shell/onboarding-duo-model.ts": 2,
+    "src/dashboard/surfaces/shell/onboarding-page-model.ts": 5,
     "src/dashboard/surfaces/shell/onboarding-reenrol-model.ts": 2,
     "src/dashboard/surfaces/shell/onboarding-session-model.ts": 4,
     "src/dashboard/surfaces/shell/onboarding-setup.tsx": 1,
-    "src/dashboard/surfaces/shell/onboarding.tsx": 5,
     "src/dashboard/surfaces/shell/search/navbar-view.tsx": 1,
     "src/dashboard/surfaces/shell/search/search-palette.tsx": 1,
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.ts": 3,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-detail.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx": 3,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2.tsx": 1
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-library-model.ts": 1,
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1
   },
   "shape/generic-file-name": {
     "src/dashboard/lib/utils.ts": 1,
@@ -2037,7 +2036,7 @@
     "src/dashboard/surfaces/shell/composer-model.ts": 1,
     "src/dashboard/surfaces/shell/onboarding-duo-model.ts": 1,
     "src/dashboard/surfaces/shell/onboarding-reenrol-model.ts": 1,
-    "src/dashboard/surfaces/shell/onboarding-session-model.ts": 2
+    "src/dashboard/surfaces/shell/onboarding-session-model.ts": 1
   },
   "shape/value-exports": {
     "src/backend/app/registries/test-data.ts": 1,

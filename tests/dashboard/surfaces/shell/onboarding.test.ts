@@ -23,7 +23,6 @@ async function typeSignup(host: HTMLElement, fields: string[][]) {
   }
 }
 
-
 it("explains an existing profile on duplicate sign-up and offers Log in", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({ state: "refused", code: "PROFILE_OTHER_EMAIL" }) });
