@@ -423,10 +423,10 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runtime/execution/run-execution-walk.ts",
       "src/backend/runtime/execution/run-execution-write.ts",
       "src/backend/runtime/execution/run-failure.ts",
-      "src/backend/runtime/workers/worker-loop.ts",
-      "src/backend/runtime/workers/worker-sessions.ts",
+      ...["worker-loop", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
+        .map(file => `src/backend/runtime/workers/${file}.ts`),
       "src/**/*recovery*.ts",
-      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+      ...["write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
         .map((file) => `src/backend/runtime/writes/${file}.ts`),
       ...[
         "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",

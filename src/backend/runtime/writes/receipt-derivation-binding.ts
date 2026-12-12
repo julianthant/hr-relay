@@ -1,16 +1,9 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
-
 import { z } from "zod";
-import {
-  descriptorRuntimeNodes,
-  workflowPreviewDependencyIds,
-  workflowDryRunSupport,
-  workflowTerminalResultExecution,
-  type AnyWorkflowDescriptor,
-} from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowPreviewDependencyIds, workflowDryRunSupport, workflowTerminalResultExecution, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, terminalGateDependencyRecord, readRunPreviewResult, terminalEvidenceResult, terminalDelegationDependencyRecord, type RunResultRecord, type DelegationTerminalEvidenceSchema } from "../../../models/run/result.js";
+import { readRunPreviewResult, terminalEvidenceResult, type RunResultRecord, type DelegationTerminalEvidenceSchema } from "../../../models/run/result.js";
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -18,6 +11,7 @@ import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
+import { checkDelegations, assertReceiptOwner, checkCitations } from "./receipt-citations.js";
 
 export const ReceiptBindingCheckSchema = z.enum([
   "workflow-identity",
@@ -28,7 +22,6 @@ export const ReceiptBindingCheckSchema = z.enum([
   "declared-evidence",
 ]);
 export type ReceiptBindingCheck = z.infer<typeof ReceiptBindingCheckSchema>;
-
 
 export const ReceiptEvidenceOwnerSchema = z.enum([
   "declared-redaction",
@@ -42,7 +35,7 @@ export type ReceiptEvidenceOwner = z.infer<typeof ReceiptEvidenceOwnerSchema>;
 
 export const ReceiptBindingCheckResultSchema = z.strictObject({
   check: ReceiptBindingCheckSchema,
-  // Not-evaluated is distinct from held; a moved prerequisite supplies no equivalence proof.
+
   state: WriteBindingStateSchema,
   detail: z.string().min(1),
 });
@@ -60,7 +53,7 @@ export type ReceiptDerivationBinding =
     storedContractFingerprint: string;
     currentContractFingerprint: string;
     checks: readonly ReceiptBindingCheckResult[];
-    /** The first check that moved — the headline of the refusal. */
+
     moved: ReceiptBindingCheck;
     message: string;
   }>;
@@ -69,18 +62,16 @@ export interface ReceiptDerivationBindingInput {
   readonly schemaReader?: EvidenceSchemaReader;
   readonly descriptor: AnyWorkflowDescriptor;
   readonly run: RunRecord;
-  /** The immutable success result or truthful final evidence owner. */
+
   readonly result?: RunResultRecord;
-  /** Every checkpoint row for the run's logical item, any attempt. */
+
   readonly checkpoints: readonly RunCheckpointRecord[];
-  /** Every write intent this run fenced. */
+
   readonly writes?: readonly WriteIntentRecord[];
 
   readonly gateResults?: readonly GateResultRecord[];
   readonly delegations?: readonly z.infer<typeof DelegationTerminalEvidenceSchema>[];
 }
-
-/* ── rendering ───────────────────────────────────────────────────────────── */
 
 function held(check: ReceiptBindingCheck, detail: string): ReceiptBindingCheckResult {
   return ReceiptBindingCheckResultSchema.parse({ check, state: "held", detail });
@@ -99,20 +90,16 @@ function short(fingerprint: string): string {
   return `${fingerprint.slice(0, SHORT)}…`;
 }
 
-
 export function renderReceiptBindingChecks(checks: readonly ReceiptBindingCheckResult[]): string {
   const label = (result: ReceiptBindingCheckResult) =>
     result.state === "held" ? "[held] " : result.state === "moved" ? "[MOVED]" : "[skip] ";
   return checks.map((result) => `  ${label(result)} ${result.check} — ${result.detail}`).join("\n");
 }
 
-/* ── the pre-derivation evaluation ───────────────────────────────────────── */
-
-
 export function evaluateReceiptDerivationBinding(
   input: ReceiptDerivationBindingInput,
 ): ReceiptDerivationBinding {
-  const { descriptor, run, result } = input;
+  const { descriptor, run } = input;
   const stored = run.envelope.contractFingerprint;
   const current = descriptor.contractFingerprint;
   const checks: ReceiptBindingCheckResult[] = [];
@@ -132,6 +119,21 @@ export function evaluateReceiptDerivationBinding(
     return refuse(stored, current, checks);
   }
 
+  checkInput(input, checks);
+  const delegationIds = checkGraph(input, checks);
+  checkTerminal(input, delegationIds, checks);
+  return checks.some((check) => check.state === "moved")
+    ? refuse(stored, current, checks)
+    : Object.freeze({
+      state: "compatible",
+      storedContractFingerprint: stored,
+      currentContractFingerprint: current,
+      checks: Object.freeze(checks),
+    });
+}
+
+function checkInput(input: ReceiptDerivationBindingInput, checks: ReceiptBindingCheckResult[]) {
+  const { descriptor, run } = input;
   checks.push(descriptor.version === run.envelope.descriptorVersion
     ? held("descriptor-version", `both are v${String(descriptor.version)}`)
     : moved(
@@ -150,31 +152,17 @@ export function evaluateReceiptDerivationBinding(
       + `this build parses ${short(currentInputHash)}; the input facts would be redacted under a `
       + "declaration authored for a different shape",
     ));
+}
 
+function checkGraph(input: ReceiptDerivationBindingInput, checks: ReceiptBindingCheckResult[]) {
+  const { descriptor, result } = input;
   const nodes = descriptorRuntimeNodes(descriptor);
   const nodeIds = new Set(nodes.map((node) => String(node.id)));
   const gateNodeIds = new Set(nodes.flatMap((node) => (node.kind === "gate" ? [String(node.id)] : [])));
   const commitTaskIds = new Set(nodes.flatMap((node) =>
     node.kind === "transaction" ? [String(node.commit.uses.id)] : []));
   const graphGaps: string[] = [];
-  const delegationIds = new Set<string>();
-  const delegationOwners = new Set([run.envelope.runId, ...(run.envelope.continuation?.sources.map(source => source.runId) ?? [])]);
-  for (const evidence of input.delegations ?? []) {
-    const node = nodes.find(candidate => candidate.id === evidence.nodeId);
-    const retained = result?.dependencies.find(dependency => dependency.nodeId === evidence.nodeId);
-    if (delegationIds.has(evidence.nodeId) || node?.kind !== "child-run"
-      || !delegationOwners.has(evidence.parentRunId) || evidence.manifest.parentRunId !== evidence.parentRunId
-      || evidence.edgeId !== node.edgeId || evidence.manifest.edgeId !== node.edgeId
-      || (input.schemaReader?.({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-      || (input.schemaReader?.({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
-      || evidence.manifest.cardinality !== node.cardinality || evidence.manifest.join !== node.join
-      || evidence.children.some(child => child.run.envelope.workflow !== node.target.id)
-      || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
-      || retained === undefined || canonicalJsonStringify(retained) !== canonicalJsonStringify(terminalDelegationDependencyRecord(evidence))) {
-      graphGaps.push(`delegation evidence for "${evidence.nodeId}" does not match its native terminal dependency and declared edge`);
-    }
-    delegationIds.add(evidence.nodeId);
-  }
+  const delegationIds = checkDelegations(input, nodes, graphGaps);
   for (const record of input.checkpoints) {
     if (!nodeIds.has(String(record.nodeId))) {
       graphGaps.push(`checkpoint node "${record.nodeId}" left the graph`);
@@ -190,16 +178,7 @@ export function evaluateReceiptDerivationBinding(
       );
     }
   }
-  for (const dependency of result?.dependencies ?? []) {
-    if (!nodeIds.has(String(dependency.nodeId))) {
-      graphGaps.push(`terminal dependency "${String(dependency.nodeId)}" left the graph`);
-    }
-  }
-  for (const intent of input.writes ?? []) {
-    if (!commitTaskIds.has(String(intent.taskId))) {
-      graphGaps.push(`no transaction node commits "${intent.taskId}", which intent ${intent.writeIntentId} fenced`);
-    }
-  }
+  checkGraphReferences(input, nodeIds, commitTaskIds, graphGaps);
   checks.push(graphGaps.length === 0
     ? held(
       "evidence-graph",
@@ -210,13 +189,16 @@ export function evaluateReceiptDerivationBinding(
     )
     : moved("evidence-graph", `this build cannot interpret the run's durable evidence: ${graphGaps.join("; ")}`));
 
+  return delegationIds;
+}
+
+function checkTerminal({ descriptor, result }: ReceiptDerivationBindingInput, delegationIds: Set<string>, checks: ReceiptBindingCheckResult[]) {
   if (result === undefined || terminalEvidenceResult(result) !== undefined) {
     checks.push(skipped(
       "terminal-dependency-set",
       "not evaluated: no workflow output was derived, so there is no terminal derivation dependency set",
     ));
   } else {
-    // Preview terminal dependencies bind the preview boundary, not ordinary workflow success dependencies.
     const preview = readRunPreviewResult(result);
     if (preview !== undefined && workflowDryRunSupport(descriptor).state !== "supported") {
       checks.push(moved("terminal-dependency-set", "the stored preview boundary is absent from the registered workflow"));
@@ -234,80 +216,13 @@ export function evaluateReceiptDerivationBinding(
         ));
     }
   }
-
-  return checks.some((check) => check.state === "moved")
-    ? refuse(stored, current, checks)
-    : Object.freeze({
-      state: "compatible",
-      storedContractFingerprint: stored,
-      currentContractFingerprint: current,
-      checks: Object.freeze(checks),
-    });
 }
 
-
-/** Check the producer's recorded dependency identities against their native rows. */
 export function assertRetainedReceiptDependencies(input: ReceiptDerivationBindingInput, result: RunResultRecord): void {
-  const envelope = input.run.envelope;
-  if (result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
-    || result.contractFingerprint !== envelope.contractFingerprint || result.configSnapshotId !== envelope.configSnapshotId
-    || result.configFingerprint !== envelope.configFingerprint || result.descriptorVersion !== envelope.descriptorVersion
-    || canonicalJsonStringify(result.continuation ?? null) !== canonicalJsonStringify(envelope.continuation ?? null)
-    || input.run.lifecycle.state !== "terminal" || result.createdAt !== input.run.lifecycle.endedAt
-    || (input.run.lifecycle.outcome === "done" && (input.run.completion?.kind !== "done"
-      || input.run.completion.resultDigest !== result.resultDigest))) throw new Error("receipt-settlement-owner-mismatch");
-
-  const delegations = input.delegations ?? [];
-  const cited = result.dependencies.filter(dep => dep.state === "child-resolved" || dep.state === "delegation-resolved");
-  if (cited.length !== delegations.length) throw new Error("receipt-delegation-citation-mismatch");
-  for (const dependency of result.dependencies) {
-    const matches = input.checkpoints.filter(row => row.nodeId === dependency.nodeId);
-    switch (dependency.state) {
-      case "resolved": {
-        const row = matches.find(candidate => candidate.runId === dependency.checkpoint.runId
-          && candidate.itemId === dependency.checkpoint.itemId && candidate.attempt === dependency.checkpoint.attempt
-          && candidate.claimGeneration === dependency.checkpoint.claimGeneration);
-        if (row === undefined || row.assertion !== undefined || row.contractFingerprint !== dependency.contractFingerprint
-          || row.descriptorVersion !== dependency.descriptorVersion || row.implFingerprint !== dependency.implFingerprint
-          || row.output.schemaHash !== dependency.outputSchemaHash || deriveCheckpointOutputDigest(row.output) !== dependency.outputDigest
-          || deriveCheckpointProvenanceDigest(row.provenance) !== dependency.provenanceDigest
-          || canonicalJsonStringify(row.operationSources ?? null) !== canonicalJsonStringify(dependency.operationSources ?? null)) {
-          throw new Error(`receipt-checkpoint-citation-mismatch: ${dependency.nodeId}`);
-        }
-        break;
-      }
-      case "asserted":
-        if (!matches.some(row => row.runId === result.runId && row.attempt === result.attempt
-          && row.assertion?.step === dependency.step && row.assertion.assertedAt === dependency.assertedAt
-          && row.output.schemaHash === dependency.outputSchemaHash && deriveCheckpointOutputDigest(row.output) === dependency.outputDigest)) {
-          throw new Error(`receipt-assertion-citation-mismatch: ${dependency.nodeId}`);
-        }
-        break;
-      case "not-run":
-        if (matches.some(row => row.runId === result.runId && row.attempt === result.attempt)) throw new Error(`receipt-not-run-conflict: ${dependency.nodeId}`);
-        break;
-      case "gate-resolved": {
-        const gate = input.gateResults?.find(row => row.runId === dependency.gate.runId && row.nodeId === dependency.nodeId);
-        if (gate === undefined || canonicalJsonStringify(terminalGateDependencyRecord(dependency.nodeId, gate)) !== canonicalJsonStringify(dependency)) {
-          throw new Error(`receipt-gate-citation-mismatch: ${dependency.nodeId}`);
-        }
-        break;
-      }
-      case "child-resolved":
-      case "delegation-resolved": {
-        const evidence = delegations.find(row => row.nodeId === dependency.nodeId);
-        if (evidence === undefined || canonicalJsonStringify(terminalDelegationDependencyRecord(evidence)) !== canonicalJsonStringify(dependency)) {
-          throw new Error("receipt-delegation-citation-mismatch");
-        }
-        break;
-      }
-    }
-  }
+  assertReceiptOwner(input, result);
+  checkCitations(input, result);
 }
 
-/* ── the re-derivation check (6) ─────────────────────────────────────────── */
-
-/** One path at which a stored receipt and this build's derivation disagree. */
 interface ReceiptDivergence {
   readonly path: string;
   readonly owner: ReceiptEvidenceOwner;
@@ -321,7 +236,6 @@ const IDENTITY_PATHS: ReadonlySet<string> = new Set([
   "receiptId", "runId", "traceId", "workflowId", "attempt", "generatedAt",
   "descriptorFingerprint", "configFingerprint", "retryOf", "failure",
 ]);
-
 
 function ownerOf(path: string): ReceiptEvidenceOwner {
   const root = path.split(/[.[]/u)[0] ?? path;
@@ -340,7 +254,6 @@ function describeEvidence(value: unknown): string {
 
 const OPAQUE_RECEIPT_VALUE_PATH =
   /^(?:(?:input|observations|output)\[\d+\]\.value\.value|actions\[\d+\]\.proved\.values\[\d+\]\.value)$/u;
-
 
 function diffReceipts(
   stored: RunEvidenceReceipt,
@@ -390,7 +303,6 @@ function diffReceipts(
   return Object.freeze(divergences);
 }
 
-// Stored-receipt comparison requires an existing baseline; it cannot run on first derivation.
 export function evaluateReceiptRederivation(input: {
   readonly run: RunRecord;
   readonly descriptor: AnyWorkflowDescriptor;
@@ -434,8 +346,6 @@ export function evaluateReceiptRederivation(input: {
   return refuse(storedFingerprint, current, checks);
 }
 
-/* ── refusal ─────────────────────────────────────────────────────────────── */
-
 function refuse(
   stored: string,
   current: string,
@@ -457,4 +367,17 @@ function refuse(
       + `restore ${first.check} or accept that this receipt is frozen — a settled run's operator-facing `
       + "record is never overwritten with a newer story about what happened",
   });
+}
+
+function checkGraphReferences(input: ReceiptDerivationBindingInput, nodeIds: Set<string>, commitTaskIds: Set<string>, graphGaps: string[]) {
+  for (const dependency of input.result?.dependencies ?? []) {
+    if (!nodeIds.has(String(dependency.nodeId))) {
+      graphGaps.push(`terminal dependency "${String(dependency.nodeId)}" left the graph`);
+    }
+  }
+  for (const intent of input.writes ?? []) {
+    if (!commitTaskIds.has(String(intent.taskId))) {
+      graphGaps.push(`no transaction node commits "${intent.taskId}", which intent ${intent.writeIntentId} fenced`);
+    }
+  }
 }
