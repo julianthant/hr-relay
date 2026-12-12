@@ -179,8 +179,8 @@ async function checkDraft(branch: string | undefined): Promise<void> {
   const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   const current = gitText(["branch", "--show-current"]);
   const merge = sparse && !current;
-  if (!merge && shallow && branch && current !== branch) {
-    reject(report(branch, "cannot verify topic history in this shallow checkout"));
+  if (!merge && branch && current !== branch) {
+    reject(report(branch, "requested topic does not match the current checkout"));
   }
   const development = merge ? gitText(["rev-parse", "--verify", "HEAD^1"]) : "origin/development";
   const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";

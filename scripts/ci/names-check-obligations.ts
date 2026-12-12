@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { checksOutcome, proofs } from "./names-check-proofs.ts";
 
 export interface Comment {
   readonly start: number;
@@ -56,11 +57,12 @@ interface Obligation {
   message: string;
 }
 
-const requirement = /\b(?:must|before|only|never|requires?|cannot|order(?:ing)?|at module initiali[sz]ation)\b/iu;
+const requirement = /\b(?:must|before|after|only|never|requires?|cannot|order(?:ing)?|at module initiali[sz]ation)\b/iu;
 
 function statesRequirement(text: string): boolean {
   if (!requirement.test(text)) return false;
   if (/\b(?:must|never|requires?|cannot|at module initiali[sz]ation)\b/iu.test(text)) return true;
+  if (/\b(?:before|after)\b/iu.test(text) && /\b(?:was|were|had|used to|lived|previously|formerly)\b/iu.test(text)) return false;
   return !/^(?:columns?|rows?|fields?|labels?|legend|key|example|table)\b[^:]*:\s+(?:the|a|an)\b/iu.test(text);
 }
 
@@ -102,48 +104,7 @@ export function deletedObligations(
   return deleted;
 }
 
-interface Proof {
-  location: string;
-  code: string;
-}
-
-function proofCode(node: ts.Node, source: ts.SourceFile, inTest: boolean): string | undefined {
-  if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
-    if (ts.isInterfaceDeclaration(node) && !node.members.length) return;
-    if (ts.isTypeAliasDeclaration(node) && /^(?:unknown|any|\{\s*\})$/u.test(node.type.getText(source))) return;
-    return node.getText(source);
-  }
-  if (!ts.isCallExpression(node)) return;
-  const callee = node.expression.getText(source);
-  if (inTest && /\.test\.tsx?$/u.test(source.fileName) && /^(?:expect\s*\([\s\S]+\)\.[\w.]+|assert(?:\.\w+)?)$/u.test(callee)) {
-    return node.getText(source);
-  }
-  if (/lint/u.test(source.fileName) && callee.endsWith(".report") && node.arguments.length) return node.getText(source);
-}
-
-function disabled(callee: string): boolean {
-  return /^(?:it|test|describe|suite)\b/u.test(callee)
-    && /\.\s*(?:skip|todo|fails)\b|\.\s*skipIf\s*\((?!\s*false\s*\))|\.\s*runIf\s*\((?!\s*true\s*\))/u.test(callee);
-}
-
-function proofs(source: ts.SourceFile): Proof[] {
-  const found: Proof[] = [];
-  function visit(node: ts.Node, inTest: boolean): void {
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression.getText(source);
-      if (disabled(callee)) return;
-      const name = node.arguments[0];
-      if (/^(?:it|test)(?:\.|$)/u.test(callee) && name && ts.isStringLiteralLike(name)) inTest = true;
-    }
-    const code = proofCode(node, source, inTest);
-    if (code) {
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      found.push({ location: `${source.fileName}:${line}`, code });
-    } else ts.forEachChild(node, child => visit(child, inTest));
-  }
-  visit(source, false);
-  return found;
-}
+type Proof = ReturnType<typeof proofs>[number];
 
 function words(text: string): Set<string> {
   const split = text.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
@@ -159,14 +120,15 @@ function coversCondition(text: string, assertion: string, code: Set<string>): bo
   if (/\bat module initiali[sz]ation\b/iu.test(text)) {
     return code.has("module") && (code.has("initialization") || code.has("initialisation"));
   }
-  return !/\b(?:before|order|ordering)\b/iu.test(text)
-    || /before|after|order|toBeLessThan|toBeGreaterThan|to(?:Strict)?Equal\(\s*\[/iu.test(assertion);
+  return !/\b(?:before|after|order|ordering)\b/iu.test(text)
+    || /before|after|order|toBeLessThan|toBeGreaterThan|to(?:Strict)?Equal\s+\[/iu.test(assertion);
 }
 
 function related(rule: Obligation, proof: Proof): boolean {
+  if (!checksOutcome(rule.text, proof)) return false;
   const terms = words(rule.text);
   const code = words(proof.code.replace(/\bAggregateError\b/gu, "combined failures"));
-  if (/\.toBe(?:Defined|Truthy)\(\s*\)$/u.test(proof.code) && /\b(?:before|order|ordering|at module initiali[sz]ation)\b/iu.test(rule.text)) return false;
+  if (/^(?:toBeDefined|toBeTruthy)$/u.test(proof.assertion?.matcher ?? "") && /\b(?:before|after|order|ordering|at module initiali[sz]ation)\b/iu.test(rule.text)) return false;
   if (!coversCondition(rule.text, proof.code, code)) return false;
   const matching = [...terms].filter(term => code.has(term));
   return matching.length > 0 && matching.length >= Math.min(terms.size > 5 ? 3 : 2, terms.size);

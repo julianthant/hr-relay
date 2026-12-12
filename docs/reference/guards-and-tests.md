@@ -477,7 +477,7 @@ must match the approved path and exact text in
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
 
 The same scan checks removed requirements, including deleted files, block comments and
-consecutive comment lines. It looks for must, before, only, never, require, requires, cannot,
+consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
 the Task PR body. Use the original comment block's starting line, the sentence with whitespace
 collapsed and the starting line of the changed assertion, type declaration or lint report.
@@ -489,13 +489,15 @@ Obligation: src/example.ts:4 | Save before loading the module. | tests/example.t
 The architecture check looks for changed enforcement. The Task metadata check also verifies
 the exact citation. Run `npm run names:check -- --closing-line < pr-body.md` with a draft
 that includes the closing line. Both checks compare the topic head with its development
-merge base. In a shallow PR merge checkout the command fetches the parents’ history first.
+merge base. When passing a branch name locally, check out that branch first.
+In a shallow PR merge checkout the command fetches the parents’ history first.
 
-The check matches words in the enforcement itself. Test titles, disabled tests and disabled
-suites cannot supply proof. Use an assertion that exercises the condition or checks the
-required sequence. For example, check the binding phase for a module initialization rule.
-Descriptive table legends can use “before” without requiring enforcement. Reviewers still
-verify that the assertion or rule enforces the behavior.
+The check reads direct assertions in registered test callbacks, including parameterized cases.
+Test titles, failure messages, disabled suites and uncalled helpers cannot supply proof.
+For combined failures, pass an aggregate with at least two explicit errors to `certifyDamage`
+and assert that the result is false. For profile binding, check that `profileBinding.phase`
+equals `"module initialization"`. Historical prose and descriptive table legends can use
+“before” or “after” without requiring enforcement. Reviewers verify the remaining semantics.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title
