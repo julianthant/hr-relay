@@ -125,8 +125,8 @@ export function inspectNativeAuthority(database: DatabaseSync, expectedSchemaVer
 export function inspectNativeBackupCopy(database: DatabaseSync, expectedSchemaVersion: number): NativeInspection {
   return withoutNativeRecordReadMemo(() => inspectNativeAuthorityImage(database, expectedSchemaVersion, false, false, true, true));
 }
-
 export function checkSqliteIntegrity(database: DatabaseSync, full = false): void {
+  if (full) assertRunSearchFts(database);
   if (full && database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check !== "ok") throw authorityIntegrityError("profile-startup-database-corrupt");
   const quickCheck = database.prepare("PRAGMA quick_check(1)").get();
   inspectStoredData(() => QuickCheckRowSchema.parse(quickCheck));

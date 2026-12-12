@@ -94,8 +94,9 @@ export type StartupOwner = {
 };
 
 export function inspectServingOpen<T>(db: DatabaseSync, inspect: () => T, writable = false) {
-  try { return { result: inspect(), confined: false as const }; }
-  catch (error) { return { result: inspectRunDamage(db, error, writable), confined: true as const }; }
+  const checked = inspectRunDamage(db, inspect, writable);
+  if (checked.kind === "corrupt") throw checked.error;
+  return checked.kind === "confined" ? { result: checked.result, confined: true as const } : { result: checked.result, confined: false as const };
 }
 
 export function captureStartupReadiness<T>(db: DatabaseSync, inspect: () => T) {

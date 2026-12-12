@@ -1,6 +1,6 @@
 import { authorityContentFingerprint, checkSqliteIntegrity, inspectNativeAuthority, upgradeInspections } from "./authority-inspection.js";
 import { CheckpointDigestMismatch, admittedDamage, proveCheckpointDamage, type CheckpointDamage } from "./native-record-row.js";
-import { RunUnreadableError } from "./authority-errors.js";
+import { isAuthorityInspectionIntegrityFailure, RunUnreadableError } from "./authority-errors.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
@@ -81,23 +81,38 @@ function proveIsolation(database: Database, damage: CheckpointDamage) {
 
 function prove(database: Database, owner: Owner, writable: boolean) {
   if (!database.isTransaction) throw new Error("checkpoint-damage-snapshot-required");
+  const previous = admittedDamage(database);
   checkSqliteIntegrity(database, true);
-  return proveCheckpointDamage(database, owner, damage => {
+  const result = proveCheckpointDamage(database, owner, damage => {
     const inspection = upgradeInspections.exit(() => inspectNativeAuthority(database, CURRENT_AUTHORITY_SCHEMA_VERSION, writable));
+    if (previous && (previous.rows.size !== damage.rows.size || [...damage.rows.keys()].some(key => !previous.rows.has(key))))
+      throw new Error("checkpoint-damage-changed");
     proveIsolation(database, damage);
     return inspection;
   });
+  return { kind: "confined" as const, runId: owner.runId, result };
 }
 
-export function inspectRunDamage(database: Database, error: unknown, writable = false) {
-  const mismatch = digestFailure(error);
-  if (!mismatch) throw error;
-  return prove(database, mismatch.owner, writable);
+export function inspectRunDamage<T>(database: Database, inspect: () => T, writable = false) {
+  try {
+    const previous = admittedDamage(database);
+    if (previous) return prove(database, previous.owner, writable);
+    try { return { kind: "intact" as const, result: inspect() }; }
+    catch (error) {
+      const mismatch = digestFailure(error);
+      if (!mismatch) throw error;
+      return prove(database, mismatch.owner, writable);
+    }
+  } catch (error) {
+    if (!isAuthorityInspectionIntegrityFailure(error)) throw error;
+    return { kind: "corrupt" as const, error };
+  }
 }
 
 export function inspectServingImage(database: Database) {
-  try { return inspectNativeAuthority(database); }
-  catch (error) { return inspectRunDamage(database, error); }
+  const checked = inspectRunDamage(database, () => inspectNativeAuthority(database));
+  if (checked.kind === "corrupt") throw checked.error;
+  return checked.result;
 }
 
 export function assertRunReadable(database: Database, runId: unknown) {
@@ -113,7 +128,7 @@ export function reproveDamage(database: Database, cursor?: number) {
     if (changes.length !== changeLogHighWater(database) - cursor
       || changes.some(change => change.table !== "run_search" && change.keys.includes(`run:${damage.owner.runId}`))) throw new RunUnreadableError();
   }
-  prove(database, damage.owner, false);
+  inspectServingImage(database);
 }
 
 export function damageCursor(database: Database) {
