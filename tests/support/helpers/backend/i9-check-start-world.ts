@@ -50,7 +50,7 @@ import type { z } from "zod";
 
 export function createI9CheckStartWorld() {
   const world = createRunExecutorTestWorld();
-  return { cleanup: world.cleanup, /** `checks` are extra library spreadsheets picked as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
+  return { cleanup: world.cleanup,
   async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
     selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
     checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {

@@ -109,9 +109,12 @@ export async function seed(workspace: string): Promise<void> {
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
     const { database } = selected;
     try {
+      const { startFixtureLogWriter } = await import("../../../support/helpers/storage/captured-logs.js");
+      await using logs = await startFixtureLogWriter(database, profile.path, profile.stateRoot);
       const context = { profile, database, clock };
       seedRuns(context, deps, now);
       seedRetainedData(context, deps);
+      await logs.finish();
     } finally { await selected.account.close(); database.close(); }
   } finally { await profile.closeController(); }
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");

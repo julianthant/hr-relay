@@ -219,7 +219,7 @@
     "tests/architecture/storage/fixtures/table-sql-owner/exceptions.ts": 337,
     "tests/architecture/storage/table-sql-owner.test.ts": 526,
     "tests/architecture/tooling/guard-manifest.test.ts": 784,
-    "tests/architecture/tooling/helpers/ratchet-arms.ts": 611,
+    "tests/architecture/tooling/helpers/ratchet-arms.ts": 603,
     "tests/architecture/workflow-kit/step-omission-invariants.test.ts": 626,
     "tests/architecture/workflow-kit/strict-boundary-schemas.test.ts": 508,
     "tests/architecture/workflow-kit/task-contract-sealing.test.ts": 414,

@@ -85,8 +85,12 @@ export const GeneratedArtifactSchema = z.strictObject({
   if((file.exportEvidenceJson===null)!==(file.exportEvidenceFingerprint===null))issue("generated export evidence fingerprint missing");
 }).superRefine((file, context) => {
   const issue = (message: string) => context.addIssue({ code: "custom", message });
+  if (file.exportEvidenceJson !== null && sha256Hex(file.exportEvidenceJson) !== file.exportEvidenceFingerprint) {
+    issue("generated export evidence fingerprint mismatch");
+  }
+}).superRefine((file, context) => {
+  const issue = (message: string) => context.addIssue({ code: "custom", message });
   if (file.exportEvidenceJson !== null) {
-    if(sha256Hex(file.exportEvidenceJson)!==file.exportEvidenceFingerprint)issue("generated export evidence fingerprint mismatch");
     try {
       const lastVersion = file.versions.at(-1);
       const evidence = OperatorXlsxExportEvidenceSchema.parse(JSON.parse(file.exportEvidenceJson));

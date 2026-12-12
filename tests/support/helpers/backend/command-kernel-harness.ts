@@ -25,7 +25,7 @@ import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../.
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 
 import { kernelDescriptors, createPlan, commandFixture } from "./command-kernel-plans.js";
-export interface FakeWorkerMember { readonly lifetimeId: string; readonly version: number; readonly state: "running" | "stopping" | "exited" }
+interface FakeWorkerMember { readonly lifetimeId: string; readonly version: number; readonly state: "running" | "stopping" | "exited" }
 
 type RepositoryWrap = (repositories: AuthorityRepositories) => AuthorityRepositories;
 

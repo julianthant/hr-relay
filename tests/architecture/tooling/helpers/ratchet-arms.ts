@@ -62,7 +62,6 @@ const SPECS: Readonly<Record<RebuildRatchetName, RebuildRatchetSpec>> = {
       expected: /waitForTimeout/,
     },
   },
-  // The inline-selector arm covers tasks; driver recipe anchors enforce the separate driver contract.
   "inline-selectors-workflows": {
     roots: ["src/backend/systems", "src/backend/processing", "src/workflows"],
     select: (path) => path.includes("/tasks/"),
@@ -107,7 +106,6 @@ const SPECS: Readonly<Record<RebuildRatchetName, RebuildRatchetSpec>> = {
   "code-conventions": {
     roots: ["src"],
     fixture: {
-      // The escape becomes a real NUL when the fixture is written; the control must probe bytes, not escape spelling.
       files: {
         "src/core/Bad_name.ts": "const value = true; export default value;\n",
         "src/core/nul-carrier.ts": "export const separator = \"\u0000\";\n",
@@ -406,7 +404,6 @@ const LAYERS = new Map([
 
 type LayeringImport = readonly [source: string, target: string];
 
-// Parent workflow delegates to this child.
 const WORKFLOW_DELEGATIONS: readonly LayeringImport[] = [
   ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
   ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
@@ -416,11 +413,10 @@ const WORKFLOW_DELEGATIONS: readonly LayeringImport[] = [
 
 export const LAYERING_RATCHET: readonly LayeringImport[] = [
   ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
-  ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
+  ["models/dashboard/explorer-workflow.ts", "workflow-kit/validation/module-role.ts"],
   ...WORKFLOW_DELEGATIONS,
 ];
 
-// Workflow tasks/ drive browsers and sit outside the workflow-to-backend rule.
 function forbiddenDirection(source: string, target: string): boolean {
   const [sourceRoot, , sourceArea] = source.split("/");
   const targetRoot = target.split("/")[0];
@@ -485,11 +481,9 @@ function auditLayering(files: readonly string[], root: string, ratchet: readonly
   return violations;
 }
 
-// Raw control bytes make audit tools classify source as binary and skip it.
 function hasRawControlByte(text: string): boolean {
   for (const character of text) {
     const code = character.codePointAt(0) ?? 0;
-    // 9 = tab, 10 = LF, 13 = CR - the only control bytes source may carry.
     if (code < 32 && code !== 9 && code !== 10 && code !== 13) return true;
   }
   return false;
@@ -538,7 +532,6 @@ function auditFrontend(files: readonly string[]): string[] {
         if (hex.test(node.text.replace(allowed, ""))) violations.push(`${file}: raw hex color`);
         return;
       }
-      // Inspect image elements through the AST so prose mentioning an img tag cannot count as a client.
       if (!ts.isJsxSelfClosingElement(node) && !ts.isJsxOpeningElement(node)) return;
       if (node.tagName.getText(node.getSourceFile()) !== "img") return;
       const named = node.attributes.properties.filter(ts.isJsxAttribute);
@@ -555,7 +548,6 @@ function auditFrontend(files: readonly string[]): string[] {
 function auditFrontendText(file: string, text: string): string[] {
   const violations: string[] = [];
 
-  // Design-system motion uses interruptible transitions; keyframes remain forbidden.
   if (/@keyframes\b/.test(text)) violations.push(`${file}: @keyframes is banned in dashboard code`);
   if (/\banimation\s*:/.test(text)) violations.push(`${file}: raw animation property`);
   if (/\banimate-\[[^\]]+\]/.test(text)) violations.push(`${file}: arbitrary animation utility`);
