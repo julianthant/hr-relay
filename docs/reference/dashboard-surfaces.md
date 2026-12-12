@@ -704,9 +704,10 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard and reachable at
-`http://localhost:5174/kit.html` during `npm run web`. It renders actual primitives without app/client/
-feature imports or registered workflow IDs as specimen values. It is not an operator service surface.
+`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
+checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+without app/client/feature imports or registered workflow IDs as specimen values. It is not an
+operator service surface.
 
 ## Verification and wiring
 

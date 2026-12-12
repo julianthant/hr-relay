@@ -956,7 +956,7 @@ removes them from current control.
 
 ### Isolated library import
 
-`npm run profile:<staging|development> -- --source-person <uuid>` uses `importIsolatedProfileData`
+`npm run profile -- <staging|development> --source-person <uuid>` uses `importIsolatedProfileData`
 in `storage/maintenance/isolated-library-import.ts` to seed one staging or development person from
 the newest backup for the selected production person. `importIsolatedWorkbookLibrary` in the same
 module imports only the workbook library.
