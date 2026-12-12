@@ -141,3 +141,10 @@ it("requires the Windows launcher chain proof without crediting macOS for Window
   expect(createCiPlan({ ...context, affected })).toMatchObject({ unit: true, macos: { include: [] } });
   expect(() => createCiPlan({ ...context, affected: select(windows) })).toThrow(windows);
 });
+
+it.each(["**tests/a.test.ts:42**", "__tests/a.test.ts:42:3__", "*tests/a.test.ts, tests/b.test.ts*", "**tests/a.test.ts:42 and tests/b.test.ts:8**"])("requires each emphasized reference in %s", group => {
+  const files = ["tests/a.test.ts", "tests/b.test.ts"].filter(file => group.includes(file));
+  const body = `Checks: ${group} tests/**/*.test.ts *change-log.integration.test.ts`;
+  expect(requiredTests(body, files)).toEqual(files);
+  for (const missing of files) expect(() => requiredTests(body, files.filter(file => file !== missing))).toThrow(missing);
+});
