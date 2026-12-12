@@ -295,25 +295,25 @@ describe("canonical notification producers", () => {
         const { run } = seedPersonLookupExitRun(f.db, { dryRun: true });
         f.db.authority.evidenceReceipts.insert(receiptOf(run, 4));
         expect(readNotificationSources(f.db).observations).toEqual([]);
-      } else {
-        const run = kind === "missing" ? seedRun(f, runRecordOf({ seed: 4, lifecycle: { state: "queued" } })) : seedPersonLookupExitRun(f.db).run;
-        if (kind === "missing") {
-          expect(() => f.db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
-            now: f.clock.now().toISOString(), lifecycle: { state: "terminal", outcome: "done", endedAt: f.clock.now().toISOString() } })).toThrow();
-        } else {
-          const receipt = { ...cleanReceiptOf({ seed: 4 }), runId: run.envelope.runId, workflowId: run.envelope.workflow,
-            traceId: run.envelope.traceId, attempt: run.envelope.attempt, descriptorFingerprint: run.envelope.contractFingerprint,
-            configFingerprint: run.envelope.configFingerprint,
-            ...(kind === "warnings" ? { result: "done-with-warnings", confidence: "partial", warnings: [{ id: id(700), code: "WARN", summary: "private receipt", loadBearing: false, evidence: [] }] } : {}),
-            ...(kind === "mismatch" ? { configFingerprint: "cd".repeat(32) } : {}),
-            ...(kind === "corrupt" ? { confidence: "invalid" } : {}) };
-          if (kind === "corrupt") expect(() => f.db.authority.evidenceReceipts.insert(receipt)).toThrow();
-          else f.db.authority.evidenceReceipts.insert(receipt);
-        }
-        if (kind === "mismatch") expect(() => readNotificationSources(f.db)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
-        else expect(readNotificationSources(f.db).observations).toEqual([]);
-        expect(f.inbox.list("local-operator")).toEqual([]);
+        return;
       }
+      const run = kind === "missing" ? seedRun(f, runRecordOf({ seed: 4, lifecycle: { state: "queued" } })) : seedPersonLookupExitRun(f.db).run;
+      if (kind === "missing") {
+        expect(() => f.db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
+          now: f.clock.now().toISOString(), lifecycle: { state: "terminal", outcome: "done", endedAt: f.clock.now().toISOString() } })).toThrow();
+      } else {
+        const receipt = { ...cleanReceiptOf({ seed: 4 }), runId: run.envelope.runId, workflowId: run.envelope.workflow,
+          traceId: run.envelope.traceId, attempt: run.envelope.attempt, descriptorFingerprint: run.envelope.contractFingerprint,
+          configFingerprint: run.envelope.configFingerprint,
+          ...(kind === "warnings" ? { result: "done-with-warnings", confidence: "partial", warnings: [{ id: id(700), code: "WARN", summary: "private receipt", loadBearing: false, evidence: [] }] } : {}),
+          ...(kind === "mismatch" ? { configFingerprint: "cd".repeat(32) } : {}),
+          ...(kind === "corrupt" ? { confidence: "invalid" } : {}) };
+        if (kind === "corrupt") expect(() => f.db.authority.evidenceReceipts.insert(receipt)).toThrow();
+        else f.db.authority.evidenceReceipts.insert(receipt);
+      }
+      if (kind === "mismatch") expect(() => readNotificationSources(f.db)).toThrow(/NOTIFICATION_RECEIPT_IDENTITY_MISMATCH/);
+      else expect(readNotificationSources(f.db).observations).toEqual([]);
+      expect(f.inbox.list("local-operator")).toEqual([]);
     } finally { await f.close(); }
   });
 });
