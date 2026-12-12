@@ -5,7 +5,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as storedRows from "../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
-import { createReadPreparer, observeTaggedReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { createReadPreparer, observeIndirectReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
@@ -35,9 +35,10 @@ function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<
   });
   const get = vi.spyOn(statement, "get");
   const iterate = vi.spyOn(statement, "iterate");
+  const run = vi.spyOn(statement, "run");
   return { statement, tables, lookups: () => get.mock.calls.length,
-    executions: () => executions + get.mock.calls.length + iterate.mock.calls.length,
-    restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); } };
+    executions: () => executions + get.mock.calls.length + iterate.mock.calls.length + run.mock.calls.length,
+    restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); run.mockRestore(); } };
 }
 
 type StartupFault = { name?: string; replace?: string; sql: string };
@@ -49,7 +50,7 @@ function observeReads(repeat = false, fault?: StartupFault) {
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
   if (fault?.replace) assert.ok(target);
   let invariant = false;
-  const tags = observeTaggedReads(DatabaseSync, prepareRead, ({ tables }) => {
+  const tags = observeIndirectReads({ DatabaseSync, constants }, prepareRead, ({ tables }) => {
     reads.push({ tables, invariant, prepared: false, lookups: () => 0, executions: () => 1 });
   });
   const validate = storedRows.invariantViolations;

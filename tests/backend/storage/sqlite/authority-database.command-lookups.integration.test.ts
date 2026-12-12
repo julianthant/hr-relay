@@ -2,7 +2,7 @@ import { recordHistoricalRecover } from "../../../support/helpers/backend/record
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { createReadPreparer, observeHydration, observeReceiptReads, observeTaggedReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
@@ -43,19 +43,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
     }
   }
   h.database.dashboard.summaryWorkflows();
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-  const original = DatabaseSync.prototype.prepare;
-  const prepareRead = createReadPreparer({ DatabaseSync, constants });
-  const tags = observeTaggedReads(DatabaseSync, prepareRead);
-  const scans: string[] = [];
-  const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const { statement, tables } = prepareRead(this, sql);
-    if (tables.has("commands") || tables.has("run_references")) {
-      const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`).all();
-      if (/SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(JSON.stringify(plan))) scans.push(sql);
-    }
-    return statement;
-  });
+  const observed = observeLookups();
   try {
     h.database.withAuthorityReadSnapshot(() => {
       h.database.dashboard.summaryWorkflows();
@@ -67,9 +55,13 @@ it("reads continuation issuance for several runs without rescanning the journal 
         assert.equal(audit.result.appliedVersion, entry.version);
       }
     });
-    assert.deepEqual(scans, [], "projection lookups use indexes for commands and run references");
-    assert.ok(!tags.reads.some(read => read.tables.has("run_references")), "no extra tagged reference lookup");
-  } finally { tags.restore(); spy.mockRestore(); }
+    observed.checkBudget();
+    assert.deepEqual(observed.reads, new Map(cases.map(entry => [entry.runId, 1])));
+    assert.deepEqual(observed.scans, [], "projection lookups use indexes for commands and run references");
+    using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+    assert.ok(raw.prepare("SELECT run_id FROM run_references WHERE run_id = ?").get(cases[0].runId));
+    assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
+  } finally { observed.restore(); }
 });
 
 async function settledRetriedDelegation() {
@@ -135,11 +127,15 @@ function observeLookups(passes = 1) {
   const decoded = vi.spyOn(JSON, "parse");
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
-    const statement = hydration.prepare(this, sql);
+    const { statement, tables } = hydration.prepare(this, sql);
+    if (tables.has("commands") || tables.has("run_references")) {
+      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
+      if (unseekedTableReads(plan).length > 0 || plan.some(line => /SCAN (?:(?:main|history)\.)?(?:commands|run_references)\b/u.test(line))) {
+        scans.push(`${sql}\n${plan.join("\n")}`);
+      }
+    }
     if (/\bAS lookup_json\b/u.test(sql)) {
       statements.push(sql);
-      const plan = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(row => typeof row.detail === "string" ? row.detail : "");
-      if (unseekedTableReads(plan).length > 0) scans.push(`${sql}\n${plan.join("\n")}`);
       const all = statement.all.bind(statement);
       statement.all = (...args) => {
         const [key, ...parameters] = args;
@@ -170,7 +166,7 @@ function observeLookups(passes = 1) {
     return statement;
   });
   return { reads, statements, scans, projections, projectedStatements, checkBudget() {
-    hydration.check();
+    hydration.check(reads);
     assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
     const projected = new Set(projections);
     const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);

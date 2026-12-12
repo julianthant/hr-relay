@@ -4,42 +4,49 @@ import { vi } from "vitest";
 
 type SQLite = { constants: typeof constants; DatabaseSync: typeof DatabaseSync; StatementSync: typeof StatementSync };
 
+function withReadTables<T>(database: DatabaseSync, constants: SQLite["constants"], execute: () => T) {
+  const tables = new Map<string, number>();
+  database.setAuthorizer((action, table) => {
+    if (action === constants.SQLITE_READ && table !== null) tables.set(table, (tables.get(table) ?? 0) + 1);
+    return constants.SQLITE_OK;
+  });
+  try { return { statement: execute(), tables }; }
+  finally { database.setAuthorizer(null); }
+}
+
 export function createReadPreparer({ DatabaseSync, constants }: Pick<SQLite, "DatabaseSync" | "constants">) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
-  return function prepareRead(database: DatabaseSync, sql: string) {
-    const tables = new Map<string, number>();
-    database.setAuthorizer((action, table) => {
-      if (action === constants.SQLITE_READ && table !== null) tables.set(table, (tables.get(table) ?? 0) + 1);
-      return constants.SQLITE_OK;
-    });
-    try { return { statement: prepare.call(database, sql), tables }; }
-    finally { database.setAuthorizer(null); }
-  };
+  return (database: DatabaseSync, sql: string) => withReadTables(database, constants, () => prepare.call(database, sql));
 }
 
 export function observeReceiptReads(sqlite: SQLite) {
   const { DatabaseSync, StatementSync } = sqlite;
   const prepareRead = createReadPreparer(sqlite);
-  const tags = observeTaggedReads(DatabaseSync, prepareRead);
+  const tags = observeIndirectReads(sqlite, prepareRead);
   const decoded = vi.spyOn(JSON, "parse");
   const results = new Set<unknown>();
-  let receiptQuery: StatementSync | undefined;
+  const receipts = new Set<unknown>();
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = prepareRead(this, sql);
-    if (tables.has("run_receipts")) receiptQuery = statement;
+    if (tables.has("run_receipts")) receipts.add(statement);
     if (tables.has("run_results")) results.add(statement);
     return statement;
   });
   const all = vi.spyOn(StatementSync.prototype, "all");
   const get = vi.spyOn(StatementSync.prototype, "get");
   const iterate = vi.spyOn(StatementSync.prototype, "iterate");
+  const run = vi.spyOn(StatementSync.prototype, "run");
   return {
     check(runId: string, version: number) {
       for (const { tables } of tags.reads) {
         assert.ok(!tables.has("run_results") && !tables.has("run_receipts"), "tagged settlement read");
       }
-      assert.ok(receiptQuery);
+      const receiptCalls = [all, get, iterate, run].flatMap(reader => reader.mock.contexts.filter(statement => receipts.has(statement)));
+      assert.equal(receiptCalls.length, 1, "receipt executions");
+      const [receiptQuery] = receiptCalls;
+      assert.ok(receiptQuery instanceof StatementSync);
+      assert.ok(!run.mock.contexts.some(statement => results.has(statement)));
       assert.equal(results.size, 3, "receipt join, prior probe and versioned settlement");
       const calls = all.mock.contexts.flatMap((statement, index) => results.has(statement) ? [index] : []);
       assert.equal(calls.length, 2);
@@ -58,7 +65,7 @@ export function observeReceiptReads(sqlite: SQLite) {
     },
     restore() {
       tags.restore();
-      for (const mock of [spy, all, get, iterate, decoded]) mock.mockRestore();
+      for (const mock of [spy, all, get, iterate, run, decoded]) mock.mockRestore();
     },
   };
 }
@@ -67,21 +74,29 @@ function isTagPrototype(value: unknown): value is SQLTagStore {
   return typeof value === "object" && value !== null && ["all", "get", "iterate", "run"].every(name => typeof Reflect.get(value, name) === "function");
 }
 
-type TaggedRead = { sql: string; key: unknown; tables: ReadonlyMap<string, number> };
+type IndirectRead = { sql: string; key: unknown; tables: ReadonlyMap<string, number> };
 
-export function observeTaggedReads(Database: typeof DatabaseSync, prepareRead: ReturnType<typeof createReadPreparer>,
-  record?: (read: TaggedRead) => void) {
+export function observeIndirectReads({ DatabaseSync: Database, constants }: Pick<SQLite, "DatabaseSync" | "constants">, prepareRead: ReturnType<typeof createReadPreparer>,
+  record?: (read: IndirectRead) => void) {
   using probe = new Database(":memory:");
   const prototype = Reflect.getPrototypeOf(probe.createTagStore());
   assert.ok(isTagPrototype(prototype));
-  const reads: TaggedRead[] = [];
+  const reads: IndirectRead[] = [];
+  function capture(read: IndirectRead) {
+    if (record) record(read);
+    else reads.push(read);
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const exec = Database.prototype.exec;
+  const direct = vi.spyOn(Database.prototype, "exec").mockImplementation(function(this: DatabaseSync, sql: string) {
+    const { tables } = withReadTables(this, constants, () => exec.call(this, sql));
+    if (tables.size > 0) capture({ sql, tables, key: undefined });
+  });
   function trace<Result>(execute: (this: SQLTagStore, ...args: Parameters<SQLTagStore["get"]>) => Result) {
     return function(this: SQLTagStore, ...args: Parameters<SQLTagStore["get"]>) {
       const sql = args[0].join("?");
       const { tables } = prepareRead(this.db, sql);
-      const read = { sql, tables, key: args[1] };
-      if (record) record(read);
-      else reads.push(read);
+      capture({ sql, tables, key: args[1] });
       return execute.apply(this, args);
     };
   }
@@ -93,14 +108,14 @@ export function observeTaggedReads(Database: typeof DatabaseSync, prepareRead: R
     vi.spyOn(prototype, "iterate").mockImplementation(trace(iterate)),
     vi.spyOn(prototype, "run").mockImplementation(trace(run)),
   ];
-  return { reads, restore() { for (const tag of tags) tag.mockRestore(); } };
+  return { reads, restore() { direct.mockRestore(); for (const tag of tags) tag.mockRestore(); } };
 }
 
 function journal(tables: ReadonlyMap<string, number>) {
   return tables.has("commands") || tables.has("command_audits") || tables.has("run_references");
 }
 
-function checkCommands(reads: readonly TaggedRead[], pauseIds: ReadonlySet<string>, passes: number) {
+function checkCommands(reads: readonly IndirectRead[], pauseIds: ReadonlySet<string>, passes: number) {
   const commands = new Map<string, number>();
   for (const { sql, key, tables } of reads) {
     if (!journal(tables)) continue;
@@ -115,9 +130,12 @@ function checkCommands(reads: readonly TaggedRead[], pauseIds: ReadonlySet<strin
 export function observeHydration(sqlite: SQLite, passes: number) {
   const { StatementSync } = sqlite;
   const prepareRead = createReadPreparer(sqlite);
-  const tags = observeTaggedReads(sqlite.DatabaseSync, prepareRead);
+  const tags = observeIndirectReads(sqlite, prepareRead);
   const pauseIds = new Set<string>();
-  const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
+  const readers = [
+    vi.spyOn(StatementSync.prototype, "run"), vi.spyOn(StatementSync.prototype, "get"),
+    vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all"),
+  ];
   const auditIds = new Set<string>();
   const sources = new Map<StatementSync, ReadonlyMap<string, number>>();
   let connection: DatabaseSync | undefined;
@@ -125,8 +143,9 @@ export function observeHydration(sqlite: SQLite, passes: number) {
     connection = database;
     const { statement, tables } = prepareRead(database, sql);
     sources.set(statement, tables);
-    return statement;
-  }, check() {
+    return { statement, tables };
+  }, check(expected: ReadonlyMap<string, number>) {
+    const executions = new Map<string, number>();
     const audits = new Set<string>();
     for (const reader of readers) {
       for (const [index, statement] of reader.mock.contexts.entries()) {
@@ -135,13 +154,19 @@ export function observeHydration(sqlite: SQLite, passes: number) {
         if (/^EXPLAIN /iu.test(sql)) continue;
         assert.ok(connection);
         const tables = sources.get(statement) ?? prepareRead(connection, sql).tables;
-        if (!journal(tables) || (tables.has("commands") && /\bAS lookup_json\b/u.test(sql))) continue;
-        assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
+        if (!journal(tables)) continue;
         const key: unknown = reader.mock.calls[index]?.[0];
+        if (tables.has("commands") && /\bAS lookup_json\b/u.test(sql)) {
+          assert.ok(typeof key === "string");
+          executions.set(key, (executions.get(key) ?? 0) + 1);
+          continue;
+        }
+        assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
         assert.ok(typeof key === "string" && auditIds.has(key) && !audits.has(key), "one audit per matching command");
         audits.add(key);
       }
     }
+    assert.deepEqual(executions, expected, "projection executions");
     checkCommands(tags.reads, pauseIds, passes);
   }, restore() { tags.restore(); for (const spy of readers) spy.mockRestore(); } };
 }
