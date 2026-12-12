@@ -120,3 +120,23 @@ it.each(["*", "**", "***", "_", "__"])("resolves Markdown emphasis %s and keeps 
   expect(requiredTests(body, [file])).toEqual([file]);
   expect(() => requiredTests(body, [])).toThrow(file);
 });
+
+it("requires the Windows launcher chain proof without crediting macOS for Windows execution", () => {
+  const { root, write, commit } = createFixture(roots);
+  const parent = ["tests/support", "processes/relay-launcher-parent.ts"].join("/");
+  const windows = "tests/scripts/dev/relay.windows-native.integration.test.ts";
+  const proof = "tests/scripts/test/path-references.test.ts";
+  write(parent, "export const value = 1;");
+  write("tests/support/helpers/process-urls/relay-launcher-parent.ts", 'export const url = new URL("../../processes/relay-launcher-parent.ts", import.meta.url);');
+  write(windows, 'import "../../support/helpers/process-urls/relay-launcher-parent.js";');
+  write(proof, "");
+  const base = commit();
+  write(parent, "export const value = 2;");
+  const head = commit();
+  const select = (body: string) => createAffectedTestsPlanner(root, undefined, { branch, number: 12, body })(base, head);
+  const affected = select("");
+  expect(affected.ticket?.required).toEqual([proof]);
+  expect(affected.excluded).toEqual([windows]);
+  expect(createCiPlan({ ...context, affected })).toMatchObject({ unit: true, macos: { include: [] } });
+  expect(() => createCiPlan({ ...context, affected: select(windows) })).toThrow(windows);
+});
