@@ -24,8 +24,6 @@ import { acquireEntrypointAdmission } from "./backend/storage/admission/bootstra
 import type { RuntimeLifetime } from "./backend/app/bootstrap/secure-env-bootstrap.js";
 import { PERSON_LOOKUP_CANARY } from "./models/config/test-data.js";
 
-/** Compose and start one admitted CLI invocation; secure bootstrap awaits it, so a shutdown failure reaches the entrypoint. */
-/** The checkout that owns this cli module, never the caller's CWD. */
 const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function composeCliTestData(admission: RuntimeAdmission, isolation: typeof rebuildRuntimeIsolation, args: readonly string[], repoRoot: string) {
@@ -70,6 +68,6 @@ export async function runCli(admission: RuntimeAdmission, acceptDashboardAdmissi
     registerExplainComposer((runtimeIsolation, args) => composeExplainRuntime({ admission, isolation: runtimeIsolation, args }));
   }
   registerOcrComposer((args) => composeOcrCommand({ args }));
-  registerStorageComposer((runtimeIsolation, args) => composeStorageCommand(runtimeIsolation, args, undefined, REPOSITORY_ROOT, admission));
+  registerStorageComposer((runtimeIsolation, args) => composeStorageCommand(runtimeIsolation, args, undefined, { admission }));
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation });
 }

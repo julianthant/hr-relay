@@ -10,6 +10,7 @@ import { credentialKeyCustody } from "../../configuration/credential-key-custody
 import { digestPrivateAuthorityFile, readPrivateFile, sameDirectory } from "../../configuration/credential-safe-file.js";
 import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { assertRestoreRootMembership, restoreRetainedFilesDigest } from "../../maintenance/automatic-restore-files.js";
+import { LostStoreSchema } from "../lost-store.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { DigestSchema, fail } from "./control-files.js";
 import { RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";
@@ -20,7 +21,7 @@ const RestoreFileBindingSchema = z.strictObject({ byteSize: z.number().int().non
 
 export const GenerationSchema = z.number().int().nonnegative();
 export const ProfileRestoreContextSchema = z.lazy(() => z.strictObject({ binding: ProfileDatabaseBindingSchema, continuity: ProfileContinuitySchema,
-  credentials: CanonicalCredentialRestoreSnapshotSchema }));
+  credentials: CanonicalCredentialRestoreSnapshotSchema, loss: LostStoreSchema.optional() }));
 export type ProfileRestoreContext = z.infer<typeof ProfileRestoreContextSchema>;
 export const AuthorityRestoreInputSchema = z.strictObject({ operationId: z.uuid(), profile: ProfileRestoreContextSchema,
   authorityPath: z.string().min(1), stagedPath: z.string().min(1), suspectPath: z.string().min(1),
@@ -29,14 +30,13 @@ export const AuthorityRestoreInputSchema = z.strictObject({ operationId: z.uuid(
   sourceDatabaseIdentity: DigestSchema, authorityGeneration: GenerationSchema,
   authorityContentFingerprint: DigestSchema,
   browserMembershipDigest: DigestSchema, retainedFilesDigest: DigestSchema, unresolvedWriteDigest: DigestSchema, backupTime: z.iso.datetime(), restoredAt: z.iso.datetime(),
-  live: RestoreFileBindingSchema, staged: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema,
+  live: RestoreFileBindingSchema.nullable(), staged: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema.nullable(),
   companions: z.array(z.strictObject({ suffix: SqliteCompanionSuffixSchema, binding: RestoreFileBindingSchema, suspect: RestoreFileBindingSchema })).max(2) });
 export const AuthorityRestoreJournalSchema = z.strictObject({ schemaVersion: z.literal(3), phase: z.literal("restoring"),
   installationId: z.uuid(), source: RuntimeLocatorSchema, restoreAdmissionId: z.uuid(),
   restore: AuthorityRestoreInputSchema,
   invalidation: z.strictObject({ priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema, continuity: ProfileContinuitySchema }).optional() });
 export type AuthorityRestoreJournal = z.infer<typeof AuthorityRestoreJournalSchema>;
-/** Where a pending restore stands: the journal says whether settlement began, the staged file whether the rename ran. */
 export type AuthorityRestoreStage = "staged" | "renamed" | "settling";
 export const AUTHORITY_RESTORE_EVENTS = ["begin", "rename", "record-invalidation", "unlink", "resume"] as const;
 export type AuthorityRestoreEvent = (typeof AUTHORITY_RESTORE_EVENTS)[number];
@@ -46,7 +46,6 @@ export type AuthorityRestoreTransition =
 
 export function authorityRestoreStageOf(journal: Pick<AuthorityRestoreJournal, "invalidation">, stagedFilePresent: boolean): AuthorityRestoreStage {
   if (journal.invalidation === undefined) return stagedFilePresent ? "staged" : "renamed";
-  // Settlement records the invalidation only after the rename, so a staged file beside it is not this operation's.
   if (stagedFilePresent) throw new Error("restore-recovery-file-changed");
   return "settling";
 }
@@ -58,14 +57,12 @@ const AUTHORITY_RESTORE_NEXT: Readonly<Record<AuthorityRestoreStage | "absent", 
   settling: { unlink: "absent", resume: "settling" },
 };
 
-/** Resume continues from the stage it finds; every other event moves one stage forward or is refused. */
 export function authorityRestoreTransition(stage: AuthorityRestoreStage | "absent", event: AuthorityRestoreEvent): AuthorityRestoreTransition {
   const next = AUTHORITY_RESTORE_NEXT[stage][event];
   if (next !== undefined) return { state: next };
   return { refused: event === "begin" ? "restore-pending" : "not-restoring" };
 }
 
-/** Reads the pending restore journal outside the installation lease; an absent file is no pending restore. */
 export function readAuthorityRestoreJournal(workspace: string): AuthorityRestoreJournal | undefined {
   const file = readPrivateFile(join(workspace, ".tracker", "control", "journal.json"), { label: "lock", maxBytes: 16 * 1024 * 1024 });
   return file === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
@@ -86,9 +83,18 @@ export function restoreFileBinding(path: string): z.infer<typeof RestoreFileBind
 export function sameRestoreFile(path: string, expected: z.infer<typeof RestoreFileBindingSchema>): void {
   if (canonicalJsonStringify(restoreFileBinding(path)) !== canonicalJsonStringify(expected)) fail("restore file binding mismatch");
 }
+function assertAbsentSuspect(input: AuthorityRestoreInput) {
+  if (input.profile.loss?.file !== null || input.live !== null || input.suspect !== null || input.companions.length !== 0
+      || ["", "-wal", "-shm", "-journal"].some(suffix => lstatMaybe(input.suspectPath + suffix))) fail("restore-missing-suspect-changed");
+}
+
 export function assertRestoreSuspect(input: AuthorityRestoreInput): void {
   assertRestoreRootMembership(dirname(input.authorityPath), input.operationId);
   if (restoreRetainedFilesDigest(dirname(input.authorityPath)) !== input.retainedFilesDigest) fail("restore-retained-files-changed");
+  if (input.suspect === null || input.live === null) {
+    assertAbsentSuspect(input);
+    return;
+  }
   sameRestoreFile(input.suspectPath, input.suspect);
   if(input.suspect.byteSize!==input.live.byteSize || input.suspect.sha256!==input.live.sha256)fail("restore suspect source binding mismatch");
   for(const suffix of ["-wal","-shm"] as const){
@@ -135,6 +141,14 @@ export function assertRestoreCredentialSnapshot(locator: InstallationLocator, pr
   credentialKeyCustody.read(head.key);
 }
 
+function assertSourceEvidence(input: AuthorityRestoreInput) {
+  const loss = input.profile.loss;
+  if (loss ? canonicalJsonStringify(loss.file) !== canonicalJsonStringify(input.live)
+    || loss.witness.installationId !== input.profile.binding.installationId || loss.witness.profileId !== input.profile.binding.profileId
+    || loss.witness.generation < input.authorityGeneration || loss.witness.fences !== input.unresolvedWriteDigest || loss.witness.sourceDatabaseIdentity !== input.sourceDatabaseIdentity
+    : input.live === null || input.suspect === null) fail("restore-source-evidence-mismatch");
+}
+
 export function checkRestoreInput(locator: InstallationLocator, input: AuthorityRestoreInput): void {
   for (const path of [input.authorityPath, input.stagedPath, input.suspectPath, input.manifestPath, input.backupPath]) {
     if (!isAbsolute(path) || resolve(path) !== path) fail("restore path must be absolute and canonical");
@@ -143,6 +157,7 @@ export function checkRestoreInput(locator: InstallationLocator, input: Authority
   const root = join(locator.stateRoot, "profiles", input.profile.binding.profileId);
   if (input.profile.binding.installationId !== locator.installationId || input.profile.continuity.installationId !== locator.installationId) fail("restore profile installation mismatch");
   assertRestoreCredentialSnapshot(locator, input.profile);
+  assertSourceEvidence(input);
   if (input.authorityPath !== join(root, "state.db")
     || input.stagedPath !== join(root, `.restore-${input.operationId}.sqlite.tmp`)
     || dirname(input.suspectPath) !== join(root, "backups", "suspects")

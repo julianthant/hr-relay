@@ -39,8 +39,9 @@ export function captureProfileRegistryWitness(control: string, locator: Installa
     ? new Set([...files, ...roots, ...ancestry, ...operationPaths.filter(path => path.endsWith(".json"))]) : undefined };
 }
 export const BROWSER_ROOTS_STAGE = /^\.browser-roots\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
+const STORE_WITNESS_STAGE = /^\.stopped-store\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
 const registryMembers = (members: string[]) => JSON.stringify(members.filter(name => name !== ".browser-roots.lock"
-  && !BROWSER_ROOTS_STAGE.test(name)).sort());
+  && !BROWSER_ROOTS_STAGE.test(name) && !STORE_WITNESS_STAGE.test(name)).sort());
 const registryIdentityOnly = (path: string, control: string, ancestry?: ReadonlySet<string>) => path === control || ancestry?.has(path) === true;
 function registryPathWitness(stat: ReturnType<typeof bigintStat>, identityOnly: boolean, members?: string): string {
   if (stat === undefined) return "absent";
@@ -91,13 +92,11 @@ function profileEvidencePaths(control: string, locator: InstallationLocator): re
     join(machine, "profile-registry-version.json"), join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")];
 }
 
-/** Observe the inputs of the runtime registry, storage roots and lane source checks. */
 export function observeDashboardReadCustody(control: string, locator: InstallationLocator, database: string): (() => boolean) | undefined {
   const publication = join(control, "profile-publication.json");
   if (lstatMaybe(publication) !== undefined) return undefined;
   const operations = join(locator.stateRoot, "machine", "operations");
   const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  // Sample membership before enumerating it, so a new operation cannot escape later validation.
   const operationsStatus = stat(operations);
   const files = [...profileEvidencePaths(control, locator), join(control, "account-deletion.json"),
     join(control, "journal.json"), join(control, "profile-control-upgrade.json"), join(control, "device-recertification.json"),
