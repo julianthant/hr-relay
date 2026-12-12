@@ -6,7 +6,7 @@ import { describe, it } from "vitest";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-files.js";
 const reviewed = new Map([
-  ["src/backend/app/composition/dashboard/timeline.ts#timelineTimer", "Checks timeline and worker change-log revisions."],
+  ["src/backend/app/composition/dashboard/timeline.ts#timelineTimer", "Refreshes the read model and checks timeline and worker change-log revisions."],
   ["src/backend/app/composition/dashboard/timeline.ts#diagnosticRetentionTimer", "Enforces daily diagnostic and timeline retention."],
   ["src/backend/app/composition/dashboard/notifications.ts#timer", "Checks notification source revisions and storage health deadlines."],
   ["src/backend/runtime/settings/settings-runtime.ts#timer", "Checks settings and run activity revisions for keep-awake."],
@@ -36,7 +36,7 @@ const reviewed = new Map([
   ["src/backend/storage/maintenance/session-backups.ts#start", "Checks whether the authority generation needs a session backup."],
   ["src/backend/runs/lifecycle/application-lifecycle.ts#observeQuit", "Waits for run custody to settle after the operator requests quit."],
   ["src/backend/logs/loop-delay.ts#timer", "Samples the event-loop delay histogram."],
-  ["src/backend/storage/sqlite/dashboard-read-host.ts#scheduleRetry", "Spaces WAL checkpoint retries until the WAL resets or the read host closes."],
+  ["src/backend/storage/sqlite/dashboard-read-checkpoint-host.ts##scheduleRetry", "Spaces WAL checkpoint retries until the WAL resets or the read host closes."],
   ["src/backend/processing/providers/nominatim-owner.ts#wait", "Waits for the provider's rate-limit slot."],
   ["src/backend/processing/providers/nominatim-owner.ts#stop", "Waits for the provider queue to drain during shutdown."],
   ["src/backend/runtime/browser/onboarding-duo-provider.ts#timedOut", "Bounds each Duo screen capture used by the browser observation loop."],
@@ -142,7 +142,6 @@ function includeForwardingSites(
   checker: ts.TypeChecker,
 ): void {
   const backingCalls = new Set<ts.CallExpression>();
-  // Map iteration visits the appended registrations, so wrappers can compose.
   for (const [call, callbackIndex] of timeouts) {
     const parameter = forwardingParameter(call, callbackIndex, checker);
     if (parameter === undefined) continue;
