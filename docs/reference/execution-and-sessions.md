@@ -385,6 +385,12 @@ condition, not evidence that an operation succeeded.
 
 ### 5.5 Task deadline
 
+The [timeout scheduler](../../src/backend/runtime/scheduling/timeout-deadline-scheduler.ts) rounds
+a positive remaining delay up to the next whole millisecond. For waits longer than Node's
+2,147,483,647 ms timer limit, it checks the original monotonic deadline after each full interval
+and schedules only the time left. Cancellation clears the active timer. The scheduler rejects
+nonfinite delays and runs overdue deadlines asynchronously.
+
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
 monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts`
@@ -711,6 +717,8 @@ proved. Restart or Add retries refused cleanup. After a cleanup deadline, Retry 
 probe the exact browser generation that owned the attachment. If another worker is still using
 that browser, let it finish or stop it before retrying. The failed attachment stays retired, and
 its login turn stays held until both the browser resources and any signing-source work settle.
+Once a worker releases its tab, recovery through that lease has no effect on a later owner.
+If worker cleanup and native browser shutdown both fail, the shutdown error retains both failures.
 
 ### 11.2 Durable worker and browser controls
 
