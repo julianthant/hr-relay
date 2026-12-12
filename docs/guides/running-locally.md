@@ -17,16 +17,17 @@ Open `http://127.0.0.1:3938` after the server starts. `dashboard:prod` runs unde
 takes the profile's launcher lock, rebuilds the backend bundle under it in a short-lived child and
 serves the production bundle. A second start prints the same address instead of rebuilding.
 
-For development in a feature checkout, run `npm run dashboard` and open `http://127.0.0.1:5174`.
-`npm run backend` and `npm run web` start the development servers in separate terminals. On
-Windows, follow the [Windows guide](windows.md).
+In a staging or development checkout, run `npm run dashboard` and open the Vite address it
+serves. Use `npm run backend` and `npm run web` to start the two services in separate terminals
+in that checkout. In a task worktree, run `npm run preview -- --scenario everyday` for sample data.
+On Windows, follow the [Windows guide](windows.md).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dashboard` | Development backend and web server together |
-| `npm run backend` / `npm run web` | Either half on its own |
+| `npm run dashboard` | Start both services in a staging or development checkout |
+| `npm run backend` / `npm run web` | Start either service in a staging or development checkout |
 | `npm run dashboard:prod` | Build and serve the production bundle |
 | `npm run web:build` | Build the dashboard bundle into `dist/` |
 | `npm run build:backend` | Bundle the backend into `dist/backend/` |
