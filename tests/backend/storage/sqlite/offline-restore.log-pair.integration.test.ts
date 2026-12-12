@@ -15,7 +15,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { OfflineAuthorityRestoreService, OfflineRestoreFailure, resumeAutomaticAuthorityRestore } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { RUN_PAUSE_ORIGIN_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 const SOURCE_VERSION = RUN_PAUSE_ORIGIN_SCHEMA_VERSION;
@@ -61,6 +61,7 @@ it.each(["direct restore", "interrupted replay"] as const)("upgrades a schema-60
   const profileId = admission.profileBinding.profileId;
   const upgrade = (machine: Profile["machine"]) => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { primaryDisplay: null }, clock);
   try {
+    prepareUnenrolledPredecessor(profile.machine, profileId);
     plantPredecessor(profile, clock.now().toISOString());
     assert.equal((await upgrade(profile.machine)).state, "upgraded");
     const directory = join(stateRoot, "backups", "authority");

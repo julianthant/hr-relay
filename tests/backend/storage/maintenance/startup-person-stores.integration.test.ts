@@ -22,7 +22,7 @@ import { releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING, CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const clock = manualClock(new Date(NOW));
@@ -229,7 +229,14 @@ it.each(["intact", "lost"] as const)("reconciles an interrupted commit only with
     expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow("stopped-store-witness-stale");
     fixture.admission.release();
     fixture.machine.release();
-    if (kind === "lost") rmSync(fixture.path);
+    if (kind === "lost") {
+      {
+        using checkpoint = new DatabaseSync(fixture.path);
+        expect(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()).toMatchObject({ busy: 0 });
+      }
+      for (const suffix of ["-wal", "-shm", "-journal"]) expect(existsSync(fixture.path + suffix)).toBe(false);
+      rmSync(fixture.path);
+    }
     expect(await bootAndCountRestores(fixture)).toBe(0);
     const standing = startupStandingForProfile(fixture.lifetime, profileId);
     if (kind === "lost") {
@@ -246,7 +253,7 @@ it("keeps an enrolled person held after both proof files disappear while another
     const witness = join(first.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
     first.admission.release();
     first.machine.release();
-    const second = await createBoundProfileFixture({ workspace: first.workspace, lifetime: first.lifetime, email: "second@ucsd.edu" });
+    const second = await createBoundProfileFixture({ workspace: first.workspace, lifetime: first.lifetime, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
     const other = second.admission.profileBinding.profileId;
     await second.closeController();
     rmSync(witness);
