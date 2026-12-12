@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
-import { runG4Workload, type G4WorkloadDeps } from "../../../scripts/bench/read-lanes-queue-admission.js";
+import { G4ClosureUnprovedError, runG4Workload, type G4WorkloadDeps } from "../../../scripts/bench/read-lanes-queue-admission.js";
 import { admitG4Queue, G4AdmissionError, g4QueueDayRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
@@ -253,7 +253,7 @@ it("surfaces an HTTP refusal of a day read", async () => {
 });
 
 type DayRows = ReadonlyMap<string, { status: number; rows: readonly ReturnType<typeof queueRow>[] }>;
-const workload = (perDay: DayRows, options: { stops?: boolean } = {}) => {
+const workload = (perDay: DayRows, options: { stops?: boolean; startupFailure?: Error } = {}) => {
   const events: string[] = [];
   const retained: string[] = [];
   let copies = 0;
@@ -262,6 +262,7 @@ const workload = (perDay: DayRows, options: { stops?: boolean } = {}) => {
     admit: workspace => { events.push(`admit ${workspace}`); return Promise.resolve("profile"); },
     startBackend: workspace => {
       events.push(`backend start ${workspace}`);
+      if (options.startupFailure !== undefined) return Promise.reject(options.startupFailure);
       return Promise.resolve({ origin: workspace, session: "session", stop: () => { events.push(`backend stop ${workspace}`); return Promise.resolve(options.stops !== false); } });
     },
     fetchDays: ({ origin, days: listed }) => {
@@ -300,4 +301,18 @@ it("keeps the admission copy and launches no measured copy when its backend does
   await expect(run()).rejects.toThrow("read-lanes-g4-admission-closure-unproved");
   expect(events).toEqual(admissionEvents);
   expect(retained).toEqual(["copy-1"]);
+});
+
+it("keeps the admission copy when the backend fails to start and its shutdown is unconfirmed", async () => {
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new G4ClosureUnprovedError("read-lanes-g4-admission-closure-unproved") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-closure-unproved");
+  expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
+  expect(retained).toEqual(["copy-1"]);
+});
+
+it("does not retain the admission copy when the backend fails to start and stops cleanly", async () => {
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-sign-in-refused") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-sign-in-refused");
+  expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
+  expect(retained).toEqual([]);
 });
