@@ -581,9 +581,9 @@ it.each(["deadline", "degraded"] as const)("serves the lifecycle model refusal o
   const app: DashboardApp = new Hono();
   app.onError((error, c) => { const failure = failureStatus(error); return c.json(failure.body, failure.status); });
   registerShellRoutes(app, { applicationLifecycle,
-    get bootstrap(): never { assert.fail("unexpected bootstrap"); },
-    get search(): never { assert.fail("unexpected search"); },
-    get hub(): never { assert.fail("unexpected stream"); } });
+    get bootstrap(): never { return assert.fail("unexpected bootstrap"); },
+    get search(): never { return assert.fail("unexpected search"); },
+    get hub(): never { return assert.fail("unexpected stream"); } });
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
   try {
     const response = await app.request("/api/v1/application-lifecycle");
