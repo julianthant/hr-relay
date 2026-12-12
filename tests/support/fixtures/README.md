@@ -18,6 +18,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
 | `helpers/backend/predecessor-separations-rerun.ts` | Owns a disposable persisted Separations parent and completed Kuali transaction for certified Rerun and stopped-upgrade proofs; caller owns cleanup. |
@@ -100,6 +101,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
+| `fixtures/dashboard/run-dialog-machine-fixtures.ts` | synthetic Run dialog plans, commands, warnings and events with the transition helpers its model suites share |
+| `fixtures/dashboard/run-launch-draft-fixtures.ts` | synthetic launch-draft workflows, rerun snapshot and copied-value candidates |
 | `fixtures/run-lifecycle-fixtures.ts` | run lifecycle fixtures |
 | `fixtures/run-operations.ts` | run operations |
 | `fixtures/settings-operation-fixtures.ts` | settings operation fixtures |

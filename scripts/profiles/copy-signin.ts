@@ -14,7 +14,9 @@ import { createDashboardClient, type DashboardClient } from "../../src/dashboard
 import { RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
 import { runDevDashboard } from "../dev/dashboard.js";
+import { readSigninLaunch } from "./copy-signin-launch.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -38,16 +40,19 @@ function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string |
   }
 }
 
-export function parseCopySigninLaunch(argv: readonly string[]) {
+const SIGNIN_USAGE = "Usage: tsx scripts/profiles/copy-signin.ts [staging|development] [--skip-queued-restore]";
+
+export function parseCopySigninLaunch(argv: readonly string[], checkout = fileURLToPath(new URL("../..", import.meta.url))) {
   const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore";
-  const args = skipQueuedRestore ? argv.slice(0, -1) : argv;
-  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
-  const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
-  const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
-  if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development> [--skip-queued-restore]");
-  const fixtureWorkspace = child || fixture ? args[2] : undefined;
-  if (skipQueuedRestore) assertCopySigninReplay(profile.data, fixtureWorkspace);
-  return { profile: profile.data, child, fixtureWorkspace, skipQueuedRestore };
+  const shape = readSigninLaunch(skipQueuedRestore ? argv.slice(0, -1) : argv);
+  if (shape === undefined) throw new CopySigninError(SIGNIN_USAGE);
+  const profile = shape.fromCheckout ? resolveCheckoutProfile(checkout) : CopyProfileSchema.safeParse(shape.named).data;
+  if (shape.fromCheckout && shape.named !== undefined && shape.named !== profile) {
+    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${profile}`);
+  }
+  if (profile === undefined) throw new CopySigninError(SIGNIN_USAGE);
+  if (skipQueuedRestore) assertCopySigninReplay(profile, shape.fixtureWorkspace);
+  return { profile, child: shape.child, fixtureWorkspace: shape.fixtureWorkspace, skipQueuedRestore };
 }
 
 export function readCopySigninCredentials(path: string): SignInCredentials {

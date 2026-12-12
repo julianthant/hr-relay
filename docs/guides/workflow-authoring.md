@@ -374,8 +374,8 @@ do not substitute a fixture or another subject.
 - `workflow bind requires <node>.<path>, which is null|absent` comes from `requireFact`. Model the
   valid upstream arm or refuse explicitly; do not supply a plausible default.
 - Task failures use their declared `errorCodes`; `npm run cli -- explain run <traceId|runId>` reads run evidence.
-- `npm run cli -- storage` inspects storage health. `npm run dashboard` starts the local dashboard.
-  Diagnostics do not prove a transaction completed.
+- `npm run cli -- storage` inspects storage health. In a staging or development checkout,
+  `npm run dashboard` starts the local dashboard. Diagnostics do not prove a transaction completed.
 - Use the dashboard Assistant for operator run questions. Selector and page-state failures belong
   to the system driver. Use the repository's playwright-cli procedure within the authorized scope
   and snapshot before choosing locators.
