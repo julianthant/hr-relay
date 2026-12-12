@@ -34,21 +34,30 @@ export const rulings = z.array(z.strictObject({
   ruling: url,
 }));
 
+function moduleEntries(entries: Entries, value: unknown) {
+  const data = z.object({
+    frozenReexportFiles: z.array(z.string()),
+    modules: z.array(z.object({
+      folder: z.string(),
+      private: z.array(z.string()).min(1),
+      privateImporters: z.array(z.string()).optional(),
+      frozenImports: z.array(z.object({ importer: z.string(), target: z.string() })),
+    })),
+  }).parse(value);
+  for (const file of data.frozenReexportFiles) pin(entries, ["frozenReexportFiles", file]);
+  for (const row of data.modules) {
+    for (const target of row.private) {
+      for (const importer of row.privateImporters ?? [row.folder + "/**"]) {
+        pin(entries, ["privateImporters", row.folder, target, importer]);
+      }
+    }
+    for (const edge of row.frozenImports) pin(entries, ["frozenImports", edge.importer, edge.target]);
+  }
+}
+
 function jsonEntries(entries: Entries, path: string, value: unknown) {
   if (path.endsWith("/module-interfaces.json")) {
-    const data = z.object({
-      frozenReexportFiles: z.array(z.string()),
-      modules: z.array(z.object({
-        folder: z.string(),
-        privateImporters: z.array(z.string()).optional(),
-        frozenImports: z.array(z.object({ importer: z.string(), target: z.string() })),
-      })),
-    }).parse(value);
-    for (const file of data.frozenReexportFiles) pin(entries, ["frozenReexportFiles", file]);
-    for (const row of data.modules) {
-      for (const importer of row.privateImporters ?? []) pin(entries, ["privateImporters", row.folder, importer]);
-      for (const edge of row.frozenImports) pin(entries, ["frozenImports", edge.importer, edge.target]);
-    }
+    moduleEntries(entries, value);
   } else if (path.endsWith("/pending-wire-bindings.json")) {
     const data = z.object({ bindings: z.array(z.object({ binding: z.string(), direction: z.string() })) }).parse(value);
     for (const row of data.bindings) pin(entries, [row.binding, row.direction]);

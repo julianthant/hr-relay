@@ -1,4 +1,7 @@
+import { posix } from "node:path";
 import ts from "typescript";
+import { parse } from "yaml";
+import { z } from "zod";
 import { exceptionEntries, rulings } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
@@ -20,13 +23,69 @@ export function auditGrowth(path: string, before: string, after: string, ledger:
   return [...errors, ...permits.map(row => path + ": unused ruling " + row.ruling)];
 }
 
-export function auditInventory(files: readonly string[], registered: string[], commands: string) {
+const directory = z.object({ "working-directory": z.string().optional() });
+const defaults = z.object({ run: directory.optional() }).optional();
+const workflow = z.object({
+  defaults,
+  jobs: z.record(z.string(), z.object({
+    defaults,
+    steps: z.array(directory.extend({
+      run: z.string().optional(),
+      uses: z.string().optional(),
+      with: z.object({ script: z.string().optional() }).optional(),
+    })).optional(),
+  })),
+});
+
+function scriptImports(entries: Set<string>, source: string, cwd: string) {
+  const tree = ts.createSourceFile("script.js", source, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    const specifier = ts.isImportDeclaration(node) ? node.moduleSpecifier
+      : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
+    if (specifier && ts.isStringLiteralLike(specifier)) entries.add(posix.join(cwd, specifier.text));
+    if (specifier && ts.isTemplateExpression(specifier) && specifier.templateSpans.length === 1
+      && specifier.templateSpans[0].expression.getText() === "process.env.GITHUB_WORKSPACE") {
+      entries.add(posix.normalize(specifier.templateSpans[0].literal.text.replace(/^\//u, "")));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+}
+
+function shellEntries(entries: Set<string>, source: string, cwd: string) {
+  for (const command of source.split(/[\n;&|]+/u)) {
+    const args = command.trim().split(/\s+/u);
+    if (args[0] !== "node" && args[0] !== "tsx") continue;
+    let index = 1;
+    while (args[index]?.startsWith("-")) {
+      if (["--import", "--require", "-r", "--loader"].includes(args[index])) index++;
+      index++;
+    }
+    if (args[index]) entries.add(posix.join(cwd, args[index].replace(/^["']|["']$/gu, "")));
+  }
+}
+
+function workflowEntries(entries: Set<string>, source: string) {
+  const config = workflow.parse(parse(source));
+  for (const job of Object.values(config.jobs)) {
+    const base = job.defaults?.run?.["working-directory"] ?? config.defaults?.run?.["working-directory"] ?? ".";
+    for (const step of job.steps ?? []) {
+      if (step.run) shellEntries(entries, step.run, step["working-directory"] ?? base);
+      if (step.uses?.startsWith("actions/github-script@") && step.with?.script) scriptImports(entries, step.with.script, ".");
+    }
+  }
+}
+
+export function auditInventory(files: readonly string[], registered: string[], commands: string, workflows: readonly string[] = []) {
+  const entries = new Set<string>();
+  shellEntries(entries, commands, ".");
+  for (const source of workflows) workflowEntries(entries, source);
   const missing = new Set(registered);
   const errors: string[] = [];
   for (const path of files) {
     const architecture = path.startsWith("tests/architecture/") && path.endsWith(".test.ts");
     const ci = /^scripts\/ci\/.+\.[cm]?[jt]s$/u.test(path)
-      && commands.includes(path);
+      && entries.has(path);
     if ((architecture || ci) && !missing.delete(path)) errors.push(path);
   }
   if (registered.length !== new Set(registered).size) errors.push("Duplicate guard registration");

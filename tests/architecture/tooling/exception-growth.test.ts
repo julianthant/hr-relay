@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "vitest";
+import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
@@ -174,8 +175,10 @@ describe("exception growth", () => {
     const files = gitVisibleFiles(["tests/architecture", "scripts/ci"]);
     const entries = [...inventory.guards, ...inventory.repositoryChecks];
     const registered = entries.flatMap(entry => "ciFile" in entry && entry.ciFile ? [entry.ciFile] : []);
-    const commands = ["package.json", ...gitVisibleFiles([".github/workflows"])].map(read).join("\n");
-    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands), []);
+    const scripts = z.record(z.string(), z.string()).parse(JSON.parse(read("package.json")).scripts);
+    const commands = Object.values(scripts).join("\n");
+    const workflows = gitVisibleFiles([".github/workflows"]).map(read);
+    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands, workflows), []);
   });
 
   it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
