@@ -61,7 +61,7 @@ function terminalRun(input: ReceiptBuildInput) {
 type Settlement = ReturnType<typeof terminalRun>;
 
 function validateTerminal(context: Settlement) {
-  const { result, envelope, lifecycle } = context;
+  const { result, lifecycle } = context;
   const terminalEvidence = terminalEvidenceResult(result);
   if (terminalEvidence !== undefined) {
     verifyResultIdentity(context);

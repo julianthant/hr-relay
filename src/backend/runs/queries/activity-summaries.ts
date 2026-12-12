@@ -26,11 +26,11 @@ function shiftActivityDay(value:string,days:number):string {
   return date.toISOString().slice(0,10);
 }
 
-export function visitActivitySummaryRange(database: AuthorityDatabase, from: string, to: string, timeZone: string, visit: (row: ActivityRun) => void) {
-  for (const page of activityRunPages(database, from, to, timeZone, false)) for (const row of page) visit(row);
+export function visitActivitySummaryRange(database: AuthorityDatabase, from: string, to: string, ...[timeZone, visit]: [timeZone: string, visit: (row: ActivityRun) => void]) {
+  for (const page of activityRunPages(database, { from, to }, timeZone, false)) for (const row of page) visit(row);
 }
 
-function* activityRunPages(database: AuthorityDatabase, from: string, to: string, timeZone: string, chunked: boolean) {
+function* activityRunPages(database: AuthorityDatabase, { from, to }: { from: string; to: string }, timeZone: string, chunked: boolean) {
   const reportDayOf = createActivityDatePartReader(timeZone);
   const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 4;
   const inRange = (rows: ActivityRun[]) => rows.filter(row => {
@@ -87,15 +87,74 @@ export function queryActivitySummaries(database: AuthorityDatabase, input: Activ
   return database.withAuthorityReadSnapshot(() => finishActivityRead(activitySummaryChunks(database, input, deps, visitTopLevel, false)));
 }
 
+type SummaryContext = {
+  database: AuthorityDatabase;
+  deps: ActivitySummaryDeps;
+  evidence: ReturnType<AuthorityDatabase["dashboard"]["readActivityEvidence"]>;
+  visitTopLevel: ((row: ActivitySummaryRun) => void) | undefined;
+  durations: ReadonlyMap<string, number> | undefined;
+};
+
+function terminalFacts(run: ActivityRun["run"], status: ActivityReportRow["status"], { evidence, deps }: SummaryContext) {
+  const { lifecycle, envelope: { workflow, runId, attempt } } = run;
+  let terminal: ActivityReportRow["terminal"];
+  let step: ActivityReportRow["failureStep"];
+  if (lifecycle.state === "terminal") {
+    terminal = { outcome: lifecycle.outcome };
+    if (lifecycle.failureId !== undefined) {
+      const failure = evidence.failures.get(lifecycle.failureId);
+      if (failure === undefined || failure.runId !== runId || failure.workflowId !== workflow || failure.attempt !== attempt) throw new Error("run-summary-failure-unavailable");
+      terminal.failure = { code: failure.code, transient: failure.transient };
+      if (status === "failed") step = failureStep(failure.nodeId, deps.descriptors.resolve(workflow));
+    }
+  }
+  return { terminal, step };
+}
+
+function durationOf({ lifecycle, envelope: { runId, enqueuedAt } }: ActivityRun["run"], durations: SummaryContext["durations"]) {
+  const elapsed = durations === undefined
+    ? (lifecycle.state === "terminal" ? Date.parse(lifecycle.endedAt) - Date.parse(enqueuedAt) : -1)
+    : (durations.get(runId) ?? -1);
+  return elapsed >= 0 ? elapsed : null;
+}
+
+function completionOf(warningCount: number | null, receiptResult: string | undefined): ActivityReportRow["completion"] {
+  return warningCount !== null && warningCount > 0 ? "warnings"
+    : warningCount === 0 && receiptResult === "verified-done" ? "readBack" : "warningsUnknown";
+}
+
+function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: SummaryContext): ActivityReportRow {
+  const { database, deps, evidence, visitTopLevel, durations } = context;
+  const { lifecycle } = run;
+  const { workflow, runId, enqueuedAt, attempt, shape } = run.envelope;
+  const status = deriveRunStatus({ ...run, delegationWait });
+  const durationMs = durationOf(run, durations);
+  const parentRunId = run.envelope.parent?.runId ?? null;
+  const receipt = evidence.receipts.get(runId);
+  const warningCount = receipt?.warnings.length ?? null;
+  const { terminal, step } = terminalFacts(run, status, context);
+  const availability = storedWorkflowView(id => deps.descriptors.resolve(id), workflow);
+  if (visitTopLevel !== undefined) {
+    const subject = readStoredRunTitle(availability, run, () => run.displayName ?? evidence.titles.get(runId) ?? workflow);
+    const title = serveRunProjection(RunSubjectTitleSchema, subject, run, id => database.authority.runs.get(id));
+    visitTopLevel({ runId, workflowId: availability.workflowId, title, attempt, day: localDay, parentRunId, shape, status,
+      terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
+      readback: receipt === undefined ? null : receipt.result === "verified-done" });
+  }
+  const completion = completionOf(warningCount, receipt?.result);
+  return { day: localDay, enqueuedAt, workflowId: availability.workflowId, runId, parentRunId, status, lifecycleState: lifecycle.state, durationMs, completion,
+    ...(terminal === undefined ? {} : { terminal }), ...(step === undefined ? {} : { failureStep: step }) };
+}
+
 export function* activitySummaryChunks(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps,
-  visitTopLevel?: (row: ActivitySummaryRun) => void, chunked = true): Generator<void, ActivityReportWire, void> {
+  ...[visitTopLevel, chunked = true]: [visitTopLevel?: (row: ActivitySummaryRun) => void, chunked?: boolean]): Generator<void, ActivityReportWire, void> {
   const bounds = z.strictObject({ from: z.iso.date(), to: z.iso.date(), generatedAt: z.iso.datetime({ offset: true }) }).parse(input);
   if (bounds.from > bounds.to) throw new Error("run-summary-range-invalid");
 
   const people: ReturnType<typeof deriveCanonicalPerson>[] = [];
   const reportRows: ActivityReportRow[] = [];
   const check = dashboardReadSlice(chunked);
-  for (const page of activityRunPages(database, bounds.from, bounds.to, PACIFIC_TIME_ZONE, chunked)) {
+  for (const page of activityRunPages(database, bounds, PACIFIC_TIME_ZONE, chunked)) {
     if (chunked) yield;
     if (page.length === 0) continue;
     const inRange = page.filter(row => row.topLevel);
@@ -110,46 +169,9 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
     for (const run of peopleRuns) people.push(deriveCanonicalPerson(run, evidence.people.get(run.envelope.runId) ?? null));
     const durations = deps.timing === undefined ? undefined : readActivityDurations(deps.timing, inRange.map(({ run }) => run));
 
-    function* rows(): Generator<ActivityReportRow> {
-      for (const { run, localDay, delegationWait } of inRange) {
-        const { lifecycle } = run;
-        const { workflow, runId, enqueuedAt, attempt, shape } = run.envelope;
-        const status = deriveRunStatus({ ...run, delegationWait });
-        const elapsed = durations === undefined
-          ? (lifecycle.state === "terminal" ? Date.parse(lifecycle.endedAt) - Date.parse(enqueuedAt) : -1)
-          : (durations.get(runId) ?? -1);
-        const durationMs = elapsed >= 0 ? elapsed : null;
-        const parentRunId = run.envelope.parent?.runId ?? null;
-        const receipt = evidence.receipts.get(runId);
-        const warningCount = receipt?.warnings.length ?? null;
-        let terminal: ActivityReportRow["terminal"];
-        let step: ActivityReportRow["failureStep"];
-        if (lifecycle.state === "terminal") {
-          terminal = { outcome: lifecycle.outcome };
-          if (lifecycle.failureId !== undefined) {
-            const failure = evidence.failures.get(lifecycle.failureId);
-            if (failure === undefined || failure.runId !== runId || failure.workflowId !== workflow || failure.attempt !== attempt) throw new Error("run-summary-failure-unavailable");
-            terminal.failure = { code: failure.code, transient: failure.transient };
-            if (status === "failed") step = failureStep(failure.nodeId, deps.descriptors.resolve(workflow));
-          }
-        }
-        const availability = storedWorkflowView(id => deps.descriptors.resolve(id), workflow);
-        if (visitTopLevel !== undefined) {
-          const subject = readStoredRunTitle(availability, run, () => run.displayName ?? evidence.titles.get(runId) ?? workflow);
-          const title = serveRunProjection(RunSubjectTitleSchema, subject, run, id => database.authority.runs.get(id));
-          visitTopLevel({ runId, workflowId: availability.workflowId, title, attempt, day: localDay, parentRunId, shape, status,
-            terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
-            readback: receipt === undefined ? null : receipt.result === "verified-done" });
-        }
-        const completion = warningCount !== null && warningCount > 0 ? "warnings"
-          : warningCount === 0 && receipt?.result === "verified-done" ? "readBack" : "warningsUnknown";
-        yield { day: localDay, enqueuedAt, workflowId: availability.workflowId, runId, parentRunId, status, lifecycleState: lifecycle.state, durationMs, completion,
-          ...(terminal === undefined ? {} : { terminal }), ...(step === undefined ? {} : { failureStep: step }) };
-      }
-    }
-
-    for (const row of rows()) {
-      reportRows.push(row);
+    const context = { database, deps, evidence, visitTopLevel, durations };
+    for (const row of inRange) {
+      reportRows.push(summaryRow(row, context));
       yield* check();
     }
     if (chunked) yield;

@@ -245,8 +245,7 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
     id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, intent: write?.intent,
   });
   const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
-  if (write !== undefined && (reused !== undefined || retained !== undefined)
-    && (write.intent.status === "committed" || write.intent.status === "observed-present")) {
+  if (write !== undefined && needsRetainedProof(write.intent, reused !== undefined, retained !== undefined)) {
     const rule = node.commit.uses.writeSafety.completion;
     const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
     if (!sameRule || reused !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
@@ -263,6 +262,10 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
   }
   actions.push(commitAction);
   decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent }));
+}
+
+function needsRetainedProof(intent: WriteIntentRecord, reused: boolean, retained: boolean) {
+  return (reused || retained) && (intent.status === "committed" || intent.status === "observed-present");
 }
 
 function confirmedPublication(input: RetainedProof) {

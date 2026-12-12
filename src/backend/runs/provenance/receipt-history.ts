@@ -152,8 +152,13 @@ function verifyGates(context: History) {
   if (gateDecisions.size !== 0) throw new Error("receipt-gate-decision-conflict");
 }
 
+function isReplay(record: RunCheckpointRecord, { envelope, run }: History) {
+  return record.runId !== envelope.runId || record.attempt !== envelope.attempt
+    || Number(record.claimGeneration) !== Number(run.claimGeneration);
+}
+
 function historicalNode(context: History, nodeId: RunCheckpointRecord["nodeId"]) {
-  const { checkpoints, envelope, terminalByNode, actions, id, receipt, remainingReuse, run, lifecycle, expectedWarnings } = context;
+  const { checkpoints, envelope, terminalByNode, actions, id, receipt, remainingReuse, lifecycle, expectedWarnings } = context;
   const record = pickCheckpoint(checkpoints, nodeId, envelope, terminalByNode.get(nodeId));
   if (record === undefined) return undefined;
   const read = actions.get(id("action", `${nodeId}.read`)), commit = actions.get(id("action", `${nodeId}.commit`));
@@ -161,8 +166,7 @@ function historicalNode(context: History, nodeId: RunCheckpointRecord["nodeId"])
   if (marker === undefined && read === undefined && commit === undefined && record.runId !== envelope.runId) return undefined;
   if (marker?.obligation !== `node.${nodeId}`) throw new Error("receipt-checkpoint-verification-missing");
   const reuse = remainingReuse.get(id("reuse", nodeId));
-  const replayed = record.runId !== envelope.runId || record.attempt !== envelope.attempt
-    || Number(record.claimGeneration) !== Number(run.claimGeneration);
+  const replayed = isReplay(record, context);
   if (reuse !== undefined) {
     const checked = checkpointReuse(id, nodeId, record, { generatedAt: lifecycle.endedAt, replayed, limit: reuse.freshnessLimitMs });
     if (!same(checked.reuse, reuse) || record.assertion !== undefined) throw new Error("receipt-checkpoint-reuse-conflict");
@@ -185,11 +189,15 @@ function verifyNode(context: HistoricalNode) {
   if (asserted !== undefined) return verifyAssertion(context, asserted);
   verifyObservations(context);
   if (read !== undefined) {
-    if (read.occurredAt !== record.writtenAt || read.writeState !== "not-attempted"
-      || read.kind !== "external-read" && read.kind !== "local-projection") throw new Error("receipt-read-action-conflict");
+    verifyRead(read, record);
     actions.delete(read.id);
   }
   if (commit !== undefined) verifyCommit(context, commit);
+}
+
+function verifyRead(read: RunEvidenceReceipt["actions"][number], record: RunCheckpointRecord) {
+  if (read.occurredAt !== record.writtenAt || read.writeState !== "not-attempted"
+      || read.kind !== "external-read" && read.kind !== "local-projection") throw new Error("receipt-read-action-conflict");
 }
 
 function verifyAssertion(input: HistoricalNode, asserted: NonNullable<RunCheckpointRecord["assertion"]>) {

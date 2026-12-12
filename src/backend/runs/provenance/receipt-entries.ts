@@ -190,6 +190,11 @@ export function previewWarningSummary(preview: RunPreviewResult, stored?: string
       + (unavailable.length === 0 ? "" : `Unavailable stages: ${unavailable.join(", ")}. `)
       + (samples.length === 0 ? "" : samples.map(sample => `${sample.label}: ${sample.field} = ${canonicalJsonStringify(sample.value)}. `).join(""))
       + "No external write was attempted — no write intent, no fence, no commit. Samples are preview-only values, never receipts or write authority.";
+  const issuedSummary = historicalPreviewSummary(preview);
+  return issuedSummary !== undefined && issuedSummary === stored ? issuedSummary : currentSummary;
+}
+
+function historicalPreviewSummary(preview: RunPreviewResult) {
   const first = preview.steps[0];
   let issuedSummary: string | undefined;
   if (preview.coverage.state === "partial" && preview.coverage.reason === "historical-first-transaction-only"
@@ -203,7 +208,7 @@ export function previewWarningSummary(preview: RunPreviewResult, stored?: string
       + "there. No external write was attempted — no write intent, no fence, no commit — so this "
       + "receipt states what WOULD have been written, never what was";
   }
-  return issuedSummary !== undefined && issuedSummary === stored ? issuedSummary : currentSummary;
+  return issuedSummary;
 }
 
 function canonicalInputFingerprint(run: RunRecord) {

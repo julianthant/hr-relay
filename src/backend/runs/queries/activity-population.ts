@@ -161,19 +161,23 @@ function retainSelection({ retained }: Source, range: string, selection: Activit
   retained.set(range, Object.freeze(selection));
 }
 
+function positionChanged(retainedPosition: Position | undefined, position: Position) {
+  return retainedPosition?.authorityGeneration !== position?.authorityGeneration
+    || retainedPosition?.searchState !== position?.searchState
+    || retainedPosition?.schemaCookie !== position?.schemaCookie
+    || retainedPosition?.changeLogSeq !== position?.changeLogSeq;
+}
+
 function populationReader(source: Source) {
   const { database, signer, retained } = source;
-  let retainedPosition: Position;
+  let retainedPosition: Position | undefined;
   return function* read(rangeInput: unknown, token: SelectionToken, chunked: boolean): Generator<void, ActivityPopulationSelection, void> {
     const selected = token === undefined ? undefined : signer.decode(token.encoded);
     const bounds = ActivityPopulationRangeSchema.safeParse(rangeInput);
     if (!bounds.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
     const { from, to } = bounds.data;
     const position = database.dashboard.runSummaryReadPosition();
-    if (retainedPosition?.authorityGeneration !== position?.authorityGeneration
-      || retainedPosition?.searchState !== position?.searchState
-      || retainedPosition?.schemaCookie !== position?.schemaCookie
-      || retainedPosition?.changeLogSeq !== position?.changeLogSeq) {
+    if (positionChanged(retainedPosition, position)) {
       retainedPosition = position;
       retained.clear();
     }
