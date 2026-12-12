@@ -1,5 +1,6 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
-import type { EditableSheet } from '../../../../rules/spreadsheets/workbook-io.js';
+import type { EditableSheet, EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { columnName } from '../spreadsheet-editor-model.js';
 import { setSpreadsheetColumnField, spreadsheetHeaderRow } from '../spreadsheet-column-import-model.js';
 import type { Field } from './sheets-v2-model.js';
@@ -42,6 +43,8 @@ export function withMapping(sheet: EditableSheet, patch: Readonly<Record<string,
     return header === null ? cleared : setSpreadsheetColumnField(cleared, headers.indexOf(header), fieldId);
   }, sheet);
 }
+export const withSheetMapping = (document: EditableWorkbook, sheetId: string, patch: Readonly<Record<string, string | null>>): EditableWorkbook =>
+  ({ ...document, sheets: document.sheets.map(sheet => sheet.id === sheetId ? withMapping(sheet, patch) : sheet) });
 export function samplesOf(dataset: Dataset, column: number): string {
   const samples: string[] = [];
   for (const row of dataset.rows) {
@@ -59,4 +62,48 @@ export function previewWindow(length: number, offset: number, viewport: number, 
   const start = Math.min(length, Math.max(0, Math.floor(offset / size) - 2));
   const end = Math.min(length, start + Math.ceil(viewport / size) + 5);
   return { start, end, before: start * size, after: (length - end) * size };
+}
+
+type Range = { r0: number; c0: number; r1: number; c1: number };
+export type CellPick = Readonly<{ inside: (row: number, column: number) => boolean; edge: (row: number, column: number) => string | undefined; down: (row: number, column: number, extend: boolean) => void; enter: (row: number, column: number) => void }>;
+
+export function useCellSelection() {
+  const [selection, setSelection] = useState<Range>();
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => { const up = () => setDragging(false); window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up); }, []);
+  const box = selection && { r0: Math.min(selection.r0, selection.r1), r1: Math.max(selection.r0, selection.r1), c0: Math.min(selection.c0, selection.c1), c1: Math.max(selection.c0, selection.c1) };
+  const inside = (row: number, column: number) => !!box && row >= box.r0 && row <= box.r1 && column >= box.c0 && column <= box.c1;
+  const cellCount = box ? (box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1) : 0;
+  const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : [row === box.r0 && 'inset 0 1px 0 0', row === box.r1 && 'inset 0 -1px 0 0', column === box.c0 && 'inset 1px 0 0 0', column === box.c1 && 'inset -1px 0 0 0'].filter(Boolean).map(part => `${part} var(--ui-muted)`).join(', ') || undefined;
+  const pick: CellPick = { inside, edge,
+    down: (r, c, extend) => { setDragging(true); setSelection(extend && selection ? { ...selection, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c }); },
+    enter: (r, c) => { if (dragging) setSelection(current => current && { ...current, r1: r, c1: c }); } };
+  return { box, cellCount, pick, clear: () => setSelection(undefined) };
+}
+
+export function useGridScroll(windowed: boolean, marked: number, columnWidth: number) {
+  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [viewportWidth, setViewportWidth] = useState(1024);
+  const wrap = useRef<HTMLDivElement>(null), heads = useRef<(HTMLTableCellElement | null)[]>([]);
+  useLayoutEffect(() => {
+    const box = wrap.current;
+    if (!windowed || !box) return;
+    const measure = () => { if (box.clientWidth > 0) setViewportWidth(box.clientWidth); };
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [windowed]);
+  useLayoutEffect(() => {
+    const box = wrap.current;
+    if (!box || marked < 0) return;
+    if (windowed) {
+      box.scrollLeft = Math.max(0, PREVIEW_GUTTER_WIDTH + marked * columnWidth - (box.clientWidth - columnWidth) / 2);
+      setScroll(current => ({ ...current, left: box.scrollLeft }));
+    } else {
+      const head = heads.current[marked];
+      if (head) box.scrollLeft = head.offsetLeft - (box.clientWidth - head.offsetWidth) / 2;
+    }
+  }, [columnWidth, marked, windowed]);
+  return { scroll, setScroll, viewportWidth, wrap, heads };
 }

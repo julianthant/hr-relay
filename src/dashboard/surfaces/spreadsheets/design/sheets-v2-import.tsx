@@ -5,7 +5,7 @@ import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-i
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
-import { withMapping } from './sheets-v2-dataset-model.js';
+import { withSheetMapping } from './sheets-v2-dataset-model.js';
 import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
 import './sheets-v2.css';
 
@@ -39,7 +39,7 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
         <span aria-hidden>·</span><span>Not in the library yet</span></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={onDiscard}>Discard</V2Button><V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
     {document ? <WorkbookGrid document={document} fields={fields}
-      onMap={(worksheet, patch) => edit({ ...document, sheets: document.sheets.map(item => item.id === worksheet ? withMapping(item, patch) : item) })}
+      onMap={(worksheet, patch) => edit(withSheetMapping(document, worksheet, patch))}
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
       : <SheetDetailGridSkeleton name={draft.name} />}
   </div>;

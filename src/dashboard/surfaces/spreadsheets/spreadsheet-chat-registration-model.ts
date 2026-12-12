@@ -19,14 +19,16 @@ export type SpreadsheetChatRegistrationPort = ReturnType<typeof createSpreadshee
 const ports = new WeakMap<Adapter, SpreadsheetChatRegistrationPort>();
 
 type RegistrationOperation = { fingerprint: string; key?: string; pending?: Promise<SpreadsheetRegistrationResult>; confirmed?: SpreadsheetFileReference };
+const stopped = <State extends 'refused' | 'conflict' | 'uncertain'>(state: State, reason: string) => ({ state, reason });
+
 type RegistrationBase = NonNullable<SpreadsheetRegistrationRequest['base']>;
 
 async function stageBaseRegistration(adapter: Adapter, request: SpreadsheetRegistrationRequest, held: RegistrationOperation, base: RegistrationBase): Promise<SpreadsheetRegistrationResult | string> {
   await adapter.open(base.libraryId);
   const draft = adapter.draft(base.libraryId);
-  if (!draft?.opened || draft.opened.version !== base.version || draftHasUnsavedWork(draft)) return { state: 'conflict', reason: 'The workbook changed or has an unsaved draft. Review it in Spreadsheets before registering this file.' };
+  if (!draft?.opened || draft.opened.version !== base.version || draftHasUnsavedWork(draft)) return stopped('conflict', 'The workbook changed or has an unsaved draft. Review it in Spreadsheets before registering this file.');
   if (request.status === 'Attached') {
-    if (!spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version: draft.opened.version, readback: draft.opened.workbook })) return { state: 'refused', reason: 'The attachment does not match that saved workbook version.' };
+    if (!spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version: draft.opened.version, readback: draft.opened.workbook })) return stopped('refused', 'The attachment does not match that saved workbook version.');
     const file = { ...base, name: draft.opened.workbook.name, status: request.status };
     adapter.markRegistered(base.libraryId, file.version, file.status); held.confirmed = file;
     return { state: 'confirmed', file };
@@ -37,9 +39,9 @@ async function stageBaseRegistration(adapter: Adapter, request: SpreadsheetRegis
 }
 
 async function stageRegistration(adapter: Adapter, request: SpreadsheetRegistrationRequest, held: RegistrationOperation): Promise<SpreadsheetRegistrationResult | string> {
-  if (request.status === 'Updated' && !request.base || request.workbook.libraryId !== request.base?.libraryId) return { state: 'refused', reason: 'An updated spreadsheet needs its exact saved workbook identity and version.' };
+  if (request.status === 'Updated' && !request.base || request.workbook.libraryId !== request.base?.libraryId) return stopped('refused', 'An updated spreadsheet needs its exact saved workbook identity and version.');
   await adapter.list();
-  if (adapter.snapshot().error) return { state: 'refused', reason: adapter.snapshot().error };
+  if (adapter.snapshot().error) return stopped('refused', adapter.snapshot().error);
   if (request.base) return stageBaseRegistration(adapter, request, held, request.base);
   held.key = adapter.create(request.workbook);
   return held.key;
@@ -47,10 +49,10 @@ async function stageRegistration(adapter: Adapter, request: SpreadsheetRegistrat
 
 async function saveDraft(adapter: Adapter, request: SpreadsheetRegistrationRequest, key: string): Promise<SpreadsheetSaveResult> {
   const draft = adapter.draft(key);
-  if (!draft) return { state: 'refused', reason: 'The registration draft is no longer available. Review the library before continuing.' };
+  if (!draft) return stopped('refused', 'The registration draft is no longer available. Review the library before continuing.');
   const version = (request.base?.version ?? 0) + 1, saveHeld = draft.phase === 'saving' || draft.phase === 'unconfirmed';
-  if (!saveHeld && !spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version, readback: draft.document })) return { state: 'conflict', reason: 'The registration draft changed. Review it in Spreadsheets before continuing.' };
-  if (!saveHeld && draft.opened && draft.opened.version > version) return { state: 'conflict', reason: 'A newer workbook version is already open. Review it before continuing.' };
+  if (!saveHeld && !spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version, readback: draft.document })) return stopped('conflict', 'The registration draft changed. Review it in Spreadsheets before continuing.');
+  if (!saveHeld && draft.opened && draft.opened.version > version) return stopped('conflict', 'A newer workbook version is already open. Review it before continuing.');
   return !saveHeld && draft.opened?.version === version
     ? { state: 'confirmed', version, readback: draft.opened.workbook }
     : await adapter.save(key, draft.document);
@@ -59,7 +61,7 @@ async function saveDraft(adapter: Adapter, request: SpreadsheetRegistrationReque
 async function saveRegistration(adapter: Adapter, request: SpreadsheetRegistrationRequest, held: RegistrationOperation, key: string): Promise<SpreadsheetRegistrationResult> {
   const result = await saveDraft(adapter, request, key);
   if (result.state !== 'confirmed') return result;
-  if (!spreadsheetSaveMatches(request.workbook, result)) return { state: 'uncertain', reason: 'The registration readback differs from this file.' };
+  if (!spreadsheetSaveMatches(request.workbook, result)) return stopped('uncertain', 'The registration readback differs from this file.');
   const libraryId = result.readback.libraryId;
   if (!libraryId) throw new Error('SPREADSHEET_REGISTRATION_ID_UNAVAILABLE');
   adapter.change(key, result.readback, false);
@@ -87,7 +89,7 @@ export function createSpreadsheetChatRegistrationPort(adapter: Adapter) {
       const workbook = encodeEditableWorkbook(request.workbook);
       const fingerprint = canonicalJsonStringify(JSON.parse(JSON.stringify({ ...request, workbook })));
       let operation = operations.get(request.operationId);
-      if (operation && operation.fingerprint !== fingerprint) return Promise.resolve({ state: 'refused', reason: 'This registration belongs to a different workbook draft. Use a new operation identity.' });
+      if (operation && operation.fingerprint !== fingerprint) return Promise.resolve(stopped('refused', 'This registration belongs to a different workbook draft. Use a new operation identity.'));
       if (!operation) { operation = { fingerprint }; operations.set(request.operationId, operation); }
       if (operation.confirmed) return Promise.resolve({ state: 'confirmed', file: operation.confirmed });
       if (operation.pending) return operation.pending;
