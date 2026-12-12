@@ -25,7 +25,12 @@ async function bundleDigest() {
     } else {
       assert.ok(info.isFile(), `Unexpected bundle entry: ${file}`);
       const contents = createHash("sha256");
-      for await (const chunk of createReadStream(path)) contents.update(chunk);
+      let bytes = 0;
+      for await (const chunk of createReadStream(path)) {
+        contents.update(chunk);
+        bytes += chunk.length;
+      }
+      assert.equal(BigInt(bytes), info.size, `Incomplete bundle read: ${file}`);
       hash.update(contents.digest());
     }
   }
