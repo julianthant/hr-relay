@@ -33,7 +33,7 @@ import { ReviewDialog } from "../review/review-dialog.js";
 import { UcpathFoundTransactions } from "./log-decision.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
 
-type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; onRetryLogs?: () => void }>;
+type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
 
 function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
   if (action.kind !== "command") return action;
@@ -50,7 +50,7 @@ export function LogSample({ selection, initialStepId, confirm, ...navigation }: 
   return <ServedLogSample selection={selection} initialStepId={initialStepId} confirm={confirm} {...navigation} />;
 }
 
-function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked, onRetryLogs }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
+function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
   const client = useDashboardClient();
   const runId = selection.row.runId;
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, runId), [client, runId]);
@@ -97,8 +97,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
   }, [resource, selection.row.actions, onAction, target]);
   const feedback = useMemo(() => resource.command ? <><Badge tone="neutral">{resource.command.state === "pending" ? "Pending" : resource.command.feedback}</Badge>{resource.replay && <Button size="sm" onClick={resource.replay}>Replay exact decision</Button>}</> : resource.state === "failed" && resource.snapshot !== undefined ? <FailureNotice sentence={`${logsReadFailedTitle}: Relay could not refresh these logs.`} /> : resource.state === "loading" && resource.snapshot ? <Badge tone="neutral">Refreshing</Badge> : <>{resource.snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral">{message}</Badge>)}</>, [resource.command, resource.replay, resource.state, resource.snapshot, logsReadFailedTitle]);
-  const content = useMemo(() => failureMissing ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${logsUnavailableTitle}: this run or step no longer exists.`} /></div> : resource.snapshot === undefined ? resource.state === "loading" ? <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></> : resource.state === "failed" ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={resource.retryable === false && resource.error !== undefined ? resource.error : "Couldn't load logs."}
-    action={onRetryLogs === undefined || resource.retryable === false ? undefined : { label: "Retry", onClick: onRetryLogs }} /></div> : undefined : undefined, [failureMissing, logsUnavailableTitle, resource.snapshot, resource.state, resource.retryable, resource.error, onRetryLogs]);
+  const content = useMemo(() => failureMissing ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${logsUnavailableTitle}: this run or step no longer exists.`} /></div> : resource.snapshot === undefined ? resource.state === "loading" ? <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></> : resource.state === "failed" ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={resource.retryable === false && resource.error !== undefined ? resource.error : "Couldn't load logs."} /></div> : undefined : undefined, [failureMissing, logsUnavailableTitle, resource.snapshot, resource.state, resource.retryable, resource.error]);
   const afterStep = useCallback((id: string) => {
     const findings = projection.ucpathFindings;
     const showFindings = findings?.stepId === id;
@@ -117,19 +116,23 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);
   const records = useMemo(() => reviewAvailable && recordCount !== undefined && onReview !== undefined ? { count: recordCount, open: onReview } : undefined, [reviewAvailable, recordCount, onReview]);
   const filingAttempts = resource.snapshot?.detail.filingAttempts;
-  const headerActions = useMemo(() => <>{filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={selection.row.runId} />}
-    <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retryEnabled} /></>,
-  [filingAttempts, selection, onAction, retryEnabled]);
   const status = useMemo(() => <>{selection.row.workflowUnavailable === true
     && <span className="text-caption text-ui-muted">{UNAVAILABLE_WORKFLOW_LABEL}</span>}<RunStateChips row={selection.row} /></>, [selection.row]);
   const parentRun = selection.row.parent;
-  const toolbar = useMemo(() => <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`} aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`} className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}{resource.snapshot?.detail.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}{resource.snapshot?.detail.childRetry !== undefined && <IconButton size="md" label={resource.snapshot.detail.childRetry.label}
-    icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onChildRetry === undefined} onClick={resource.onChildRetry} />}
-      {batchRetry !== undefined && <IconButton size="md" label={batchRetry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onBatchMemberRetry === undefined} onClick={resource.onBatchMemberRetry} />}
-      {retry !== undefined && onAction !== undefined && <IconButton size="md" label={retry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={!retryEnabled} onClick={retryRun} />}{feedback}</>, [parentRun,onOpenLinked,resource.snapshot,resource.onChildRetry,resource.onBatchMemberRetry,batchRetry,retry,onAction,retryEnabled,retryRun,feedback]);
+  const toolbar = useMemo(() => <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`} aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`} className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
+    {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={selection.row.runId} />}</>, [parentRun, onOpenLinked, filingAttempts, selection.row.runId]);
+  const runActions = useMemo(() => <>
+    <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retryEnabled} />
+    {resource.snapshot?.detail.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}
+    {resource.snapshot?.detail.childRetry !== undefined && <IconButton size="md" label={resource.snapshot.detail.childRetry.label}
+      icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onChildRetry === undefined} onClick={resource.onChildRetry} />}
+    {batchRetry !== undefined && <IconButton size="md" label={batchRetry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onBatchMemberRetry === undefined} onClick={resource.onBatchMemberRetry} />}
+    {retry !== undefined && onAction !== undefined && <IconButton size="md" label={retry.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={!retryEnabled} onClick={retryRun} />}
+    {feedback}
+  </>, [selection, filingAttempts, resource.snapshot, resource.onChildRetry, resource.onBatchMemberRetry, batchRetry, retry, onAction, retryEnabled, retryRun, feedback]);
   return <><LogPanel initialStepId={resource.snapshot !== undefined && !failureMissing ? initialStepId : undefined} title={resource.snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline} onDecision={resource.onDecision === undefined ? undefined : decide} onCancelRun={cancelRun}
     status={status} subtitle={<StartedByLine surface={selection.row} wrap className="mt-0.5" />} navigation={setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined}
-    toolbar={toolbar} linkedRuns={linkedRuns} onOpenLinkedRun={onOpenLinked} headerActions={headerActions} rerun={rerun} records={records}
+    toolbar={toolbar} linkedRuns={linkedRuns} onOpenLinkedRun={onOpenLinked} headerActions={runActions} rerun={rerun} records={records}
     content={content} searchNotes={searchNotes}
     afterStep={afterStep} timeNote={timeNote} trailingContent={emptyPreview} />
     {reviewAvailable && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }} subject={selection.workflowLabel}><RunReview selection={selection} focus={reviewFocus} /></ReviewDialog>}</>;
