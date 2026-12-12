@@ -49,7 +49,6 @@ export function bulkClosingAssurance(response: Extract<BulkRunCommandResponse, {
     : "needs-review";
 }
 
-
 export function bulkUnavailableSentence(count: number, tense: "present" | "past"): string {
   const subject = `${String(count)} selected ${count === 1 ? "row" : "rows"}`;
   const object = count === 1 ? "it" : "them";

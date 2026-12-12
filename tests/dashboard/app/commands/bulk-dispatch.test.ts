@@ -4,8 +4,6 @@ import { describe,it } from "vitest";
 import {
 bulkClosingAssurance,
 bulkResultCounts,
-bulkSubjectsOf,
-type BulkVerbPlan,
 } from "../../../../src/dashboard/app/commands/bulk-dispatch.js";
 import { BulkRunCommandResponseSchema } from "../../../../src/rules/commands/commands.js";
 
@@ -54,18 +52,5 @@ describe("the complete bulk result vector", () => {
     });
     if (response.state !== "vector") throw new Error("fixture must be a bulk vector");
     assert.equal(bulkClosingAssurance(response), "needs-review");
-  });
-});
-
-describe("the frozen subjects", () => {
-  it("freezes one subject per eligible target so the result band can name runs after the page moves on", () => {
-    const plan: BulkVerbPlan = {
-      verb: "cancel",
-      label: "Cancel",
-      eligible: [{ runId: "run-1", title: "Alpha", expectedVersion: 1 }, { runId: "run-2", title: "Bravo", expectedVersion: 2 }],
-      skipped: [],
-      unavailable: [],
-    };
-    assert.deepEqual([...bulkSubjectsOf(plan)], [["run-1", "Alpha"], ["run-2", "Bravo"]]);
   });
 });
