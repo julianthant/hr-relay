@@ -178,8 +178,12 @@ export function fanOutQueuedRuns(
   repositories: AuthorityRepositories,
   lifecycle: RunRecordService,
   refuse: FanOutRefusal,
-  { descriptor, envelope, planned, now, origin }: Pick<FanOutContext, "descriptor" | "envelope" | "now" | "origin"> & {
+  { descriptor, envelope, planned, now, origin }: {
+    descriptor: AnyWorkflowDescriptor;
+    envelope: FanOutEnvelope;
     planned: readonly PlannedRunInsert[];
+    now: string;
+    origin: string;
   },
 ): Readonly<{ affectedTargets: readonly TargetReference[]; versionChanges: readonly VersionChange[]; runs: readonly RunRecord[] }> {
   if (envelope.relaunch !== undefined) refuse("archive relaunch is retired", { reason: "invalid-state" });
