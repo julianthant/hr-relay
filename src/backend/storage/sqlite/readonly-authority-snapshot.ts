@@ -1,3 +1,4 @@
+import { isUint8Array } from "node:util/types";
 import { createPrivateDirectory, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, isRetainedSnapshot, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { z } from "zod";
@@ -397,9 +398,8 @@ export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (
 
 const RestoreFenceIndexRow = z.strictObject({
   row_key: z.union([z.string(), z.number()]),
-  canonical: z.instanceof(Uint8Array),
+  canonical: z.custom<Uint8Array>(isUint8Array),
 });
-
 export function createRestoreFenceIndex() {
   const prefix = join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-fences-`);
   const path = process.platform === "win32" ? `${prefix}${randomUUID()}` : mkdtempSync(prefix);

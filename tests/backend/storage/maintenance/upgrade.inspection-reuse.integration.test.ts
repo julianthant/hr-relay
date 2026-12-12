@@ -14,7 +14,7 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { verifyBackupManifestAtPath, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { hostFacts, readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 it("fully verifies an unchanged READY source once while qualifying and planning the upgrade", async () => {
@@ -85,6 +85,7 @@ function startupStages(workspace: string) {
 it("records the startup stages and reads back the migrated authority", async () => {
   const fixture = await readyBoundEight();
   try {
+    prepareUnenrolledPredecessor(fixture.machine, fixture.claim);
     fixture.machine.release();
     await initializeRegisteredPersonStores(fixture.workspace, fixture.lifetime, hostFacts);
     assert.deepEqual(startupStages(fixture.workspace), ["inspection", "admission", "backup-closure", "backup", "migration", "readback"]);
