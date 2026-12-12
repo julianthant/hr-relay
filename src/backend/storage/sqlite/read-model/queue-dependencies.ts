@@ -43,7 +43,8 @@ export function queueChanges(model: ModelEntities, changes: ReturnType<typeof re
     const before = model.runs.get(id)?.run, after = entity?.run;
     const membership = before?.envelope.enqueuedAt !== after?.envelope.enqueuedAt
       || before?.envelope.parent?.runId !== after?.envelope.parent?.runId;
-    const heartbeat = changes.tables.size === 1 && changes.tables.has("runs") && heartbeatOnly(before, after);
+    const families = changes.familiesByRun.get(id);
+    const heartbeat = families?.size === 1 && families.has("run") && heartbeatOnly(before, after);
     if (before !== undefined) markRun(keys, before, membership, heartbeat);
     if (after !== undefined) markRun(keys, after, membership, heartbeat);
     if (!heartbeat) keys.add(`run:${id}`);

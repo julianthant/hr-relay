@@ -157,5 +157,5 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  return { changed, globals, tables };
+  return { changed, globals, tables, familiesByRun: runs };
 }
