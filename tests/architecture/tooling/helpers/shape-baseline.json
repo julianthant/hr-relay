@@ -1686,7 +1686,6 @@
     "tests/backend/runtime/execution/run-executor.transaction-capture-actions.integration.test.ts": 1,
     "tests/backend/runtime/execution/run-failure.test.ts": 1,
     "tests/backend/runtime/writes/write-sequencer.helper-seam.integration.test.ts": 1,
-    "tests/backend/runtime/writes/write-sequencer.pause-stop-fence.integration.test.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2,
     "tests/backend/storage/browser-roots.flat-census.integration.test.ts": 1,
     "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,
