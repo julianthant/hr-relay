@@ -6,6 +6,7 @@ import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import { inspectStoppedStore, storeOwner } from "../../admission/stopped-store-witness.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { sameDirectory, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { fileStatus } from "../../file-identity.js";
@@ -215,6 +216,7 @@ function finishLogoutSettlement(
     if (copied.authorityContentFingerprint !== settlement.after) throw new Error("profile-logout-settlement-source-changed");
     return createLogoutContext(source, admission, restore, profileBrowserClosure);
   }
+  if (settlement.phase === "commit-intent") inspectStoppedStore(storeOwner(admission, prepared.profileId), "stop");
   const clock = capturedInstantClock(settlement.stoppedAt);
   const target = source.openSettlement(admission, path, clock);
   const database = target.database;
