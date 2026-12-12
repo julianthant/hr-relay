@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { bindErrorOrigin, clientCauseRowAccepted, serializeErrorCauses, serializeTokenedErrorCauses } from "../../../src/models/failures/error-origins.js";
+import { bindErrorOrigin, causeChainToken, clientCauseRowAccepted, serializeErrorCauses, serializeTokenedErrorCauses } from "../../../src/models/failures/error-origins.js";
 import { PreflightObservationChangedError } from "../../../src/rules/preflight/preflight-admission.js";
 import { WorkerControlRefusal } from "../../../src/models/run/worker-control.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -9,6 +9,36 @@ import { DashboardReadFailedError } from "../../../src/backend/runs/commands/ref
 const PRIVATE = /Quillan|Petra|private|fictional|record|CANARY/u;
 
 describe("closed error origins", () => {
+  it("stops at a repeated cause and keeps the first leading token before a cycle", () => {
+    const outer = new Error("Startup failed");
+    const inner = new Error("No token", { cause: outer });
+    let reads = 0;
+    Object.defineProperty(outer, "cause", { get() {
+      assert.ok(++reads <= 1, "revisited the outer error");
+      return inner;
+    } });
+    assert.equal(causeChainToken(outer), undefined);
+    inner.message = "inner-token: private detail";
+    assert.equal(causeChainToken(inner), "inner-token");
+    assert.equal(causeChainToken(new Error("outer-token", { cause: inner })), "outer-token");
+    assert.equal(causeChainToken(new Error("x".repeat(127) + "-y")), undefined);
+  });
+
+  it("keeps distinct causes in breadth-first order across a wide aggregate", () => {
+    const shared = new TypeError("Repeated", { cause: new RangeError() });
+    const members = Array.from({ length: 250_000 }, () => shared);
+    const error = new AggregateError([...members, new SyntaxError()], "Wide", { cause: shared });
+    assert.deepEqual(serializeErrorCauses(error).map(row => row.name), ["AggregateError", "TypeError", "SyntaxError", "RangeError"]);
+  });
+
+  it("ignores inherited failure and SQLite codes on unbound errors", () => {
+    class UnboundError extends Error {}
+    Object.assign(UnboundError.prototype, { code: "ERR_SQLITE_ERROR", errcode: 1 });
+    const [row] = serializeErrorCauses(new UnboundError());
+    assert.equal(row?.code, "INTERNAL_FAILURE");
+    assert.equal(row?.reason, "cause-unavailable");
+  });
+
   it("keeps only closed names, codes, reasons and build-relative frames from cyclic aggregate chains", () => {
     const cause = new TypeError("Quillan, Petra; fictional record contents");
     cause.stack = "TypeError: fictional private message\n    at privateFunction (/Users/example/project/src/backend/runs/queries/run-detail.ts:42:7)\n    at /private/profiles/record.txt:1:2\nprivate continuation";
@@ -80,6 +110,10 @@ describe("closed error origins", () => {
     assert.deepEqual(rows.map(row => [row?.code, row?.reason]), [["DASHBOARD_READ_FAILED", "read-failed"], ["INTERNAL_FAILURE", "read-failed"],
       ["SCHEMA_INVALID", "schema-invalid"], ["DASHBOARD_READ_FAILED", "network-failed"]]);
     assert.equal(PRIVATE.test(JSON.stringify(rows)), false);
+  });
+
+  it("reserves the schema-invalid code for client schema failures", () => {
+    assert.equal(clientCauseRowAccepted({ message: "DashboardClientError", code: "SCHEMA_INVALID", reason: "read-failed" }), false);
   });
 
   it("revalidates client-claimed rows", () => {
