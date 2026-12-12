@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { afterAll, afterEach, it } from "vitest";
+import { createOperatorRunDetail, detailDescriptors } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
+import { createRunReadLaneReader } from "../../../../../src/backend/runs/queries/item-attempt-history.js";
+import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
+import { buildOcrReviewSection } from "../../../../../src/backend/runs/queries/ocr-review.js";
+import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { runDetailView } from "../../../../../src/backend/runs/projections/read-model/run-detail-view.js";
+import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/authority-change-log.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import type { RunView } from "../../../../../src/backend/storage/sqlite/read-model/run-views.js";
+import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
+import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { FingerprintSchema } from "../../../../../src/rules/identity/ids.js";
+import type { Clock } from "../../../../../src/rules/time/clock.js";
+import { uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { createOnboardingRunWorld } from "../../../../support/helpers/backend/onboarding-run-world.js";
+import { createOcrReviewWorld } from "../../../../support/helpers/backend/ocr-review-world.js";
+import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
+import { z } from "zod";
+
+const onboarding = createOnboardingRunWorld();
+const ocr = createOcrReviewWorld();
+afterAll(onboarding.close);
+afterEach(onboarding.cleanup);
+afterEach(ocr.cleanup);
+
+function detailDeps(database: AuthorityDatabase, stateRoot: string, clock: Clock) {
+  const reader = createRunReadLaneReader(database);
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), descriptors: detailDescriptors,
+    ledger: createTransactionHistory(database.authority) });
+  projection.rebuildFromTimeline();
+  return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader,
+    canonical: { database, reader, descriptors: detailDescriptors } });
+}
+
+async function pin(database: AuthorityDatabase, id: string, runView: RunView) {
+  let only: ChangeEntry["table"] | undefined;
+  const changes = { ...database.changes, readChangePage(since: number) {
+    const page = database.changes.readChangePage(since);
+    return page.map(entry => only === undefined || entry.table === only ? entry : { ...entry, table: "run_requests" as const, keys: [] });
+  } };
+  const source = new Proxy(database, { get(target, key) {
+    if (key === "changes") return changes;
+    const value: unknown = Reflect.get(target, key, target);
+    if (typeof value !== "function") return value;
+    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
+  } });
+  const host = createReadModel(request => replica.request(request));
+  const replica = createModelReplica({ database: source, history: source, runView: { ...runView, highWaterMark: () => 0 }, emit: host.publish });
+  const key = `run-panel:${id}` as const;
+  function current(table?: ChangeEntry["table"]): unknown {
+    only = table;
+    for (let index = 0; index < 50; index++) if (!replica.step()) break;
+    const body = host.readModel.body(key);
+    assert.ok(body);
+    assert.equal(body.generation, 1);
+    assert.equal(body.seq, database.changes.capturedChangeKey().changeLogSeq);
+    return JSON.parse(body.body);
+  }
+  const opened = host.readModel.open(key, new AbortController().signal);
+  current();
+  await opened;
+  return current;
+}
+
+async function pinnedPanel(database: AuthorityDatabase, id: string, deps: ReturnType<typeof detailDeps>) {
+  const view = runDetailView({ deps, update() {}, forRun: () => deps }, buildRunDetail);
+  const current = await pin(database, id, view);
+  return (table?: ChangeEntry["table"]) => {
+    const reply = z.object({ state: z.literal("served"), body: z.string() }).parse(current(table));
+    return LanePanelSchema.parse(JSON.parse(reply.body));
+  };
+}
+
+it("refreshes a failed panel for another tree's matching fingerprint and active item", async () => {
+  const f = await trustWorld();
+  try {
+    const original = f.create(701);
+    const failed = f.fail(original, 702);
+    const other = f.create(703);
+    const deps = detailDeps(f.database, f.profile.stateRoot, f.world.clock);
+    const panel = await pinnedPanel(f.database, failed.envelope.runId, { ...deps, trust: f.receipts });
+    const failure = (table?: ChangeEntry["table"]) => {
+      const section = panel(table).sections.find(row => row.section === "failure");
+      assert.ok(section?.section === "failure" && section.payload.state === "available");
+      return section.payload.value;
+    };
+    assert.equal(failure().sameFingerprintSeen, 1);
+    f.fail(other, 704);
+    assert.equal(failure("run_failures").sameFingerprintSeen, 2);
+    assert.equal(failure().retry?.key, "retry-failed-step");
+    f.database.authority.runs.enqueue(RunRecordSchema.parse({ ...original, envelope: {
+      ...original.envelope, runId: uuidOf(705), traceId: "pl-170000-0705", attempt: original.envelope.attempt + 1,
+    } }));
+    assert.equal(failure("runs").retry, undefined);
+  } finally { await f.dispose(); }
+});
+
+it("refreshes candidate rows and their action version after a workbook-only edit", async () => {
+  const f = await onboarding.fixture();
+  const run = f.park(f.start());
+  const panel = await pinnedPanel(f.database, run.envelope.runId, detailDeps(f.database, f.stateRoot, f.clock));
+  const choice = () => {
+    const section = panel().sections.find(row => row.section === "workbook-writes");
+    assert.ok(section?.section === "workbook-writes");
+    const resolution = section.payload.referenceChoices?.[0]?.resolution;
+    assert.ok(resolution?.state === "available");
+    return resolution;
+  };
+  const before = choice();
+  assert.equal(before.candidates.length, 2);
+  f.edit(book => { book.sheets[0].rows[1].cells[0].value = "other@example.test"; });
+  const after = choice();
+  assert.equal(after.candidates.length, 1);
+  assert.ok(after.target.workbookVersion > before.target.workbookVersion);
+  assert.equal(after.target.workbookVersion, f.library.read(f.id).version);
+});
+
+it("refreshes rendered OCR records from revision and approval keys independently", async () => {
+  const f = await ocr.fixture({ record: true, release: true, pageCount: 2 });
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  const deps = { ...detailDeps(f.database, f.harness.authority.stateRoot, f.clock),
+    canonical: { database: f.database, reader: f.canonical.lifecycle, descriptors: { resolve: f.resolve } } };
+  const id = f.run.envelope.runId;
+  const current = await pin(f.database, id, { highWaterMark: () => 0, render: () => buildOcrReviewSection(deps, id) });
+  const review = (table?: ChangeEntry["table"]) => {
+    const section = RunDetailSectionResponseSchema.parse(current(table));
+    assert.ok(section.section === "review" && section.payload.ocr);
+    return section.payload.ocr;
+  };
+  const first = review();
+  assert.equal(first.revision.records[1].discarded, false);
+  assert.equal(f.canonical.kernel.execute(f.command("discard-ocr-record", 2, 1)).state, "applied");
+  const discarded = review("ocr_review_revisions");
+  assert.equal(discarded.revision.records[1].discarded, true);
+  assert.equal(discarded.approvedSnapshots.length, 0);
+  const selected = first.revision.records[0].recordId;
+  assert.equal(f.canonical.kernel.execute(f.approval([selected])).state, "applied");
+  const approved = review("ocr_approved_snapshots");
+  assert.deepEqual(approved.approvedSnapshots[0]?.selectedRecordIds, [selected]);
+  assert.deepEqual(approved.editing, { state: "unavailable", reason: "approved" });
+});
