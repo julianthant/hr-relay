@@ -160,13 +160,7 @@ function git(...args: string[]): string {
 function* declarations(body: string) {
   let closing: RegExp | undefined;
   for (const [index, line] of body.split(/\r?\n/u).entries()) {
-    if (/Docs unaffected/iu.test(line)) {
-      const error = `Invalid Docs unaffected declaration on line ${index + 1}: ${line}`;
-      if (closing || !line.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(line.slice("Docs unaffected:".length))) {
-        throw new Error(error);
-      }
-      yield { line: line.split("<!--")[0] ?? "", error };
-    }
+    if (/Docs unaffected/iu.test(line)) yield { line, index, blocked: closing !== undefined };
     if (closing) {
       if (closing.test(line)) closing = undefined;
       continue;
@@ -182,8 +176,13 @@ function* declarations(body: string) {
 
 function exemptions(body: string): Set<string> {
   const pages = new Set<string>();
-  for (const { line, error } of declarations(body)) {
-    const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(line) ?? [];
+  for (const { line, index, blocked } of declarations(body)) {
+    const error = `Invalid Docs unaffected declaration on line ${index + 1}: ${line}`;
+    if (blocked || !line.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(line.slice("Docs unaffected:".length))) {
+      throw new Error(error);
+    }
+    const visible = line.split("<!--")[0] ?? "";
+    const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(visible) ?? [];
     const words = reason.replace(/<[^>]+>|`[^`]*`/gu, "").split(/\s+/u).filter((word) => /\p{L}/u.test(word));
     const placeholder = /\b(?:to[ -]?do|tbd|fixme|xxx|placeholder|lorem ipsum|specific reason of at least three words)\b/iu;
     const prompt = /^(?:add|enter|insert|provide|write|replace|fill in)\b.*\b(?:reason|explanation|here|this)\b/iu;
