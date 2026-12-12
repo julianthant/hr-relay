@@ -24,6 +24,8 @@ async function runEditScenarios({ context, transport, origin, clock }: ServedAss
       id: "worksheet", name: "Sheet", width: 1, hidden: [],
       rows: [{ id: "heading", cells: [{ value: "Header" }] }, { id: "row", cells: [{ value: privateCell }] }],
     }] } });
+  const readWorkbookName = () => db.authority.workbooks.read(libraryId)?.workbook.name;
+  const readCellValue = () => db.authority.workbooks.read(libraryId)?.workbook.sheets[0]?.rows[1]?.cells[0]?.value;
   const renameWorkbook = (name: string) => {
     const entry = db.authority.workbooks.catalog().find(row => row.libraryId === libraryId);
     assert.ok(entry);
@@ -37,7 +39,7 @@ async function runEditScenarios({ context, transport, origin, clock }: ServedAss
   for (const [offset, scenario] of editScenarios.slice(from, to).entries()) {
     const index = from + offset;
     const calls = [...scenario.calls];
-    const nameBefore = db.authority.workbooks.read(libraryId)?.workbook.name;
+    const nameBefore = readWorkbookName();
     const measured: number[] = [];
     const settingsBefore = db.authority.settingsCurrent.get();
     const linkBefore = db.authority.workbooks.catalog().find(row => row.libraryId === libraryId)?.metadata.sharePoint;
@@ -71,7 +73,7 @@ async function runEditScenarios({ context, transport, origin, clock }: ServedAss
       assert.equal(edits.length, applied);
       assert.deepEqual(db.authority.settingsCurrent.get(), settingsBefore);
       assert.deepEqual(db.authority.workbooks.catalog().find(row => row.libraryId === libraryId)?.metadata.sharePoint, linkBefore);
-      assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name,
+      assert.equal(readWorkbookName(),
         "changeWorkbookAfterRead" in scenario ? "Autumn tracker" : nameBefore);
       continue;
     }
@@ -99,18 +101,18 @@ async function runEditScenarios({ context, transport, origin, clock }: ServedAss
         assert.ok(edit.details.kind === "spreadsheets" && edit.details.command === "rename");
         assert.equal(edit.details.next, scenario.expectedName);
         assert.equal(value.value, scenario.expectedName);
-        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, scenario.expectedName);
+        assert.equal(readWorkbookName(), scenario.expectedName);
       } else if (index === 0) {
         assert.equal(previous, privateName);
         assert.equal(value.value, "Summer tracker");
-        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.name, "Summer tracker");
+        assert.equal(readWorkbookName(), "Summer tracker");
       } else if (edit.details.kind === "spreadsheets" && edit.details.location.kind === "cell") {
         assert.ok(privateCell.length > 8000);
         assert.equal(edit.details.prior, privateCell);
         assert.equal(edit.details.next, "Reviewed");
         assert.ok(previous.endsWith("…") && privateCell.startsWith(previous.slice(0, -1)));
         assert.equal(value.value, "Reviewed");
-        assert.equal(db.authority.workbooks.read(libraryId)?.workbook.sheets[0]?.rows[1]?.cells[0]?.value, "Reviewed");
+        assert.equal(readCellValue(), "Reviewed");
       } else {
         const assertHeadlessChange = async () => {
           assert.equal(value.value, "Off");
