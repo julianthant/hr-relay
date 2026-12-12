@@ -2,7 +2,6 @@
   "duplicated-lines": {
     "scripts/test/ci-files.ts": 31,
     "src/backend/runs/commands/command-arms.ts": 42,
-    "src/backend/runs/lifecycle/approved-ocr-records.ts": 74,
     "src/models/dashboard/xlsx-export.ts": 48,
     "src/models/systems/kuali/match-separation-finalization.ts": 30,
     "src/models/systems/kuali/verify-separation-finalization.ts": 31,
@@ -48,7 +47,6 @@
     "tests/perf/dashboard-benchmark.ts": 31,
     "tests/scripts/test/ci-files.test.ts": 31,
     "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts": 229,
-    "tests/support/fixtures/ocr/retained-approved-records.ts": 75,
     "tests/support/helpers/backend/predecessor-separations-rerun.ts": 35,
     "tests/support/helpers/backend/retired-separations-run.ts": 35,
     "tests/support/helpers/backend/write-recovery-world.ts": 30,

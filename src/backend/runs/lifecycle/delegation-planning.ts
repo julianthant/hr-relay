@@ -14,7 +14,8 @@ import type { ChildRunContext } from "../../runtime/execution/run-execution-cont
 import { hasProtectedSubject, protectedSubjectMatchKey } from "../start/protected-input.js";
 import { applyStepOmissionInputs } from "../start/step-selection.js";
 
-export function canonicalDelegationChild(context: ChildRunContext, target: AnyWorkflowDescriptor, bound: unknown, schemaReader?: EvidenceSchemaReader, retainedLegacyIdentity = false) {
+export function canonicalDelegationChild(context: ChildRunContext, target: AnyWorkflowDescriptor, bound: unknown,
+  { schemaReader, retainedLegacyIdentity = false }: { schemaReader: EvidenceSchemaReader | undefined; retainedLegacyIdentity?: boolean }) {
   const input = JsonValueSchema.parse(target.canonicalInput.parse(bound));
   const parentInput = parseCanonicalInputSnapshot(context.descriptor.canonicalInput, context.run.input.parsed, { owner: { kind: "run-input", id: context.run.envelope.runId }, source: context.run.input, schemaReader });
   const retainedBindings = retainedRunProtectedBindings(context.run);
@@ -47,13 +48,13 @@ export function planCanonicalDelegation(context: ChildRunContext, target: AnyWor
   return planDelegationFanOut({ edgeId: node.edgeId, target: node.target, cardinality: node.cardinality, join: node.join,
     policy: node.policy, bound,
     ...(node.sourceRecordIds === undefined ? {} : { sourceRecordIds: node.sourceRecordIds(context.scope) }), deriveChildItemId: input => {
-      const { canonicalItemId } = canonicalDelegationChild(context, target, input, schemaReader, retainedLegacyIdentity);
+      const { canonicalItemId } = canonicalDelegationChild(context, target, input, { schemaReader, retainedLegacyIdentity });
       return node.deriveChildItemId(input, Object.freeze({ canonicalItemId }));
     } });
 }
 
 export function planRetainedDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, plan: DelegationPlan<AnyWorkflowRef>,
-  manifest: DelegationManifest, schemaReader?: EvidenceSchemaReader) {
+  { manifest, schemaReader }: { manifest: DelegationManifest; schemaReader: EvidenceSchemaReader | undefined }) {
   if (manifest.edgeId !== plan.edgeId || manifest.manifestFingerprint === plan.planFingerprint
     || !isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
     || onboardingI9CanaryNames(retainedRunProtectedBindings(context.run)).length === 0) return plan;

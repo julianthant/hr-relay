@@ -238,47 +238,49 @@ export function executeStartRun(
     repositories,
     dependencies.lifecycle,
     (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
-    descriptor,
     {
-      commandId: request.commandId, actorId: request.requestedBy,
-      ...(plan.rerun === undefined ? {} : { sourceBound: SourceBoundRunSchema.parse({ ...binding, confirmationCommandId: request.commandId }) }),
-      ...(continuation === undefined ? {} : { continuation }),
-      workflow: plan.workflowId,
-      descriptorVersion: plan.descriptorVersion,
-      contractFingerprint: plan.descriptorFingerprint,
-      ...(plan.requestedInstance === undefined ? {} : { requestedInstance: plan.requestedInstance }),
-      resolvedInstance: plan.resolvedInstance,
-      configFingerprint: plan.configFingerprint,
-      configSnapshotId: plan.configSnapshotId,
-      shape: plan.shape,
-      priority: plan.priority,
-      dryRun: plan.dryRun,
-      ...(plan.recovery === undefined ? {} : { recovery: plan.recovery }),
-      ...(plan.browserMode === undefined ? {} : { browserMode: plan.browserMode }),
-      ...(plan.captureBrowserScreenshots === undefined
-        ? {}
-        : { captureBrowserScreenshots: plan.captureBrowserScreenshots }),
-      ...(plan.stepOmissions === undefined ? {} : { stepOmissions: plan.stepOmissions }),
-      ingressSchemaHash: plan.ingressSchemaHash,
-      appVersion: dependencies.appVersion,
+      descriptor,
+      envelope: {
+        commandId: request.commandId, actorId: request.requestedBy,
+        ...(plan.rerun === undefined ? {} : { sourceBound: SourceBoundRunSchema.parse({ ...binding, confirmationCommandId: request.commandId }) }),
+        ...(continuation === undefined ? {} : { continuation }),
+        workflow: plan.workflowId,
+        descriptorVersion: plan.descriptorVersion,
+        contractFingerprint: plan.descriptorFingerprint,
+        ...(plan.requestedInstance === undefined ? {} : { requestedInstance: plan.requestedInstance }),
+        resolvedInstance: plan.resolvedInstance,
+        configFingerprint: plan.configFingerprint,
+        configSnapshotId: plan.configSnapshotId,
+        shape: plan.shape,
+        priority: plan.priority,
+        dryRun: plan.dryRun,
+        ...(plan.recovery === undefined ? {} : { recovery: plan.recovery }),
+        ...(plan.browserMode === undefined ? {} : { browserMode: plan.browserMode }),
+        ...(plan.captureBrowserScreenshots === undefined
+          ? {}
+          : { captureBrowserScreenshots: plan.captureBrowserScreenshots }),
+        ...(plan.stepOmissions === undefined ? {} : { stepOmissions: plan.stepOmissions }),
+        ingressSchemaHash: plan.ingressSchemaHash,
+        appVersion: dependencies.appVersion,
 
-      session: {
-        sessionId: dependencies.ids.uuid(),
-        origin: { kind: "start-plan", startPlanId: plan.startPlanId, actorId: request.requestedBy },
+        session: {
+          sessionId: dependencies.ids.uuid(),
+          origin: { kind: "start-plan", startPlanId: plan.startPlanId, actorId: request.requestedBy },
+        },
       },
+      planned: plan.planned.map((planned) => ({
+        itemId: planned.itemId,
+        title: planned.title, subtitle: planned.subtitle,
+        ...(plan.rerun === undefined || repositories.runs.get(plan.rerun.source.runId)?.envelope.itemId !== planned.itemId
+          ? {} : { retryOf: plan.rerun.source.runId }),
+        matchKey: planned.matchKey,
+        rawInput: planned.rawInput,
+        parsedInput: planned.input,
+        ...(planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences }),
+      })),
+      now,
+      origin: `plan ${plan.startPlanId}`,
     },
-    plan.planned.map((planned) => ({
-      itemId: planned.itemId,
-      title: planned.title, subtitle: planned.subtitle,
-      ...(plan.rerun === undefined || repositories.runs.get(plan.rerun.source.runId)?.envelope.itemId !== planned.itemId
-        ? {} : { retryOf: plan.rerun.source.runId }),
-      matchKey: planned.matchKey,
-      rawInput: planned.rawInput,
-      parsedInput: planned.input,
-      ...(planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences }),
-    })),
-    now,
-    `plan ${plan.startPlanId}`,
   );
 
   if (fanOut.runs.length > 0 && selectedSources !== undefined && selectedSources.length > 0) {

@@ -46,7 +46,7 @@ export function cancelSignInHeldRuns(input: SignInHoldCancellationInput, candida
         runId, expectedVersion: run.version,
         lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now, errorSummary: signInHoldSummary(hold.code) },
       }));
-      appendRecoveryNotification(repositories, "RUN_SIGN_IN_HOLD_CANCELLED", { runId, workerId: hold.workerId, at: hold.at }, now, runId);
+      appendRecoveryNotification(repositories, "RUN_SIGN_IN_HOLD_CANCELLED", { runId, workerId: hold.workerId, at: hold.at }, { now, runId });
       cancelled.push(runId);
     }
     return cancelled;

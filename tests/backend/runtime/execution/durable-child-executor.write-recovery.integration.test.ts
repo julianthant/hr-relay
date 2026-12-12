@@ -113,7 +113,6 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
   assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
   const dependencies = f.database.authority.dependencies.listByParentRun(f.run.envelope.runId);
   const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId);
-  // Worker custody is in memory: stopping a worker that holds no claim commits nothing, however often it runs.
   const generation = f.database.getMeta().authorityGeneration;
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
@@ -267,7 +266,7 @@ it("runs nested read-only delegated children with dryRun true and consumes their
   const { completion, ...retainedRun } = done.run; assert.equal(completion?.kind, "done");
   const running = { ...retainedRun, lifecycle: { state: "running", workerId: WRITE_FIXTURE_WORKER_ID,
     claimedAt: f.clock.now().toISOString(), heartbeatAt: f.clock.now().toISOString() } };
-  const build = (evidence: unknown) => buildRunPreviewResult(childReadPreviewRoot.descriptor, running, preview.steps, evidence, f.clock);
+  const build = (evidence: unknown) => buildRunPreviewResult(childReadPreviewRoot.descriptor, running, { preview: preview.steps, evidence, clock: f.clock });
   assert.deepEqual(build([read, delegated]).record.dependencies, parentResult.dependencies);
   assert.throws(() => build([read]), /missing=lookup/);
   assert.throws(() => build([read, { ...delegated, parentRunId: child.envelope.runId }]), /terminal-delegation-dependency-identity-mismatch/);
@@ -332,13 +331,13 @@ it("joins ordinary read and prepared write branches into a preview without deriv
   const running = { ...retained, lifecycle: { state: "running", workerId: WRITE_FIXTURE_WORKER_ID,
     claimedAt: f.clock.now().toISOString(), heartbeatAt: f.clock.now().toISOString() } };
   const generation = f.database.getMeta().authorityGeneration;
-  const rebuild = (input: unknown) => buildRunPreviewResult(parallelChildWriteRecoveryRoot.descriptor, running, preview.steps, input, f.clock);
+  const rebuild = (input: unknown) => buildRunPreviewResult(parallelChildWriteRecoveryRoot.descriptor, running, { preview: preview.steps, evidence: input, clock: f.clock });
   assert.deepEqual(rebuild(evidence).record, parentResult);
-  assert.throws(() => buildRunResult(parallelChildWriteRecoveryRoot.descriptor, running, evidence, f.clock), /terminal-preview-is-not-workflow-output/);
+  assert.throws(() => buildRunResult(parallelChildWriteRecoveryRoot.descriptor, running, evidence, { clock: f.clock }), /terminal-preview-is-not-workflow-output/);
   assert.throws(() => rebuild(evidence.slice(0, 1)), /missing=write/);
   assert.throws(() => rebuild(evidence.map(entry => ({ ...entry, parentRunId: read.envelope.runId }))), /terminal-delegation-dependency-identity-mismatch/);
   assert.throws(() => buildRunPreviewResult(parallelChildWriteRecoveryRoot.descriptor,
-    { ...running, envelope: { ...running.envelope, dryRun: false } }, preview.steps, evidence, f.clock), /not a dry run/);
+    { ...running, envelope: { ...running.envelope, dryRun: false } }, { preview: preview.steps, evidence, clock: f.clock }), /not a dry run/);
   const repositories = f.database.authority;
   const localPreview = RunDryRunPreviewResultSchema.parse(writeResult.result.value);
   const changedValue = { ...writeResult.result, value: { ...localPreview, steps: [{ nodeId: "forged-preparation", state: "exercised" }] } };
