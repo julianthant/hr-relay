@@ -1,3 +1,4 @@
+import { createSerialization, type Serialize } from "./command-serialization.js";
 import { deriveBulkChildCommand, deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 import { allBulkChildrenRefusedAsSamples, bulkChildClass } from "../../../rules/commands/command-lifecycle.js";
 
@@ -9,6 +10,7 @@ import {
   CommandResultSchema,
   needsWorkerCapacity,
   type BulkRunCommandOutcome,
+  type BulkRunCommandRequest,
   type BulkRunCommandResponse,
   type CapacityRequest,
   type CommandRequest,
@@ -42,11 +44,9 @@ export interface DashboardCommandService {
 
   completeConsumed(request: CommandRequest, result: CommandResult): Promise<CommandResult>;
 
-  /** Publishes an already-executed command's applied result exactly as `execute` does, without executing it again. */
   publish(input: unknown, result: CommandResult): void;
 }
 
-// Derive child command IDs from bulk ID and run ID for exact replay.
 export { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 
 
@@ -55,7 +55,6 @@ const SPANLESS_RUN_TYPES = new Set([
   "recheck-write", "resolve-write-absent", "fail-read-back",
 ]);
 
-// Declare which committed commands can create or release runnable work and who wakes its worker.
 const CAPACITY_AFTER_COMMIT = {
   "start-run": "submit",
   resume: "submit",
@@ -146,198 +145,210 @@ async function completeCapacity(capacity: RunWorkerCapacity, request: CapacityRe
   return workerStartup === undefined ? result : CommandResultSchema.parse({ ...result, workerStartup });
 }
 
-export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
-  function executeOne(input: unknown, parentCommandId?: string): CommandResult {
-    const result = deps.kernel.execute(input, parentCommandId);
-    publish(input, result);
+type CommandContext = { deps: DashboardCommandServiceDeps; inWorkflowLane: Serialize };
+
+function executeOne(context: CommandContext, input: unknown, parentCommandId?: string): CommandResult {
+  const result = context.deps.kernel.execute(input, parentCommandId);
+  publish(context, input, result);
+  return result;
+}
+
+function needsAuthorityRefresh(request: CommandRequest) {
+  return request.family === "start" || request.family === "gate"
+    || (request.family === "intake" && request.type === "enqueue-intake-manifest")
+    || (request.family === "run" && (request.type === "retry" || request.type === "resolve-workbook-reference-row"));
+}
+
+function publish({ deps, inWorkflowLane }: CommandContext, input: unknown, result: CommandResult): void {
+  if (result.state !== "applied") return;
+  const request = parseCommand(input);
+  requestCommittedCapacity(deps.startWorkerCapacity, request, result, inWorkflowLane);
+  const project = (update: () => void) => publishProjection(update, deps.reportProjectionFailure);
+  if (request.family === "application") {
+    for (const { runId } of request.payload.targets) project(() => deps.projection.refreshRun(runId));
+    return;
+  }
+
+  if (needsAuthorityRefresh(request)) {
+    project(() => deps.projection.ingestAuthority());
+    return;
+  }
+  if (request.family === "ocr-review") project(() => deps.projection.refreshRun(request.target.runId));
+
+  if (request.family === "run" && SPANLESS_RUN_TYPES.has(request.type)) {
+    project(() => deps.projection.refreshRun(request.target.runId));
+  }
+}
+
+const WorkerBrowserSniffSchema = z.strictObject({ family: z.literal("worker-browser") }).loose();
+
+async function completeConsumed({ deps, inWorkflowLane }: CommandContext, request: CommandRequest, result: CommandResult): Promise<CommandResult> {
+  if ((result.state !== "applied" && result.state !== "already-applied") || !needsWorkerCapacity(request) || deps.startWorkerCapacity === undefined) return result;
+  const capacity = deps.startWorkerCapacity, key = capacity.workflowOf(request);
+  return key === undefined ? result : inWorkflowLane(key, () => completeCapacity(capacity, request, result));
+}
+
+async function submit(context: CommandContext, input: unknown): Promise<CommandResult> {
+  const { deps } = context;
+  if (AssistantModelPreferenceCommandRequestSchema.safeParse(input).success) return deps.kernel.executeAssistantModelPreference(input);
+  if (WorkerBrowserSniffSchema.safeParse(input).success) {
+    const result = await deps.kernel.executeWorkerPool(input);
+    publish(context, input, result);
     return result;
   }
-  function publish(input: unknown, result: CommandResult): void {
-    if (result.state !== "applied") return;
-    const request = parseCommand(input);
-    requestCommittedCapacity(deps.startWorkerCapacity, request, result, inWorkflowLane);
-    const project = (update: () => void) => publishProjection(update, deps.reportProjectionFailure);
-    if (request.family === "application") {
-      for (const { runId } of request.payload.targets) project(() => deps.projection.refreshRun(runId));
-      return;
-    }
-
-    if (request.family === "start" || (request.family === "intake" && request.type === "enqueue-intake-manifest")
-      || (request.family === "run" && request.type === "retry")) {
-      project(() => deps.projection.ingestAuthority());
-      return;
-    }
-
-    if (request.family === "gate" || request.family === "run" && request.type === "resolve-workbook-reference-row") {
-      project(() => deps.projection.ingestAuthority());
-      return;
-    }
-    if (request.family === "ocr-review") project(() => deps.projection.refreshRun(request.target.runId));
-
-    if (request.family === "run" && SPANLESS_RUN_TYPES.has(request.type)) {
-      project(() => deps.projection.refreshRun(request.target.runId));
-    }
+  const parsed = safeParseCommand(input);
+  if (parsed.success && parsed.data.family === "application") {
+    const result = executeOne(context, input);
+    if (result.state === "applied" && parsed.data.type === "pause-all-and-quit") deps.quitAccepted?.();
+    return result;
   }
+  if (!parsed.success || parsed.data.type === "recover-run") return executeOne(context, input);
+  return submitRequest(context, parsed.data);
+}
 
-  // Choose sync or async execution by envelope family; malformed input still reaches kernel validation.
-  const WorkerBrowserSniffSchema = z.strictObject({ family: z.literal("worker-browser") }).loose();
-
-  const startTails = new Map<string, Promise<void>>();
-  /** One capacity ensure at a time per workflow, so concurrent commands never race a spawn; a `start:` key admits that workflow's Starts one at a time. */
-  async function inWorkflowLane<Result>(key: string, work: () => Promise<Result>): Promise<Result> {
-    const previous = startTails.get(key);
-    let release: () => void = () => undefined;
-    const current = new Promise<void>(resolve => { release = resolve; });
-    startTails.set(key, current);
-    if (previous !== undefined) await previous;
-    try { return await work(); }
-    finally {
-      if (startTails.get(key) === current) startTails.delete(key);
-      release();
-    }
+async function submitRequest(context: CommandContext, request: CommandRequest): Promise<CommandResult> {
+  const { deps, inWorkflowLane } = context;
+  if (request.family === "settings" && request.type === "apply-settings" && request.source === "dashboard"
+    && deps.executeOrdinarySettings !== undefined) {
+    const result = await deps.executeOrdinarySettings(request);
+    publish(context, request, result);
+    return result;
   }
-  async function completeConsumed(request: CommandRequest, result: CommandResult): Promise<CommandResult> {
-    if ((result.state !== "applied" && result.state !== "already-applied") || !needsWorkerCapacity(request) || deps.startWorkerCapacity === undefined) return result;
-    const capacity = deps.startWorkerCapacity, key = capacity.workflowOf(request);
-    return key === undefined ? result : inWorkflowLane(key, () => completeCapacity(capacity, request, result));
+  const capacity = deps.startWorkerCapacity;
+  const key = needsWorkerCapacity(request) ? capacity?.workflowOf(request) : undefined;
+  if (request.family === "start") {
+    return submitStart(context, request, capacity, key);
   }
-  async function submit(input: unknown): Promise<CommandResult> {
-    if (AssistantModelPreferenceCommandRequestSchema.safeParse(input).success) return deps.kernel.executeAssistantModelPreference(input);
-    if (WorkerBrowserSniffSchema.safeParse(input).success) {
-      const result = await deps.kernel.executeWorkerPool(input);
-      publish(input, result);
-      return result;
-    }
-    const parsed = safeParseCommand(input);
-    if (parsed.success && parsed.data.family === "application") {
-      const result = executeOne(input);
-      if (result.state === "applied" && parsed.data.type === "pause-all-and-quit") deps.quitAccepted?.();
-      return result;
-    }
-    if (!parsed.success || parsed.data.type === "recover-run") return executeOne(input);
-    const request = parsed.data;
-    if (request.family === "settings" && request.type === "apply-settings" && request.source === "dashboard"
-      && deps.executeOrdinarySettings !== undefined) {
-      const result = await deps.executeOrdinarySettings(request);
-      publish(request, result);
-      return result;
-    }
-    const capacity = deps.startWorkerCapacity;
-    const key = needsWorkerCapacity(request) ? capacity?.workflowOf(request) : undefined;
-    if (request.family === "start") {
-      const start = async () => { const result = await deps.kernel.executeStart(request); publish(request, result); return result; };
-      // Starts of one workflow still admit one at a time, so their preflights never overlap; only capacity leaves the reply.
-      const result = key === undefined ? await start() : await inWorkflowLane(`start:${key}`, start);
-      if (capacity === undefined || key === undefined || (result.state !== "applied" && result.state !== "already-applied")) return result;
-      // Start replies once its run is committed; a startup that fails later shows on the workflow's worker cards.
-      capacity.detach(inWorkflowLane(key, () => capacity.ensure(request, result)));
-      return result;
-    }
-    if (capacity === undefined || key === undefined || !needsWorkerCapacity(request)) return executeOne(request);
-    return inWorkflowLane(key, async () => completeCapacity(capacity, request, executeOne(request)));
-  }
+  if (capacity === undefined || key === undefined || !needsWorkerCapacity(request)) return executeOne(context, request);
+  return inWorkflowLane(key, async () => completeCapacity(capacity, request, executeOne(context, request)));
+}
 
-  return Object.freeze({
-    execute: executeOne,
-    submit,
-    completeConsumed,
-    publish,
+async function submitStart(context: CommandContext, request: Extract<CommandRequest, { family: "start" }>,
+  capacity: RunWorkerCapacity | undefined, key: string | undefined) {
+  const { deps, inWorkflowLane } = context;
+  const start = async () => { const result = await deps.kernel.executeStart(request); publish(context, request, result); return result; };
+  const result = key === undefined ? await start() : await inWorkflowLane(`start:${key}`, start);
+  if (capacity === undefined || key === undefined || (result.state !== "applied" && result.state !== "already-applied")) return result;
+  capacity.detach(inWorkflowLane(key, () => capacity.ensure(request, result)));
+  return result;
+}
 
-    // Whole-request refusals reach no target; each target outcome remains a separate vector entry.
-    async executeBulk(input: unknown): Promise<BulkRunCommandResponse> {
-      const parsed = BulkRunCommandRequestSchema.safeParse(input);
-      if (!parsed.success) {
-
-        return BulkRunCommandResponseSchema.parse({
-          state: "refused",
-          code: "schema-mismatch",
-          message: `the bulk request does not parse: ${z.prettifyError(parsed.error)}`,
-        });
-      }
-      const request = parsed.data;
-
-      const runIds = request.targets.map(({ runId }) => runId);
-      if (new Set(runIds).size !== runIds.length) {
-        // Repeated run targets would replay one child ID and falsely claim two independent outcomes.
-        return BulkRunCommandResponseSchema.parse({
-          state: "refused",
-          code: "schema-mismatch",
-          message: "the bulk request names the same run more than once; a run appears at most once in a batch",
-        });
-      }
-
-      const results: BulkRunCommandOutcome[] = [];
-      const queued = new Map<string, { child: CapacityRequest; result: CommandResult }>(), workflowOfRun = new Map<string, string>();
-      for (const target of request.targets) {
-        const commandId = deriveBulkChildCommandId(request.bulkCommandId, target.runId);
-        const child = deriveBulkChildCommand(request, target);
-        let result: CommandResult;
-        try {
-          result = executeOne(child, request.bulkCommandId);
-          const typed = parseCommand(child);
-          if (deps.startWorkerCapacity !== undefined && (result.state === "applied" || result.state === "already-applied") && needsWorkerCapacity(typed)) {
-            const workflow = deps.startWorkerCapacity.workflowOf(typed);
-            if (workflow !== undefined) {
-              workflowOfRun.set(target.runId, workflow);
-              if (!queued.has(workflow)) queued.set(workflow, { child: typed, result });
-            }
-          }
-        } catch (error) {
-          // A thrown child stops the batch with an indeterminate outcome.
-          results.push({ outcome: "errored", runId: target.runId, commandId, detail: errorText(error) });
-          break;
-        }
-        const outcomeClass = bulkChildClass(result);
-        if (outcomeClass === "errored") {
-          results.push({ outcome: "errored", runId: target.runId, commandId,
-            detail: result.state === "rejected" ? result.message : "Command has no terminal outcome; retain its original identity." });
-          break;
-        }
-        results.push(
-          outcomeClass === "conflict" && result.state === "conflict"
-            ? {
-              outcome: "conflict",
-              runId: target.runId,
-              commandId,
-              currentVersion: result.currentVersion,
-              detail: result.message,
-            }
-            : outcomeClass === "refused" && result.state === "rejected"
-              ? { outcome: "refused", runId: target.runId, commandId, code: result.code, detail: result.message }
-              : {
-                outcome: "applied",
-                runId: target.runId,
-                commandId,
-                replayed: result.state === "already-applied",
-                detail: result.state === "already-applied"
-                  ? `${request.type} had already been recorded for this run under the same batch`
-                  : `${request.type} recorded`,
-              },
-        );
-      }
-
+function executeChildren(context: CommandContext, request: BulkRunCommandRequest) {
+  const { deps } = context;
+  const results: BulkRunCommandOutcome[] = [];
+  const queued = new Map<string, { child: CapacityRequest; result: CommandResult }>(), workflowOfRun = new Map<string, string>();
+  for (const target of request.targets) {
+    const commandId = deriveBulkChildCommandId(request.bulkCommandId, target.runId);
+    const child = deriveBulkChildCommand(request, target);
+    let result: CommandResult;
+    try {
+      result = executeOne(context, child, request.bulkCommandId);
+      const typed = parseCommand(child);
       const capacity = deps.startWorkerCapacity;
-      if (capacity !== undefined) for (const [workflow, { child, result }] of queued) {
-        const workerStartup = await inWorkflowLane(workflow, () => ensureCapacity(capacity, child, result));
-        if (workerStartup === undefined) continue;
-        for (const [index, outcome] of results.entries()) {
-          if (outcome.outcome === "applied" && workflowOfRun.get(outcome.runId) === workflow) results[index] = { ...outcome, workerStartup };
-        }
+      if (capacity !== undefined && (result.state === "applied" || result.state === "already-applied") && needsWorkerCapacity(typed)) {
+        queueCapacity(capacity, typed, result, { workflowOfRun, queued, runId: target.runId });
       }
-      if ((results.length < request.targets.length || results.some(result => result.outcome !== "applied"))
-        && !allBulkChildrenRefusedAsSamples(results, request.targets.length)) {
-        const count = (outcome: string) => results.filter(result => result.outcome === outcome).length;
-        const parts = [[count("applied"), "applied"], [count("conflict"), count("conflict") === 1 ? "conflict" : "conflicts"], [count("refused"), "refused"], [count("errored"), "failed"],
-          [request.targets.length - results.length, "not attempted"]].filter(([n]) => n !== 0).map(([n, label]) => `${n} ${label}`);
-        deps.commandNotices?.record({ kind: "bulk-incomplete", bulkCommandId: request.bulkCommandId, summary: parts.join(" · ") });
-      }
-      return BulkRunCommandResponseSchema.parse({
-        state: "vector",
-        bulkCommandId: request.bulkCommandId,
-        type: request.type,
-        requestedCount: request.targets.length,
-        results,
-      });
-    },
+    } catch (error) {
+      results.push({ outcome: "errored", runId: target.runId, commandId, detail: errorText(error) });
+      break;
+    }
+    const outcome = childOutcome(request, target.runId, commandId, result);
+    results.push(outcome);
+    if (outcome.outcome === "errored") break;
+  }
+  return { results, queued, workflowOfRun };
+}
+
+
+type BulkChildren = ReturnType<typeof executeChildren>;
+
+function queueCapacity(capacity: RunWorkerCapacity, typed: CapacityRequest, result: CommandResult,
+  { workflowOfRun, queued, runId }: Pick<BulkChildren, "workflowOfRun" | "queued"> & { runId: string }) {
+  const workflow = capacity.workflowOf(typed);
+  if (workflow !== undefined) {
+    workflowOfRun.set(runId, workflow);
+    if (!queued.has(workflow)) queued.set(workflow, { child: typed, result });
+  }
+}
+
+function childOutcome(request: BulkRunCommandRequest, runId: BulkRunCommandOutcome["runId"], commandId: BulkRunCommandOutcome["commandId"], result: CommandResult): BulkRunCommandOutcome {
+  const outcomeClass = bulkChildClass(result);
+  if (outcomeClass === "errored") {
+    return { outcome: "errored", runId, commandId,
+      detail: result.state === "rejected" ? result.message : "Command has no terminal outcome; retain its original identity." };
+  }
+  if (outcomeClass === "conflict" && result.state === "conflict") {
+    return { outcome: "conflict", runId, commandId, currentVersion: result.currentVersion, detail: result.message };
+  }
+  if (outcomeClass === "refused" && result.state === "rejected") {
+    return { outcome: "refused", runId, commandId, code: result.code, detail: result.message };
+  }
+  return {
+    outcome: "applied", runId, commandId, replayed: result.state === "already-applied",
+    detail: result.state === "already-applied"
+      ? `${request.type} had already been recorded for this run under the same batch`
+      : `${request.type} recorded`,
+  };
+}
+
+async function completeBulk({ deps, inWorkflowLane }: CommandContext, request: BulkRunCommandRequest, children: BulkChildren) {
+  const { results, queued, workflowOfRun } = children;
+  const capacity = deps.startWorkerCapacity;
+  for (const [workflow, { child, result }] of queued) {
+    if (capacity === undefined) break;
+    const workerStartup = await inWorkflowLane(workflow, () => ensureCapacity(capacity, child, result));
+    if (workerStartup === undefined) continue;
+    for (const [index, outcome] of results.entries()) {
+      if (outcome.outcome === "applied" && workflowOfRun.get(outcome.runId) === workflow) results[index] = { ...outcome, workerStartup };
+    }
+  }
+  if ((results.length < request.targets.length || results.some(result => result.outcome !== "applied"))
+    && !allBulkChildrenRefusedAsSamples(results, request.targets.length)) {
+    const count = (outcome: string) => results.filter(result => result.outcome === outcome).length;
+    const parts = [[count("applied"), "applied"], [count("conflict"), count("conflict") === 1 ? "conflict" : "conflicts"], [count("refused"), "refused"], [count("errored"), "failed"],
+      [request.targets.length - results.length, "not attempted"]].filter(([n]) => n !== 0).map(([n, label]) => `${n} ${label}`);
+    deps.commandNotices?.record({ kind: "bulk-incomplete", bulkCommandId: request.bulkCommandId, summary: parts.join(" · ") });
+  }
+  return BulkRunCommandResponseSchema.parse({
+    state: "vector",
+    bulkCommandId: request.bulkCommandId,
+    type: request.type,
+    requestedCount: request.targets.length,
+    results,
+  });
+}
+
+async function executeBulk(context: CommandContext, input: unknown): Promise<BulkRunCommandResponse> {
+  const parsed = BulkRunCommandRequestSchema.safeParse(input);
+  if (!parsed.success) {
+
+    return BulkRunCommandResponseSchema.parse({
+      state: "refused",
+      code: "schema-mismatch",
+      message: `the bulk request does not parse: ${z.prettifyError(parsed.error)}`,
+    });
+  }
+  const request = parsed.data;
+
+  const runIds = request.targets.map(({ runId }) => runId);
+  if (new Set(runIds).size !== runIds.length) {
+    return BulkRunCommandResponseSchema.parse({
+      state: "refused",
+      code: "schema-mismatch",
+      message: "the bulk request names the same run more than once; a run appears at most once in a batch",
+    });
+  }
+
+  return completeBulk(context, request, executeChildren(context, request));
+}
+
+export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
+  const context = { deps, inWorkflowLane: createSerialization() };
+  return Object.freeze<DashboardCommandService>({
+    execute: (input, parentCommandId) => executeOne(context, input, parentCommandId),
+    submit: input => submit(context, input),
+    completeConsumed: (request, result) => completeConsumed(context, request, result),
+    publish: (input, result) => publish(context, input, result),
+    executeBulk: input => executeBulk(context, input),
   });
 }

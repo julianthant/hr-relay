@@ -226,7 +226,7 @@ export async function executeWorkerPoolCommand(
           family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: run.version } }) as RunBasicCommand;
         repositories.commands.insert(cancel);
         try {
-          const application = withCanonicalRunCommandScope(repositories, cancel, () => executeCancel(dependencies, repositories, cancel, now, !held));
+          const application = withCanonicalRunCommandScope(repositories, cancel, () => executeCancel(dependencies, repositories, cancel, { now, finishFencedWrite: !held }));
           repositories.commandAudits.insert({ auditId: dependencies.ids.uuid(), request: cancel, result: application.result, completedAt: now,
             versionChanges: application.versionChanges, affectedDependencyIds: application.affectedDependencyIds });
           return application;
@@ -245,7 +245,7 @@ export async function executeWorkerPoolCommand(
         const cancels = [...(run === undefined ? [] : [journaledResetCancel(repositories, run, false)]),
           ...workerPauseHeldRuns(repositories, member.workerId, "paused").map(held => journaledResetCancel(repositories, held, true))];
         const reset = applied(request, [workerTarget(member.workerId), ...cancels.flatMap(cancel => cancel.result.state === "applied" ? cancel.result.affectedTargets : [])],
-          cancels.flatMap(cancel => cancel.versionChanges), cancels.flatMap(cancel => cancel.affectedDependencyIds));
+          cancels.flatMap(cancel => cancel.versionChanges), { affectedDependencyIds: cancels.flatMap(cancel => cancel.affectedDependencyIds) });
         const slot = repositories.workerSlots.get(member.workerId);
         if (slot === undefined) throw new Error("worker-slot-not-found");
         if (!slot.paused) repositories.workerSlots.setPaused({ workerId: member.workerId, paused: true, now });

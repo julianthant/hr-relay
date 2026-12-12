@@ -1,39 +1,46 @@
-import { bindRunWorkbookReference, parseCurrentRunWorkbookReference, parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { isStartPlanExpired } from "../../../models/run/start-plan.js";
+import { isStartPlanExpired, type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
 import { startSupersedeTargets } from "../../../models/run/start-supersede.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
-import { MAX_SELECTED_WORKBOOK_SOURCES } from "../../../rules/spreadsheets/workbook-size.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { runtimeBuildIsCurrent } from "../../runtime/build-id.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
-import { createWorkbookReferenceCapture } from "../../workbooks/workbook-library-service.js";
 import { fanOutQueuedRuns, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { assertOcrRecoverySnapshotCurrent } from "../lifecycle/ocr-review-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
-import { assertOcrStartReady } from "../start/ocr-readiness.js";
+import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
 import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { lifecycleRefusal, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
+import { selectedWorkbooks } from "./start-workbooks.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+
+type StartRequest = Extract<CommandRequest, { family: "start" }>;
 
 export interface RunConfigIdentity {
   readonly configFingerprint: string;
   readonly configSnapshotId: string;
 }
 
-export function readStartPlan(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: Extract<CommandRequest, { family: "start" }>,
-  now: string,
-) {
+export function refusePreflight(error: unknown): never {
+  if (error instanceof PreflightAdmissionRefusal) throw error;
+  throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: error });
+}
+
+export function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest) {
+  const { descriptor, plan } = readStartPlan(dependencies, repositories, request, dependencies.clock.now().toISOString());
+  return { scope: workflowPreflightScope(descriptor, plan), needsOcr: dependencies.prepareOcrProvider !== undefined
+    && requiresOcrForStart(repositories, descriptor, plan) };
+}
+
+function requirePlan(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest) {
   const descriptor = resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
   if (descriptor.surfaces.inputRun?.assistantOnly === true) {
     const session = request.source === "assistant" ? repositories.assistantProposals.sessions.byCommand(request.commandId) : undefined;
@@ -71,7 +78,10 @@ export function readStartPlan(
       `start plan ${plan.startPlanId} was planned against a different ingress/canonical schema for ${plan.workflowId}; re-plan before starting`,
     );
   }
+  return { plan, descriptor };
+}
 
+function confirmPlan(request: StartRequest, plan: StartPlanRecord, now: string) {
   const mismatched = [
     ["descriptor", plan.descriptorFingerprint, request.payload.descriptorFingerprint],
     ["config", plan.configFingerprint, request.payload.configFingerprint],
@@ -88,10 +98,10 @@ export function readStartPlan(
     `start plan ${plan.startPlanId} was already consumed by command ${plan.consumedBy.commandId}`);
   if (isStartPlanExpired(plan, Date.parse(now))) reject(request, "RUN_START_PLAN_EXPIRED",
     `start plan ${plan.startPlanId} expired at ${plan.expiresAt}`);
+}
 
-  if (!reviewedRunSettingsCurrent(repositories, plan)) {
-    reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
-  }
+function reviewRerun(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest,
+  { descriptor, plan }: { descriptor: AnyWorkflowDescriptor; plan: StartPlanRecord }) {
   if (plan.rerun !== undefined) {
     let current;
     try {
@@ -111,7 +121,20 @@ export function readStartPlan(
         warningDigest: current.warningDigest, message: "Confirm the current repeat warning before final submission" }));
     }
   }
+}
 
+function readStartPlan(
+  dependencies: CommandKernelDependencies,
+  repositories: AuthorityRepositories,
+  request: Extract<CommandRequest, { family: "start" }>,
+  now: string,
+) {
+  const { descriptor, plan } = requirePlan(dependencies, repositories, request);
+  confirmPlan(request, plan, now);
+  if (!reviewedRunSettingsCurrent(repositories, plan)) {
+    reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
+  }
+  reviewRerun(dependencies, repositories, request, { descriptor, plan });
   if (descriptor.enqueue === "supersede-active" || plan.rerun?.source.gateCorrection !== undefined) {
     for (const entry of plan.planned) {
       const current = startSupersedeTargets(repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId }));
@@ -121,82 +144,43 @@ export function readStartPlan(
     }
   }
   if (plan.rerun?.continuation !== undefined) return { descriptor, plan, selectedSources: undefined };
-  const captureReference = createWorkbookReferenceCapture(repositories.workbooks);
-  let selectedSources: { libraryId: string; sheetId: string }[] | undefined;
-  for (const planned of plan.planned) {
-    const captured = planned.workbookReferences ?? [];
-    const sources: { libraryId: string; sheetId: string }[] = [];
-    const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
-    const checkCount = check === undefined ? 0 : captured.filter(bound => parseRunWorkbookReference(bound).request.typeId === check.id).length;
-    const requiredCount = captured.length - checkCount;
-    if (requirement === undefined ? requiredCount !== 0 : requiredCount < 1 || requiredCount > MAX_SELECTED_WORKBOOK_SOURCES) {
-      reject(request, "replan-required", "Workbook source selection changed; review a fresh plan before starting");
-    }
-    for (const bound of captured) {
-      try {
-        const reference = parseCurrentRunWorkbookReference(bound);
-        const worksheet = reference?.snapshot.worksheets[0];
-        if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-        const snapshot = reference.snapshot;
-        if (check !== undefined && reference.request.typeId === check.id) {
-          const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
-            fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,
-            sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
-          if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
-            throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-          continue;
-        }
-        if (requirement === undefined || reference.request.typeId !== requirement.id) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-        const refreshed = captureReference({
-          kind: "selected-source", typeId: requirement.id, keyFieldId: requirement.keyFieldId,
-          fields: descriptor.requiredWorkbookFields, writableFields: requirement.writableFields,
-          mode: requirement.mode, keys: "mode" in reference.request ? [] : reference.request.keys,
-          libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
-          expectedVersion: snapshot.version,
-          ...("selectedRow" in reference.request && reference.request.selectedRow !== undefined
-            ? { selectedRow: reference.request.selectedRow } : {}),
-        });
-        if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, refreshed)) !== canonicalJsonStringify(bound))
-          throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-        sources.push({ libraryId: snapshot.libraryId, sheetId: worksheet.sheetId });
-        if (new Set(sources.map(source => JSON.stringify([source.libraryId, source.sheetId]))).size !== sources.length) {
-          reject(request, "replan-required", "Workbook source selection changed; review a fresh plan before starting");
-        }
-      } catch (error) {
-        if (!(error instanceof WorkbookLibraryError)) throw error;
-        reject(request, "replan-required", "Workbook source changed after planning; review a fresh plan before starting");
-      }
-    }
-    if (selectedSources !== undefined && canonicalJsonStringify(sources) !== canonicalJsonStringify(selectedSources)) {
-      reject(request, "replan-required", "Workbook source selection differs between planned entries; review a fresh plan before starting");
-    }
-    selectedSources = sources;
-  }
-  return { descriptor, plan, selectedSources };
+  return { descriptor, plan, selectedSources: selectedWorkbooks(repositories, request, descriptor, plan) };
 }
 
-export function executeStartRun(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: Extract<CommandRequest, { family: "start" }>,
-  now: string,
-): CommandApplication {
-  const { descriptor, plan, selectedSources } = readStartPlan(dependencies, repositories, request, now);
-  if (!runtimeBuildIsCurrent()) {
-    reject(request, "RUN_START_RESTART_REQUIRED", ERROR_CATALOG.RUN_START_RESTART_REQUIRED.text);
-  }
-  dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
-  assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
+function startOptions(dependencies: CommandKernelDependencies, request: StartRequest, plan: StartPlanRecord) {
   const continuation = plan.rerun?.continuation;
-  if (continuation !== undefined && plan.rerun !== undefined) {
-    const source = requireRun(repositories, request, plan.rerun.source.runId);
-    try {
-      assertOcrRecoverySnapshotCurrent(repositories, dependencies.lifecycle, source, workflow => dependencies.descriptors.resolve(workflow));
-    } catch (error) {
-      if (!(error instanceof RunContinuationRefusedError)) throw error;
-      reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
-    }
-  }
+  const { continuation: _continuation, ...binding } = plan.rerun ?? {};
+  return {
+    commandId: request.commandId, actorId: request.requestedBy,
+    ...(plan.rerun === undefined ? {} : { sourceBound: SourceBoundRunSchema.parse({ ...binding, confirmationCommandId: request.commandId }) }),
+    ...(continuation === undefined ? {} : { continuation }),
+    workflow: plan.workflowId,
+    descriptorVersion: plan.descriptorVersion,
+    contractFingerprint: plan.descriptorFingerprint,
+    ...(plan.requestedInstance === undefined ? {} : { requestedInstance: plan.requestedInstance }),
+    resolvedInstance: plan.resolvedInstance,
+    configFingerprint: plan.configFingerprint,
+    configSnapshotId: plan.configSnapshotId,
+    shape: plan.shape,
+    priority: plan.priority,
+    dryRun: plan.dryRun,
+    ...(plan.recovery === undefined ? {} : { recovery: plan.recovery }),
+    ...(plan.browserMode === undefined ? {} : { browserMode: plan.browserMode }),
+    ...(plan.captureBrowserScreenshots === undefined
+      ? {}
+      : { captureBrowserScreenshots: plan.captureBrowserScreenshots }),
+    ...(plan.stepOmissions === undefined ? {} : { stepOmissions: plan.stepOmissions }),
+    ingressSchemaHash: plan.ingressSchemaHash,
+    appVersion: dependencies.appVersion,
+
+    session: {
+      sessionId: dependencies.ids.uuid(),
+      origin: { kind: "start-plan" as const, startPlanId: plan.startPlanId, actorId: request.requestedBy },
+    },
+  };
+}
+
+function consumePlan(repositories: AuthorityRepositories, request: StartRequest, now: string, plan: StartPlanRecord) {
   const consumption = repositories.startPlans.consume({
     startPlanId: request.target.startPlanId,
     expectedVersion: request.target.expectedVersion,
@@ -232,41 +216,38 @@ export function executeStartRun(
     before: request.target.expectedVersion,
     after: consumption.plan.version,
   }];
+  return { affectedTargets, versionChanges };
+}
 
-  const { continuation: _continuation, ...binding } = plan.rerun ?? {};
+export function executeStartRun(
+  dependencies: CommandKernelDependencies,
+  repositories: AuthorityRepositories,
+  request: Extract<CommandRequest, { family: "start" }>,
+  now: string,
+): CommandApplication {
+  const { descriptor, plan, selectedSources } = readStartPlan(dependencies, repositories, request, now);
+  if (!runtimeBuildIsCurrent()) {
+    reject(request, "RUN_START_RESTART_REQUIRED", ERROR_CATALOG.RUN_START_RESTART_REQUIRED.text);
+  }
+  dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
+  assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
+  const continuation = plan.rerun?.continuation;
+  if (continuation !== undefined && plan.rerun !== undefined) {
+    const source = requireRun(repositories, request, plan.rerun.source.runId);
+    try {
+      assertOcrRecoverySnapshotCurrent(repositories, dependencies.lifecycle, source, workflow => dependencies.descriptors.resolve(workflow));
+    } catch (error) {
+      if (!(error instanceof RunContinuationRefusedError)) throw error;
+      reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
+    }
+  }
+  const { affectedTargets, versionChanges } = consumePlan(repositories, request, now, plan);
   const fanOut = fanOutQueuedRuns(
     repositories,
     dependencies.lifecycle,
     (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
     descriptor,
-    {
-      commandId: request.commandId, actorId: request.requestedBy,
-      ...(plan.rerun === undefined ? {} : { sourceBound: SourceBoundRunSchema.parse({ ...binding, confirmationCommandId: request.commandId }) }),
-      ...(continuation === undefined ? {} : { continuation }),
-      workflow: plan.workflowId,
-      descriptorVersion: plan.descriptorVersion,
-      contractFingerprint: plan.descriptorFingerprint,
-      ...(plan.requestedInstance === undefined ? {} : { requestedInstance: plan.requestedInstance }),
-      resolvedInstance: plan.resolvedInstance,
-      configFingerprint: plan.configFingerprint,
-      configSnapshotId: plan.configSnapshotId,
-      shape: plan.shape,
-      priority: plan.priority,
-      dryRun: plan.dryRun,
-      ...(plan.recovery === undefined ? {} : { recovery: plan.recovery }),
-      ...(plan.browserMode === undefined ? {} : { browserMode: plan.browserMode }),
-      ...(plan.captureBrowserScreenshots === undefined
-        ? {}
-        : { captureBrowserScreenshots: plan.captureBrowserScreenshots }),
-      ...(plan.stepOmissions === undefined ? {} : { stepOmissions: plan.stepOmissions }),
-      ingressSchemaHash: plan.ingressSchemaHash,
-      appVersion: dependencies.appVersion,
-
-      session: {
-        sessionId: dependencies.ids.uuid(),
-        origin: { kind: "start-plan", startPlanId: plan.startPlanId, actorId: request.requestedBy },
-      },
-    },
+    startOptions(dependencies, request, plan),
     plan.planned.map((planned) => ({
       itemId: planned.itemId,
       title: planned.title, subtitle: planned.subtitle,

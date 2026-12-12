@@ -57,60 +57,65 @@ export function executeSettings(
       `settings/${request.type} reached a composition with no settings application executor`,
     );
   }
-  const requireExpectedRevision = (revision: number): void => {
-    if (revision !== request.target.expectedRevision + 1) {
-      throw new Error("settings executor did not advance exactly one revision");
-    }
-  };
-  if (request.type === "apply-settings") {
-    if (ordinarySnapshot === undefined) throw new Error("settings-ordinary-snapshot-unavailable");
-    const outcome = OrdinarySettingsApplicationOutcomeSchema.parse(
-      dependencies.settings.applyOrdinary(request, repositories, ordinarySnapshot),
-    );
-    if (outcome.state === "conflict") conflict(request, outcome.currentRevision, outcome.message);
-    if (outcome.state === "rejected") reject(request, outcome.code, outcome.message);
-    requireExpectedRevision(outcome.revision);
-    const target = { family: "settings" as const, revision: outcome.revision };
-    const application = applied(
-      request,
-      [target],
-      [{ target, before: request.target.expectedRevision, after: outcome.revision }],
-      [],
-      undefined,
-      undefined,
-      { kind: "ordinary", revision: outcome.revision, settingsFingerprint: outcome.settingsFingerprint, restartRequired: outcome.restartRequired ?? true },
-    );
-    return Object.freeze({
-      ...application,
-      settingsCurrent: Object.freeze({
-        revision: outcome.revision,
-        settingsFingerprint: outcome.settingsFingerprint,
-        settings: outcome.settings,
-        commandFingerprint: deriveSettingsCommandFingerprint(request),
-      }),
-    });
+  return request.type === "apply-settings"
+    ? applyOrdinary(dependencies.settings, repositories, request, ordinarySnapshot)
+    : applyProtected(dependencies.settings, request);
+}
+
+function requireExpectedRevision(request: SettingsCommand, revision: number): void {
+  if (revision !== request.target.expectedRevision + 1) {
+    throw new Error("settings executor did not advance exactly one revision");
   }
-  const outcome = ProtectedSettingsApplicationOutcomeSchema.parse(
-    { state: "applied", readback: dependencies.settings.reconcileReplay(request) },
+}
+
+function applyOrdinary(settings: SettingsApplicationExecutor, repositories: AuthorityRepositories,
+  request: Extract<SettingsCommand, { type: "apply-settings" }>, ordinarySnapshot?: SettingsFileRecord) {
+  if (ordinarySnapshot === undefined) throw new Error("settings-ordinary-snapshot-unavailable");
+  const outcome = OrdinarySettingsApplicationOutcomeSchema.parse(
+    settings.applyOrdinary(request, repositories, ordinarySnapshot),
   );
   if (outcome.state === "conflict") conflict(request, outcome.currentRevision, outcome.message);
   if (outcome.state === "rejected") reject(request, outcome.code, outcome.message);
-  requireExpectedRevision(outcome.readback.revision);
+  requireExpectedRevision(request, outcome.revision);
+  const target = { family: "settings" as const, revision: outcome.revision };
+  const application = applied(
+    request,
+    [target],
+    [{ target, before: request.target.expectedRevision, after: outcome.revision }],
+    { settingsResult: { kind: "ordinary", revision: outcome.revision, settingsFingerprint: outcome.settingsFingerprint, restartRequired: outcome.restartRequired ?? true } },
+  );
+  return Object.freeze({
+    ...application,
+    settingsCurrent: Object.freeze({
+      revision: outcome.revision,
+      settingsFingerprint: outcome.settingsFingerprint,
+      settings: outcome.settings,
+      commandFingerprint: deriveSettingsCommandFingerprint(request),
+    }),
+  });
+}
+
+function applyProtected(settings: SettingsApplicationExecutor, request: Extract<SettingsCommand, { type: "apply-protected-settings" }>) {
+  const outcome = ProtectedSettingsApplicationOutcomeSchema.parse(
+    { state: "applied", readback: settings.reconcileReplay(request) },
+  );
+  if (outcome.state === "conflict") conflict(request, outcome.currentRevision, outcome.message);
+  if (outcome.state === "rejected") reject(request, outcome.code, outcome.message);
+  requireExpectedRevision(request, outcome.readback.revision);
   const target = { family: "protected-settings" as const, revision: outcome.readback.revision };
   const application = applied(
     request,
     [target],
     [{ target, before: request.target.expectedRevision, after: outcome.readback.revision }],
-    [],
-    undefined,
-    undefined,
-    { kind: "protected", readback: outcome.readback },
+    { settingsResult: { kind: "protected", readback: outcome.readback } },
   );
   return application;
 }
 
+type SettingsDependencies = Pick<CommandKernelDependencies, "authority" | "clock" | "ids" | "settings" | "settingsCommitted">;
+
 export function executeSettingsCommand(
-  dependencies: Pick<CommandKernelDependencies, "authority" | "clock" | "ids" | "settings" | "settingsCommitted">,
+  dependencies: SettingsDependencies,
   input: unknown,
 ): CommandResult {
   const request = parseCommand(input);
@@ -126,6 +131,10 @@ export function executeSettingsCommand(
   if (refusal !== undefined) return CommandResultSchema.parse(refusal.state === "conflict"
     ? { state: "conflict", commandId: request.commandId, currentVersion: refusal.currentRevision, message: refusal.message }
     : { ...refusal, commandId: request.commandId });
+  return commitSettings(dependencies, executor, request);
+}
+
+function commitSettings(dependencies: SettingsDependencies, executor: SettingsApplicationExecutor, request: SettingsCommand): CommandResult {
   let transactionEntered = false;
   let credentialsCommitted = false;
   try {
@@ -137,7 +146,6 @@ export function executeSettingsCommand(
         ? readSettings(repositories) : undefined;
       if (request.type === "apply-protected-settings") {
         repositories.commands.assertIdentity(journalRequest);
-        // SQLite rollback cannot undo the private credential commit.
         const protectedRefusal = executor.commitPrivate(request);
         if (protectedRefusal !== undefined) {
           throw new CommandRefusal(CommandResultSchema.parse(protectedRefusal.state === "conflict"
@@ -152,18 +160,7 @@ export function executeSettingsCommand(
       const auditId = dependencies.ids.uuid();
       repositories.commandAudits.insert({ auditId, request: journalRequest, result: application.result,
         completedAt: now, versionChanges: application.versionChanges, affectedDependencyIds: application.affectedDependencyIds });
-      if (application.settingsCurrent !== undefined) {
-        repositories.settingsCurrent.advance({
-          ...application.settingsCurrent, commandId: request.commandId, auditId, committedAt: now,
-        });
-        const committed = dependencies.settingsCommitted;
-        if (committed !== undefined) {
-          const { authority } = dependencies;
-          if (authority.afterAuthorityCommit === undefined) throw new Error("settings-commit-publication-unavailable");
-          const { revision, settingsFingerprint } = application.settingsCurrent;
-          authority.afterAuthorityCommit(() => committed({ revision, settingsFingerprint }));
-        }
-      }
+      if (application.settingsCurrent !== undefined) publishSettings(dependencies, repositories, application.settingsCurrent, { commandId: request.commandId, auditId, committedAt: now });
       return application.result;
     });
   } catch (error) {
@@ -178,5 +175,17 @@ export function executeSettingsCommand(
     });
     if (error instanceof CommandRefusal) return error.result;
     throw error;
+  }
+}
+
+function publishSettings(dependencies: SettingsDependencies, repositories: AuthorityRepositories,
+  current: NonNullable<CommandApplication["settingsCurrent"]>, identity: { commandId: string; auditId: string; committedAt: string }) {
+  repositories.settingsCurrent.advance({ ...current, ...identity });
+  const committed = dependencies.settingsCommitted;
+  if (committed !== undefined) {
+    const { authority } = dependencies;
+    if (authority.afterAuthorityCommit === undefined) throw new Error("settings-commit-publication-unavailable");
+    const { revision, settingsFingerprint } = current;
+    authority.afterAuthorityCommit(() => committed({ revision, settingsFingerprint }));
   }
 }

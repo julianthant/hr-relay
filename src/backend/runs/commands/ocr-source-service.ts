@@ -23,7 +23,6 @@ function readOcrCommandResult(repositories: AuthorityRepositories, reader: Pick<
   if (command === undefined || command.commandId !== commandId || (command.family !== "ocr-review" && command.family !== "gate")
     || command.target.runId !== runId || command.requestedBy !== "local-operator" || command.source !== "dashboard") return { state: "unavailable" as const };
   const audit = repositories.commandAudits.findByCommand(commandId);
-  // A refused command settles with an audit but records no OCR change.
   if (audit === undefined || audit.result.state !== "applied") return { state: "unavailable" as const };
   if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || audit.result.commandId !== command.commandId) throw new OcrSourceRefusedError();
@@ -33,10 +32,32 @@ function readOcrCommandResult(repositories: AuthorityRepositories, reader: Pick<
   } else if (!readOcrSnapshotsAuthority(repositories, review).some(snapshot => snapshot.snapshotId === commandId)) throw new OcrSourceRefusedError();
   return OcrCommandResultWireSchema.parse({ state: "recorded", request: command, result: audit.result });
 }
-export function createOcrSourceService(input: Readonly<{
+type OcrSourceDependencies = Readonly<{
   database: AuthorityDatabase; reader: Pick<RunRecordService, "read">; clock: Clock;
   artifacts: ContentAddressedArtifactWriter; artifactReader: ServerVerifiedArtifactReader; assertCurrent(): void;
-}>) {
+}>;
+
+async function upload(input: OcrSourceDependencies, request: Readonly<{ actorId: string; fileName: string; mediaType: string; bytes: Uint8Array }>) {
+  input.assertCurrent();
+  if (request.actorId !== "local-operator" || request.mediaType !== "application/pdf"
+    || request.bytes.byteLength === 0 || request.bytes.byteLength > OCR_UPLOAD_MAX_BYTES
+    || !new TextDecoder().decode(request.bytes.subarray(0, 1024)).includes("%PDF-")) throw new OcrSourceRefusedError();
+  const fileName = z.string().min(1).max(255).parse(request.fileName);
+  const artifact = await input.artifacts.put(request.bytes, { mediaType: "application/pdf" });
+  input.assertCurrent();
+  return input.database.withAuthorityTransaction(repositories => {
+    input.assertCurrent();
+    const previous = repositories.ocrReviews.source(artifact.id);
+    if (previous !== undefined) {
+      if (canonicalJsonStringify(previous.artifact) !== canonicalJsonStringify(artifact)) throw new OcrSourceRefusedError();
+      return previous;
+    }
+    return repositories.ocrReviews.upload(OcrSourceUploadSchema.parse({ artifact, fileName,
+      uploadedAt: input.clock.now().toISOString(), uploadedBy: request.actorId }));
+  });
+}
+
+export function createOcrSourceService(input: OcrSourceDependencies) {
   const pageReference = (runId: string, revision: number, sourcePage: number) => input.database.withAuthorityReadSnapshot(() => {
     input.assertCurrent();
     const review = readOcrReviewAuthority(input.database.authority, input.reader, runId);
@@ -53,25 +74,7 @@ export function createOcrSourceService(input: Readonly<{
         return readOcrCommandResult(input.database.authority, input.reader, runId, commandId);
       });
     },
-    async upload(request: Readonly<{ actorId: string; fileName: string; mediaType: string; bytes: Uint8Array }>) {
-      input.assertCurrent();
-      if (request.actorId !== "local-operator" || request.mediaType !== "application/pdf"
-        || request.bytes.byteLength === 0 || request.bytes.byteLength > OCR_UPLOAD_MAX_BYTES
-        || !new TextDecoder().decode(request.bytes.subarray(0, 1024)).includes("%PDF-")) throw new OcrSourceRefusedError();
-      const fileName = z.string().min(1).max(255).parse(request.fileName);
-      const artifact = await input.artifacts.put(request.bytes, { mediaType: "application/pdf" });
-      input.assertCurrent();
-      return input.database.withAuthorityTransaction(repositories => {
-        input.assertCurrent();
-        const previous = repositories.ocrReviews.source(artifact.id);
-        if (previous !== undefined) {
-          if (canonicalJsonStringify(previous.artifact) !== canonicalJsonStringify(artifact)) throw new OcrSourceRefusedError();
-          return previous;
-        }
-        return repositories.ocrReviews.upload(OcrSourceUploadSchema.parse({ artifact, fileName,
-          uploadedAt: input.clock.now().toISOString(), uploadedBy: request.actorId }));
-      });
-    },
+    upload: (request: Parameters<typeof upload>[1]) => upload(input, request),
     async page(runId: string, revision: number, sourcePage: number, signal?: AbortSignal): Promise<VerifiedByteLease> {
       const ref = pageReference(runId, revision, sourcePage);
       const lease = await input.artifactReader.prepare(ref, signal);
