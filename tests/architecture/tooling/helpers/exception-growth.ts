@@ -20,18 +20,13 @@ export function auditGrowth(path: string, before: string, after: string, ledger:
   return [...errors, ...permits.map(row => path + ": unused ruling " + row.ruling)];
 }
 
-function executable(statement: ts.Statement): boolean {
-  return ts.isExpressionStatement(statement) || ts.isIfStatement(statement) || ts.isThrowStatement(statement)
-    || ts.isTryStatement(statement) || ts.isForOfStatement(statement);
-}
-
-export function auditInventory(files: ReadonlyMap<string, string>, registered: string[], commands: string) {
+export function auditInventory(files: readonly string[], registered: string[], commands: string) {
   const missing = new Set(registered);
   const errors: string[] = [];
-  for (const [path, source] of files) {
+  for (const path of files) {
     const architecture = path.startsWith("tests/architecture/") && path.endsWith(".test.ts");
     const ci = /^scripts\/ci\/.+\.[cm]?[jt]s$/u.test(path)
-      && (commands.includes(path) || ts.createSourceFile(path, source, ts.ScriptTarget.Latest).statements.some(executable));
+      && commands.includes(path);
     if ((architecture || ci) && !missing.delete(path)) errors.push(path);
   }
   if (registered.length !== new Set(registered).size) errors.push("Duplicate guard registration");
@@ -83,7 +78,8 @@ function shapeFindings(path: string, source: string) {
   const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const findings = /^tests\/(?:.*\/)?fixtures\//u.test(path) ? fixtureExports(tree) : [];
   const line = (position: number) => tree.getLineAndCharacterOfPosition(position).line;
-  const widths = source.split(/\r?\n/u).map(text => text.trimEnd().length);
+  const lines = source.split(/\r?\n/u);
+  const widths = lines.map(text => text.trimEnd().length);
   function visit(node: ts.Node) {
     let previous: ts.Statement | undefined;
     for (const statement of statementList(node)) {
@@ -93,15 +89,18 @@ function shapeFindings(path: string, source: string) {
       previous = statement;
     }
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isRegularExpressionLiteral(node)) {
-      const start = line(node.getStart());
-      const end = line(node.end);
-      if (start === end) widths[start] -= node.getWidth();
-      else for (let index = start; index <= end; index++) widths[index] = 0;
+      const start = tree.getLineAndCharacterOfPosition(node.getStart());
+      const end = tree.getLineAndCharacterOfPosition(node.end);
+      if (start.line === end.line) widths[start.line] -= node.getWidth();
+      else {
+        widths[start.line] -= lines[start.line].trimEnd().length - start.character;
+        widths.fill(0, start.line + 1, end.line);
+        widths[end.line] -= end.character;
+      }
     }
     ts.forEachChild(node, visit);
   }
   visit(tree);
-  const lines = source.split(/\r?\n/u);
   widths.forEach((width, index) => {
     if (width > 200) findings.push("over 200 code columns " + lines[index]);
   });

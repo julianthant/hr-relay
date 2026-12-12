@@ -39,11 +39,14 @@ function jsonEntries(entries: Entries, path: string, value: unknown) {
     const data = z.object({
       frozenReexportFiles: z.array(z.string()),
       modules: z.array(z.object({
+        folder: z.string(),
+        privateImporters: z.array(z.string()).optional(),
         frozenImports: z.array(z.object({ importer: z.string(), target: z.string() })),
       })),
     }).parse(value);
     for (const file of data.frozenReexportFiles) pin(entries, ["frozenReexportFiles", file]);
     for (const row of data.modules) {
+      for (const importer of row.privateImporters ?? []) pin(entries, ["privateImporters", row.folder, importer]);
       for (const edge of row.frozenImports) pin(entries, ["frozenImports", edge.importer, edge.target]);
     }
   } else if (path.endsWith("/pending-wire-bindings.json")) {
@@ -116,6 +119,20 @@ function catchEntries(entries: Entries, value: unknown) {
   }
 }
 
+function memberEntries(entries: Entries, name: string, value: unknown) {
+  const members = z.array(z.string());
+  if (name === "ALLOWED_SITES") {
+    const sites = z.array(z.object({ path: z.string(), workflowIds: members })).parse(value);
+    for (const site of sites) {
+      for (const id of site.workflowIds) pin(entries, [name, site.path, id]);
+    }
+    return;
+  }
+  for (const [file, names] of Object.entries(z.record(z.string(), members).parse(value))) {
+    for (const item of names) pin(entries, [name, file, item]);
+  }
+}
+
 const exceptionName = /(?:^|_)(?:ALLOWLIST|EXEMPT|EXCEPTIONS|EXTRA_SQL|STOPPED_AUTHORITY_SQL|LAYERING_RATCHET|REVIEWED_CATCH_DEFAULTS)$/u;
 
 function sourceEntries(entries: Entries, path: string, source: string) {
@@ -128,6 +145,10 @@ function sourceEntries(entries: Entries, path: string, source: string) {
     }
   }
   for (const [name, expression] of bindings) {
+    if (name === "ALLOWED_SITES" || name === "FROZEN_UNUSED_EXPORTS") {
+      memberEntries(entries, name, literal(expression, bindings));
+      continue;
+    }
     if (!exceptionName.test(name) || ts.isRegularExpressionLiteral(expression)) continue;
     const value = literal(expression, bindings);
     if (name === "REVIEWED_CATCH_DEFAULTS") catchEntries(entries, value);

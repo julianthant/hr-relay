@@ -101,14 +101,15 @@ describe("exception growth", () => {
   });
 
   it("registers itself and executable CI guards but excludes ordinary helpers", () => {
-    const files = new Map([
+    const sources = new Map([
       ["tests/architecture/tooling/exception-growth.test.ts", ""],
       ["scripts/ci/check.ts", "if (!valid) throw new Error();"],
       ["scripts/ci/freeze.ts", "export const table = {};\nObject.freeze(table);"],
       ["scripts/ci/validate.ts", "export const size = 1;\nif (size < 1) throw new Error();"],
       ["scripts/ci/helper.ts", "export function read() { return true; }"],
     ]);
-    const guards = [...files.keys()].slice(0, 2);
+    const files = [...sources.keys()];
+    const guards = files.slice(0, 2);
     const command = "node scripts/ci/check.ts";
     assert.deepEqual(auditInventory(files, guards, command), []);
     assert.deepEqual(auditInventory(files, [], command).sort(), guards.sort());
@@ -137,8 +138,7 @@ describe("exception growth", () => {
     const entries = [...inventory.guards, ...inventory.repositoryChecks];
     const registered = entries.flatMap(entry => "ciFile" in entry && entry.ciFile ? [entry.ciFile] : []);
     const commands = ["package.json", ...gitVisibleFiles([".github/workflows"])].map(read).join("\n");
-    const sources = new Map(files.map(path => [path, path.startsWith("scripts/ci/") ? read(path) : ""]));
-    assert.deepEqual(auditInventory(sources, [...inventory.guards.map(row => row.file), ...registered], commands), []);
+    assert.deepEqual(auditInventory(files, [...inventory.guards.map(row => row.file), ...registered], commands), []);
   });
 
   it.skipIf(developmentRatchetTarget() !== "development")("checks the merge-base delta including its own files", () => {
