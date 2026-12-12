@@ -431,7 +431,7 @@ it("reads a retained failure after the same run is reopened, paused, and running
   const started = performance.now();
   const world = createEmergencyContactRetryWorld();
   try {
-    const f = await world.startAfterMemberFailure("skip");
+    const f = await world.startAfterMemberFailure({ failedMemberOnly: true });
     const ready = performance.now();
     const signal = new AbortController().signal;
     f.control.failAccounting = true;

@@ -70,10 +70,10 @@ function templateKey(options: RetryOptions) {
 }
 
 type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
-function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean) {
-  for (const [index, fact] of facts.entries()) {
+function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean, pages: typeof facts) {
+  for (const [index, fact] of pages.entries()) {
     const command = f.command("correct-ocr-record", index + 1, index);
-    const payload = { ...command.payload, assertedEid: String(10800000 + index) };
+    const payload = { ...command.payload, assertedEid: String(10800000 + facts.indexOf(fact)) };
     if (supplyNamesInReview) {
       assert.ok(payload.fields);
       const extraction = { ...f.reading.extraction, record: payload.fields };
@@ -104,13 +104,14 @@ function seedSecondMember(f: OcrFixture, live: ReturnType<typeof pieces>) {
     displayedEid: input.emplId, displayedName: input.expectedName, rows }), live.now));
 }
 
-async function build({ world, starts }: RetryWorld, options: RetryOptions & { onbaseFiling?: "file" | "skip" }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
-  const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture());
+async function build({ world, starts }: RetryWorld, options: RetryOptions & { failedMemberOnly?: boolean }, startSteps?: OcrFixtureStartSteps, dryRun = false) {
+  const pages = options.failedMemberOnly ? facts.slice(1) : facts;
+  const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture(pages.length));
   live.filing.next.unavailable = options.filingFailures ?? 0;
   const ids = sequentialIdFactory("b");
   const f = await (startSteps === undefined ? world : starts).fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
-    dryRun, rosterSheets: options.rosterSheets, onbaseFiling: options.onbaseFiling,
-    ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
+    dryRun, rosterSheets: options.rosterSheets, onbaseFiling: options.failedMemberOnly ? "skip" : "file",
+    ...(startSteps === undefined ? { reviewedPages: pages } : { startSteps }),
     onHarness: ({ authority }) => {
       live.clock.current = authority.clock;
       if (startSteps !== undefined) assert.deepEqual(authority.database.authority.runs.listByWorkflow("emergency-contact"), []);
@@ -122,9 +123,9 @@ async function build({ world, starts }: RetryWorld, options: RetryOptions & { on
         || EmergencyContactMemberInputSchema.parse(run.input.parsed.value).record.assertedEid === "10800001")) {
         live.control.failAfterSave = false; throw new Error("fixture-local-failure-after-transaction-settlement");
       }
-  }, record: true, release: true, pageCount: 2, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+  }, record: true, release: true, pageCount: pages.length, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
   assert.equal(live.persistence.size, 0);
-  approveFixtureRecords(f, startSteps !== undefined);
+  approveFixtureRecords(f, startSteps !== undefined, pages);
   if (startSteps !== undefined) return { ...f, live, mintedIds: ids.minted().length };
   if (options.secondMemberAlreadyPresent) seedSecondMember(f, live);
   const interrupted = await f.canonical.execute(f.parentRun, new AbortController().signal);
@@ -261,8 +262,8 @@ export function createEmergencyContactRetryWorld() {
     { dryRun = false, failApprovedRecordOnce = false } = {}) {
     const { live, ...started } = await build(state, { failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
     return present(state, started, live, () => started.mintedIds);
-  }, async startAfterMemberFailure(onbaseFiling: "file" | "skip" = "file") {
-    const { live, ...started } = await build(state, { failures: 1, onbaseFiling });
+  }, async startAfterMemberFailure({ failedMemberOnly = false } = {}) {
+    const { live, ...started } = await build(state, { failures: 1, failedMemberOnly });
     return present(state, started, live, () => started.mintedIds);
   }, async releaseSources() {
     releaseTemplates();
