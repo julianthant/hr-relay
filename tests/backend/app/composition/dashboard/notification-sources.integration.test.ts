@@ -165,12 +165,15 @@ describe("canonical notification producers", () => {
       if (model === undefined) throw new Error("missing notification model");
       const signal = AbortSignal.timeout(10_000);
       await model.open("notifications", signal);
+      await model.open("notification-list", signal);
       const current = async () => {
         const seq = f.db.changes.capturedChangeKey().changeLogSeq;
         await model.whenAt(seq, signal);
         const view = model.body("notifications");
         expect(view?.seq).toBe(seq);
-        return JSON.parse(view?.body ?? "null") as unknown;
+        const list = model.body("notification-list");
+        expect(list?.seq).toBe(seq);
+        return { sources: JSON.parse(view?.body ?? "null") as unknown, list: JSON.parse(list?.body ?? "null") as unknown };
       };
       failRun(f, 1, "REPEATED_TEST_FAILURE");
       const [failure] = readNotificationSources(f.db).observations;

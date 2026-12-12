@@ -5,7 +5,7 @@ import { createModelNotificationSourceReader } from "../../../../../src/backend/
 it("waits through rebuilding and refuses an expired notification read without serving the prior generation", async () => {
   const { readModel, publish } = createReadModel(() => {});
   const frame = (seq: number, diagnostics: string[]) => publish({ state: "live", seq, acknowledged: seq,
-    views: [{ key: "notifications", pinned: true, body: JSON.stringify({ sources: { observations: [], diagnostics }, list: [], targets: [], collections: [] }) }], removed: [] });
+    views: [{ key: "notifications", pinned: true, body: JSON.stringify({ observations: [], diagnostics }) }], removed: [] });
   frame(1, ["NOTIFICATION_RECEIPT_MISSING"]);
   publish({ state: "rebuilding" });
   const pending = createModelNotificationSourceReader(readModel)();

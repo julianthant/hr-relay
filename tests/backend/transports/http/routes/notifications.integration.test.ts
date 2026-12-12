@@ -161,3 +161,18 @@ it("distinguishes a model refusal from a plain error with the same message", asy
   assert.equal(refused.status, 503);
   assert.equal(WireErrorSchema.parse(await refused.json()).code, code);
 });
+
+it.each([
+  ["/api/v1/notifications", "notification-list", "[ ]\n"],
+  [collectionPath + "?operation=read", "notification-collection:read", '{ "members": [], "actorId": "local-operator", "matchingCount": 0 }'],
+  [`/api/v1/notifications/${uuidOf(1)}/target`, `notification-target:${uuidOf(1)}`, '{ "kind": "storage" }'],
+])("passes the model body through byte for byte on %s", async (path, key, body) => {
+  const { readModel } = createReadModel(() => {});
+  const open = vi.fn<typeof readModel.open>(async () => body);
+  const { app } = await harness({ notifications: () => ({ ...notificationReads, collection: notificationReads.target,
+    lane: notificationReadsOnModel({ ...readModel, open }, () => {}) }) });
+  const response = await app.request(path);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), body);
+  assert.deepEqual(open.mock.calls.map(([view]) => view), [key]);
+});
