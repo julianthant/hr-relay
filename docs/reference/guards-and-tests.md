@@ -452,6 +452,38 @@ and refusal arms, rather than sampling a few shapes.
 The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
+Before review, commit the task changes and check the draft from the worktree root.
+Supply the ticket number and the path to the main checkout’s draft.
+
+```sh
+npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
+```
+
+Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+A directory includes its descendants.
+Quote globs so Git receives the same pattern Fleet uses. The command compares
+`HEAD` with its merge base with `origin/development`. It lists every changed path outside those
+patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
+one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
+Leave a blank line before it after a list or quote and before any following horizontal rule.
+Put each declaration and reason on its own line in a top-level paragraph. Headings, lists,
+quotes and their continuations do not count. The check reads visible text, including decoded
+character references. It ignores code, HTML, reference definitions, link destinations,
+image attributes and titles.
+
+- For an existing JSON object in `tests/architecture/` or `docs/guard-inventory.json`,
+  list each added, removed or changed top-level key once, even in owned files.
+  Use `<path>#/<key>`, escaping `~` as `~0` and `/` as `~1` within the key.
+  For example, use `docs/guard-inventory.json#/guards` for a guard change and
+  `tests/architecture/tooling/helpers/source-size-ceilings.json#/files` for a file ceiling
+  reduction. A nested edit or array reorder counts as a change to its top-level key.
+- Give the filename alone for a root array, an added or removed JSON file, or any other
+  changed architecture file, including TypeScript helpers and fixtures. Reviewers check
+  individual rows and counts in the diff.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its key
+  declarations. For example, use `Reason: Update the import after moving the module.`
+  One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
+
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
 remain assigned to the finalizer; a resource refusal leaves a check unrun.
