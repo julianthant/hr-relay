@@ -12,7 +12,10 @@ import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-
 import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
 import { collectSourceClosure, declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
 import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
-import { cleanFixtureFiles, cleanFixtureModules, FIXTURES, type WorkflowLayoutModule } from "./workflow-layout-fixtures.js";
+import {
+  cleanFixtureFiles, cleanFixtureModules, FIXTURES, localHelperImports, outsideHelperImports,
+  step, stepHelperFiles as helpers, type WorkflowLayoutModule,
+} from "../../support/fixtures/workflow-layout-fixtures.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
 const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
@@ -301,14 +304,6 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     assert.deepEqual(fixtureViolations(cleanFixtureFiles()), []);
   });
 
-  const step = "src/workflows/combo/steps/step-one";
-  const helpers = {
-    ...cleanFixtureFiles(),
-    [step + "/step.ts"]: 'import "./read-input.js";\n' + cleanFixtureFiles()[step + "/step.ts"],
-    [step + "/read-input.ts"]: 'export { value } from "./parse.js";',
-    [step + "/parse.ts"]: "export const value = 1;",
-  };
-
   it("allows private helpers reached directly and transitively from step.ts", () => {
     assert.deepEqual(fixtureViolations(helpers), []);
   });
@@ -322,14 +317,14 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     assert.ok(violations.some(message => message.includes(step + "/" + name + ".ts")));
   });
 
-  it.each([
-    ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
-    ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
-    ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
-    ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
-    ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
-    ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
-  ])("names the outside importer %s and the private step helper", (path, source) => {
+  it.each(localHelperImports)("allows the same-step reference %s", source => {
+    assert.deepEqual(fixtureViolations({
+      ...helpers,
+      [step + "/step.ts"]: source + cleanFixtureFiles()[step + "/step.ts"],
+    }), []);
+  });
+
+  it.each(outsideHelperImports)("names the outside importer %s and the private step helper", (path, source) => {
     const violations = fixtureViolations({ ...helpers, [path]: source + (cleanFixtureFiles()[path] ?? "") });
     assert.ok(violations.some(message => message.includes(path) && message.includes("private step helper")
         && message.includes(step + "/")), violations.join("\n"));

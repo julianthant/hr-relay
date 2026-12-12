@@ -184,3 +184,27 @@ export const FIXTURES: readonly LayoutFixture[] = [
     expected: /workflow solo declares no timeline .* holds step folder\(s\) only-step/,
   },
 ];
+
+export const step = "src/workflows/combo/steps/step-one";
+export const stepHelperFiles = {
+  ...cleanFixtureFiles(),
+  [step + "/step.ts"]: 'import "./read-input.js";\n' + cleanFixtureFiles()[step + "/step.ts"],
+  [step + "/read-input.ts"]: 'export type Input = string; export { value } from "./parse.js";',
+  [step + "/parse.ts"]: "export const value = 1;",
+};
+
+export const outsideHelperImports = [
+  ["src/workflows/combo/tasks/input.ts", 'type Input = import("../steps/step-one/read-input.js").Input;'],
+  ["src/workflows/combo/index.ts", 'void import(`./steps/step-one/read-input.js`);'],
+  ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
+  ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
+  ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
+  ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
+  ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
+  ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
+  ] as const;
+
+export const localHelperImports = [
+  'type Input = import("./read-input.js").Input;',
+  'void import(`./read-input.js`);',
+];
