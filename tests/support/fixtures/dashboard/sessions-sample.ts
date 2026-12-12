@@ -56,7 +56,7 @@ export function previewSessionControl(data: SessionsViewState, id: string, contr
     return { ...rest, timeline, state: control === "pause" ? "paused" : control === "retry" ? "starting" : "running", ...(control === "retry" ? { action: "Reopen browser sessions", browsers: worker.browsers.map(browser => ({ ...browser, state: "starting" as const })) } : {}) };
   }) };
 }
-export function previewSessionAdd(data: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], workflowId: string, count: number, firstOrdinal: number): SessionsViewState {
+export function previewSessionAdd(data: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], { workflow: workflowId, count, ordinal: firstOrdinal }: { workflow: string; count: number; ordinal: number }): SessionsViewState {
   if (data.state !== "ready") throw new Error("sessions-preview-not-ready");
   const workflow = catalog.find(item => item.id === workflowId);
   if (!workflow || !Number.isSafeInteger(count) || count < 1) throw new Error("sessions-preview-add-invalid");
@@ -66,7 +66,6 @@ export function previewSessionAdd(data: SessionsViewState, catalog: readonly Wor
   }))] };
 }
 
-/** Explicit mock fixture acknowledgment and readback. */
 export function createFixtureSessionPort(initial: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], scenario: 'normal' | 'refused' | 'uncertain' = 'normal'): SessionPreviewCommandPort {
   let data = initial;
   const outcomes = new Map<string, SessionPreviewResult>();
@@ -77,7 +76,7 @@ export function createFixtureSessionPort(initial: SessionsViewState, catalog: re
       if (outcomes.has(request.id)) throw new Error('SESSION_COMMAND_ALREADY_SUBMITTED');
       const result: SessionPreviewResult = scenario === 'refused' ? { id: request.id, state: 'refused', message: 'Worker control was refused. No change was applied.' } : { id: request.id, state: 'confirmed' };
       if (result.state === 'confirmed') {
-        data = request.action === 'add' ? previewSessionAdd(data, catalog, request.workflow, request.count, request.ordinal)
+        data = request.action === 'add' ? previewSessionAdd(data, catalog, request)
           : request.action === 'refresh' ? data : previewSessionControl(data, request.target, request.action);
       }
       const readback = { ...result, data };
@@ -88,7 +87,6 @@ export function createFixtureSessionPort(initial: SessionsViewState, catalog: re
   };
 }
 
-/** The mock harness's sessions source: the `sessionsPreview` sample workers and a `workerCommandPreview` command port. */
 export const sessionsSampleHarness: SessionsHarness = catalog => {
   const search = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
   const initial = sessionsSample(search.get("sessionsPreview") ?? "active");

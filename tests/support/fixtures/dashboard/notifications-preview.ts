@@ -26,7 +26,9 @@ export function useWorkspaceNotifications(scenario: string, input: PreviewInput)
   }), [scenario, day, anchorIso, minute, rows, workflowLabel, eventTimes, unavailable]);
 }
 
-function age(instant: string, nowIso: string): string {
+function runAge(row: QueueSurfaceWire, nowIso: string): string {
+  const instant = row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+  if (!instant) return "";
   const elapsed = Date.parse(nowIso) - Date.parse(instant);
   if (!Number.isFinite(elapsed)) throw new Error("NOTIFICATION_PREVIEW_TIME_INVALID");
   if (elapsed < 0) return "";
@@ -34,16 +36,20 @@ function age(instant: string, nowIso: string): string {
   return minutes < 1 ? "Just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ago` : `${Math.floor(minutes / 1440)} days ago`;
 }
 
+function runDetail(row: QueueSurfaceWire) {
+  const partial = row.status === "partial";
+  return row.liveMessage.state === "present" ? row.liveMessage.value : partial && row.warnings.state === "present" ? row.warnings.first : row.status === "failed" ? "Review the failed step in the log." : row.status === "awaiting-approval" ? "This run is waiting for your review." : partial ? "Some steps did not complete. Review the log." : row.status === "blocked" ? "Review the parked write in the log before continuing." : "Completed successfully.";
+}
+
 function runItem(row: QueueSurfaceWire, read: boolean, input: PreviewInput): NotificationItem {
   const failed = row.status === "failed";
   const waiting = row.status === "awaiting-approval";
   const parked = row.status === "blocked";
   const partial = row.status === "partial";
-  const instant = waiting && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
   return { id: `queue:${input.day}:${row.runId}`, kind: "run" as const, subject: row.title, workflow: input.workflowLabel(row.workflowId), read, priority: failed || waiting || parked,
     title: failed ? "Run failed" : waiting ? "Approval waiting" : parked ? "Write parked" : partial ? "Run completed with issues" : "Run completed",
-    detail: row.liveMessage.state === "present" ? row.liveMessage.value : partial && row.warnings.state === "present" ? row.warnings.first : failed ? "Review the failed step in the log." : waiting ? "This run is waiting for your review." : partial ? "Some steps did not complete. Review the log." : parked ? "Review the parked write in the log before continuing." : "Completed successfully.",
-    tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: instant ? age(instant, input.nowIso) : "",
+    detail: runDetail(row),
+    tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: runAge(row, input.nowIso),
     action: waiting ? "Review run" : "Open log", destination: { kind: "run", runId: row.runId, day: input.day } };
 }
 
@@ -65,7 +71,6 @@ export function notificationDestinationRefusal(destination: NotificationDestinat
   return input.rows?.some(row => row.runId === destination.runId) ? undefined : "This run is no longer available. Refresh the run list and try again.";
 }
 
-/** An inbox over one notifications state: read marks kept by the caller, every open going through `navigate`. */
 export function sampleInbox(state: NotificationsState, base: NotificationsState, setReads: Dispatch<SetStateAction<Readonly<Record<string, boolean>>>>): InboxWiring {
   return {
     state, notice: "",
@@ -74,7 +79,6 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
     onPublication: () => () => undefined,
     async control(id, action) { if (action !== "read" && action !== "unread") return false; setReads(current => ({ ...current, [id]: action === "read" })); return true; },
     async readAll() { if (base.state === "ready") setReads(current => ({ ...current, ...Object.fromEntries(base.items.map(item => [item.id, true])) })); },
-    // shortcut: the sample inbox keeps no cleared rows, so a clear is refused; give it a cleared set when a preview needs clearing.
     async clear() { return false; },
     async clearAll() {},
     open(item, navigate, opened, refused) {
@@ -85,7 +89,6 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
   };
 }
 
-/** The fixture inbox keeps read marks for its sample notifications. */
 export function useNotificationsSampleInbox(input: InboxHarnessInput): InboxWiring {
   const base = useWorkspaceNotifications("normal", input);
   const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
@@ -93,7 +96,6 @@ export function useNotificationsSampleInbox(input: InboxHarnessInput): InboxWiri
   return useMemo(() => sampleInbox(state, base, setReads), [state, base]);
 }
 
-/** Opens a sample run from the harness's own queue rows; other targets take the served route. */
 export async function resolveSampleRun(target: NotificationTarget, route: AppRouteState, context: RunNavigationContext): Promise<RunNavigation> {
   if (target.kind !== "run") return resolveRunNavigation(context.client, target, route, context.canOpenRegisteredWorkflow);
   const refusal = notificationDestinationRefusal(target, context);

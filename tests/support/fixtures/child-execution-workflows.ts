@@ -81,7 +81,6 @@ export function childUnawaitedModules(cascadeCancel: "cascade" | "independent") 
   return { root: compiled, modules: [composeWorkflowModule(plan1Leaf, plan1Stores.stores), composeWorkflowModule(compiled, plan1Stores.stores)] };
 }
 
-
 export function childPolicyModules(cascadeCancel: "cascade" | "independent", visibility: ChildVisibility = "inline",
   mapInput: (input: z.output<typeof Plan1Input>) => z.input<typeof Plan1Input> = input => input) {
   const id = `fixture-child-policy-${cascadeCancel}`;
@@ -166,9 +165,9 @@ export const childSettledObservationRoot = compileWorkflow(defineWorkflow({ ...c
 export const childSettledObservationModules = { root: childSettledObservationRoot,
   modules: [composeWorkflowModule(plan1Leaf,plan1Stores.stores),composeWorkflowModule(childSettledObservationRoot,plan1Stores.stores)] };
 
-function revisedMembershipRoot(id: string, code: string, lookupTarget: typeof leaf, pageTarget = leaf, contract: typeof plan1Contract | typeof plan1ExpiringContract = plan1Contract) { return compileWorkflow(defineWorkflow({ ...common, id, code,
+function revisedMembershipRoot(id: string, code: string, lookupTarget: typeof leaf, contract: typeof plan1Contract | typeof plan1ExpiringContract = plan1Contract) { return compileWorkflow(defineWorkflow({ ...common, id, code,
   steps: ({ delegate, task, result }) => {
-    const pages = delegate({ id: "pages", target: pageTarget, edgeId: "pages", cardinality: "many", await: "terminal", join: "all-settled",
+    const pages = delegate({ id: "pages", target: lookupTarget, edgeId: "pages", cardinality: "many", await: "terminal", join: "all-settled",
       policy: { ...policy, onChildFailed: "allow-partial" } }, [], { bind: ({ input }) => [
       { ...input, emplId: EidSchema.parse("10800001"), mode: "ok" as const, text: "page" },
       { ...input, emplId: EidSchema.parse("10800002"), text: input.text === "blank" ? "blank" : "page" },
@@ -194,7 +193,7 @@ function revisedMembershipRoot(id: string, code: string, lookupTarget: typeof le
       result: result(Plan1Input,[],({ input }) => input) };
   } })); }
 export const childRevisedMembershipRoot = revisedMembershipRoot("fixture-child-revised-membership","frm",leaf);
-export const childRevisedExpiringRoot = revisedMembershipRoot("fixture-child-revised-expiring","fre",{ ...leaf, id: plan1ExpiringLeaf.descriptor.id },{ ...leaf, id: plan1ExpiringLeaf.descriptor.id },plan1ExpiringContract);
+export const childRevisedExpiringRoot = revisedMembershipRoot("fixture-child-revised-expiring","fre",{ ...leaf, id: plan1ExpiringLeaf.descriptor.id },plan1ExpiringContract);
 export const childRevisedMembershipModules = { root: childRevisedMembershipRoot,
   modules: [composeWorkflowModule(plan1Leaf,plan1Stores.stores),composeWorkflowModule(childRevisedMembershipRoot,plan1Stores.stores)] };
 export const childRevisedExpiringModules = { root: childRevisedExpiringRoot,

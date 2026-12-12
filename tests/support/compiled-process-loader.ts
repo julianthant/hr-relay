@@ -14,11 +14,10 @@ registerHooks({
     const requested = !requiring && isAbsolute(specifier) ? pathToFileURL(specifier).href : specifier;
     if ((requested.startsWith(".") || requested.startsWith("file:") || isAbsolute(requested)) && requested.endsWith(".js")) {
       const url = isAbsolute(requested) ? pathToFileURL(requested) : new URL(requested, context.parentURL);
-      if (!existsSync(url)) {
-        for (const extension of [".ts", ".tsx"]) {
-          const source = new URL(url.href.replace(/\.js$/u, extension));
-          if (existsSync(source)) return nextResolve(requiring ? fileURLToPath(source) : source.href, context);
-        }
+      if (existsSync(url)) return nextResolve(requested, context);
+      for (const extension of [".ts", ".tsx"]) {
+        const source = new URL(url.href.replace(/\.js$/u, extension));
+        if (existsSync(source)) return nextResolve(requiring ? fileURLToPath(source) : source.href, context);
       }
     }
     return nextResolve(requested, context);
@@ -30,7 +29,6 @@ registerHooks({
     const hash = createHash("sha256").update(loader).update("\0").update(source).digest("hex");
     const compiled = join(cache, `${hash}.js`);
     if (!existsSync(compiled)) {
-      // Test-created sources join the same content cache without reusing stale scratch bytes.
       const { transformSync } = require("esbuild") as { transformSync: typeof transform };
       const output = transformSync(source, { loader, format: "esm", target: "node26", jsx: "automatic" });
       const pending = `${compiled}.${process.pid}`;

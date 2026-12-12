@@ -54,7 +54,7 @@ async function harness(descriptor: AnyWorkflowDescriptor, failOn: readonly numbe
     return defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, [], undefined, true);
+  }, undefined, { childDescriptors: [], durableSpans: true });
   cleanups.push(h.dispose);
   return h;
 }
@@ -81,7 +81,7 @@ function operatorRecover(h: Harness, source: ReturnType<Harness["fresh"]>) {
 for (const door of ["retry", "resume"] as const) it(`preserves a closed skipped gate for its completed optional consumer across ${door}`, async () => {
   let pause: (() => void) | undefined;
   const h = await harness(optionalConsumer, [2], () => pause?.());
-  let source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "supplied-eid"));
+  let source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" }));
   if (door === "resume") pause = () => {
     pause = undefined;
     const active = h.fresh(source);
@@ -105,7 +105,7 @@ for (const door of ["retry", "resume"] as const) it(`preserves a closed skipped 
 
 it("authenticates own fresh-read checkpoints after ordinary gate resolution without a Pause self-capture", async () => {
   const h = await harness(ordinaryGate, [1]);
-  let source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "ordinary-gate"));
+  let source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "ordinary-gate" }));
   assert.equal((await h.execute(source)).state, "failed"); source = h.fresh(source);
   const continued = retry(h, source);
   assert.equal((await h.execute(continued)).state, "parked-gate");
@@ -127,7 +127,7 @@ it("authenticates own fresh-read checkpoints after ordinary gate resolution with
 for (const door of ["recover", "operator-recover"] as const) it(`${door} classifies a transaction's authenticated conditional-gate skip without inventing a result`, async () => {
   const h = await harness(gateTransaction, [1]);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  let source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "supplied-eid"));
+  let source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" }));
   assert.equal((await h.execute(source)).state, "failed"); source = h.fresh(source);
   const before = transactionEffects(h);
   const next = door === "recover" ? retry(h, source) : operatorRecover(h, source);
@@ -137,7 +137,7 @@ for (const door of ["recover", "operator-recover"] as const) it(`${door} classif
 
 async function skippedGateRerunSource(h: Harness) {
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const queued = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "supplied-eid"));
+  const queued = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" }));
   assert.equal((await h.execute(queued)).state, "failed");
   const run = h.fresh(queued);
   const { runId } = run.envelope;
@@ -155,10 +155,10 @@ it("plans a fresh rerun from a transaction with a recorded conditional gate skip
   const { run, source } = await skippedGateRerunSource(h);
   const preview = h.planner.previewWarnings({ workflowId: h.descriptor.id, source });
   assert.deepEqual(preview.rerun.warnings.map(({ nodeId }) => nodeId), [WRITE_FIXTURE_NODE_ID]);
-  const plan = h.proposal(run, undefined, false, WRITE_FIXTURE_EID, "supplied-eid");
+  const plan = h.proposal(run, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" });
   assert.equal(plan.rerun?.warningDigest, preview.rerun.warningDigest);
   assert.equal(h.kernel.execute(h.command(plan)).state, "confirmation-required");
-  const confirmed = h.proposal(run, preview.rerun.warningDigest, false, WRITE_FIXTURE_EID, "supplied-eid");
+  const confirmed = h.proposal(run, preview.rerun.warningDigest, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" });
   assert.notEqual(h.start(confirmed).envelope.runId, source.runId);
 });
 
@@ -175,7 +175,7 @@ it("refuses a rerun when the conditional gate has neither a result nor a recorde
 it("refuses missing gate authority when corrected input makes the conditional gate required", async () => {
   const h = await harness(gateTransaction, [1]);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "supplied-eid"));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: "supplied-eid" }));
   assert.equal((await h.execute(source)).state, "failed");
   const before = transactionEffects(h);
   assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.fresh(source), { eid: WRITE_FIXTURE_EID, memo: "needs-approval" }),

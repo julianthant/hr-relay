@@ -5,27 +5,23 @@ import { mockDocumentFixture } from "./workflow-document-model.js";
 
 import type { ReviewField, ReviewRecordView } from "../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 export type ReviewRecord = ReviewRecordView & Readonly<{ targetWorkflowId?: MockWorkflowId; match: "matched" | "unresolved" | "manual" }>;
-const field = (key: string, label: string, value: string, kind?: ReviewField["kind"], section?: string): ReviewField => ({ key, label, value, ...(kind ? { kind } : {}), ...(section ? { section } : {}) });
+const field = (key: string, label: string, value: string, { kind, section }: { kind?: ReviewField["kind"]; section?: string } = {}): ReviewField => ({ key, label, value, ...(kind ? { kind } : {}), ...(section ? { section } : {}) });
 function extractedReviewRecords(run: Pick<MockRun, "workflowId" | "draft">, useFixture = true): readonly ReviewRecord[] {
   const fixture = mockDocumentFixture(run.draft);
-  const documentType = mockOnbaseDocumentType(run.draft.documentType);
-  const type = run.workflowId === "i9-check-start" ? "i9" : run.workflowId === "ocr" ? run.draft.formType : run.workflowId === "onbase" ? documentType.formType : run.workflowId === "emergency-contact" ? "emergency-contact" : run.workflowId === "separations" ? "separation" : "oath";
-  if (!["i9", "verify", "oath", "emergency-contact", "onbase-emergency-contact", "separation"].includes(type)) throw new Error("MOCK_REVIEW_DOCUMENT_TYPE_UNKNOWN");
-  const kind = type === "i9" ? "i9" : type === "verify" ? "verify" : type === "oath" ? "oath" : type === "separation" ? "separation" : "contact";
-  const i9Section = kind === "i9" && "i9Section" in documentType ? documentType.i9Section : undefined;
+  const { kind, i9Section } = reviewShape(run);
   const records: readonly ReviewRecord[] = [{ id: "person-1", page: 1, kind, ...(i9Section ? { i9Section } : {}), selected: true, match: "matched", warnings: [], fields: [
     field("employeeId", "Employee ID", "10000001"), ...(kind === "contact" ? [] : [field("firstName", "First name", "Jordan"), field("lastName", "Last name", "Lee")]),
-    ...(kind === "oath" ? [field("printedName", "Printed name", "Lee, Jordan"), field("dateSigned", "Date signed", "2026-08-03", "date", "Oath"), field("employeeSigned", "Employee signed", "true", "boolean", "Oath"), field("officerSigned", "Officer signed", "true", "boolean", "Oath")] : []),
+    ...(kind === "oath" ? [field("printedName", "Printed name", "Lee, Jordan"), field("dateSigned", "Date signed", "2026-08-03", { kind: "date", section: "Oath" }), field("employeeSigned", "Employee signed", "true", { kind: "boolean", section: "Oath" }), field("officerSigned", "Officer signed", "true", { kind: "boolean", section: "Oath" })] : []),
     ...(kind === "contact" ? [
-      field("employeeName", "Employee name", "Jordan Lee"), field("dateCompleted", "Date completed", "2026-04-23", "date"), field("homeAddress", "Home address", "100 Example Street, San Diego, CA 92101"),
+      field("employeeName", "Employee name", "Jordan Lee"), field("dateCompleted", "Date completed", "2026-04-23", { kind: "date" }), field("homeAddress", "Home address", "100 Example Street, San Diego, CA 92101"),
       field("employeeCellPhone", "Cell phone", "(202) 555-0101"), field("employeeHomePhone", "Home phone", ""),
-      field("contactName", "Name", "Alex Lee", undefined, "Emergency contact"), field("relationship", "Relationship", "Sibling", "relationship", "Emergency contact"),
-      field("address", "Address", "100 Example Street, San Diego, CA 92101", undefined, "Emergency contact"),
-      ...[["cellPhone", "Cell phone", "(202) 555-0102"], ["homePhone", "Home phone", ""], ["workPhone", "Work phone", ""]].map(([key, label, value]) => field(key, label, value, undefined, "Emergency contact")),
+      field("contactName", "Name", "Alex Lee", { section: "Emergency contact" }), field("relationship", "Relationship", "Sibling", { kind: "relationship", section: "Emergency contact" }),
+      field("address", "Address", "100 Example Street, San Diego, CA 92101", { section: "Emergency contact" }),
+      ...[["cellPhone", "Cell phone", "(202) 555-0102"], ["homePhone", "Home phone", ""], ["workPhone", "Work phone", ""]].map(([key, label, value]) => field(key, label, value, { section: "Emergency contact" })),
     ] : []),
-    ...(kind === "verify" ? [field("printedName", "Printed name", "Lee, Jordan"), field("paperEmployeeId", "Employee ID on paper", "10000001"), field("paperEmploymentDate", "First day of service on paper", "2026-08-03", "date", "Paper forms"), field("paperDateSigned", "Date signed on paper", "2026-08-03", "date", "Paper forms"), field("employeeSigned", "Employee signed", "true", "boolean", "Paper forms"), field("officerSigned", "Officer signed", "true", "boolean", "Paper forms"), field("paperOfficialName", "Official name on paper", "Alex Morgan", undefined, "Paper forms")] : []),
-    ...(kind === "i9" ? [field("middleInitial", "Middle initial", ""), ...(i9Section !== 2 ? [field("dateOfBirth", "Date of birth", "1990-01-01", "date", "I-9"), field("ssn", "Social Security number", "", undefined, "I-9"), field("section1", "Section 1 page", "1", undefined, "I-9")] : []), ...(i9Section !== 1 ? [field("hireDate", "First day of employment", "2026-08-03", "date", "I-9"), field("section2", "Section 2 page", i9Section === 2 ? "1" : "2", undefined, "I-9")] : [])] : []),
-    ...(kind === "separation" ? [field("kualiId", "Kuali ID", "48231"), field("separationDate", "Separation date", "2026-08-03", "date")] : []),
+    ...(kind === "verify" ? [field("printedName", "Printed name", "Lee, Jordan"), field("paperEmployeeId", "Employee ID on paper", "10000001"), field("paperEmploymentDate", "First day of service on paper", "2026-08-03", { kind: "date", section: "Paper forms" }), field("paperDateSigned", "Date signed on paper", "2026-08-03", { kind: "date", section: "Paper forms" }), field("employeeSigned", "Employee signed", "true", { kind: "boolean", section: "Paper forms" }), field("officerSigned", "Officer signed", "true", { kind: "boolean", section: "Paper forms" }), field("paperOfficialName", "Official name on paper", "Alex Morgan", { section: "Paper forms" })] : []),
+    ...(kind === "i9" ? [field("middleInitial", "Middle initial", ""), ...(i9Section !== 2 ? [field("dateOfBirth", "Date of birth", "1990-01-01", { kind: "date", section: "I-9" }), field("ssn", "Social Security number", "", { section: "I-9" }), field("section1", "Section 1 page", "1", { section: "I-9" })] : []), ...(i9Section !== 1 ? [field("hireDate", "First day of employment", "2026-08-03", { kind: "date", section: "I-9" }), field("section2", "Section 2 page", i9Section === 2 ? "1" : "2", { section: "I-9" })] : [])] : []),
+    ...(kind === "separation" ? [field("kualiId", "Kuali ID", "48231"), field("separationDate", "Separation date", "2026-08-03", { kind: "date" })] : []),
   ] }];
   if (!useFixture || !fixture) return records;
   if (fixture.records.every(record => record.kind === kind && (!i9Section || record.i9Section === i9Section))) return structuredClone(fixture.records);
@@ -49,12 +45,20 @@ export function reviewApprovalError(record: ReviewRecord): string | undefined {
   if (!/^10\d{6}$/u.test(employeeId)) return "Employee ID must start with 10 and contain eight digits.";
   if (record.unknown || record.match === "unresolved") return "Resolve this record before approval.";
   if (!record.manualEntry) return undefined;
+  return manualApprovalError(record);
+}
+
+function manualApprovalError(record: ReviewRecord): string | undefined {
   if (record.kind === "contact" ? !reviewValue(record, "employeeName").trim() : !["firstName", "lastName"].every(key => reviewValue(record, key).trim())) return record.kind === "contact" ? "Enter the employee’s name." : "Enter the employee’s first and last name.";
-  const required = record.kind === "oath" ? ["dateSigned"] : record.kind === "contact" ? ["contactName", "cellPhone"] : record.kind === "i9" ? ["dateOfBirth", "hireDate"] : record.kind === "verify" ? ["paperEmploymentDate", "paperDateSigned"] : ["kualiId", "separationDate"];
+  const required = requiredFields(record);
   for (const item of record.fields.filter(field => required.includes(field.key))) {
     if (!item.value.trim()) return `Enter ${item.label.toLowerCase()}.`;
     if (item.kind === "date" && !validManualDate(item.value)) return `${item.label} must be a valid date in MM/DD/YYYY format.`;
   }
+  return pageApprovalError(record);
+}
+
+function pageApprovalError(record: ReviewRecord) {
   for (const item of record.fields.filter(field => /^section[12]$/u.test(field.key))) {
     if (!/^\d+$/u.test(item.value) || Number(item.value) < 1 || Number(item.value) > (record.sourcePageCount ?? 1)) return `Choose a valid ${item.label.toLowerCase()}.`;
   }
@@ -117,4 +121,17 @@ export function mockReviewProps({ run, sourcePages, approvalError, onChange, onA
     onEditField: (recordId, key, value) => onChange(records.map(record => record.id === recordId ? editReviewRecord(record, key, value) : record)),
     onChange: updated => onChange(records.map(record => record.id === updated.id ? { ...record, ...updated } : record)),
   };
+}
+
+function reviewShape(run: Pick<MockRun, "workflowId" | "draft">) {
+  const documentType = mockOnbaseDocumentType(run.draft.documentType);
+  const type = run.workflowId === "i9-check-start" ? "i9" : run.workflowId === "ocr" ? run.draft.formType : run.workflowId === "onbase" ? documentType.formType : run.workflowId === "emergency-contact" ? "emergency-contact" : run.workflowId === "separations" ? "separation" : "oath";
+  if (!["i9", "verify", "oath", "emergency-contact", "onbase-emergency-contact", "separation"].includes(type)) throw new Error("MOCK_REVIEW_DOCUMENT_TYPE_UNKNOWN");
+  const kind = type === "i9" ? "i9" : type === "verify" ? "verify" : type === "oath" ? "oath" : type === "separation" ? "separation" : "contact";
+  const i9Section = kind === "i9" && "i9Section" in documentType ? documentType.i9Section : undefined;
+  return { kind, i9Section } as const;
+}
+
+function requiredFields(record: ReviewRecord) {
+  return record.kind === "oath" ? ["dateSigned"] : record.kind === "contact" ? ["contactName", "cellPhone"] : record.kind === "i9" ? ["dateOfBirth", "hireDate"] : record.kind === "verify" ? ["paperEmploymentDate", "paperDateSigned"] : ["kualiId", "separationDate"];
 }

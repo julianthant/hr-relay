@@ -329,7 +329,6 @@
     "tests/smoke/dashboard-live-updates.smoke.ts": 477,
     "tests/smoke/dashboard-skeletons.smoke.ts": 438,
     "tests/smoke/dashboard-workflow-trace.smoke.ts": 638,
-    "tests/support/fixtures/dashboard/workflow-mocks/workflow-mock-model.ts": 408,
     "tests/support/fixtures/phase1c-contract-fixtures.ts": 343,
     "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 323,
     "tests/support/fixtures/storage/historical-run-schema.ts": 544,
