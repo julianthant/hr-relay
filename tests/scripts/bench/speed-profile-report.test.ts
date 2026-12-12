@@ -32,7 +32,8 @@ it("uses nearest rank p95, preserves missing evidence and prints load, commit an
   expect(row).toMatchObject({ p50: 100, p95: 100, verdict: "PASS", samples: 20 });
   expect(speedRow("list-turn", samples).verdict).toBe("FAIL");
   expect(speedRow("quit", []).verdict).toBe("FAIL");
-  expect(speedRow("upgrade-admission", []).verdict).toBe("unmeasured (no pending upgrade)");
+  expect(speedRow("upgrade-admission", []).verdict).toBe("FAIL");
+  expect(speedRow("upgrade-admission", [], undefined, true).verdict).toBe("unmeasured (no pending upgrade)");
   const text = speedReport({ commit: "abcdef", load: { cpus: 4, oneMinute: { start: 1, peak: 2 }, fiveMinute: { start: 3, peak: 4 } }, rows: [row] });
   expect(text).toContain("abcdef");
   expect(text).toContain("1.00 at start and 2.00 at peak");

@@ -8,7 +8,7 @@ beforeEach(() => { fleet.mockReset(); });
 it("checks the calling session through Fleet without taking or releasing custody", () => {
   fleet.mockReturnValue("timing-window-mac2 measurement started\n");
   verifySpeedCustody("darwin");
-  expect(fleet).toHaveBeenCalledExactlyOnceWith("fleet", ["custody", "started", "timing-window-mac2"],
+  expect(fleet).toHaveBeenCalledExactlyOnceWith("fleet", ["custody", "started", "timing-window-mac2", "--operator"],
     expect.objectContaining({ timeout: 10_000 }));
 });
 
