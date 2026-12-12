@@ -310,8 +310,8 @@ and current workflow. Served launches use the canonical planner and typed client
 activation, and refusal/recovery stays visible inside the launcher.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. The same live region announces Checking and the result,
-including Ready to start when all checks pass. Rerun shows source outcomes and retains lineage while creating a
+contains only reachable stages. The same live region announces Checking and the result.
+When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
 real `intake` session route.

@@ -4,7 +4,6 @@ import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { failedCheckSentence, type RunCheckRow, type RunChecksState } from "./run-checks-model.js";
 
-const READY = "Ready to start";
 const STATUS = "flex items-center gap-2 text-body text-ui-secondary";
 
 function RowEnd({ item, onFix }: { item: RunCheckRow; onFix: (item: RunCheckRow) => void }) {
@@ -22,12 +21,12 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
         <h3>Checks</h3>
         <span role="status" className={checks.state === "checking" ? STATUS : "sr-only"}>
           {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
-          {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? READY : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
+          {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
         </span>
       </div>
     </div>
     {checks.state === "unavailable" && <FailureNotice sentence={checks.message} action={{ label: "Check again", onClick: onRecheck }} />}
-    {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title={READY} lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
+    {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title="Ready to start" lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
     {checks.state === "ready" && problems.length > 0 && <RunList label="Check results">
       {problems.map(item =>
         <RunListRow key={item.check} title={<span data-run-check={item.check} tabIndex={-1} className="outline-none">{item.title}</span>} description={item.description} wrapNote><RowEnd item={item} onFix={onFix} /></RunListRow>)}
