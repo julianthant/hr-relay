@@ -52,9 +52,7 @@ function panelMarkup(surfaces: readonly QueueSurfaceWire[]): string {
     handlers: { onSelect: () => undefined },
     actionsOf: (surface: QueueSurfaceWire) => surface.actions,
     workflowLabelOf: () => "Person Lookup",
-    panelLabel: "Person Lookup",
-    day: FIXTURE_DAY,
-    isToday: true,
+    panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY, isToday: true },
   }));
 }
 
@@ -100,7 +98,7 @@ describe("Queue consumes the served day boundary", () => {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: served, state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), selectedMember: queueMemberSelection(recordMembers.members[1]) },
         handlers: { onSelect: runId => native.push(runId), onOpenMember: member => selected.push(member) },
-        workflowLabelOf: () => "Fixture", panelLabel: "Fixture", day: FIXTURE_DAY,
+        workflowLabelOf: () => "Fixture", panel: { panelLabel: "Fixture", day: FIXTURE_DAY },
       })));
       for (const member of surface.recordMembers.members) {
         const key = queueMemberKey(queueMemberSelection(member));
@@ -190,7 +188,7 @@ describe("Queue consumes the served day boundary", () => {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: [surface, ...source.memberRunIds.map(runId => rowWhere(row => row.runId === runId))],
         state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
-        workflowLabelOf: () => "Emergency Contact", panelLabel: "Emergency Contact", day: FIXTURE_DAY,
+        workflowLabelOf: () => "Emergency Contact", panel: { panelLabel: "Emergency Contact", day: FIXTURE_DAY },
       })));
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
@@ -246,8 +244,7 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, selectedRunId: operation.runId, openWells: new Set<string>() },
         handlers: { onSelect: runId => opened.push(runId) },
         workflowLabelOf: () => "Fixture",
-        panelLabel: "Fixture",
-        day: FIXTURE_DAY,
+        panel: { panelLabel: "Fixture", day: FIXTURE_DAY },
       })));
       const line = host.querySelector<HTMLTableRowElement>(`tr[data-demo-row-id="${member.runId}"]`);
       assert.ok(line);
@@ -324,8 +321,7 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
         handlers: { onSelect: (runId) => opened.push(runId) },
         workflowLabelOf: () => "Person Lookup",
-        panelLabel: "Person Lookup",
-        day: FIXTURE_DAY,
+        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
       })));
       assert.equal(host.querySelectorAll("[data-demo-row-id]").length, 1);
       assert.equal(host.querySelector("[data-demo-row-id]")?.getAttribute("data-demo-row-id"), String(newest.runId));
@@ -346,8 +342,7 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, selectedRunId: first.runId, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
         handlers: { onSelect: (runId) => opened.push(runId) },
         workflowLabelOf: () => "Person Lookup",
-        panelLabel: "Person Lookup",
-        day: FIXTURE_DAY,
+        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
       })));
       assert.equal(host.querySelector("button[title=\"Attempt 1\"]")?.textContent?.trim(), "#1");
       assert.deepEqual(groupQueueAttempts([first, newest])[0]?.attempts.map((entry) => entry.runId), [newest.runId, first.runId]);
@@ -375,8 +370,7 @@ describe("Queue consumes the served day boundary", () => {
       state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
       handlers: { onSelect: () => undefined, ...(onRenameTitle === undefined ? {} : { onRenameTitle }) },
       workflowLabelOf: () => "Person Lookup",
-      panelLabel: "Person Lookup",
-      day: FIXTURE_DAY,
+      panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
     });
     const title = () => host.querySelector<HTMLElement>("[data-demo-row-title]");
     const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Run name"]');
@@ -427,8 +421,7 @@ describe("Queue consumes the served day boundary", () => {
       state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
       handlers: { onSelect: () => undefined },
       workflowLabelOf: () => "Person Lookup",
-      panelLabel: "Person Lookup",
-      day: FIXTURE_DAY,
+      panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
     });
     const root = createRoot(host);
     try {
@@ -444,8 +437,7 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
         handlers: { onSelect: () => undefined },
         workflowLabelOf: () => "Person Lookup",
-        panelLabel: "Person Lookup",
-        day: FIXTURE_DAY,
+        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
       })));
       assert.equal(host.querySelector("[data-demo-row-title]")?.textContent, "Jordan");
       await act(async () => reloaded.unmount());
