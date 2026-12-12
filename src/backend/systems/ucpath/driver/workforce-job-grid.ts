@@ -1,7 +1,7 @@
 import type { LocalDate } from "../../../../rules/identity/ids.js";
 import { UcpathJobRowSchema } from "../../../../models/ui/ucpath-job-summary.js";
 import type { UcpathJobCell, UcpathJobRow } from "../../../../models/ui/ucpath-job-summary.js";
-import type { FrozenGrid } from "./workforce-job-summary-operation.js";
+import type { FrozenGrid, JobSummaryGridRow } from "./workforce-job-summary-operation.js";
 
 const US_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/u;
 export const DIGITS = /^\d+$/u;
@@ -14,15 +14,6 @@ export const WORK_LOCATION = { position: 0, deptId: 3, department: 4, businessUn
 const JOB_INFORMATION = { jobCode: 0, jobTitle: 1, minCells: 2 } as const;
 
 const LEFT = { emplRecord: 1, effectiveDate: 2, seq: 3, minCells: 4 } as const;
-
-export interface JobSummaryGridRow {
-  readonly gridIndex: number;
-  readonly emplRecord: string;
-  readonly effectiveDate: string;
-  readonly seq: number;
-  readonly workLocation: readonly string[];
-  readonly jobInformation: readonly string[];
-}
 
 function dateKey(usDate: string): number {
   const match = US_DATE.exec(usDate);

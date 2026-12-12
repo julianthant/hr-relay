@@ -36,7 +36,11 @@ import {
 } from "./smart-hr-pending-grid.js";
 import type { PendingSweepDispatch } from "./smart-hr-pending-grid.js";
 export { joinPendingSweepGridRows, readInProgressSubjectOnPage } from "./smart-hr-pending-grid.js";
-export type { PendingSweepGridJoin } from "./smart-hr-pending-grid.js";
+
+export type PendingSweepGridJoin = Readonly<{
+  candidateIndex: number;
+  selected: UcpathInProgressRow;
+}>;
 
 const DRIVER_ANCHOR = Object.freeze({
   errorBanner: ".PSERROR, #ALERTMSG, .ps_alert-error",

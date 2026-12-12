@@ -4,6 +4,7 @@ import type { Eid } from "../../../../rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
 import { UcpathInProgressRowSchema, isUcpathTerminationAction } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathInProgressRow, UcpathPendingSweepTarget } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import type { PendingSweepGridJoin } from "./smart-hr-operation.js";
 
 export const PENDING_GRID = Object.freeze({
   pendingRow: 'tr[id^="trHR_TBH_EULST_VW$0_row"]',
@@ -50,11 +51,6 @@ export async function readInProgressSubjectOnPage(assertCurrent: () => void, pag
 
 const PendingSweepGridFactsSchema = UcpathInProgressRowSchema.omit({ transactionId: true });
 type PendingSweepGridFacts = Omit<UcpathInProgressRow, "transactionId">;
-
-export type PendingSweepGridJoin = Readonly<{
-  candidateIndex: number;
-  selected: UcpathInProgressRow;
-}>;
 
 export function joinPendingSweepGridRows(
   input: UcpathPendingSweepTarget,

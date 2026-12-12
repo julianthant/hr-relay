@@ -11,9 +11,16 @@ import {
   BUSINESS_UNIT, DIGITS, JOB_CODE, POSITION_NUMBER, STATUS_NOT_SHOWN, WORK_LOCATION,
   deriveWorkforceJobRow, pairJobSummaryGrid, pickRowInEffect, sameRows,
 } from "./workforce-job-grid.js";
-import type { JobSummaryGridRow } from "./workforce-job-grid.js";
 export { deriveWorkforceJobRow, pairJobSummaryGrid, pickRowInEffect } from "./workforce-job-grid.js";
-export type { JobSummaryGridRow } from "./workforce-job-grid.js";
+
+export interface JobSummaryGridRow {
+  readonly gridIndex: number;
+  readonly emplRecord: string;
+  readonly effectiveDate: string;
+  readonly seq: number;
+  readonly workLocation: readonly string[];
+  readonly jobInformation: readonly string[];
+}
 
 const BOUND_MS = 30_000;
 const GRID_RENDER_MS = 15_000;
