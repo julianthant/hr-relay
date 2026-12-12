@@ -20,10 +20,7 @@ const REMOTE_MODE_UNVERIFIED = "i9-remote-saved-mode-unverified";
 const normalize = (value: string) => value.trim().replace(/\s+/gu, " ").toLowerCase();
 const usDate = (value: string) => `${value.slice(5, 7)}/${value.slice(8, 10)}/${value.slice(0, 4)}`;
 
-export function createI9CreationOperations(assertCurrent: () => void, page: Page, clock: Clock,
-  reads: Pick<I9Driver, "searchEmployees">): I9CreationDriver {
-  let stagedProfile: I9ProfileTarget | undefined;
-  let stagedRemote: I9RemoteTarget | undefined;
+function pageControls(assertCurrent: () => void, page: Page, clock: Clock) {
   const field = (key: "firstName" | "lastName" | "middleName" | "ssn" | "dob" | "email") => ui.field(page, key);
   const worksite = () => ui.worksite(page);
   const requireApp = () => {
@@ -43,6 +40,14 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
   };
   const unknown = (reason: string) => ({ state: "unknown" as const, reason, observedAt: IsoInstantSchema.parse(clock.now().toISOString()) });
   const displayedName = async () => `${(await field("firstName").inputValue()).trim()} ${(await field("lastName").inputValue()).trim()}`;
+  const requireProfileRoute = (profileId: string) => {
+    if (requireApp().pathname !== `/employee/profile/${profileId}`) throw new Error("i9-write-profile-route-mismatch");
+  };
+  return { assertCurrent, page, clock, field, worksite, requireApp, step, absent, unknown, displayedName, requireProfileRoute };
+}
+
+function profileChecks(controls: ReturnType<typeof pageControls>) {
+  const { field, worksite, assertCurrent, requireApp } = controls;
   const requireIdentity = async (input: I9ProfileTarget) => {
     const observed = { firstName: (await field("firstName").inputValue()).trim(), lastName: (await field("lastName").inputValue()).trim(),
       middleName: (await field("middleName").inputValue()).trim(),
@@ -61,9 +66,6 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
     }
     return observed;
   };
-  const requireProfileRoute = (profileId: string) => {
-    if (requireApp().pathname !== `/employee/profile/${profileId}`) throw new Error("i9-write-profile-route-mismatch");
-  };
   const savedProfile = async (input: I9ProfileTarget) => {
     const url = requireApp();
     const match = /^\/employee\/profile\/([1-9]\d*)$/u.exec(url.pathname);
@@ -72,17 +74,23 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
     return I9ProfileProofSchema.parse({ kind: "i9-profile", profileId: match[1], firstName: observed.firstName,
       lastName: observed.lastName, dob: input.dob, email: observed.email, departmentNumber: input.departmentNumber, source: "saved-profile-read" });
   };
+  return { requireIdentity, savedProfile };
+}
+
+function creationState(assertCurrent: () => void, page: Page, clock: Clock, reads: Pick<I9Driver, "searchEmployees">) {
+  const controls = pageControls(assertCurrent, page, clock);
+  const staged: { profile: I9ProfileTarget | undefined; remote: I9RemoteTarget | undefined } =
+    { profile: undefined, remote: undefined };
+  return { ...controls, ...profileChecks(controls), reads, staged };
+}
+
+type CreationState = ReturnType<typeof creationState>;
+
+function profileProbe(state: CreationState): Pick<I9CreationDriver, "probeProfile"> {
+  const { requireApp, staged, reads, unknown, absent, clock, page, requireProfileRoute, savedProfile } = state;
   return {
-    async read(id) {
-      if (id !== I9_PROFILE_SUBJECT) throw new Error("i9-write-observation-refused");
-      if (stagedProfile !== undefined) {
-        if (requireApp().pathname !== "/employee/profile") throw new Error("i9-new-profile-route-mismatch");
-      } else if (stagedRemote !== undefined) requireProfileRoute(stagedRemote.profileId);
-      else throw new Error("i9-write-subject-not-staged");
-      requireApp(); const name = await displayedName(); assertCurrent(); return name;
-    },
     async probeProfile(raw) {
-      const input = I9ProfileTargetSchema.parse(raw); requireApp(); stagedProfile = undefined; stagedRemote = undefined;
+      const input = I9ProfileTargetSchema.parse(raw); requireApp(); staged.profile = undefined; staged.remote = undefined;
       const search = await reads.searchEmployees({ firstName: input.firstName, lastName: input.lastName,
         ...(input.ssn === null ? {} : { ssn: input.ssn }) });
       if (search.restricted) return unknown("profile-search-restricted");
@@ -98,8 +106,14 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
       requireProfileRoute(id);
       return { state: "present", proof: await savedProfile(input) };
     },
+  };
+}
+
+function profilePreparation(state: CreationState): Pick<I9CreationDriver, "prepareProfile"> {
+  const { staged, step, page, field, worksite, requireIdentity, displayedName } = state;
+  return {
     async prepareProfile(raw, capture) {
-      const input = I9ProfileTargetSchema.parse(raw); stagedProfile = undefined; stagedRemote = undefined;
+      const input = I9ProfileTargetSchema.parse(raw); staged.profile = undefined; staged.remote = undefined;
       await step(() => page.goto(I9_APP_ORIGIN, { waitUntil: "domcontentloaded", timeout: CONTROL_MS }), capture);
       await step(() => ui.createProfile(page).click({ timeout: CONTROL_MS }), capture);
       await page.waitForURL(url => url.origin === I9_APP_ORIGIN && url.pathname === "/employee/profile", { timeout: CONTROL_MS });
@@ -116,14 +130,20 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
       await step(() => option.click({ timeout: CONTROL_MS }), capture);
       await requireIdentity(input);
       if (!await ui.saveProfile(page).isEnabled()) throw new Error("i9-profile-submit-disabled");
-      stagedProfile = input;
+      staged.profile = input;
       return { stagedPageState: I9_PROFILE_STAGED, observedName: await displayedName() };
     },
+  };
+}
+
+function profileSave(state: CreationState): Pick<I9CreationDriver, "saveProfile"> {
+  const { requireApp, staged, requireIdentity, page, savedProfile } = state;
+  return {
     async saveProfile(capability) {
       assertMintedMutationCapability(capability); requireApp();
-      const target = stagedProfile; if (target === undefined) throw new Error("i9-profile-not-staged");
+      const target = staged.profile; if (target === undefined) throw new Error("i9-profile-not-staged");
       if (requireApp().pathname !== "/employee/profile") throw new Error("i9-new-profile-route-mismatch");
-      stagedProfile = undefined;
+      staged.profile = undefined;
       await requireIdentity(target);
       await clickWithMutationCapability(capability, ui.saveProfile(page), CONTROL_MS);
       recordBrowserAction("clicked", "i9.profile.save");
@@ -142,8 +162,14 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
       await page.waitForURL(route, { timeout: CONTROL_MS });
       return savedProfile(target);
     },
+  };
+}
+
+function remoteOperations(state: CreationState): Pick<I9CreationDriver, "probeRemote" | "prepareRemote" | "createRemote"> {
+  const { requireApp, staged, page, requireProfileRoute, requireIdentity, reads, unknown, clock, step, displayedName } = state;
+  return {
     async probeRemote(raw) {
-      const input = I9RemoteTargetSchema.parse(raw); requireApp(); stagedProfile = undefined; stagedRemote = undefined;
+      const input = I9RemoteTargetSchema.parse(raw); requireApp(); staged.profile = undefined; staged.remote = undefined;
       await page.goto(`${I9_APP_ORIGIN}/employee/profile/${input.profileId}`, { waitUntil: "domcontentloaded", timeout: CONTROL_MS });
       requireProfileRoute(input.profileId);
       await requireIdentity(input);
@@ -156,11 +182,10 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
       }
       if (rows.length > 1) return { state: "ambiguous", matches: rows.length, observedAt: IsoInstantSchema.parse(clock.now().toISOString()),
         queryDigest: FingerprintSchema.parse(sha256Hex(i9RemoteKey(input))), evidence: rows.map(row => EvidenceRefSchema.parse(`observation:${redactedEvidenceId("i9-match", [row.i9Id])}`)) };
-      // The creation radio proves selection only. Without a saved-mode read, even absence cannot authorize creation.
       return unknown(REMOTE_MODE_UNVERIFIED);
     },
     async prepareRemote(raw, capture) {
-      const input = I9RemoteTargetSchema.parse(raw); stagedProfile = undefined; stagedRemote = undefined;
+      const input = I9RemoteTargetSchema.parse(raw); staged.profile = undefined; staged.remote = undefined;
       await step(() => page.goto(`${I9_APP_ORIGIN}/employee/profile/${input.profileId}?saveAndContinue=true`,
         { waitUntil: "domcontentloaded", timeout: CONTROL_MS }), capture);
       requireProfileRoute(input.profileId);
@@ -171,16 +196,36 @@ export function createI9CreationOperations(assertCurrent: () => void, page: Page
       if (await start.inputValue() !== input.startDate || !await ui.createRemote(page).isEnabled()) {
         throw new Error("i9-remote-form-unverified");
       }
-      stagedRemote = input;
+      staged.remote = input;
       return { stagedPageState: I9_REMOTE_STAGED, observedName: await displayedName() };
     },
     async createRemote(capability) {
       assertMintedMutationCapability(capability); requireApp();
-      const target = stagedRemote; if (target === undefined) throw new Error("i9-remote-not-staged");
+      const target = staged.remote; if (target === undefined) throw new Error("i9-remote-not-staged");
       if (containsDryRunSample(target)) throw new Error("i9-remote-preview-target-refused");
       requireProfileRoute(target.profileId);
-      stagedRemote = undefined;
+      staged.remote = undefined;
       throw new Error(REMOTE_MODE_UNVERIFIED);
     },
+  };
+}
+
+export function createI9CreationOperations(assertCurrent: () => void, page: Page, clock: Clock,
+  reads: Pick<I9Driver, "searchEmployees">): I9CreationDriver {
+  const state = creationState(assertCurrent, page, clock, reads);
+  const { staged, requireApp, requireProfileRoute, displayedName } = state;
+  return {
+    async read(id) {
+      if (id !== I9_PROFILE_SUBJECT) throw new Error("i9-write-observation-refused");
+      if (staged.profile !== undefined) {
+        if (requireApp().pathname !== "/employee/profile") throw new Error("i9-new-profile-route-mismatch");
+      } else if (staged.remote !== undefined) requireProfileRoute(staged.remote.profileId);
+      else throw new Error("i9-write-subject-not-staged");
+      requireApp(); const name = await displayedName(); assertCurrent(); return name;
+    },
+    ...profileProbe(state),
+    ...profilePreparation(state),
+    ...profileSave(state),
+    ...remoteOperations(state),
   };
 }

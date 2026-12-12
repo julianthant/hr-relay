@@ -9,7 +9,6 @@ import type { LoginResult } from "../../../models/sessions/session.js";
 
 export type BrowserLoginStep = SignInStep;
 
-
 type BrowserSignInCode = Extract<ErrorCatalogCode, `${string}_SIGN_IN_FAILED`>;
 export type BrowserLandingStallCode = Extract<ErrorCatalogCode,
   | "TRAINING_REMINDER_REPEATED" | "SHIBBOLETH_STALE_REQUEST" | "DUO_PROMPT_STALLED"
@@ -34,16 +33,22 @@ export function ucpathMaintenanceFailureCode(observedUrl: string): "UCPATH_MAINT
 }
 
 export class BrowserLoginError extends Error {
+  readonly observedUrl: string;
+  readonly code: BrowserLoginFailureCode;
+  readonly check?: SignInCheck | undefined;
+
   constructor(
     readonly system: BrowserSystemId,
     readonly step: BrowserLoginStep,
     readonly detail: string,
-    readonly observedUrl: string,
-    options?: ErrorOptions,
-    readonly code: BrowserLoginFailureCode = SIGN_IN_CODES[system],
-    readonly check?: SignInCheck,
+    ...[observedUrl, options, code = SIGN_IN_CODES[system], check]: [
+      observedUrl: string, options?: ErrorOptions, code?: BrowserLoginFailureCode, check?: SignInCheck,
+    ]
   ) {
     super(ERROR_CATALOG[code].text, options);
+    this.observedUrl = observedUrl;
+    this.code = code;
+    this.check = check;
     this.name = "BrowserLoginError";
   }
 }
@@ -66,7 +71,8 @@ export class DuoTerminalRefusalError extends BrowserLoginError {
   readonly path: string;
   readonly title: string;
 
-  constructor(system: BrowserSystemId, detail: string, observedUrl: string, options?: ErrorOptions, title = "") {
+  constructor(system: BrowserSystemId, detail: string, observedUrl: string,
+    ...[options, title = ""]: [options?: ErrorOptions, title?: string]) {
     super(system, "duo-clearance", detail, observedUrl, options, "DUO_TERMINAL_REFUSAL");
     this.name = "DuoTerminalRefusalError";
     const url = URL.parse(observedUrl);
@@ -75,7 +81,6 @@ export class DuoTerminalRefusalError extends BrowserLoginError {
     this.title = title.replace(/https?:\/\/\S+/giu, "[URL]").slice(0, 200);
   }
 }
-
 
 export class BrowserLandingStallError extends BrowserLoginError {
   override readonly code: BrowserLandingStallCode;
@@ -106,7 +111,6 @@ export interface AuthenticatedApplicationEvidence {
 export type AuthenticationProbe =
   | Readonly<{ authenticated: true; evidence: AuthenticatedApplicationEvidence }>
   | Readonly<{ authenticated: false; observedUrl: string; reason: string; check: SignInCheck }>;
-
 
 export interface AuthenticationVerificationContext {
   readonly assertCurrent: () => void;

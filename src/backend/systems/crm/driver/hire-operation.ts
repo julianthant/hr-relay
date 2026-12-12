@@ -126,6 +126,15 @@ export async function countCrmSearchRowsWhenReady(
   return rows.count();
 }
 
+function hireRecordLink(href: string, origin: string) {
+  const target = new URL(href, origin);
+  const recordId = target.searchParams.get("id");
+  if (target.origin !== `https://${HOST}` || target.username !== "" || target.password !== "" || target.pathname !== RECORD_PATH || !recordId) {
+    throw new Error("CRM hire result link is not an onboarding record");
+  }
+  return { recordId, recordUrl: target.href };
+}
+
 async function search(assertCurrent: () => void, page: Page, email: string): Promise<HireSearchRow[]> {
   const url = new URL(`https://${HOST}/hr/ONB_SearchOnboardings`);
   url.searchParams.set("q", email);
@@ -165,13 +174,8 @@ async function search(assertCurrent: () => void, page: Page, email: string): Pro
     if (await link.count() !== 1) throw new Error("CRM hire result has no unique record link");
     const href = await link.getAttribute("href");
     if (href === null) throw new Error("CRM hire result link has no target");
-    const target = new URL(href, url.origin);
-    const recordId = target.searchParams.get("id");
-    if (target.origin !== `https://${HOST}` || target.username !== "" || target.password !== "" || target.pathname !== RECORD_PATH || !recordId) {
-      throw new Error("CRM hire result link is not an onboarding record");
-    }
     result.push(CrmHireSearchRowSchema.parse({
-      recordId, recordUrl: target.href, offerSentOn: await text(assertCurrent, cells.nth(1)),
+      ...hireRecordLink(href, url.origin), offerSentOn: await text(assertCurrent, cells.nth(1)),
       processStage: await text(assertCurrent, cells.nth(4)),
     }));
   }
