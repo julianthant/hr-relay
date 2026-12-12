@@ -1,25 +1,17 @@
 import { default as assert } from "node:assert/strict";
-import { describe } from "vitest";
-import { it } from "vitest";
+import { describe, it } from "vitest";
 import * as ingress from "../../../src/models/workflow/ingress.js";
-import { InputParserSpecSchema } from "../../../src/models/workflow/ingress.js";
-import { parseInputRunText } from "../../../src/models/workflow/ingress.js";
-import { renderTextTemplate } from "../../../src/models/workflow/ingress.js";
-import { toRawSubmission } from "../../../src/models/workflow/ingress.js";
+import {
+  ENTRY_PATTERNS, ENTRY_PATTERN_NOUNS,
+  InputParserSpecSchema, type InputRunExample, InputRunSurfaceSchema, UploadRunSurfaceSchema,
+  inputRunParserLabel, inputRunSeparatorLabel, inputRunValueNoun,
+  parseInputRunText, parseTypedDate, renderTextTemplate, toRawSubmission,
+} from "../../../src/models/workflow/ingress.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 import { z } from "zod";
 import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
-import { ENTRY_PATTERNS } from "../../../src/models/workflow/ingress.js";
-import { ENTRY_PATTERN_NOUNS } from "../../../src/models/workflow/ingress.js";
-import { InputRunSurfaceSchema, UploadRunSurfaceSchema } from "../../../src/models/workflow/ingress.js";
-import { inputRunParserLabel } from "../../../src/models/workflow/ingress.js";
-import { inputRunSeparatorLabel } from "../../../src/models/workflow/ingress.js";
-import { inputRunValueNoun } from "../../../src/models/workflow/ingress.js";
-import { parseTypedDate } from "../../../src/models/workflow/ingress.js";
-import type { InputRunExample } from "../../../src/models/workflow/ingress.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
-import { EidSchema } from "../../../src/rules/identity/ids.js";
-import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { flow as flow_m1 } from "../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { FixtureReadReceipt } from "../../support/fixtures/descriptor-fixtures.js";
