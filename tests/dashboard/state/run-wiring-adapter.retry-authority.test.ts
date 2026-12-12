@@ -65,7 +65,7 @@ for (const outcome of ["applied", "lost", "refused", "mismatch"] as const) it(`r
   }
 });
 
-for (const outcome of ["lost", "refused"] as const) it(`disables mounted EC header Retry through stale, pending and ${outcome} authority, including retained callbacks`, async () => {
+for (const outcome of ["lost", "refused"] as const) it(`disables mounted EC Retry through stale, pending and ${outcome} authority, including retained callbacks`, async () => {
   const base = selectionAt(3);
   const selected: LogSelection = { ...base, row: QueueSurfaceWireSchema.parse({ ...base.row, workflowId: "emergency-contact-member", status: "failed",
     endedAt: { state: "present", value: AT }, parent: queueParentFixture(NOTE, { visibility: "inline" }), actions: [] }) };
@@ -81,7 +81,7 @@ for (const outcome of ["lost", "refused"] as const) it(`disables mounted EC head
       return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "RUN_CONTINUATION_REFUSED", message: "Synthetic refusal" });
     } };
   const h = await harness(client, undefined, true); await h.render(selected);
-  const retry = document.querySelector<HTMLButtonElement>('header button[aria-label="Retry"]'); assert.ok(retry && !retry.disabled);
+  const retry = document.querySelector<HTMLButtonElement>('[aria-label="Run actions"] button[aria-label="Retry"]'); assert.ok(retry && !retry.disabled);
   const retainedRetry = h.state?.onChildRetry; assert.ok(retainedRetry);
   h.day = { state: "loading" }; await h.render(selected);
   assert.equal(retry.disabled, true); assert.equal(h.state?.onChildRetry, undefined);
