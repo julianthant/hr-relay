@@ -19,7 +19,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
 import { currentAtomicWriteFixture } from "../../../support/helpers/timeline-write-fixture.js";
@@ -497,11 +497,11 @@ it("delivers queued logs across failed commit callbacks and reports every failur
 });
 
 it("releases writer ownership without letting old cleanup detach a rebound log publisher", async () => {
-  const { database, clock, dispose } = await openAuthorityHarness();
+  const { database, close } = await openBoundDatabaseFixture("publisher-rebind");
   try {
     const published: LogMutation[] = [];
     const publish = (mutation: LogMutation) => { published.push(mutation); };
-    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock: systemClock, build: "test" });
     const append = () => writer.emit({ category: "worker", phase: "settled", correlationId: "publisher-rebind" });
     const release = database.bindLogPublisher(publish, "writer-thread");
     assert.throws(append, /debug-log-writer-thread-required/u);
@@ -513,5 +513,5 @@ it("releases writer ownership without letting old cleanup detach a rebound log p
     assert.equal(published.length, 1);
     releaseCurrent();
     assert.throws(append, /log-publisher-unavailable/u);
-  } finally { await dispose(); }
+  } finally { await close(); }
 });
