@@ -166,6 +166,11 @@ Sessions Add retains one native plan and once-assigned spawn requests for exactl
 The route implementations live under `src/backend/transports/http/routes/`. Model schemas own
 field membership and discriminated states. The client checks identity as well as parsing shape.
 
+The dashboard rejects repeated or unknown query fields on day, Preflight, notification collection
+and cross-date search reads before calling the reader. The signed-in API returns HTTP 400
+(`SCHEMA_INVALID`). Omit `selection` for general Preflight readiness or send one JSON selection
+for a workflow. Malformed JSON never selects general readiness.
+
 | Read or command | Client owner | Route owner and path |
 | --- | --- | --- |
 | Bootstrap | `queries/shell-queries.ts`, `queries/bootstrap-parse.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
