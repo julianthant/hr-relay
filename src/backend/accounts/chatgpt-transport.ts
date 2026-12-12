@@ -46,7 +46,7 @@ export async function boundedJson(response: Response, diagnostic?: ChatGptInfere
 
 export async function boundedEmptyResponse(response: Response): Promise<boolean> {
   if (response.body === null) return true;
-  const reader = response.body!.getReader();
+  const reader = response.body.getReader();
   try { for (;;) { const chunk = await reader.read(); if (chunk.done) return true; if (chunk.value.length > 0) return false; } }
   finally { await reader.cancel(); reader.releaseLock(); }
 }
@@ -63,7 +63,7 @@ export async function request(ctx: AccountContext, { url, init, signal, diagnost
   try {
     const { transport } = ctx;
     const response = await interruptible(transport(url, { ...init, signal: combined, redirect: "error" }), combined);
-    if (diagnostic !== undefined) diagnostic.transport = { source: ctx.options.fetch === undefined ? "native" : "injected", status: response.status,
+    if (diagnostic !== undefined) diagnostic.transport = { source: ctx.transportSource(), status: response.status,
       contentType: inferenceContentType(response.headers.get("content-type")), hasBody: response.body !== null, redirected: response.redirected,
       target: response.url === "" ? "missing" : response.url === url ? "expected" : "other" };
     if (diagnostic !== undefined) { diagnostic.contentType = inferenceContentType(response.headers.get("content-type")); diagnostic.hasBody = response.body !== null; }

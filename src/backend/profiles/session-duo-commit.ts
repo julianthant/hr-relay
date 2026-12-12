@@ -66,7 +66,7 @@ export function reconcileDuoReenrolCommit(ctx: SessionContext, { profileId, oper
   intent: DuoReenrolCommitIntent;
   failure: unknown;
 }): never {
-  let released = false;
+  let released: boolean;
   try {
     released = reconcilePublication(ctx, profileId, operationId, intent);
   } catch (cause) {

@@ -52,6 +52,10 @@ export function closeStorage(resources: Resources, profileId: string, admission:
     if (entry?.context !== undefined && entry.state !== "closed") throw new RuntimeCustodyUncertainError([new Error("profile-resource-owner-mismatch")]);
     return;
   }
+  closePreparedStorage(entry);
+}
+
+function closePreparedStorage(entry: Owned): void {
   if (entry.context !== undefined && entry.state !== "closed") {
     if (entry.preparation?.state === "failed") throw new RuntimeCustodyUncertainError([entry.preparation.error]);
     if (entry.preparation?.state !== "ready") throw new RuntimeCustodyUncertainError([new Error("profile-account-closure-unproved")]);

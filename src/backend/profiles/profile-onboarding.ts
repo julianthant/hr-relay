@@ -61,6 +61,13 @@ async function showBrowser(ctx: OnboardingContext, operationId: string): Promise
 
 function browserState(ctx: OnboardingContext, operationId: string) { return ctx.input.provider?.browserState?.(operationId) ?? { state: "checking" as const, generation: 0 }; }
 
+function recordRecoveredAttempts(ctx: OnboardingContext, operationId: string, recovered: readonly Lease[]): void {
+  ctx.input.update(operationId, draft => ({ attempts: draft.attempts.map(entry => entry.providerClosedAt !== undefined || !recovered.some(lease => lease.attempt.attemptId === entry.attemptId) ? entry : {
+    ...entry, state: entry.state === "complete" ? "complete" as const : "unknown" as const,
+    providerClosedAt: IsoInstantSchema.parse(ctx.input.clock.now().toISOString()),
+  }), result: undefined }));
+}
+
 async function reopenBrowser(ctx: OnboardingContext, operationId: string, generation: number): Promise<void> {
   if (ctx.recovery !== undefined) {
     if (ctx.recovery.operationId !== operationId || ctx.recovery.generation !== generation) return unavailable();
@@ -83,10 +90,7 @@ async function reopenBrowser(ctx: OnboardingContext, operationId: string, genera
     const recovered = recoveredLeases(ctx, browser, generation);
     for (const lease of recovered) { lease.revoked = true; lease.closed = true; }
     settleCustody(recovered);
-    ctx.input.update(operationId, draft => ({ attempts: draft.attempts.map(entry => entry.providerClosedAt !== undefined || !recovered.some(lease => lease.attempt.attemptId === entry.attemptId) ? entry : {
-      ...entry, state: entry.state === "complete" ? "complete" as const : "unknown" as const,
-      providerClosedAt: IsoInstantSchema.parse(ctx.input.clock.now().toISOString()),
-    }), result: undefined }));
+    recordRecoveredAttempts(ctx, operationId, recovered);
     const hold = ctx.browserHolds.get(operationId);
     if (hold && hasUnprovedSourceClosure(hold)) throw hold;
     ctx.browserHolds.delete(operationId);
@@ -313,10 +317,11 @@ async function drainAttempts(ctx: OnboardingContext, draft: DuoDraft, pending: r
     const lease = ctx.leases.get(receipt.attemptId); if (lease === undefined) return unavailable();
     lease.revoked = true;
     try {
-      if (!lease.closed) {
-        if ((await provider!.cancel(lease.attempt)).state !== "closed") { attemptsUnproved = true; continue; }
-        lease.closed = true;
+      if (!lease.closed && (await provider!.cancel(lease.attempt)).state !== "closed") {
+        attemptsUnproved = true;
+        continue;
       }
+      lease.closed = true;
       lease.receiptPending = true;
       ctx.input.update(operationId, current => {
         if (current.generation !== draft.generation) return unavailable();

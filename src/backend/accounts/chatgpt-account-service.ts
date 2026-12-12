@@ -198,7 +198,10 @@ function authorization(ctx: AccountContext, flow: SignInFlow, listener: ReturnTy
 }
 
 export function createChatGptAccountService(options: ChatGptAccountServiceOptions) {
-  const ctx = createAccountContext(options);
+  const ctx = createAccountContext(options, () => ({
+    transport: options.fetch ?? fetch,
+    transportSource: () => options.fetch === undefined ? "native" : "injected",
+  }));
   return Object.freeze({
     setDebugEvents: setDebugEvents.bind(null, ctx),
     readAccount: readAccount.bind(null, ctx),

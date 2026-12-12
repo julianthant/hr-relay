@@ -105,7 +105,7 @@ export async function disconnect(ctx: AccountContext): Promise<ChatGptSignedOut>
           body: new URLSearchParams({ token: current.session.refreshToken, token_type_hint: "refresh_token", client_id: current.clientId }) } });
         try {
           assertCurrent();
-          if (response.status === 200 && await boundedEmptyResponse(response)) remoteRevocation = "confirmed";
+          remoteRevocation = response.status === 200 && await boundedEmptyResponse(response) ? "confirmed" : "unconfirmed";
         } finally { await response.body?.cancel(); }
         assertCurrent();
       }

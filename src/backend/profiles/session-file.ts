@@ -46,7 +46,7 @@ export function readFile(ctx: SessionContext, token: string, relativePath: strin
   });
 }
 
-function sameFile(expected: ReturnType<typeof fileStatus>) {
+function sameFile(expected: ReturnType<typeof descriptorStatus>) {
   return (observed: typeof expected) => observed.isFile() && !observed.isSymbolicLink()
           && observed.dev === expected.dev && observed.ino === expected.ino && observed.size === expected.size
           && observed.mode === expected.mode && observed.uid === expected.uid && observed.nlink === expected.nlink

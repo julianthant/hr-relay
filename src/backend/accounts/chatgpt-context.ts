@@ -8,9 +8,12 @@ import type { ChatGptAccountServiceOptions } from "./chatgpt-account-service.js"
 import { forgotten, type ChatGptLifecycle, type ChatGptAccountAuthority } from "./chatgpt-lifecycle.js";
 import type { StatusCheck } from "./chatgpt-status.js";
 
-export function createAccountContext(options: ChatGptAccountServiceOptions) {
+export function createAccountContext(options: ChatGptAccountServiceOptions, resolveTransport: () => {
+  transport: NonNullable<ChatGptAccountServiceOptions["fetch"]>;
+  transportSource: () => "native" | "injected";
+}) {
   const credentialRepository = createChatGptCredentialRepository({ admission: options.admission, stateRoot: options.stateRoot, ...options.credentialHooks });
-  const transport = options.fetch ?? fetch, clock = options.clock;
+  const { transport, transportSource } = resolveTransport(), clock = options.clock;
   const requests = new Set<AbortController>();
   const accesses = new Set<Promise<ChatGptCredentialRecord>>();
   const inferenceLifetimes = new Set<Promise<void>>();
@@ -48,7 +51,7 @@ export function createAccountContext(options: ChatGptAccountServiceOptions) {
     cachedStatus: { key: string; value: ChatGptAccountStatus; modelSlugs: readonly string[] } | undefined;
     statusCheck: StatusCheck | undefined;
   } = { debugEvents: undefined, lifecycle: { phase: "idle", epoch: 0 }, rejectedSessionToken: undefined, planFailureToken: undefined, observedCatalog: undefined, cachedStatus: undefined, statusCheck: undefined };
-  const ctx = { options, credentialRepository, transport, clock, requests, accesses, inferenceLifetimes, closureFailures, retainResourceClosure, retainCredentialClosure, repository, writtenAuthorities, authorityViews, ...mutable };
+  const ctx = { options, credentialRepository, transport, transportSource, clock, requests, accesses, inferenceLifetimes, closureFailures, retainResourceClosure, retainCredentialClosure, repository, writtenAuthorities, authorityViews, ...mutable };
   return ctx;
 }
 
