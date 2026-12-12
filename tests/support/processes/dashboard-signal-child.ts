@@ -48,26 +48,26 @@ function announceWhenQuiet(worker: Worker): void {
     samples++;
     if (quietSamples < QUIET_SAMPLES && samples < MAX_QUIET_SAMPLES) return;
     clearInterval(timer);
-    process.stdout.write(quietSamples >= QUIET_SAMPLES ? "Notification source read held\n" : "Navigation lane never went quiet\n");
+    process.stdout.write(quietSamples >= QUIET_SAMPLES ? "Notification source read held\n" : "Model lane never went quiet\n");
   }, 100);
   worker.once("exit", () => { clearInterval(timer); });
 }
 if (fault === "read-lane-stuck") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
   const postMessage = Worker.prototype.postMessage;
-  const navigation = new WeakSet<Worker>();
+  const modelWorkers = new WeakSet<Worker>();
   mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown, transfer?: Parameters<Worker["postMessage"]>[1]) {
     if (typeof message === "object" && message !== null && "kind" in message) {
-      if (message.kind === "read" && "name" in message && message.name === "notification-source-scan") {
-        if (!navigation.has(this)) {
-          navigation.add(this);
-          this.once("exit", code => process.stdout.write(`Navigation worker exit ${String(code)}\n`));
+      if (message.kind === "model-open" && "key" in message && message.key === "notifications") {
+        if (!modelWorkers.has(this)) {
+          modelWorkers.add(this);
+          this.once("exit", code => process.stdout.write(`Model worker exit ${String(code)}\n`));
           announceWhenQuiet(this);
         }
         return;
       }
-      if (navigation.has(this) && message.kind === "close") {
-        process.stdout.write("Navigation worker close held\n");
+      if (modelWorkers.has(this) && message.kind === "close") {
+        process.stdout.write("Model worker close held\n");
         return;
       }
     }

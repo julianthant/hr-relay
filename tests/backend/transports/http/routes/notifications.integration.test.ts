@@ -84,7 +84,7 @@ it("serves notification reads and stream refreshes on a lane with the main read 
   const inbox = createNotificationInbox({ authority: database, clock, ids, actorId: "local-operator" });
   const observer = { ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
     healthDueAt: () => Infinity };
-  const lanes = createComposedDashboardReadHost({ admission: profile, database, clock });
+  const lanes = createComposedDashboardReadHost({ admission: profile, database, clock, lanes: ["navigation", "model"] });
   try {
     const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => personLookupDescriptor },
       assertCurrent: () => undefined, notificationObserver: observer,

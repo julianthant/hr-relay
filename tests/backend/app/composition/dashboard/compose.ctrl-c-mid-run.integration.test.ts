@@ -423,18 +423,18 @@ it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and rel
   await released.close();
 }, 180_000);
 
-it("Ctrl+C cancels a held notification read, terminates the stuck navigation worker and releases both ports", async () => {
+it("Ctrl+C cancels a held notification read, terminates the stuck model worker and releases both ports", async () => {
   const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(false, "read-lane-stuck");
   await until(() => {
-    assert.doesNotMatch(output(), /Navigation lane never went quiet/u);
+    assert.doesNotMatch(output(), /Model lane never went quiet/u);
     return output().includes("Notification source read held") || undefined;
   }, "the pending notification read", diagnostics);
   assert.equal(child.kill("SIGINT"), true);
   let exit: Awaited<typeof exited> | undefined;
   void exited.then(result => { exit = result; });
-  await until(() => output().includes("Navigation worker exit 1") || undefined, "forced navigation worker exit", diagnostics, 10_000);
-  assert.match(output(), /Navigation worker close held/u);
-  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the navigation worker", diagnostics, 30_000),
+  await until(() => output().includes("Model worker exit 1") || undefined, "forced model worker exit", diagnostics, 10_000);
+  assert.match(output(), /Model worker close held/u);
+  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the model worker", diagnostics, 30_000),
     { code: 1, signal: null }, diagnostics());
   assert.deepEqual([...output().matchAll(/"message":"dashboard shutdown","phase":"([^"]+)"/gu)].map(match => match[1]),
     ["closing transport", "stopping workers", "closing store", "backing up", "done"], diagnostics());

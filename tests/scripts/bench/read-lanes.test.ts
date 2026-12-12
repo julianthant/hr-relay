@@ -116,7 +116,7 @@ it("refuses overlap counts contributed by different clicks", () => {
       summaries: [{ overlap: { search: 1, calendar: 1, settings: 2, sse: 2 }, scanOverlap: 2, workloadOverlap: 0 }] });
 });
 
-it("requires the uncached scan to run during the shared workload interval", () => {
+it("requires a notification model refresh to run during the shared workload interval", () => {
   const earlyScan = { start: 0, end: work.start, cached: false };
   const split = { ...run, metrics: { ...run.metrics, scans: [earlyScan, { ...scan, cached: true }] } };
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
@@ -140,6 +140,8 @@ it("lists a firstReadMs range for every module read-lane-entry loads", () => {
   expect(result.firstReads[ids[0] ?? "missing"]).toEqual([100, 400]);
   expect(result.failures).toEqual([]);
   expect([...firstReadLaneIds()]).toEqual(ids);
+  expect(ids).not.toContain("./notification-sources.js");
+  expect(ids).not.toContain("./notification-wiring.js");
 });
 
 it.each([

@@ -7,8 +7,8 @@ import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harne
 import * as notificationHealth from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as sources from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
-import { createDashboardReadHost, type DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { heldNotificationSourceScan, NOTIFICATION_SCAN_BENCH_ENTRY, notificationScanBarrier, notificationScanClick } from "../../../../../scripts/bench/notification-scan.js";
+import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { NOTIFICATION_SCAN_BENCH_ENTRY, notificationScanClick } from "../../../../../scripts/bench/notification-scan.js";
 
 const { fixture, seedRun } = createNotificationCompositionTestWorld();
 
@@ -107,23 +107,26 @@ it("publishes changed sources within one second while health is in flight and sk
 it("coalesces sustained polling churn into one rerun, lets the queued click through, and publishes each occurrence once", async () => {
   const f = await fixture();
   const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
-    lanes: ["navigation"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
-  const barrier = notificationScanBarrier();
+    lanes: ["navigation", "model"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
+  const model = lanes.model;
+  if (model === undefined) throw new Error("missing notification model");
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const scansDone = Promise.withResolvers<void>();
   const allPublished = Promise.withResolvers<void>();
   const order: string[] = [];
   let scans = 0;
-  const read: DashboardReadLanes["read"] = async (definition, args, options) => {
-    expect(definition).toBe(sources.notificationSourceScan);
-    expect(args).toEqual({});
+  const open: typeof model.open = async (key, signal) => {
+    expect(key).toBe("notifications");
     const scan = ++scans;
-    const reply = await lanes.read(heldNotificationSourceScan, {}, { ...options, ...barrier.options });
+    const body = await model.open(key, signal);
+    started.resolve();
+    await release.promise;
     order.push(`scan ${scan}`);
     if (scan === 2) scansDone.resolve();
-    return reply;
+    return body;
   };
   const { observer, inbox } = createTrustNotifications({ database: f.db, clock: f.clock,
-    ids: sequentialIdFactory("b"), reader: f.reader, readLanes: { read } });
+    ids: sequentialIdFactory("b"), reader: f.reader, readLanes: { model: { ...model, open } } });
   const expected: string[] = [];
   const published: string[] = [];
   const stopListening = inbox.onPublication(({ event }) => {
@@ -145,7 +148,7 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
     const first = gate(1);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     timer = startNotificationPolling(f.db, f.clock, observer);
-    await barrier.waitForStart();
+    await started.promise;
     const click = lanes.read(notificationScanClick, { runId: first }).then(reply => {
       order.push("click");
       expect(JSON.parse(reply.body)).toBe("present");
@@ -155,8 +158,9 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
       gate(seed);
       vi.advanceTimersByTime(1000);
     }
+    await click;
     expect(scans).toBe(1);
-    barrier.release();
+    release.resolve();
     await Promise.all([click, scansDone.promise, allPublished.promise]);
     await observer.stop();
     expect(scans).toBe(2);
@@ -166,7 +170,7 @@ it("coalesces sustained polling churn into one rerun, lets the queued click thro
     expect(track).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
   } finally {
-    barrier.release();
+    release.resolve();
     if (timer !== undefined) clearInterval(timer);
     vi.useRealTimers();
     list.mockRestore();

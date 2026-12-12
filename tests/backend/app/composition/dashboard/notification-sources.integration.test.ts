@@ -5,7 +5,7 @@ import { createNotificationCompositionTestWorld } from "../../../../support/help
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { createModelNotificationSourceReader, readNotificationSources, collectNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { createNotificationObserver, type NotificationObservation } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { RunRecord } from "../../../../../src/models/run/record.js";
@@ -121,17 +121,19 @@ describe("canonical notification producers", () => {
       expect(counter.queries()).toBe(1);
     } finally { counter.stop(); await f.close(); }
   });
-  it("reuses the lane scan after an unrelated commit and delivers an intervening publication in failure order", async () => {
+  it("reuses the candidate index after an unrelated commit and delivers an intervening publication in failure order", async () => {
     const f = await fixture();
     try {
       for (const seed of [1, 2, 3]) {
         f.clock.advanceWall(1000);
         failRun(f, seed, "REPEATED_TEST_FAILURE");
       }
-      const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation"],
+      const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"],
         entry: new URL("../../../../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
       try {
-        const read = createLaneNotificationSourceReader(lanes);
+        const model = lanes.model;
+        if (model === undefined) throw new Error("missing notification model");
+        const read = createModelNotificationSourceReader(model);
         const first = await read();
         expect(first.observations.map(item => item.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
 
@@ -154,33 +156,31 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
-  it("pages the scan source runs across a proved unrelated commit after a real page boundary", async () => {
+  it("tracks peer failures, publications and current receipt evidence at the committed sequence", async () => {
     const f = await fixture();
-    const counter = countSourcePageQueries();
+    const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
     try {
-      const now = f.clock.now().toISOString();
-      for (let seed = 1; seed <= 115; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
-      let elapsed = 0;
-      const scan = scanNotificationSources(f.db, true, { monotonicMs: () => elapsed += 8 });
-      const before = f.db.withAuthorityReadSnapshot(() => {
-        expect(scan.next().done).toBe(false);
-        return f.db.changes.capturedChangeKey();
-      });
-      for (let step = 0; step < 115 && counter.queries() < 2; step++) {
-        expect(f.db.withAuthorityReadSnapshot(() => scan.next()).done).toBe(false);
-      }
-      expect(counter.queries()).toBe(2);
-      f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
-        occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
-      const advance = () => f.db.withAuthorityReadSnapshot(() => {
-        expect(f.db.changes.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
-        return scan.next();
-      });
-      let next = advance();
-      while (!next.done) next = advance();
-      expect(next.value.observations.map(row => row.event)).toEqual(f.db.authority.runs.listPage({ offset: 0, limit: 1000 })
-        .map(run => ({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: "confirm" })));
-    } finally { counter.stop(); await f.close(); }
+      const model = lanes.model;
+      if (model === undefined) throw new Error("missing notification model");
+      const signal = AbortSignal.timeout(10_000);
+      await model.open("notifications", signal);
+      const current = async () => {
+        const seq = f.db.changes.capturedChangeKey().changeLogSeq;
+        await model.whenAt(seq, signal);
+        const view = model.body("notifications");
+        expect(view?.seq).toBe(seq);
+        return JSON.parse(view?.body ?? "null") as unknown;
+      };
+      failRun(f, 1, "REPEATED_TEST_FAILURE");
+      const [failure] = readNotificationSources(f.db).observations;
+      expect(await current()).toMatchObject({ sources: { observations: [failure] }, list: [] });
+      await f.inbox.publish(failure.event, failure.source);
+      expect(await current()).toMatchObject({ sources: { observations: [] }, list: [{ trigger: "failed" }] });
+      const { run } = seedPersonLookupExitRun(f.db);
+      expect(await current()).toMatchObject({ sources: { diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] } });
+      f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
+      expect(await current()).toMatchObject({ sources: { observations: [{ event: { kind: "verified-done" } }], diagnostics: [] } });
+    } finally { await lanes.close(); await f.close(); }
   });
   it("measures the G2-4 lane scenario after dashboard startup reads with a queued interactive read", async () => {
     const f = await fixture();
@@ -196,7 +196,8 @@ describe("canonical notification producers", () => {
       expect(report.counts).toEqual({ runs: 2, failures: 1, receipts: 1, publications: 1 });
       expect(report.samples).toHaveLength(1);
       const [sample] = report.samples;
-      expect(sample.order).toEqual(["click", "scan", "rerun"]);
+      expect(sample.observations).toBe(1);
+      expect(sample.diagnostics).toBe(0);
       expect(sample.startupMs).toBeGreaterThan(0);
       expect(sample.scanMs).toBeGreaterThan(0);
       expect(sample.clickMs).toBeGreaterThan(0);
@@ -397,15 +398,7 @@ function expectedFailureObservations(failures: FailureRecord[]): NotificationObs
   });
 }
 
-function readPagedScan(database: AuthorityDatabase) {
-  let elapsed = 0;
-  const scan = scanNotificationSources(database, true, { monotonicMs: () => elapsed += 8 });
-  let step = database.withAuthorityReadSnapshot(() => scan.next());
-  while (!step.done) step = database.withAuthorityReadSnapshot(() => scan.next());
-  return step.value;
-}
-
-it("pages ordered observations and diagnostics across run states and retained evidence", async () => {
+it("indexes ordered observations and diagnostics across run states and retained evidence", async () => {
   const f = await fixture();
   try {
     const now = f.clock.now().toISOString();
@@ -421,9 +414,9 @@ it("pages ordered observations and diagnostics across run states and retained ev
     const failures = expectedFailureObservations(canonical.flatMap(run => f.db.authority.failures.listByRun(run.envelope.runId)));
     expect(failures.map(row => row.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
     const ordered = () => [...canonical.flatMap(run => expectedRunObservations(f, run)), ...failures];
-    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
+    expect(readNotificationSources(f.db)).toEqual({ observations: ordered(), diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] });
     f.db.authority.evidenceReceipts.insert(receiptOf(done, 8));
-    expect(readPagedScan(f.db)).toEqual({ observations: ordered(), diagnostics: [] });
+    expect(readNotificationSources(f.db)).toEqual({ observations: ordered(), diagnostics: [] });
   } finally { await f.close(); }
 });
 
@@ -439,7 +432,7 @@ it("reads a retained failure after the same run is reopened, paused, and running
     const failedChild = f.children().find(child => child.completion?.kind === "failed");
     if (failure === undefined || failedChild === undefined) throw new Error("fixture needs a failed parent and child");
     const [expected] = expectedFailureObservations([failure]);
-    const observedFailure = () => readPagedScan(f.database).observations.filter(({ event }) => event.kind === "run-failed" && event.runId === runId);
+    const observedFailure = () => collectNotificationSources(f.database).observations.filter(({ event }) => event.kind === "run-failed" && event.runId === runId);
 
     f.control.failAccounting = false;
     expect(f.canonical.kernel.execute(f.runCommand("retry", failedChild)).state).toBe("applied");
