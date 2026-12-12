@@ -451,8 +451,6 @@
     "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1,
     "tests/backend/systems/sharepoint/driver/interpreter.test.ts": 1,
     "tests/backend/systems/ui-task-links.integration.test.ts": 1,
-    "tests/dashboard/app/dashboard-app.assistant-reply-links.test.ts": 1,
-    "tests/dashboard/app/dashboard-app.run-panel.test.ts": 2,
     "tests/fast-duo/src/relay-options.test.ts": 1,
     "tests/scripts/release/github.test.ts": 1,
     "tests/scripts/release/production-smoke.test.ts": 1,
