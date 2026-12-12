@@ -12,7 +12,7 @@ import {
   backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, heapAttribution, heapBreakdownList, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointTraceFile, RUN_DETAIL_READY } from "./dashboard-checkpoint-screens.js";
 import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROFILE_FILE } from "./dashboard-checkpoint-serve.js";
 import { withCheckpointStore } from "./dashboard-checkpoint-store.js";
 
@@ -22,23 +22,20 @@ function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<Check
   return launchInOrder(checkpointLaunchKinds(runs), kind => walkLaunch({ ...base, kind }));
 }
 
-const unseeded = (mode: CheckpointMode) => mode.kind === "copy" ? undefined : { screens: SEEDED_SKIPPED_SCREENS, note: NOT_SEEDED_NOTE };
-const measureOptions = (mode: CheckpointMode, shape: BackendShape) => {
-  const skipped = unseeded(mode);
-  return { ...skipped === undefined ? {} : { skipped }, ...mode.kind !== "copy" && shape === "bundle" ? { rssTargets: SEEDED_BUNDLE_RSS_TARGETS } : {} };
-};
+const measureOptions = (mode: CheckpointMode, shape: BackendShape) =>
+  mode.kind !== "copy" && shape === "bundle" ? { rssTargets: SEEDED_BUNDLE_RSS_TARGETS } : {};
 const runDetailReady = (mode: CheckpointMode) => RUN_DETAIL_READY[mode.kind === "copy" ? "copy" : "seeded"].endpoint;
 const runDetailLine = (mode: CheckpointMode) => `Run Detail with Logs reads end at the ${runDetailReady(mode)}; figures with a different endpoint are not comparable.`;
-const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
+const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0;
 
-function attribution(profiled: CheckpointLaunch, output: string, skipped: readonly string[]): string {
+function attribution(profiled: CheckpointLaunch, output: string): string {
   const checkout = process.cwd();
   const read = (file: string) => parseCpuProfile(JSON.parse(readFileSync(join(output, file), "utf8")));
   const backendProfile = read(CHECKPOINT_PROFILE_FILE);
   const backend = backendAttribution(profiled, backendProfile, checkout);
   const lanes = readdirSync(output).filter(file => CHECKPOINT_LANE_PROFILE.test(file)).sort().map(file => laneAttribution(profiled,
     { name: file.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""), profile: read(file) }, { backendStartUs: backendProfile.startUs, checkout }));
-  const browser = CHECKPOINT_SCREENS.filter(screen => !skipped.includes(screen)).map(screen => {
+  const browser = CHECKPOINT_SCREENS.map(screen => {
     const trace = z.object({ traceEvents: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(join(output, checkpointTraceFile(screen)), "utf8")));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
@@ -88,7 +85,7 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
     "", checkpointTable(result.measures)].join("\n");
   writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, runDetailReady: runDetailReady(mode), ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
-  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens ?? [])}`;
+  const summary = `${table}\n\n${attribution(result.profiled, output)}`;
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
   process.stdout.write(`${summary}\n`);
   process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);

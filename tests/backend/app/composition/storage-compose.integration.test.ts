@@ -255,7 +255,7 @@ afterEach(_afterEachFixture0);
     const commit = { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } };
     const initial = openAuthority({ path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "retained-restore-owner" }, CLOCK);
     try {
-      seedAtomicWriteOwner(initial, commit, p.authorityPath, undefined, snapshot);
+      seedAtomicWriteOwner(initial, commit, p.authorityPath, { snapshot });
       const run = initial.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);
       if (run === undefined) throw new Error("missing owner");
       createTimelineEmitter({ repository: initial.authority.timelineEvents, clock: CLOCK }).emit(

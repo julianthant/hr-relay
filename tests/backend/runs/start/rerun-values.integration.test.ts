@@ -206,7 +206,7 @@ describe("source-bound Rerun value read", () => {
       const repositories = { ...h.database.authority,
         runCheckpoints: { ...h.database.authority.runCheckpoints, listByItem: () => rows,
           listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => rows.filter(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt),
-          get: (workflowId: string, itemId: string, nodeId: string, attempt: number, generation: number) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
+          get: (...[workflowId, itemId, nodeId, attempt, generation]: Parameters<typeof h.database.authority.runCheckpoints.get>) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
       const refuses = (error: unknown) => error instanceof RerunRefusedError
         && error.code === (incompatible ? "schema-mismatch" : "invalid-value");
       assert.throws(() => previewRerunWarnings(repositories, h.descriptor, rerunSource), refuses);

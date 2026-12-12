@@ -272,7 +272,7 @@ export function createStorageRestoreTestWorld() {
       { stateRoot: paths.stateRoot, artifactRoot: join(paths.stateRoot, "artifacts") });
     const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
     const commit = { ...HISTORICAL_COMMIT, transaction: { ...HISTORICAL_COMMIT.transaction, configFingerprint: snapshot.fingerprint } };
-    seedAtomicWriteOwner(database, commit, paths.authorityPath, undefined, snapshot);
+    seedAtomicWriteOwner(database, commit, paths.authorityPath, { snapshot });
     const run=database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);assert.ok(run);
     const claimGeneration=run.claimGeneration;
     const fenced = fenceWriteFixture(database, {
