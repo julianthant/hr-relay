@@ -1,0 +1,208 @@
+import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
+import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
+import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
+import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
+import readXlsxFile from "read-excel-file/node";
+import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { expect } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
+import type { TraceFixtures } from "./employment-traces.js";
+
+export async function lookupPerson({ dashboard, seeded, page, failures }: TraceFixtures) {
+  const request = seededRequestOver(seeded.baseUrl);
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  await dashboard.open();
+  await dashboard.openWorkflow("Person Lookup");
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  const run = await seeded.scripted.drive(runId);
+  await expect(row).toContainText("Running");
+  expect(run.position).toMatchObject({ at: "step" });
+  let position = run.position;
+  while (position.at === "step") position = await run.advance();
+  expect(position).toMatchObject({ at: "settled", outcome: { state: "done" } });
+  await expect(row).toContainText("Done");
+  expect(seeded.scripted.writes()).toHaveLength(0);
+}
+
+const crmDocFiles = (directory: string): string[] => { try { return readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".zip")); } catch { return []; } };
+
+async function openHiddenRun(page: TraceFixtures["page"], baseUrl: string, day: string, runId: string): Promise<void> {
+  const url = new URL("/", baseUrl);
+  url.searchParams.set("day", day);
+  url.searchParams.set("run", runId);
+  await page.goto(url.toString());
+}
+
+export async function downloadDocuments({ dashboard, seeded, page, failures }: TraceFixtures) {
+  const request = seededRequestOver(seeded.baseUrl);
+  const status = async (runId: string) => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status;
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  const roster = seeded.scripted.rosterReference([[crmDocEmail("10000001"), "Legal", "Fixture"]]);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
+  await dashboard.expectRunOpen(runId);
+  const run = await seeded.scripted.drive(runId);
+  expect(run.position).toEqual({ at: "step", nodeId: "document-records" });
+  await expect.poll(() => status(runId), { message: "the held run is running" }).toBe("running");
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "document-pdfs" });
+  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toHaveLength(0);
+  expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "done" } });
+  await expect.poll(() => status(runId), { message: "the finished run is done" }).toBe("done");
+  await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
+  expect(seeded.scripted.writes()).toHaveLength(0);
+  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toEqual(["July 6/July 6.zip"]);
+}
+
+export async function failDownload({ dashboard, seeded, page, failures }: TraceFixtures) {
+  const request = seededRequestOver(seeded.baseUrl);
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  const roster = seeded.scripted.rosterReference([[crmDocEmail("10000002"), "Legal", "Fixture"]]);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
+  await dashboard.expectRunOpen(runId);
+  const run = await seeded.scripted.drive(runId);
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "document-pdfs" });
+  expect(await run.fail()).toMatchObject({ at: "settled" });
+  await expect(dashboard.runPanel.getByText("Failed", { exact: true }).first()).toBeVisible();
+  expect(seeded.scripted.writes()).toHaveLength(0);
+  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toHaveLength(0);
+}
+
+async function startEmergencyContact(seeded: SeededServer, failures: TraceFixtures["failures"], people: string) {
+  const request = seededRequestOver(seeded.baseUrl);
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  const submission = await seeded.scripted.submission(EMERGENCY_CONTACT_SCRIPT, people);
+  const runId = await startScriptedRun(request, SEEDED_NOW, people, seeded.scripted.ocrRosterReference(), EMERGENCY_CONTACT_SCRIPT, submission);
+  return { request, runId };
+}
+
+async function releaseEmergencyContact(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, runId: string) {
+  const parked = await seeded.scripted.drive(runId);
+  let position = parked.position;
+  while (position.at === "step") position = await parked.advance();
+  expect(position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });
+  expect(await request("/api/v1/commands", seeded.scripted.ocrApproval(runId))).toMatchObject({ state: "applied" });
+  return seeded.scripted.drive(runId);
+}
+
+export async function saveContacts({ dashboard, seeded, page, failures }: TraceFixtures) {
+  await dashboard.open();
+  await dashboard.openWorkflow("Emergency Contact");
+  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000,10800001");
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  await dashboard.openRun(runId);
+  const run = await releaseEmergencyContact(seeded, request, runId);
+  expect(seeded.scripted.writes()).toHaveLength(0);
+  const trail: string[] = [];
+  let position = run.position;
+  while (position.at === "step") {
+    trail.push(position.nodeId);
+    if (trail.length === 2) expect(seeded.scripted.writes(), "nothing is saved before the first person's Save step runs").toHaveLength(0);
+    position = await run.advance();
+  }
+  expect(trail).toEqual(Array.from({ length: 2 }, () => ["read-contacts", "contact-preview", "contact-preview", "contact-preview"]).flat());
+  expect(position).toMatchObject({ at: "settled", outcome: { state: "done", runId } });
+  await expect(row).toContainText("Done");
+  await expect(row).toContainText("2/2");
+  const writes = seeded.scripted.writes();
+  expect(writes.map(write => write.eid).sort()).toEqual(["10800000", "10800001"]);
+  expect(new Set(writes.map(write => write.runId)).size).toBe(2);
+  expect(writes.every(write => write.nodeId === "contact-preview" && write.runId !== runId)).toBe(true);
+  await dashboard.reloadRun(runId);
+  await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
+  expect(seeded.scripted.writes()).toEqual(writes);
+}
+
+export async function failContact({ dashboard, seeded, page, failures }: TraceFixtures) {
+  await dashboard.open();
+  await dashboard.openWorkflow("Emergency Contact");
+  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000");
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  const run = await releaseEmergencyContact(seeded, request, runId);
+  expect(run.position).toEqual({ at: "step", nodeId: "read-contacts" });
+  expect(await run.fail()).toMatchObject({ at: "settled" });
+  await expect(row).toContainText("0/1");
+  await expect(row).toContainText("Failed");
+  expect(seeded.scripted.writes()).toHaveLength(0);
+}
+
+export async function parkContactSave({ dashboard, seeded, page, failures }: TraceFixtures) {
+  await dashboard.open();
+  await dashboard.openWorkflow("Emergency Contact");
+  const { request, runId } = await startEmergencyContact(seeded, failures, "10800000");
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  await dashboard.openRun(runId);
+  const run = await releaseEmergencyContact(seeded, request, runId);
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "contact-preview" });
+  let parked = await run.parkWrite();
+  while (parked.at === "step") parked = await run.advance();
+  if (parked.at !== "settled" || parked.outcome.state !== "parked-write") throw new Error(`the Save did not park the run: ${JSON.stringify(parked)}`);
+  expect(seeded.scripted.writes()).toEqual([{ runId: parked.outcome.runId, nodeId: "contact-preview", eid: "10800000" }]);
+  await dashboard.reloadRun(runId);
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0/1");
+  expect(seeded.scripted.writes()).toHaveLength(1);
+}
+
+async function startI9ToReview(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, subject = "10000001,10000002"): Promise<string> {
+  const submission = await seeded.scripted.submission(I9_CHECK_START_SCRIPT, subject);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "", seeded.scripted.i9Reference(), I9_CHECK_START_SCRIPT, submission);
+  for (const _review of subject.split(",")) {
+    const parked = await seeded.scripted.drive(runId);
+    expect(parked.position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });
+  }
+  return runId;
+}
+
+export async function checkI9({ dashboard, seeded, page, failures }: TraceFixtures) {
+  const request = seededRequestOver(seeded.baseUrl);
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  await dashboard.open();
+  await dashboard.openWorkflow("I-9 Check");
+  const runId = await startI9ToReview(seeded, request);
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  await dashboard.openRun(runId);
+  expect(seeded.scripted.writes()).toHaveLength(0);
+
+  await seeded.scripted.approveOcrReviews(request, SEEDED_NOW, runId);
+  const run = await seeded.scripted.drive(runId);
+  expect(run.position).toEqual({ at: "step", nodeId: "identifier-match" });
+  await expect(row).toContainText("Running");
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "identifier-match" });
+  expect(seeded.scripted.writes()).toHaveLength(0);
+  expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "done" } });
+  await expect(row).toContainText("Done");
+  await expect(row).not.toContainText("Running");
+  expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "save-workbook", eid: "" }]);
+  const tracker = (await readXlsxFile(join(seeded.scripted.documentsDirectory(), "i9-check-tracker.xlsx"))).find(sheet => sheet.sheet === "I-9 Check");
+  expect(tracker?.data.slice(1).map(cells => [cells[0], cells[2], cells[5], cells[6]])).toEqual([
+    ["Example, Avery", "10000001", "Yes", "Keep"], ["Example, Blair", "10000002", "Yes", "Keep"]]);
+
+  await dashboard.reloadRun(runId);
+  await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
+  expect(seeded.scripted.writes()).toHaveLength(1);
+}
+
+export async function failI9({ dashboard, seeded, page, failures }: TraceFixtures) {
+  const request = seededRequestOver(seeded.baseUrl);
+  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
+  await dashboard.open();
+  await dashboard.openWorkflow("I-9 Check");
+  const runId = await startI9ToReview(seeded, request);
+  const row = page.locator(`[data-demo-row-id="${runId}"]`);
+  await expect(row).toBeVisible();
+  await seeded.scripted.approveOcrReviews(request, SEEDED_NOW, runId);
+  const run = await seeded.scripted.drive(runId);
+  expect(run.position).toEqual({ at: "step", nodeId: "identifier-match" });
+  expect(await run.fail()).toMatchObject({ at: "settled", outcome: { state: "failed", runId } });
+  await expect(row).toContainText("Failed");
+  await expect(row).not.toContainText("Running");
+  expect(seeded.scripted.writes()).toHaveLength(0);
+}
