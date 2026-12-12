@@ -29,6 +29,14 @@ export class AuthorityWriterBusyError extends Error {
   }
 }
 
+export class DashboardReadModelError extends Error {
+  readonly code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
+  constructor(cause?: unknown) {
+    super(ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, { cause });
+    this.name = "DashboardReadModelError";
+  }
+}
+
 export class AuthoritySnapshotChangedError extends Error {
   readonly code = "STORAGE_SNAPSHOT_CHANGED";
   constructor() {

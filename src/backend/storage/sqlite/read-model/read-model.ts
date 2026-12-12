@@ -1,4 +1,4 @@
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { DashboardReadModelError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
 
@@ -23,11 +23,6 @@ const runFacts = new WeakMap<ReadModel, string>();
 
 export function setRunViewFacts(model: ReadModel, facts: string): void {
   runFacts.set(model, facts);
-}
-
-const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
-function unavailable(cause?: unknown): Error {
-  return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
 }
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey };
@@ -60,9 +55,9 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   return new Promise((resolve, reject) => {
     let mine = Infinity;
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
-    const abort = () => { finish(); reject(unavailable(signal.reason)); };
+    const abort = () => { finish(); reject(new DashboardReadModelError(signal.reason)); };
     const settle = () => {
-      if (host.position.state === "degraded") { finish(); reject(unavailable()); return; }
+      if (host.position.state === "degraded") { finish(); reject(new DashboardReadModelError()); return; }
       const value = read(mine);
       if (value !== undefined) { finish(); resolve(value); }
     };
@@ -71,7 +66,7 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     host.pending.add(settle);
     signal.addEventListener("abort", abort, { once: true });
     try { mine = issue(host, request); settle(); }
-    catch (error) { finish(); reject(unavailable(error)); }
+    catch (error) { finish(); reject(new DashboardReadModelError(error)); }
   });
 }
 

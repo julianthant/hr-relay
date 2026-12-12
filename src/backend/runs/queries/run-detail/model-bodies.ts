@@ -1,3 +1,4 @@
+import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
 import { RunDetailWireSchema, type RunCaptureAvailabilityWire, type RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { ReadSupersededError } from "../../../storage/sqlite/dashboard-read-host.js";
 import { setRunViewFacts, type ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
@@ -35,6 +36,13 @@ export async function readModelSlot(slots: Map<string, AbortController>, slot: s
   }
 }
 
+const pendingModels = new WeakMap<AbortSignal, ReadModel>();
+
+export function modelDeadlineError(signal: AbortSignal, error?: unknown) {
+  if (error instanceof DashboardReadModelError) return error;
+  return pendingModels.get(signal)?.position().state === "rebuilding" ? new DashboardReadModelError() : undefined;
+}
+
 export async function openRunBodies(model: ReadModel | undefined, request: Request, facts: string, options: {
   signal: AbortSignal | undefined;
   unwrap: (body: string) => string | undefined;
@@ -48,6 +56,7 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   const targets = request.kind === "panels" ? request.targets : [request];
   const keys = targets.map((target): ViewKey => request.kind === "detail" ? `run-detail:${target.runId}` : `run-panel:${target.runId}`);
   setRunViewFacts(model, facts);
+  if (options.signal !== undefined) pendingModels.set(options.signal, model);
   try {
     const openView = model.open.bind(model);
     await Promise.all(keys.map(key => openView(key, signal)));
@@ -63,5 +72,8 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
       return { ...panel, detail: verifiedDetail(panel.detail, target) };
     });
     return JSON.stringify(request.kind === "panels" ? bodies : bodies[0]);
-  } finally { controller.abort(); }
+  } finally {
+    if (options.signal !== undefined) pendingModels.delete(options.signal);
+    controller.abort();
+  }
 }

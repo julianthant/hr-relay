@@ -1,3 +1,4 @@
+import { modelDeadlineError } from "../../../runs/queries/run-detail/model-bodies.js";
 import type { z } from "zod";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema, type DashboardStreamEnvelope, type RunPanel } from "../../../../models/dashboard/subscription.js";
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
@@ -181,10 +182,12 @@ export class StreamRunPanels {
       this.#afterRead(read);
     };
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
-    const timedOut = (): void => {
+    const timedOut = (error?: unknown): void => {
       if (read.settled) return;
       recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_READ_DEADLINE_EXCEEDED", phases: phases?.() });
-      finish(refusedRow(key, readFailed()), true);
+      const unavailable = modelDeadlineError(read.controller.signal, error);
+      const wire = unavailable === undefined ? readFailed() : describeRow(unavailable, runPanels.describeRefusal).wire;
+      finish(refusedRow(key, wire), true);
       read.controller.abort();
     };
     const begin = (): void => {
@@ -201,7 +204,7 @@ export class StreamRunPanels {
         (error: unknown) => {
           if (read.settled) return;
           if (late()) {
-            timedOut();
+            timedOut(error);
             return;
           }
           const refused = failure(error, "ROW_REFUSAL_UNDESCRIBED");
