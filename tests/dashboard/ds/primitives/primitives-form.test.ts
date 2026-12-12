@@ -4,7 +4,7 @@ import { createElement as createElement_m0,createElement as createElement_m1 } f
 import { renderToStaticMarkup as renderToStaticMarkup_m0,renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
 import { describe as describe_m0,describe as describe_m1,it as it_m0,it as it_m1 } from "vitest";
 import { Checkbox as Checkbox_m0 } from "../../../../src/dashboard/ds/primitives/primitives-toggles.js";
-import { Field as Field_m1 } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
+import { Field as Field_m1 } from "../../../../src/dashboard/ds/primitives/primitives-field.js";
 import { SecretField as SecretField_m1 } from "../../../../src/dashboard/ds/primitives/primitives-secret-field.js";
 
 

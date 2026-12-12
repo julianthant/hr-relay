@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type 
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import { formatDate, rangeCommittable, rangeInvalid, useSyncedRange, type DateValueFormat, type PartialYear, type TextDateFormat } from "./primitives-date-model.js";
-import { Input } from "./primitives-form.js";
+import { Input } from "./primitives-text-input.js";
 import { Popover, PopoverAnchor, PopoverContent } from "./primitives-overlay.js";
 
 function dateValue(value: string | undefined): CalendarDate | null {

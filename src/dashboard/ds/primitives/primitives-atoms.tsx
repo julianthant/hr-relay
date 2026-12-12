@@ -1,6 +1,5 @@
 import { type ReactNode } from "react";
 import { Kbd as HeroKbd, Separator as HeroSeparator, Spinner as HeroSpinner } from "@heroui/react";
-import { Root as RadixVisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { cn } from "../../lib/class-names.js";
 import { useSkeletonWait } from "./skeleton-wait-model.js";
 import { dsIcon, dsRadius, dsText } from "../theme/tokens.js";
@@ -72,8 +71,4 @@ export function Separator({
       )}
     />
   );
-}
-
-export function VisuallyHidden({ children }: { children: ReactNode }) {
-  return <RadixVisuallyHidden>{children}</RadixVisuallyHidden>;
 }

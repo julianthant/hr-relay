@@ -1,132 +1,83 @@
-import { useId, type HTMLAttributes, type ReactNode } from "react";
-import { TriangleAlert } from "lucide-react";
+import { Input as HeroInput } from "@heroui/react";
+import { useState, type ReactNode } from "react";
+import { Upload } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { dsIcon, dsText } from "../theme/tokens.js";
-import { FieldContext } from "./field-control-model.js";
+import { dsBorder, dsFocusWithin, dsIcon, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
-function FieldHeader({ label, inputId, required, hint }: {
-  label: ReactNode;
-  inputId: string;
-  required?: boolean;
-  hint?: ReactNode;
-}) {
-  return (
-    <div className="flex items-baseline gap-[var(--ds-space-base)]">
-      <label
-        htmlFor={inputId}
-        className={cn(
-          "ds-field-label",
-          dsText.meta,
-          "font-medium text-[color:var(--ds-fg-secondary)]",
-        )}
-      >
-        {label}
-        {required && (
-          <span aria-hidden className="ml-0.5 text-[color:var(--ds-danger)]">
-            *
-          </span>
-        )}
-        {required && <span className="sr-only"> (required)</span>}
-      </label>
-      {hint && (
-        <span className={cn(dsText.meta, "ml-auto text-[color:var(--ds-fg-faint)]")}>
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function FieldMessage({ error, description, errorId, descriptionId }: {
-  error?: string | null;
-  description?: ReactNode;
-  errorId?: string;
-  descriptionId?: string;
-}) {
-  if (error) {
-    return (
-      <p
-        id={errorId}
-        role="alert"
-        className={cn(
-          "ds-field-error",
-          dsText.meta,
-          "flex items-center gap-[var(--ds-space-tight)] text-[color:var(--ds-danger)]",
-        )}
-      >
-        <TriangleAlert aria-hidden className={dsIcon.sm} />
-        {error}
-      </p>
-    );
-  }
-  if (!description) return null;
-  return (
-    <p
-      id={descriptionId}
-      className={cn("ds-field-description", dsText.meta, "text-[color:var(--ds-fg-muted)]")}
-    >
-      {description}
-    </p>
-  );
-}
-
-export function Field({
+export function Dropzone({
   label,
-  description,
-  error,
-  required,
+  accept,
   hint,
-  disabled,
+  busy,
+  busyLabel = "Reading…",
+  onFile,
   className,
-  orientation = "vertical",
-  controlWidth = "standard",
-  children,
-  ...props
 }: {
   label: ReactNode;
-  description?: ReactNode;
-  error?: string | null;
-  required?: boolean;
+  accept?: string;
   hint?: ReactNode;
-  disabled?: boolean;
+  busy?: boolean;
+  busyLabel?: string;
+  onFile: (file: File) => void;
   className?: string;
-  orientation?: "vertical" | "horizontal";
-  controlWidth?: "standard" | "medium" | "wide";
-  children: ReactNode;
-} & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
-  const base = useId();
-  const inputId = `${base}-control`;
-  const descriptionId = description ? `${base}-description` : undefined;
-  const errorId = error ? `${base}-error` : undefined;
+}) {
+  const [depth, setDepth] = useState(0);
+  const over = depth > 0 && busy !== true;
 
-  const fieldHeader = <FieldHeader label={label} inputId={inputId} required={required} hint={hint} />;
-  const fieldMessage = (
-    <FieldMessage error={error} description={description} errorId={errorId} descriptionId={descriptionId} />
-  );
+  const take = (list: FileList | null): void => {
+    const file = list?.item(0);
+    if (file === null || file === undefined) return;
+    onFile(file);
+  };
 
   return (
-    <FieldContext.Provider
-      value={{ inputId, descriptionId, errorId, invalid: Boolean(error), disabled }}
-    >
-      {orientation === "horizontal" ? (
-        <div
-          {...props}
-          data-control-width={controlWidth}
-          className={cn("ds-body-row ds-field-layout-horizontal min-w-0", className)}
-        >
-          <div className="ds-field-copy">
-            {fieldHeader}
-            {fieldMessage}
-          </div>
-          <div className="ds-field-control-slot">{children}</div>
-        </div>
-      ) : (
-        <div {...props} className={cn("flex min-w-0 flex-col gap-[var(--ds-space-tight)]", className)}>
-          {fieldHeader}
-          {children}
-          {fieldMessage}
-        </div>
+    <label
+      onDragEnter={(event) => {
+        event.preventDefault();
+        setDepth((current) => current + 1);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={() => setDepth((current) => Math.max(0, current - 1))}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDepth(0);
+        if (busy === true) return;
+        take(event.dataTransfer.files);
+      }}
+      className={cn(
+        "flex flex-col items-center justify-center gap-[var(--ds-space-tight)]",
+        "border-dashed p-[var(--ds-space-section)] text-center",
+        dsBorder.base,
+        dsRadius.lg,
+        dsFocusWithin,
+        dsMotion.base,
+        over
+          ? "border-[color:var(--ds-accent)] bg-[color:var(--ds-accent-quiet)]"
+          : "bg-[color:var(--ds-recess-bg)] hover:border-[color:var(--ds-border-loud)]",
+        busy === true ? "cursor-progress opacity-70" : "cursor-pointer",
+        className,
       )}
-    </FieldContext.Provider>
+    >
+      <HeroInput
+        type="file"
+        accept={accept}
+        disabled={busy}
+        className="sr-only"
+        onChange={(event) => {
+          take(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }}
+      />
+      <Upload
+        aria-hidden
+        className={cn(dsIcon.lg, over ? "text-[color:var(--ds-accent)]" : "text-[color:var(--ds-fg-faint)]")}
+      />
+      <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>
+        {busy === true ? busyLabel : label}
+      </span>
+      {hint !== undefined && (
+        <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{hint}</span>
+      )}
+    </label>
   );
 }

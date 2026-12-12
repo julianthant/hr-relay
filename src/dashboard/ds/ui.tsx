@@ -32,6 +32,7 @@ export {
   BareButton,
   ButtonLink,
   IconButton,
+  VisuallyHidden,
 } from "./primitives/primitives-core.js";
 export { Badge, CountBadge } from "./primitives/primitives-badge.js";
 export { Chip } from "./primitives/primitives-chip.js";
@@ -41,7 +42,6 @@ export {
   DelayedSpinner,
   Skeleton,
   Separator,
-  VisuallyHidden,
 } from "./primitives/primitives-atoms.js";
 export { SKELETON_WAIT_MS, useSkeletonWait } from "./primitives/skeleton-wait-model.js";
 export { NavRow } from "./primitives/nav-row.js";
@@ -113,7 +113,7 @@ export {
   CompareCard,
 } from "./primitives/primitives-panel.js";
 
-export { Field } from "./primitives/primitives-form.js";
+export { Field } from "./primitives/primitives-field.js";
 export { useFieldControl } from "./primitives/field-control-model.js";
 export { Input, Textarea, SearchInput, UnitField } from "./primitives/primitives-text-input.js";
 export type { UnitFieldProps } from "./primitives/primitives-text-input.js";
@@ -122,7 +122,7 @@ export type { SecretFieldProps } from "./primitives/primitives-secret-field.js";
 export { Select } from "./primitives/primitives-select.js";
 export { Checkbox, RadioGroup, Switch } from "./primitives/primitives-toggles.js";
 export { PathControl, ValueField, LockedValue } from "./primitives/primitives-value.js";
-export { Dropzone } from "./primitives/primitives-dropzone.js";
+export { Dropzone } from "./primitives/primitives-form.js";
 
 export { DateInput, DateInput as DatePicker, DateRangeInput } from "./primitives/primitives-date.js";
 export { Calendar, RangeCalendar } from "./primitives/primitives-calendar.js";

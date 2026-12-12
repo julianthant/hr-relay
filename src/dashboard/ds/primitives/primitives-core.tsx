@@ -4,6 +4,7 @@ import {
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
+import { Root as RadixVisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
@@ -112,3 +113,7 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
     );
   },
 );
+
+export function VisuallyHidden({ children }: { children: ReactNode }) {
+  return <RadixVisuallyHidden>{children}</RadixVisuallyHidden>;
+}
