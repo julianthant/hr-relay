@@ -960,7 +960,7 @@
       "paths": [
         "src/backend/systems/crm/driver/hire-operation.ts",
         "src/backend/systems/crm/driver/idocs-operation.ts",
-        "src/backend/systems/crm/driver/interpreter.ts",
+        "src/backend/systems/crm/driver/onboarding-page.ts",
         "src/backend/systems/crm/session.ts",
         "src/models/config/schema.ts",
         "src/models/systems/crm/read-hire-data.ts",
@@ -1034,7 +1034,7 @@
       "sha256": "f41e752925e9f6c20127ba4805aba05fb528cc4716bba968397c72f8f5961aaf",
       "paths": [
         "src/backend/systems/kuali/driver/document-page.ts",
-        "src/backend/systems/kuali/driver/fake.ts",
+        "src/backend/systems/kuali/driver/fake-separation.ts",
         "src/backend/systems/kuali/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
@@ -1084,7 +1084,7 @@
         "src/backend/profiles/profile-onboarding.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "src/backend/storage/sqlite/profile-local-databases.ts",
-        "src/backend/systems/browser-shared/ucsd-sso.ts",
+        "src/backend/systems/browser-shared/ucsd-sso-form.ts",
         "src/backend/systems/sharepoint/driver/interpreter.ts"
       ]
     },
@@ -1189,6 +1189,7 @@
       "paths": [
         "src/backend/runtime/browser/onboarding-duo-portal.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
+        "src/backend/systems/browser-shared/ucsd-sso-form.ts",
         "src/backend/systems/browser-shared/ucsd-sso-guard.ts",
         "src/backend/systems/browser-shared/ucsd-sso.ts",
         "src/backend/systems/crm/session.ts",
