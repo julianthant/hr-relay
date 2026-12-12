@@ -14,7 +14,7 @@ import { createMountedRerunWorld } from "./mounted-rerun-world.js";
 import { protectedSecretSource } from "../protected-secret-source.js";
 import { launchHarness } from "../../fixtures/run-launch-fixtures.js";
 
-export type ReadinessWorkflow = "person-lookup" | "separations";
+type ReadinessWorkflow = "person-lookup" | "separations";
 
 function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], profileFixture: Parameters<typeof launchHarness>[3]) {
   async function setup(workflowId: ReadinessWorkflow) {

@@ -26,6 +26,10 @@ export type CredentialSourceRetentionCase = "readonly-native-close" | "worker-na
   | "browser-root-native-success" | "browser-root-busy" | "browser-root-close-unproved" | "browser-root-stage-close" | "browser-root-observed-publication" | "browser-root-rm-refusal";
 const retainedChildren = new Set<object>();
 
+function killIfRunning(child: ReturnType<typeof fork>) {
+  if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
+}
+
 function setupNonceFor(scenario: CredentialSourceRetentionCase) {
   const stoppedUpgrade = scenario.startsWith("stopped-upgrade-");
   return stoppedUpgrade || scenario === "worker-native-open" || scenario === "setup-protected-close" || scenario.startsWith("startup-upgrade-") || scenario.startsWith("browser-root-") ? randomUUID() : undefined;
@@ -53,7 +57,7 @@ export async function runCredentialSourceRetentionCase(scenario: CredentialSourc
     assert.equal(child.exitCode, null); assert.equal(child.signalCode, null);
   } catch (error) { primary = error; }
   try {
-    if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
+    killIfRunning(child);
     await closed;
     assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
     await events.return?.();
@@ -130,7 +134,7 @@ export async function runCredentialPublicationCrashCase(boundary: "before" | "af
     verifyPublication({ path, store, input, boundary, before, profile, revision });
   } catch (error) { primary = error; }
   try {
-    if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
+    killIfRunning(child);
     await closed;
     assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
     await events.return?.();
@@ -160,7 +164,7 @@ async function logoutStage(context: LogoutStage, scenario: string, crash: boolea
     await logoutProof({ events, closed, scenario, crash, child, ownedSnapshots });
   } catch (error) { primary = error; }
   try {
-    if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
+    killIfRunning(child);
     await closed; context.childClosureProved = true; await events.return?.(); assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
   } catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary, error], "logout-child-kernel-closure-unproved", { cause: error }); }
   if (primary !== undefined) {
@@ -264,7 +268,7 @@ async function browserStage(context: {
     }
   } catch (error) { primary = error; }
   try {
-    if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
+    killIfRunning(child);
     const observed = await closed; context.childClosureProved = true;
     outcome = z.tuple([z.null(), z.literal("SIGKILL")]).parse(observed);
     assert.equal(child.connected, false); assert.equal(stderrBytes, 0); await events.return?.();

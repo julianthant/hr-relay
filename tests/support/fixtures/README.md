@@ -115,6 +115,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
 | `helpers/admission-fixture.ts` | admission fixture |
 | `helpers/credential-keychain-fake.ts` | process-local fake keychain and child custody snapshots |
+| `helpers/credential-retention-proof.ts` | validates child proof messages and selects logout scenarios |
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
@@ -154,6 +155,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dashboard/profiles/fixture-notifications-setup.ts` | fixture notifications profile setup |
 | `helpers/dashboard/profiles/fixture-profile-setup.ts` | fixture profile profile setup |
 | `helpers/dashboard/profiles/fixture-queue-routes-setup.ts` | fixture queue routes profile setup |
+| `helpers/dashboard/profiles/fixture-queue-seeds.ts` | queue rows and worker cards for dashboard profiles |
 | `helpers/dashboard/profiles/fixture-queue-setup.ts` | fixture queue profile setup |
 | `helpers/dashboard/profiles/fixture-run-captures-setup.ts` | fixture run captures profile setup |
 | `helpers/dashboard/profiles/fixture-settings-routes-setup.ts` | fixture settings routes profile setup |

@@ -52,7 +52,7 @@ function fixtureTransport(clock: ReturnType<typeof manualClock>, keys: ReturnTyp
     if (url.endsWith("/responses")) return responseFor(init);
     throw new Error("Unexpected synthetic URL");
   };
-  return { transport, calls, setNonce(value: string) { nonce = value; },
+  return { transport, calls, setNonce: (value: string) => { nonce = value; },
     setClaims(patch: { [key: string]: unknown }) { claimsPatch = patch; },
     setModels(value: unknown) { models = value; }, setModelsHook(hook: (init?: RequestInit) => Promise<Response>) { modelsHook = hook; },
     setScopes(scopes: string) { grantedScopes = scopes; }, setSse(value: string) { sse = value; },
