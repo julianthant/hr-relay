@@ -62,7 +62,7 @@ if (process.argv[2] === "worker") {
   const intent = accounting === undefined ? WRITE_INTENT_ATTEMPTING : { ...WRITE_INTENT_ATTEMPTING, bindingProof: proof, bindingProofDigest };
   const attempt = accounting === undefined ? WRITE_ATTEMPT : { ...WRITE_ATTEMPT, bindingProof: proof, bindingProofDigest };
   database.authority.commands.insert(COMMAND_FIXTURES[0]);
-  seedAtomicWriteOwner(database, commit, authorityPath, 1, snapshot);
+  seedAtomicWriteOwner(database, commit, authorityPath, { preferredPoolIndex: 1, snapshot });
   if (accounting !== undefined) {
     const queued = database.authority.runs.get(intent.runId); assert.ok(queued);
     assert.equal(queued.lifecycle.state, "claimed");
