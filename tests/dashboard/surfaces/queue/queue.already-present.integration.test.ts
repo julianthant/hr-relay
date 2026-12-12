@@ -19,7 +19,7 @@ function memberCellText(saveLabel: string): string {
     filing: { state: "filed", saveLabel, current } }] } });
   const markup = renderToStaticMarkup(createElement(QueuePanel, {
     surfaces: [surface], state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined },
-    workflowLabelOf: () => "Emergency Contact", panelLabel: "Emergency Contact", day: FIXTURE_DAY,
+    workflowLabelOf: () => "Emergency Contact", panel: { panelLabel: "Emergency Contact", day: FIXTURE_DAY },
   }));
   const cell = /<tr[^>]*data-queue-record-id[^>]*>.*?<\/tr>/su.exec(markup)?.[0] ?? "";
   return cell.replace(/<[^>]+>/gu, " ").replace(/\s+/gu, " ");
