@@ -5,13 +5,14 @@ import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.
 import { duoSummary, useServedDuoSetup, useWaitStage, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useCloseReenrol, useConfirmation, useReopen } from "./onboarding-setup-model.js";
 import { AppLockup } from "./app-lockup.js";
+import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
 import "./onboarding-setup.css";
 
 const methods = [["key", "Security key", "Use a security key or passkey with Duo."]] as const;
 const statusLabels = { idle: "Not started", pending: "Waiting for Duo", complete: "Added", unknown: "Not confirmed", unavailable: "Unavailable" } as const;
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
-type Draft = ServedOnboardingPort extends { onboarding: infer Value } ? Value : never;
+type Draft = ProfileOnboardingState | undefined;
 type SetupBrowser = NonNullable<Draft>["browser"];
 type Method = typeof methods[number][0];
 

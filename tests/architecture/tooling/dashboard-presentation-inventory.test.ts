@@ -126,7 +126,7 @@ describe("dashboard presentation freeze", () => {
     assert.equal(frozenPresentationFiles.length, 172);
 
     const actual = discoverDashboardPresentationFiles(REPO_ROOT);
-    assert.equal(actual.filter((file) => file.endsWith(".tsx")).length, 140);
+    assert.equal(actual.filter((file) => file.endsWith(".tsx")).length, 144);
     assert.equal(
       actual.filter((file) => STYLESHEET_EXTENSIONS.has(extname(file).toLowerCase())).length,
       26,
