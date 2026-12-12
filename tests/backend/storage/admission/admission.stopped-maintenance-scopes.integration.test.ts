@@ -456,39 +456,43 @@ function observeDocumentRead<T>(path: string, read: () => T): T {
   } finally { parse.mockRestore(); }
 }
 
+async function checkStoppedInventory(stopped: RuntimeAdmission, fixture: Awaited<ReturnType<typeof createHistoricalIncompleteProfileFixture>>) {
+  const operation = stopped.machine.maintenanceOperation();
+  const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
+  try {
+    const claim = observeDocumentRead(fixture.registryPath, () => control.profileInventory(fixture.profileId));
+    await control.prepareBrowserInventory(false, browserProbe);
+    const path = join(fixture.workspace, ".tracker", "control", "profile-control-upgrade.json");
+    const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
+    try {
+      const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
+      const plan = observeDocumentRead(path, () => source.browserPlan());
+      assert.ok(plan);
+      assert.equal(plan.installationId, source.binding.installationId);
+      assert.deepEqual(plan.roots, []);
+      const next = { ...plan, revision: plan.revision + 1 };
+      assert.throws(() => source.publishBrowserPlan(plan, plan), /profile-control-upgrade-browser-plan-changed/u);
+      observeDocumentRead(path, () => source.publishBrowserPlan(plan, next));
+      assert.deepEqual(source.browserPlan(), next);
+      assert.throws(() => source.publishBrowserPlan(plan, next), /profile-control-upgrade-browser-plan-changed/u);
+      observeDocumentRead(path, () => source.revalidateSource());
+      observeDocumentRead(path, () => control.profileInventory(fixture.profileId));
+      const original = readFileSync(path);
+      try {
+        writeFileSync(path, "{}");
+        assert.throws(() => source.browserPlan(), /profile-control-upgrade-pending-conversion-unsupported/u);
+      } finally { writeFileSync(path, original); }
+    } finally { inventory.release(); }
+  } finally { releaseStoppedMachineControlUpgrade(control, operation, false, { admission: stopped }); }
+}
+
 it("uses one registry or receipt per stopped inventory check and rejects later damage", async () => {
   const fixture = await createHistoricalIncompleteProfileFixture();
   try {
     writeStoppedProfileControlPredecessor(fixture, 1);
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
     try {
-      const operation = stopped.machine.maintenanceOperation();
-      const control = stopped.machine.beginStoppedMachineControlUpgrade(operation);
-      try {
-        const claim = observeDocumentRead(fixture.registryPath, () => control.profileInventory(fixture.profileId));
-        await control.prepareBrowserInventory(false, browserProbe);
-        const path = join(fixture.workspace, ".tracker", "control", "profile-control-upgrade.json");
-        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
-        try {
-          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
-          const plan = observeDocumentRead(path, () => source.browserPlan());
-          assert.ok(plan);
-          assert.equal(plan.installationId, source.binding.installationId);
-          assert.deepEqual(plan.roots, []);
-          const next = { ...plan, revision: plan.revision + 1 };
-          assert.throws(() => source.publishBrowserPlan(plan, plan), /profile-control-upgrade-browser-plan-changed/u);
-          observeDocumentRead(path, () => source.publishBrowserPlan(plan, next));
-          assert.deepEqual(source.browserPlan(), next);
-          assert.throws(() => source.publishBrowserPlan(plan, next), /profile-control-upgrade-browser-plan-changed/u);
-          observeDocumentRead(path, () => source.revalidateSource());
-          observeDocumentRead(path, () => control.profileInventory(fixture.profileId));
-          const original = readFileSync(path);
-          try {
-            writeFileSync(path, "{}");
-            assert.throws(() => source.browserPlan(), /profile-control-upgrade-pending-conversion-unsupported/u);
-          } finally { writeFileSync(path, original); }
-        } finally { inventory.release(); }
-      } finally { releaseStoppedMachineControlUpgrade(control, operation, false, { admission: stopped }); }
+      await checkStoppedInventory(stopped, fixture);
     } finally { stopped.release(); }
   } finally { await fixture.close(); }
 });
