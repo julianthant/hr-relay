@@ -156,6 +156,14 @@ describe("loosened assertions", () => {
     },
   );
 
+  it("reports only unused rulings for files in the diff even when no assertions changed", () => {
+    const entry = { path: testFile, title: testTitle, line: countAssertion, ruling: rulingUrl };
+    const ledgerText = JSON.stringify([entry, { ...entry, path: "tests/backend/other.test.ts" }]);
+    expect(applyRulingLedger([], ledgerText, new Set([testFile]))).toEqual([
+      `Unused assertion ruling for ${testFile} [${testTitle}] ${countAssertion} (${rulingUrl})`,
+    ]);
+  });
+
   it("rejects an unused ruling for a different line", () => {
     const ledgerText = JSON.stringify([{ path: testFile, title: testTitle, line: exactAssertion, ruling: rulingUrl }]);
     expect(applyRulingLedger([removed], ledgerText)).toEqual([
