@@ -476,6 +476,12 @@ launcher and child with synthetic workspaces. A matching closure receipt release
 copy even when a timing gate fails. A started child without proof of closure keeps its copy
 for [manual verification](../../scripts/bench/README.md).
 
+The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
+pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
+publish. The command executor publishes only the current day request, even when an older
+unslotted readback succeeds last. An unchanged authority reuses
+the successful heartbeat retry. The stale-key control must repeat the walk and fail the reuse check.
+
 The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
 restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
 Read deadlines abort the underlying request.
@@ -484,9 +490,14 @@ Read deadlines abort the underlying request.
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
 shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
-`// @vitest-environment <name>` directive. A kept comment
-must match the approved path and exact text in
+`// @vitest-environment <name>` directive. Leave directives out of
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+Each exception needs the repository `path`, exact one-line comment `text` including delimiters,
+an HTTPS `source` URL for the fact and the Relay issue-comment URL for the operator `ruling`.
+The guard checks new and retained entries, including unchanged files. Each entry must be unique
+and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
+verify the linked evidence and approval. CI checks URL format offline.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title
@@ -543,7 +554,7 @@ half of `docs:check`. Documents were naming scripts, pages and files that did no
 and fails on:
 
 - `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
-  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+  placeholder such as `npm run test:<suite>` matches any script with that prefix.
 - a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
 - a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
   or a file with a known extension. In a table's first column it resolves from the repository root, from the section's

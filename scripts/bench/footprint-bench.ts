@@ -18,7 +18,7 @@ const usage = `npm run web:build
 node --import tsx scripts/bench/footprint-bench.ts [--built]
 --built builds the backend and starts the bundled dashboard entry with plain node; without it the backend runs from source through tsx.
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
-(prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
+(prepared with npm run profile -- development). Runs three fresh copies. Opens one dashboard window
 per trial on the day of the recorded Logs run: idle 120 s, read Queue, Logs, Search and
 Settings, then idle five minutes.
 The idle checkpoint records the private-charge spread by role over the preceding 30 s.

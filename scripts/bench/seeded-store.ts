@@ -169,8 +169,12 @@ async function selectSeededProfile(compose: ComposeProfileRuntime, admission: St
   try {
     const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
     assert(selected.state === "active", "seeded-store-sign-in-failed");
-    owner.storage.selectedContext(selected.token);
-    if (signinDirectory !== undefined) setSeededSignin({ directory: signinDirectory, machineRoot: admission.stateRoot, profileId: selected.profileId });
+    const context = owner.storage.selectedContext(selected.token);
+    if (signinDirectory !== undefined) {
+      const { seedOcrReview } = await import("./seeded-store-ocr.js");
+      await seedOcrReview(context);
+      setSeededSignin({ directory: signinDirectory, machineRoot: admission.stateRoot, profileId: selected.profileId });
+    }
   } finally { await owner.logout.close(); }
 }
 

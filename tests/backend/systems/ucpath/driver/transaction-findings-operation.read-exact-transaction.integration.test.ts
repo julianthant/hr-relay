@@ -25,8 +25,8 @@ it.each([
 ] as const)("reports %s from the exact detail and only opens that transaction", async (status, state) => {
   const events: string[] = [];
   const ids = [otherTransaction, transactionNumber];
-  const page = singleResultAutoDrillPage(transactionNumber, 0, undefined, "row", "none", ids, undefined, undefined, {
-    events,
+  const page = singleResultAutoDrillPage({
+    transactionId: transactionNumber, receiptCount: 0, coPresent: "row", resultRowTexts: ids, events,
     detailFacts: { [transactionNumber]: { approvalStatus: status, action: "TER", startDate: "07/01/2026", displayedName: "Person, Deterministic" } },
   });
 
@@ -37,7 +37,7 @@ it.each([
 
 it("reports not found when the complete current list lacks the requested transaction", async () => {
   const events: string[] = [];
-  const page = singleResultAutoDrillPage(otherTransaction, 0, undefined, "row", "none", undefined, undefined, undefined, { events });
+  const page = singleResultAutoDrillPage({ transactionId: otherTransaction, receiptCount: 0, coPresent: "row", events });
 
   assert.deepEqual(await readExactTransactionOnPage(assertCurrent, page, { emplId, transactionNumber }),
     { state: "transaction-not-found" });
@@ -51,13 +51,15 @@ it.each([
   ["a search that never settles", /search rendered neither a result row/u, "captured"],
   ["a capped result list without the transaction", /300-row cap/u, "not-attempted"],
 ] as const)("logs the reason for %s", async (scenario, reason, diagnosticState) => {
-  const wrongEmployee = singleResultAutoDrillPage(transactionNumber, 0, undefined, "row", "none", undefined, undefined, undefined,
-    { rowEid: "10000001" });
-  const wrongDetail = singleResultAutoDrillPage(transactionNumber, 0, otherTransaction, "row");
-  const badStatus = singleResultAutoDrillPage(transactionNumber, 0, undefined, "row", "none", undefined, undefined, undefined, {
+  const wrongEmployee = singleResultAutoDrillPage({ transactionId: transactionNumber, receiptCount: 0, coPresent: "row", rowEid: "10000001" });
+  const wrongDetail = singleResultAutoDrillPage({ transactionId: transactionNumber, receiptCount: 0, rereadTransactionId: otherTransaction, coPresent: "row" });
+  const badStatus = singleResultAutoDrillPage({
+    transactionId: transactionNumber,
+    receiptCount: 0,
+    coPresent: "row",
     detailFacts: { [transactionNumber]: { approvalStatus: "Portal-only status value", action: "TER", startDate: "07/01/2026", displayedName: "Person, Deterministic" } },
   });
-  const settlementTimeout = singleResultAutoDrillPage(transactionNumber, 0);
+  const settlementTimeout = singleResultAutoDrillPage({ transactionId: transactionNumber, receiptCount: 0 });
   const settlementDiagnostic = {
     state: "captured", banner: "absent", oldRowCount: 0, route: "ss-smart-hr-search",
     iframeCount: 0, errorRegionCount: 0, searchVisible: true, searchEnabled: true,
@@ -68,7 +70,7 @@ it.each([
     "a detail for another transaction": wrongDetail,
     "an unsupported approval status": badStatus,
     "a search that never settles": Object.assign(settlementTimeout, { evaluate: async () => settlementDiagnostic }),
-    "a capped result list without the transaction": singleResultAutoDrillPage(otherTransaction, 0, undefined, "row", "none", cappedIds),
+    "a capped result list without the transaction": singleResultAutoDrillPage({ transactionId: otherTransaction, receiptCount: 0, coPresent: "row", resultRowTexts: cappedIds }),
   };
   const driver = createUcpathPersonOrgDriver(assertCurrent, pages[scenario]);
   const input = { emplId, transactionNumber };
