@@ -38,8 +38,7 @@ function fixture() {
 }
 function runCommand(root: string, base: string, head: string) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, base, head], {
-    cwd: root, encoding: "utf8",
-  });
+    cwd: root, encoding: "utf8" });
 }
 describe("red-on-base plan", () => {
   it("lists new and changed declarations and preserves parameterized titles", () => {
@@ -49,13 +48,10 @@ describe("red-on-base plan", () => {
     write(changedFile, redOnBaseCases.after);
     write(newFile, redOnBaseCases.newCase);
     const head = commit();
-    const expected = {
-      run: [
-        { file: changedFile, cases: ["changed", "variant %i", "added"] },
-        { file: newFile, cases: ["new file"] },
-      ],
-      excluded: [],
-    };
+    const expected = { run: [
+      { file: changedFile, cases: ["changed", "variant %i", "added"] },
+      { file: newFile, cases: ["new file"] },
+    ], excluded: [] };
     expect(planRedOnBase(root, base, head)).toEqual(expected);
     const result = runCommand(root, base, head);
     expect(result.status, result.stderr).toBe(0);
@@ -124,10 +120,11 @@ describe("red-on-base plan", () => {
     expect(result.stderr).toContain(newFile);
   });
 });
-const withMissingResult = (cases: string) => `import { existsSync, writeFileSync } from "node:fs";
+const withMissingResult = (cases: string, sibling = "") => `import { existsSync, writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
 ${cases}
 if (!existsSync(".collected")) it("covered", () => expect(1).toBe(2));
+${sibling}
 writeFileSync(".collected", "yes");`;
 function workflowFixture() {
   const repo = fixture();
@@ -154,6 +151,12 @@ function runProof(root: string) {
       GITHUB_STEP_SUMMARY: summary },
   });
   return { annotations: result.stdout.split("\n").filter(line => line.startsWith("::error")), status: result.status, stderr: result.stderr, summary: readFileSync(summary, "utf8") };
+}
+function proveFile(source: string, file = newFile) {
+  const repo = workflowFixture();
+  repo.write(file, source);
+  repo.commit();
+  return runProof(repo.root);
 }
 describe("red-on-base workflow proof", () => {
   it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
@@ -211,6 +214,18 @@ describe("red-on-base workflow proof", () => {
       `"${unmatched}": not collected by any Vitest project`, "~~~", "",
     ].join("\n"));
   });
+  it("rejects an unchanged failing sibling that inherits the missing case ID", () => {
+    const repo = workflowFixture();
+    const sibling = 'it("sibling", () => expect(1).toBe(2));';
+    repo.write(newFile, sibling);
+    repo.git("update-ref", "refs/remotes/origin/development", repo.commit());
+    repo.write(newFile, withMissingResult("", sibling));
+    repo.commit();
+    const result = runProof(repo.root);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.summary).toContain('"covered": pending');
+    expect(result.stderr).toContain("Missing base result for");
+  });
   it("emits no errors for a red case and an excepted passing case", () => {
     const repo = workflowFixture();
     repo.write(newFile, withMissingResult('it("red", () => expect(1).toBe(2)); it("green", () => expect(1).toBe(1));'));
@@ -222,14 +237,9 @@ describe("red-on-base workflow proof", () => {
     expect(result.annotations).toEqual([]);
   });
   it("matches a dynamic parameterized declaration and requires every row to fail", () => {
-    const repo = workflowFixture();
-    repo.write(newFile, [
-      'import { expect, it } from "vitest";',
-      'const title = "a row %i";',
-      'it.each([[1], [2]])(title, n => expect(n).toBe(1));',
-    ].join("\n"));
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile(`import { expect, it } from "vitest";
+      const title = "a row %i";
+      it.each([[1], [2]])(title, n => expect(n).toBe(1));`);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain('"title": passed, failed');
   });
@@ -266,60 +276,54 @@ describe("red-on-base workflow proof", () => {
     { hook: "afterEach", callback: "expect(1).toBe(1)" },
     { hook: "afterEach", callback: "expect(1).toBe(2)" },
   ])("rejects a failing $hook with callback $callback and names the hook", ({ hook, callback }) => {
-    const repo = workflowFixture();
-    repo.write(newFile, [
-      'import { expect, it, beforeEach, afterEach } from "vitest";',
-      `${hook}(() => { throw new Error("hook failed"); });`,
-      `it("hooked", () => { ${callback}; });`,
-    ].join("\n"));
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile(`import { expect, it, beforeEach, afterEach } from "vitest";
+      ${hook}(() => { throw new Error("hook failed"); });
+      it("hooked", () => { ${callback}; });`);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain(`hook-failed (${hook})`);
   });
-  function checkHook(phase: string) {
+  function checkHook(phase: string, ran = phase !== "beforeEach", throws = true) {
     const repo = workflowFixture();
-    const marker = JSON.stringify(join(repo.root, ".ran"));
-    repo.write(newFile, `import { describe, it, beforeEach, afterAll } from "vitest";
+    const marker = join(repo.root, ".ran");
+    const hook = ["beforeEach", "afterAll"].includes(phase) ? phase + "(fail)" : phase;
+    repo.write(newFile, `import { describe, it, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
       import { writeFileSync } from "node:fs";
       describe("nested", () => {
-        ${phase === "callback" ? "" : phase + '(() => { throw new Error("broken hook"); });'}
-        it("proof", () => { writeFileSync(${marker}, "ran"); throw new Error("callback red"); });
+        const fail = () => { throw new Error("broken hook"); };
+        ${phase === "callback" ? "" : hook};
+        it("proof", () => { writeFileSync(${JSON.stringify(marker)}, "ran"); if (${throws}) throw new Error("callback red"); });
       });`);
     repo.commit();
     const result = runProof(repo.root);
-    expect(existsSync(join(repo.root, ".ran"))).toBe(phase !== "beforeEach");
+    expect(existsSync(marker)).toBe(ran);
     expect(result.status, result.stderr).toBe(phase === "callback" ? 0 : 1);
-    expect(result.summary).toContain(phase === "callback" ? '"proof": failed' : `hook-failed (${phase})`);
+    const failure = hook === phase ? "hook-failed" : `hook-failed (${phase})`;
+    expect(result.summary).toContain(phase === "callback" ? '"proof": failed' : failure);
   }
+  it.each([
+    ["beforeEach(() => fail)", true, false],
+    ["beforeEach(() => fail)", true, true],
+    ["beforeEach(() => { onTestFinished(fail); })", true, false],
+    ["aroundEach(fail)", false, false],
+    ["aroundEach(async run => { await run(); fail(); })", true, false],
+  ] as const)("refuses %s (ran=%s, throws=%s)", checkHook);
   it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", checkHook);
   it("rejects a nested afterAll failure alongside a red callback", () => checkHook("afterAll"));
   it("counts a file that cannot import on the base as red with collect-failed", () => {
-    const repo = workflowFixture();
-    repo.write(newFile, [
-      'import { expect, it } from "vitest";',
-      'import { missing } from "../missing-module.js";',
-      'it("needs new code", () => expect(missing).toBe(1));',
-    ].join("\n"));
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile(`import { expect, it } from "vitest";
+      import { missing } from "../missing-module.js";
+      it("needs new code", () => expect(missing).toBe(1));`);
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain('"needs new code": collect-failed:');
     expect(result.summary).toContain("missing-module");
   });
   it("fails the job for a planned skipped case and names the reason", () => {
-    const repo = workflowFixture();
-    repo.write(newFile, 'import { expect, it } from "vitest"; it.skip("parked", () => expect(1).toBe(2));');
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile('import { expect, it } from "vitest"; it.skip("parked", () => expect(1).toBe(2));');
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain('"parked": skipped');
   });
   it("fails a changed test file that no Vitest project collects and names the reason", () => {
-    const repo = workflowFixture();
-    repo.write(uncollectedFile, 'import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(2));');
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile('import { expect, it } from "vitest"; it("tsx case", () => expect(1).toBe(2));', uncollectedFile);
     expect(result.status, result.stderr).toBe(1);
     expect(result.summary).toContain(`"${uncollectedFile}": not collected by any Vitest project`);
     expect(result.summary).not.toContain("collect-failed");
@@ -353,10 +357,7 @@ it("red", async () => {
     expect(result.summary).toContain(`"${uncollectedFile}": not collected by any Vitest project`);
   });
   it("grades a case in a dot-prefixed directory", () => {
-    const repo = workflowFixture();
-    repo.write("tests/.hidden/dot.test.ts", 'import { expect, it } from "vitest"; it("dot case", () => expect(1).toBe(2));');
-    repo.commit();
-    const result = runProof(repo.root);
+    const result = proveFile('import { expect, it } from "vitest"; it("dot case", () => expect(1).toBe(2));', "tests/.hidden/dot.test.ts");
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain('"dot case": failed');
   });
@@ -375,8 +376,7 @@ it("red", async () => {
     expect(existsSync(marker)).toBe(false);
   });
   it("succeeds with an empty plan", () => {
-    const repo = workflowFixture();
-    const result = runProof(repo.root);
+    const result = runProof(workflowFixture().root);
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain("No runnable cases");
   });

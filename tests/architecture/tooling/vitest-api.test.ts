@@ -29,10 +29,16 @@ it("keeps Vitest discovery and result interpretation in the runner adapter", () 
     'path.matchesGlob(name, glob)',
     'const { testResults: rows } = JSON.parse(raw)',
     'report["assertionResults"]',
+    'JSON.parse(raw).numFailedTests',
+    'JSON.parse(raw).success',
+    'const { success: passed } = JSON.parse(raw)',
+    'const report = JSON.parse(raw); report["success"]',
+    'JSON.parse(raw).numPendingTestSuites',
     'project.matchesTestGlob(name)',
     'run.testModules',
   ]) expect(violations(file, source)).toHaveLength(1);
   expect(violations(file, 'import { projectFor } from "./vitest-api.js"; projectFor(runner, path);')).toEqual([]);
+  expect(violations(file, 'const config = JSON.parse(raw); config.project; schema.safeParse(config).success')).toEqual([]);
   const files = gitVisibleFiles(["scripts/test"]).filter(path => /\.[cm]?[jt]sx?$/u.test(path) && path !== "scripts/test/vitest-api.ts");
   expect(files.flatMap(path => violations(path, readFileSync(path, "utf8")))).toEqual([]);
 });
