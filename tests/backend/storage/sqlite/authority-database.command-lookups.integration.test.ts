@@ -225,8 +225,7 @@ it("loads no candidates for a missing run and one origin per requested run acros
   const origins = ids.map(id => journal.findRunOrigin(id));
   assert.ok(origins.every(origin => origin !== undefined));
   h.database.dashboard.summaryWorkflows();
-  const missing = randomUUID();
-  const observed = observeLookups();
+  const missing = randomUUID(), observed = observeLookups();
   try {
     h.database.withAuthorityReadSnapshot(() => {
       h.database.dashboard.summaryWorkflows();
@@ -241,15 +240,18 @@ it("loads no candidates for a missing run and one origin per requested run acros
     });
     assert.deepEqual(observed.reads, new Map([missing, ...ids].map(key => [key, 1])));
     observed.checkBudget();
-    using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
-    const unrelated = raw.prepare("SELECT request_json FROM commands AS journal ORDER BY journal.id").all();
-    assert.ok(unrelated.length > 1);
-    for (const row of unrelated) {
-      assert.ok(typeof row.request_json === "string");
-      JSON.parse(row.request_json);
-    }
-    assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
   } finally { observed.restore(); }
+  using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+  for (const sql of ["SELECT request_json FROM commands AS journal ORDER BY journal.id",
+    "SELECT c.request_json FROM database_states AS s, commands AS c"]) {
+    const control = observeLookups();
+    try {
+      const unrelated = raw.prepare(sql).all();
+      assert.ok(unrelated.length > 1);
+      for (const row of unrelated) { assert.ok(typeof row.request_json === "string"); JSON.parse(row.request_json); }
+      assert.throws(() => control.checkBudget(), /unprojected journal read/u);
+    } finally { control.restore(); }
+  }
 });
 
 function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelegation>>["f"]) {

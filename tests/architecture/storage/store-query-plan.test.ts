@@ -195,7 +195,19 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
       raw.prepare("SELECT r.id FROM runs AS r ORDER BY r.id").all();
     }), /runs scan budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      name: "extra-run-count", sql: "SELECT count(*) AS count FROM runs",
+    }), /runs scan budget/u);
     const pages = [[], ids.slice(0, 1), ids.slice(1), []];
+    for (const table of ["run_failures", "run_receipts"]) {
+      const batch = reopenForAudit(fixture);
+      try {
+        using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+        assert.throws(() => auditBatchReads(batch, pages, false, () => {
+          raw.prepare(`SELECT id FROM main.${table}`).all();
+        }), { message: table + " page budget" });
+      } finally { batch.close(); }
+    }
     const repeated = reopenForAudit(fixture);
     try {
       assert.throws(() => auditBatchReads(repeated, pages, true), /expected one prepare per connection, got failures=2 receipts=2/u);
