@@ -119,13 +119,13 @@ function GridTable({ grid }: { grid: GridView }) {
       {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
         <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
       </td></tr>}
-      {rows.before > 0 && <SpacerRow height={rows.before} columns={bodyWidth} />}
+      <SpacerRow height={rows.before} columns={bodyWidth} />
       {rows.before > 0 && rows.start % 2 === 0 && <tr aria-hidden="true" hidden />}
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
         const r = rows.start + offset, i = grid.rowIndex(r);
         return <GridRow key={i} grid={grid} r={r} i={i} />;
       })}
-      {rows.after > 0 && <SpacerRow height={rows.after} columns={bodyWidth} />}
+      <SpacerRow height={rows.after} columns={bodyWidth} />
     </tbody>
   </table>;
 }
@@ -183,5 +183,5 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
 }
 
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
-  return <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
+  return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
 }

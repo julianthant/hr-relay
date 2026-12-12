@@ -1,7 +1,7 @@
 import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter.js";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { AppLockup } from "./app-lockup.js";
-import { LogOut, PanelLeft, Settings } from "lucide-react";
+import { LogOut, PanelLeft, Settings, type LucideIcon } from "lucide-react";
 import { IconButton, Tooltip, useToasts } from "../../ds/ui.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
@@ -23,6 +23,10 @@ type WorkspaceRailWorkflows = Readonly<{
 type WorkspaceRailProfile = Readonly<{
   account?: { name: string; initials: string; email?: string | undefined } | undefined; onSettings: () => void; onLogout: () => void; sessionControls: ReactNode;
 }>;
+
+function RailButton({ label, icon: Icon, side = "right", ...button }: { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">) {
+  return <Tooltip side={side} content={label}><IconButton {...button} variant="ghost" size="sm" label={label} title="" icon={<Icon aria-hidden className="size-4" />} /></Tooltip>;
+}
 
 export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settingsOpen, inbox, onOpenNotification, searchData, onSearch, onSearchAction }: {
   rail: WorkspaceRailWorkflows; profile: WorkspaceRailProfile;
@@ -47,9 +51,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
     <header className="workspace-rail-header">
       <h2><AppLockup /></h2>
       <div className="workspace-rail-actions">
-        <Tooltip side={collapsed ? "right" : "bottom"} content={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
-          <IconButton variant="ghost" size="sm" label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title="" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={<PanelLeft aria-hidden className="size-4" />} />
-        </Tooltip>
+        <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />
         <NotificationsPopover state={notificationRail.state} open={open} onOpenChange={notificationRail.changeOpen} show={show} onShow={setShow} notice={inbox.notice}
           onReadAll={notificationRail.onReadAll} onClear={notificationRail.onClear} onClearAll={() => notificationRail.onClearAll(show)} onOpen={notificationRail.onOpenItem} onControl={(id, control) => { void notificationRail.onControl(id, control); }} canAct={notificationRail.canAct} canClear={notificationRail.canClear} />
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
@@ -63,8 +65,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
         <span className="workspace-rail-profile-text"><strong>{account.name}</strong>{account.email !== undefined && <small>{account.email}</small>}</span></div>}
       <div className="workspace-rail-icons">
         <span className="workspace-rail-icon-group">
-          <Tooltip side="right" content="Settings"><IconButton id={SETTINGS_GEAR_ID} variant="ghost" size="sm" label="Settings" title="" onClick={onSettings} icon={<Settings aria-hidden className="size-4" />} /></Tooltip>
-          <Tooltip side="right" content="Log out"><IconButton className="hub-logout" variant="ghost" size="sm" label="Log out" title="" onClick={onLogout} icon={<LogOut aria-hidden className="size-4" />} /></Tooltip>
+          <RailButton id={SETTINGS_GEAR_ID} label="Settings" onClick={onSettings} icon={Settings} />
+          <RailButton className="hub-logout" label="Log out" onClick={onLogout} icon={LogOut} />
         </span>
         <span className="workspace-rail-icon-group">{sessionControls}</span>
       </div>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DuoConfirmationScope, ServedOnboardingPort } from "./onboarding-model.js";
-import { sameDraft } from "./onboarding-profile-state.js";
+import { methodFailed, sameDraft } from "./onboarding-profile-state.js";
 
 const DUO_STILL_WAITING_MS = 10_000;
 
@@ -58,7 +58,7 @@ export function useServedDuoSetup(port?: ServedOnboardingPort) {
   const current = useRef({ port, method }); current.current = { port, method };
   const matchesConfirmation = (scope: DuoConfirmationScope): boolean => confirmationMatches(current.current.port, current.current.method, generation.current, scope);
   return { methods: { key: draft?.methods.key.state === "complete" },
-    connected: draft !== undefined && !port?.unavailable, unavailable: unavailable || port?.unavailable === true || state === "unknown" || state === "unavailable", listening: pending || state === "pending",
+    connected: draft !== undefined && !port?.unavailable, unavailable: unavailable || port?.unavailable === true || methodFailed(state), listening: pending || state === "pending",
     method, setMethod(next: ProfileOnboardingMethod) { if (next !== current.current.method) generation.current++; setMethod(next); }, matchesConfirmation,
     dismissConfirmation(scope: DuoConfirmationScope) { if (scope.generation === generation.current) generation.current++; },
     returnToParent() { const opener = window.opener as WindowProxy | null; opener?.focus(); },

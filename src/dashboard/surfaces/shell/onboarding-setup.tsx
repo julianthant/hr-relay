@@ -4,6 +4,7 @@ import { Check, KeyRound } from "lucide-react";
 import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoSummary, reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
+import { methodFailed } from "./onboarding-profile-state.js";
 import { BusyButton } from "./onboarding-steps.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
@@ -20,7 +21,7 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
   const setup = useServedDuoSetup(port);
   const draft = port.onboarding;
   const methodState = draft?.methods[setup.method].state;
-  const failedMethod = methodState === "unknown" || methodState === "unavailable";
+  const failedMethod = methodFailed(methodState);
   const summary = duoSummary(setup.methods, draft);
   const [confirmation, setConfirmation] = useState<DuoConfirmationScope>();
   const confirming = confirmation !== undefined && setup.matchesConfirmation(confirmation);
@@ -81,7 +82,7 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
         const state = draft?.methods[method].state ?? (setup.methods[method] ? "complete" : setup.listening && setup.method === method ? "pending" : "idle");
         const complete = state === "complete";
         const selected = setup.method === method && !complete;
-        return <li key={method}><Panel variant="card" selected={selected} tone={state === "unknown" || state === "unavailable" ? "danger" : "default"}>
+        return <li key={method}><Panel variant="card" selected={selected} tone={methodFailed(state) ? "danger" : "default"}>
           <button type="button" className="method-head" aria-pressed={selected} disabled={selectionDisabled || complete} onClick={() => { setup.cancel(); setup.setMethod(method); }}>
             <KeyRound className="icon" aria-hidden /><span className="method-name"><strong>{label}</strong><span>{help}</span></span>
             <span className="method-status" data-state={state}>{complete && <Check className="icon" aria-hidden />}{statusLabels[state]}</span>
