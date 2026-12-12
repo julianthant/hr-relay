@@ -60,6 +60,9 @@ it("reads continuation issuance for several runs without rescanning the journal 
     assert.deepEqual(observed.scans, [], "projection lookups use indexes for commands and run references");
     using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
     assert.ok(raw.prepare("SELECT run_id FROM run_references WHERE run_id = ?").get(cases[0].runId));
+    assert.equal(observed.scans.length, 0);
+    assert.ok(raw.prepare("SELECT run_id FROM main.run_references").all().length > 0);
+    assert.equal(observed.scans.length, 1);
     assert.throws(() => observed.checkBudget(), /unprojected journal read/u);
   } finally { observed.restore(); }
 });
