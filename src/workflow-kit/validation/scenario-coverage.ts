@@ -1,27 +1,41 @@
-/** Graph-level coverage of descriptor-only paths (unexercised branch, unresolved gate, unfired policy), checked both directions so a stale scenario claim cannot keep a deleted path covered. */
 import { z } from "zod";
 import { NodeIdSchema, ScenarioIdSchema } from "../../rules/identity/ids.js";
 import type { NodeId } from "../../rules/identity/ids.js";
 import type { RuntimeFlowNode } from "../../models/workflow/graph.js";
 import { CoveragePointKindSchema } from "../../models/workflow/presentation-vocabulary.js";
 
-
 export const GraphCoveragePointSchema = z.strictObject({
-  /** Stable, derived from the graph — `branch-case:mode-branch/write`. */
   id: z.string().regex(
     /^[a-z-]+:[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u,
     "coverage point id must be <kind>:<node-id>/<path>",
   ),
   kind: CoveragePointKindSchema,
   nodeId: NodeIdSchema,
-  /** Human-readable reason this path needs its own scenario. */
   detail: z.string().min(1),
 });
 
 type CoveragePointKind = z.infer<typeof CoveragePointKindSchema>;
 export type GraphCoveragePoint = z.infer<typeof GraphCoveragePointSchema>;
 
-/** Derive every graph path that needs its own scenario. A `many` delegation contributes zero/one/many fan-out sizes because those are genuinely different code paths, not spellings. */
+function delegationCoverage(node: Extract<RuntimeFlowNode, { kind: "child-run" }>, push: (kind: CoveragePointKind, nodeId: NodeId, suffix: string, detail: string) => void): void {
+  const sizes = node.cardinality === "many"
+    ? ["fan-out-zero", "fan-out-one", "fan-out-many"]
+    : ["fan-out-one"];
+  for (const size of sizes) {
+    push("delegation", node.id, size, `delegation ${node.id} enqueues a ${size.slice("fan-out-".length)} fan-out`);
+  }
+  push("delegation", node.id, "replay", `delegation ${node.id} replays against its manifest`);
+  if (node.await === "terminal") {
+    const { onChildFailed, cascadeCancel, afterChildRetry } = node.policy;
+    push("delegation", node.id, `on-child-failed-${onChildFailed}`,
+      `delegation ${node.id} applies onChildFailed:${onChildFailed}`);
+    push("delegation", node.id, `cascade-cancel-${cascadeCancel}`,
+      `delegation ${node.id} applies cascadeCancel:${cascadeCancel}`);
+    push("delegation", node.id, `after-child-retry-${afterChildRetry}`,
+      `delegation ${node.id} applies afterChildRetry:${afterChildRetry}`);
+  }
+}
+
 export function deriveGraphCoveragePoints(
   nodes: readonly RuntimeFlowNode[],
 ): readonly GraphCoveragePoint[] {
@@ -44,22 +58,7 @@ export function deriveGraphCoveragePoints(
         break;
       }
       case "child-run": {
-        const sizes = node.cardinality === "many"
-          ? ["fan-out-zero", "fan-out-one", "fan-out-many"]
-          : ["fan-out-one"];
-        for (const size of sizes) {
-          push("delegation", node.id, size, `delegation ${node.id} enqueues a ${size.slice("fan-out-".length)} fan-out`);
-        }
-        push("delegation", node.id, "replay", `delegation ${node.id} replays against its manifest`);
-        if (node.await === "terminal") {
-          const { onChildFailed, cascadeCancel, afterChildRetry } = node.policy;
-          push("delegation", node.id, `on-child-failed-${onChildFailed}`,
-            `delegation ${node.id} applies onChildFailed:${onChildFailed}`);
-          push("delegation", node.id, `cascade-cancel-${cascadeCancel}`,
-            `delegation ${node.id} applies cascadeCancel:${cascadeCancel}`);
-          push("delegation", node.id, `after-child-retry-${afterChildRetry}`,
-            `delegation ${node.id} applies afterChildRetry:${afterChildRetry}`);
-        }
+        delegationCoverage(node, push);
         break;
       }
       case "transaction": {
@@ -80,15 +79,13 @@ export function deriveGraphCoveragePoints(
   return Object.freeze(points);
 }
 
-/** What a registered scenario declares it exercises in the graph. */
 export const ScenarioCoverageClaimSchema = z.strictObject({
   scenarioId: ScenarioIdSchema,
-  /** Coverage point ids this scenario actually exercises. */
+
   covers: z.array(GraphCoveragePointSchema.shape.id),
 });
 export type ScenarioCoverageClaim = z.infer<typeof ScenarioCoverageClaimSchema>;
 
-/** Audit both directions; returns human-readable violations (empty = graph paths and corpus agree). */
 export function auditGraphScenarioCoverage(
   points: readonly GraphCoveragePoint[],
   claims: readonly ScenarioCoverageClaim[],
@@ -125,7 +122,6 @@ export function auditGraphScenarioCoverage(
   return violations;
 }
 
-/** Fail-loud wrapper for composition roots and guards. */
 export function assertGraphScenarioCoverage(
   workflowId: string,
   points: readonly GraphCoveragePoint[],

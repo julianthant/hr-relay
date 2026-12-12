@@ -228,9 +228,6 @@
     "src/rules/spreadsheets/workbook-color.ts": 261,
     "src/rules/time/timecard-period.ts": 238,
     "src/rules/write-safety/write-safety.ts": 273,
-    "src/workflow-kit/flow.ts": 718,
-    "src/workflow-kit/validation/scenario-execution.ts": 460,
-    "src/workflow-kit/workflow-definition.ts": 1584,
     "src/workflow-kit/workflow-projections.ts": 482,
     "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 780,
@@ -472,7 +469,6 @@
     "src/models/dashboard/activity.ts#<anonymous>[8]": 227,
     "src/models/intake/validate.ts#validateIntakeRows": 218,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
-    "src/workflow-kit/workflow-definition.ts#workflowAuthor": 215,
     "src/workflow-kit/workflow.ts#defineWorkflowDescriptor": 570,
     "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308,
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
