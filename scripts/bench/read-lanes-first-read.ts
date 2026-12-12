@@ -50,13 +50,22 @@ function loaderLanes(source = readFileSync(ENTRY_URL, "utf8")): readonly { id: s
   return lanes;
 }
 
-export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+function firstReadGroup(shape: "A" | "B"): LaneGroup {
+  return shape === "A" ? "navigation" : "search";
+}
+
+export function g2Limiters(shape: "A" | "B", runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
   if (!runs.length) throw new Error("read-lanes-startup-samples-missing");
+  const group = firstReadGroup(shape);
+  const expected = loaderLanes().filter(lane => lane.group === group);
+  if (!expected.length) throw new Error("read-lanes-first-read-missing");
   for (const run of runs) {
     if (!Number.isFinite(run.readyMs)) throw new Error("read-lanes-readyMs-missing");
     if (!Number.isFinite(run.addedRssBytes)) throw new Error("read-lanes-addedRssBytes-missing");
-    const reads = Object.values(run.firstReads);
-    if (!reads.length || !reads.every(Number.isFinite)) throw new Error("read-lanes-first-read-missing");
+    for (const { id } of expected) {
+      if (!Number.isFinite(run.firstReads[id])) throw new Error(`read-lanes-first-read-missing: ${id}`);
+    }
+    if (Object.keys(run.firstReads).length !== expected.length) throw new Error("read-lanes-first-read-unknown");
   }
   return [
     ...(runs.some(run => run.readyMs > READY_LIMIT_MS) ? ["ready-time"] : []),
@@ -95,7 +104,7 @@ export function summarizeFirstReads(input: { firstReads: Readonly<Record<string,
 }
 
 export async function measureLaneFirstReads(input: { openHost: () => ReadHost; shape: "A" | "B"; history: RunHistory }): Promise<Record<string, number>> {
-  const group = input.shape === "A" ? "navigation" : "search";
+  const group = firstReadGroup(input.shape);
   const probes = (await measuredProbes()).filter(probe => probe.group === group);
   const expected = loaderLanes().filter(lane => lane.group === group).map(lane => lane.id);
   if (probes.map(probe => probe.id).join("\n") !== expected.join("\n")) throw new Error("read-lanes-first-read-catalog");

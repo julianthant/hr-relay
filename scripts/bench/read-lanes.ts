@@ -94,7 +94,7 @@ async function measure(shape: Shape, workspace: string): Promise<Run> {
 
 export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   const range = (select: (run: Run) => number) => [Math.min(...runs.map(select)), Math.max(...runs.map(select))];
-  const limiters = g2Limiters(runs);
+  const limiters = g2Limiters(shape, runs);
   return { shape, lanes: LANES[shape], runCount: runs.length, verdict: limiters.length === 0 ? "pass" : "fail", limiters,
     ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
 }

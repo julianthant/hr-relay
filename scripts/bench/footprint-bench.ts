@@ -13,7 +13,6 @@ import { CloneDashboardReadySchema, serveCloneDashboard } from "./footprint-serv
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 
 const profile = "development";
-
 const usage = `npm run web:build
 node --import tsx scripts/bench/footprint-bench.ts [--built]
 --built builds the backend and starts the bundled dashboard entry with plain node; without it the backend runs from source through tsx.
@@ -503,19 +502,20 @@ function totals(rows: readonly Measured[]) {
 }
 
 function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
-  const values = new Map([["start to ready (ms)", run.readyMs]]);
+  const pending = new Set(checkpoints), values = new Map([["start to ready (ms)", run.readyMs]]);
   for (const { checkpoint, processes: rows } of run.samples) {
-    if (!rows.length || !Number.isFinite(run.readyMs)) throw new Error("footprint-sample-missing");
+    if (!pending.delete(checkpoint) || !rows.length) throw new Error("footprint-sample-missing");
     const groups = Map.groupBy(rows, row => row.role).set("total", rows);
     for (const [group, measurements] of groups) {
       for (const [metric, bytes] of Object.entries(totals(measurements))) values.set(`${checkpoint} / ${group} / ${metric}`, bytes);
     }
   }
+  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error("footprint-sample-missing");
   return values;
 }
 
 export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
-  if (runs.length !== 3 || runs.some(run => !run.samples.length)) throw new Error("footprint-sample-missing");
+  if (runs.length !== 3) throw new Error("footprint-sample-missing");
   const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
   const measures = [...keys].map(key => {
     const ordered = tables.map(table => {

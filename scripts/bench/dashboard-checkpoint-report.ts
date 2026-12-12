@@ -33,6 +33,13 @@ type CheckpointMeasure = {
 
 const idleFrames = new Set(["(root)", "(program)", "(idle)"]);
 
+function validateSamples(profile: SampledProfile): void {
+  if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
+  for (const id of profile.samples) {
+    if (!profile.nodes.has(id)) throw new Error(`checkpoint-profile-node-missing: ${String(id)}`);
+  }
+}
+
 export function parseCpuProfile(value: unknown): SampledProfile {
   const profile = CpuProfileSchema.parse(value);
   const nodes = new Map<number, ProfileNode>(profile.nodes.map(node => [node.id, { callFrame: node.callFrame }]));
@@ -44,8 +51,10 @@ export function parseCpuProfile(value: unknown): SampledProfile {
       entry.parent = node.id;
     }
   }
-  if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
-  return { nodes, startUs: profile.startTime, samples: profile.samples, timeDeltas: profile.timeDeltas };
+  const result = { nodes, startUs: profile.startTime, samples: profile.samples, timeDeltas: profile.timeDeltas };
+  validateSamples(result);
+  if (!result.samples.length) throw new Error("checkpoint-profile-samples-missing");
+  return result;
 }
 
 function sampledMs(profile: SampledProfile): number {
@@ -73,9 +82,7 @@ export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
     if (cpuProfile?.samples) profile.samples.push(...cpuProfile.samples);
     if (timeDeltas) profile.timeDeltas.push(...timeDeltas);
   }
-  for (const profile of profiles.values()) {
-    if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
-  }
+  for (const profile of profiles.values()) validateSamples(profile);
   const busiest = [...profiles.values()].filter(profile => profile.samples.length > 0).sort((a, b) => sampledMs(b) - sampledMs(a))[0];
   if (busiest === undefined) throw new Error("checkpoint-trace-profile-missing");
   return busiest;
