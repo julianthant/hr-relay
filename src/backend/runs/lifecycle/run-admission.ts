@@ -12,9 +12,16 @@ import { admitDelegation } from "./delegation-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
-import type { CreateRunRequest, RunMutationOutcome, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
 
 export abstract class RunAdmission extends RunInterrupts {
+  readonly #enqueue: RunRecordOperationPort["enqueue"];
+
+  constructor(...args: ConstructorParameters<typeof RunInterrupts>) {
+    super(...args);
+    this.#enqueue = args[0].enqueue;
+  }
+
   abstract requeue(input: unknown): RunRecoveryOutcome;
 
   create(input: CreateRunRequest, publication?: RunQueuedPublication): RunMutationOutcome {
@@ -77,7 +84,7 @@ export abstract class RunAdmission extends RunInterrupts {
       });
       this.hooks?.afterCreateReservation?.();
       this.dependencies.admitQueuedRun?.(run);
-      this.operationPort.enqueue(repositories, run);
+      this.#enqueue(repositories, run);
       recordAdmission(repositories, run, publication);
       this.recordJournal(repositories, journal.command, journalRun(run));
       this.dependencies.publishQueued(run, publication);

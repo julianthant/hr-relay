@@ -10,11 +10,18 @@ import { refused } from "./run-lifecycle-outcome.js";
 import { RunJournal, type LifecycleJournalInspection } from "./run-journal.js";
 import type { RunDeletionOutcome, RunPurgeOutcome } from "./run-record-service.js";
 
+interface HistoryWrites {
+  remove(repositories: AuthorityRepositories, request: unknown): DeletedRunRecord;
+  purge(repositories: AuthorityRepositories, bundleId: string, now: string): ReturnType<AuthorityRepositories["diagnosticBundles"]["purge"]>;
+}
+
 export abstract class RunHistory extends RunJournal {
-  protected abstract get historyWrites(): {
-    remove(repositories: AuthorityRepositories, request: unknown): DeletedRunRecord;
-    purge(repositories: AuthorityRepositories, bundleId: string, now: string): ReturnType<AuthorityRepositories["diagnosticBundles"]["purge"]>;
-  };
+  readonly #historyWrites: HistoryWrites;
+
+  constructor(writes: HistoryWrites, ...args: ConstructorParameters<typeof RunJournal>) {
+    super(...args);
+    this.#historyWrites = writes;
+  }
 
   delete(input: unknown): RunDeletionOutcome {
     const request = CanonicalDeleteRequestSchema.parse(input);
@@ -52,7 +59,7 @@ export abstract class RunHistory extends RunJournal {
         const deletions = leaves.map(run => ({ runId: run.envelope.runId, commandId: request.commandId, now, cascadeRunIds, origin: "storage" as const }));
         repositories.lifecycleJournal.insertCommand(journal.command);
         for (const deletion of deletions) repositories.runs.assertDeletionAllowed(deletion);
-        for (const deletion of deletions) this.historyWrites.remove(repositories, deletion);
+        for (const deletion of deletions) this.#historyWrites.remove(repositories, deletion);
         this.recordJournal(repositories, journal.command, { kind: "history-deletion", runIds: cascadeRunIds });
         return { state: "cleared", commandId: request.commandId, deletedRuns: leaves.length };
       });
@@ -95,7 +102,7 @@ export abstract class RunHistory extends RunJournal {
           || Date.parse(bundle.retention.purgeAfter) > Date.parse(now))) {
         return refused({ reason: "retention-not-due" });
       }
-      const disposition = this.historyWrites.purge(repositories, request.bundleId, now);
+      const disposition = this.#historyWrites.purge(repositories, request.bundleId, now);
       const purged = disposition === "purged" ? 1 : 0;
       this.recordJournal(repositories, journal.command, {
         kind: "purge",
@@ -135,7 +142,7 @@ export abstract class RunHistory extends RunJournal {
         now, cascadeRunIds: leaves.map(member => member.envelope.runId), origin: "queue" as const }));
       repositories.lifecycleJournal.insertCommand(journal.command);
       for (const deletion of requests) repositories.runs.assertDeletionAllowed(deletion);
-      const tombstones = requests.map(deletion => this.historyWrites.remove(repositories, deletion));
+      const tombstones = requests.map(deletion => this.#historyWrites.remove(repositories, deletion));
       this.recordJournal(repositories, journal.command, { kind: "deletion", runIds: tombstones.map(tombstone => tombstone.runId) });
       return { state: "deleted", tombstones };
     });

@@ -120,26 +120,23 @@ type Context = {
 };
 
 export class RunRecordService extends RunDelegation {
-  readonly #historyWrites: RunDelegation["historyWrites"] = {
-    remove: (repositories, request) => repositories.runs.delete(request),
-    purge: (repositories, id, now) => repositories.diagnosticBundles.purge(id, now),
-  };
-
-  readonly #operationPort: RunRecordOperationPort = {
-    ownerLostRefusal,
-    read: runId => this.read(runId),
-    inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
-    recordJournal: (repositories, command, result) => this.recordJournal(repositories, command, result),
-    replayRun: result => this.replayRun(result),
-    transitionRun: (repositories, request) => repositories.runs.transition(request),
-    enqueue: (repositories, run) => repositories.runs.enqueue(run),
-    terminalizeFailure: (descriptor, request) => this.dependencies.database.runLifecycle.terminalizeFailure(descriptor, request),
-    terminalizeSuccess: (request, authorization) => this.dependencies.database.runLifecycle.terminalizeSuccess(request, authorization),
-    pause: request => this.pause(request),
-  };
-
-  protected override get historyWrites() { return this.#historyWrites; }
-  protected override get operationPort() { return this.#operationPort; }
+  constructor(dependencies: RunRecordServiceDependencies, hooks?: Readonly<{ afterCreateReservation?: () => void }>) {
+    super({
+      ownerLostRefusal,
+      read: runId => this.read(runId),
+      inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
+      recordJournal: (repositories, command, result) => this.recordJournal(repositories, command, result),
+      replayRun: result => this.replayRun(result),
+      transitionRun: (repositories, request) => repositories.runs.transition(request),
+      enqueue: (repositories, run) => repositories.runs.enqueue(run),
+      terminalizeFailure: (descriptor, request) => this.dependencies.database.runLifecycle.terminalizeFailure(descriptor, request),
+      terminalizeSuccess: (request, authorization) => this.dependencies.database.runLifecycle.terminalizeSuccess(request, authorization),
+      pause: request => this.pause(request),
+    }, {
+      remove: (repositories, request) => repositories.runs.delete(request),
+      purge: (repositories, id, now) => repositories.diagnosticBundles.purge(id, now),
+    }, dependencies, hooks);
+  }
 
   claimNext(input: unknown, admit?: (run: RunRecord) => void): RunMutationOutcome {
     if (z.record(z.string(), z.unknown()).parse(input).runtimeConfig === undefined) return refused({ reason: "runtime-stale" });

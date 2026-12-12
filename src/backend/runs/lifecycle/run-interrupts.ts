@@ -24,7 +24,12 @@ export function ownerLostRefusal(error: unknown): unknown {
 }
 
 export abstract class RunInterrupts extends RunHistory {
-  protected abstract get operationPort(): RunRecordOperationPort;
+  readonly #operationPort: RunRecordOperationPort;
+
+  constructor(port: RunRecordOperationPort, ...args: ConstructorParameters<typeof RunHistory>) {
+    super(...args);
+    this.#operationPort = port;
+  }
 
   assertCurrentExecution(input: unknown): void {
     try { this.dependencies.database.runLifecycle.assertCurrentExecution(input); }
@@ -53,7 +58,7 @@ export abstract class RunInterrupts extends RunHistory {
       if (request.lifecycle.state === "validating" || request.lifecycle.state === "running") {
         authenticateWorkbookReferenceExecution(repositories, current.run);
       }
-      const result = this.operationPort.transitionRun(repositories, { runId: request.runId, claim: request.claim,
+      const result = this.#operationPort.transitionRun(repositories, { runId: request.runId, claim: request.claim,
         expectedVersion: current.run.version, lifecycle: request.lifecycle,
         now: this.dependencies.clock.now().toISOString() });
       if (result.state === "conflict") return refused({ reason: "lost" });
@@ -80,7 +85,7 @@ export abstract class RunInterrupts extends RunHistory {
       }
       if (previous.run.cancelRequested === true && repositories.writeIntents.listByRun(request.runId)
         .every(intent => intent.status === "committed" || intent.status === "observed-present")) {
-        const cancelled = cancelClaim(this.dependencies, this.operationPort, repositories, { kind: "cancelled", commandId: request.commandId,
+        const cancelled = cancelClaim(this.dependencies, this.#operationPort, repositories, { kind: "cancelled", commandId: request.commandId,
           runId: request.runId, expectedVersion: request.expectedVersion, claim: request.claim, endedAt: request.now });
         if (cancelled.state !== "applied") return cancelled;
         this.recordJournal(repositories, journal.command, journalRun(cancelled.run), previous.run.lifecycle);

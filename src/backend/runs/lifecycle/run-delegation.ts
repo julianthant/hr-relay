@@ -18,9 +18,16 @@ import { requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { parentRefreshAuthorization, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
 import { terminalize as terminalizeRun } from "./run-terminalization.js";
 import { RunAdmission } from "./run-admission.js";
-import type { RelatedRunChange, RunMutationOutcome, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+import type { RelatedRunChange, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
 
 export abstract class RunDelegation extends RunAdmission {
+  readonly #operationPort: RunRecordOperationPort;
+
+  constructor(...args: ConstructorParameters<typeof RunAdmission>) {
+    super(...args);
+    this.#operationPort = args[0];
+  }
+
   delegationRetryExecution(input: Readonly<{ runId: string; claim: RunClaimToken }>) {
     return this.dependencies.database.withAuthorityTransaction(repositories => {
       this.assertCurrentExecution(input);
@@ -51,19 +58,19 @@ export abstract class RunDelegation extends RunAdmission {
   }
 
   terminalize(input: unknown, descriptor: AnyWorkflowDescriptor, factoryAuthorization?: object): RunMutationOutcome {
-    return terminalizeRun(this.dependencies, this.operationPort, { input, descriptor, factoryAuthorization });
+    return terminalizeRun(this.dependencies, this.#operationPort, { input, descriptor, factoryAuthorization });
   }
 
   override requeue(input: unknown): RunRecoveryOutcome {
-    return requeueRun(this.dependencies, this.operationPort, input);
+    return requeueRun(this.dependencies, this.#operationPort, input);
   }
 
   retry(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {
-    return retryRun(this.dependencies, this.operationPort, { input, descriptor, publication });
+    return retryRun(this.dependencies, this.#operationPort, { input, descriptor, publication });
   }
 
   recover(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {
-    return recoverRun(this.dependencies, this.operationPort, { input, descriptor, publication });
+    return recoverRun(this.dependencies, this.#operationPort, { input, descriptor, publication });
   }
 
   continueDelegations(parent: RunRecord, sourceCommandId: string, relatedRunChanges: RelatedRunChange[] = []): readonly RunRecord[] {
