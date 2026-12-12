@@ -81,14 +81,7 @@ export interface Harness {
   close(): void;
 }
 
-export function subscribe(onPublication?: (arrival: NotificationArrival) => void): Harness {
-  const streams: FakeStream[] = [];
-  const days: DashboardDayWire[] = [];
-  const cursors: (string | undefined)[] = [];
-  const states: SubscriptionState[] = [];
-  const scheduled: number[] = [];
-  let pending: (() => void) | undefined;
-
+function fakeTransport(streams: FakeStream[]): DashboardTransport {
   const served = {
     openStream(
       path: string,
@@ -118,7 +111,7 @@ export function subscribe(onPublication?: (arrival: NotificationArrival) => void
     },
   } as unknown as DashboardTransport;
 
-  const transport = new Proxy(served, {
+  return new Proxy(served, {
     get(target, property, receiver) {
       if (!(property in target)) {
         throw new Error(`the subscription fixture does not serve DashboardTransport.${String(property)}`);
@@ -126,9 +119,18 @@ export function subscribe(onPublication?: (arrival: NotificationArrival) => void
       return Reflect.get(target, property, receiver) as unknown;
     },
   });
+}
+
+export function subscribe(onPublication?: (arrival: NotificationArrival) => void): Harness {
+  const streams: FakeStream[] = [];
+  const days: DashboardDayWire[] = [];
+  const cursors: (string | undefined)[] = [];
+  const states: SubscriptionState[] = [];
+  const scheduled: number[] = [];
+  let pending: (() => void) | undefined;
 
   const subscription = subscribeDashboardDay({
-    transport,
+    transport: fakeTransport(streams),
     day: DAY,
     ...(onPublication === undefined ? {} : { publications: { actorId: "local-operator", onPublication } }),
     onDay: (day, cursor) => { days.push(day); cursors.push(cursor); },
