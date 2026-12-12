@@ -177,6 +177,27 @@ async function fixture(name: string) {
   return f;
 }
 
+it("keeps a queue day read on main when the lane evicts the colder day", async () => {
+  const f = await fixture("read-model-day-lru");
+  const { host: { readModel }, settle } = lane(f.database, { limit: 4 });
+  settle();
+  for (const key of ["queue-day:a", "queue-day:b"] as const) {
+    const owner = new AbortController();
+    const reading = readModel.open(key, owner.signal);
+    settle();
+    expect(await reading).toBe("[]");
+    owner.abort();
+    settle();
+  }
+  expect(readModel.body("queue-day:a")?.body).toBe("[]");
+  const third = readModel.open("queue-day:c", AbortSignal.timeout(5_000));
+  settle();
+  expect(await third).toBe("[]");
+  expect(readModel.body("queue-day:a")?.body).toBe("[]");
+  expect(readModel.body("queue-day:b")).toBeUndefined();
+  expect(readModel.body("queue-day:c")?.body).toBe("[]");
+});
+
 it("evicts unpinned bodies in the lane while keeping an open run body", async () => {
   const f = await fixture("read-model-lru");
   const { host, replica, settle } = lane(f.database, { limit: 100 });
