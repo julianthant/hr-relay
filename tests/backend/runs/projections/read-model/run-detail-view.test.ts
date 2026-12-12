@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { separationsIdentityCheckModule } from "../../../../support/helpers/registered-workflows.js";
 import { IdentityApprovalResultSchema } from "../../../../../src/rules/separations/index.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { laneReply, PANEL_SECTIONS } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { buildRunSection } from "../../../../../src/backend/runs/queries/run-sections.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
@@ -120,7 +121,7 @@ it("loads history on first open, reuses it warm and refreshes its item and child
 
 it("observes identity-gate checkpoint reads and replaces both sessions' dependencies on each render", async () => {
   const { descriptor } = separationsIdentityCheckModule;
-  const run = runRecordOf({ seed: 55, workflow: descriptor.id, descriptor, claimGeneration: 1,
+  const run = runRecordOf({ seed: 55, workflow: descriptor.id, descriptor, version: 4, claimGeneration: 1,
     lifecycle: { state: "parked-gate", gateId: "identity-approval", parkedAt: "2026-12-07T10:13:37.000Z", resumeAt: "approval" } });
   const native = runViewSource([run]), history = runViewSource([run]);
   const { runId } = run.envelope;
@@ -158,4 +159,27 @@ it("observes identity-gate checkpoint reads and replaces both sessions' dependen
   }
   expect(host.readModel.body(key)?.seq).toBe(3);
   expect(lookup).toThrow("fixture-authority-read-outside-render");
+});
+
+it.each(PANEL_SECTIONS.filter(section => section !== "captures"))("observes absent authority reads in the %s renderer", async section => {
+  const { database, entries, readTable } = runViewSource([]);
+  const { runId } = runRecordOf({ seed: 56 }).envelope;
+  const deps = {
+    runReader: { read() { readTable("deleted_runs"); return { state: "absent" }; } },
+    canonical: { database },
+  } as unknown as RunDetailQueryDeps;
+  const host = createReadModel(request => replica.request(request));
+  const replica = createModelReplica({ database, history: database, emit: host.publish, runView: {
+    highWaterMark: () => 0,
+    render: () => laneReply(() => buildRunSection(deps, runId, section)),
+  } });
+  const key = `run-panel:${runId}` as const;
+  const pending = host.readModel.open(key, new AbortController().signal);
+  replica.step();
+  replica.step();
+  expect(JSON.parse(await pending)).toMatchObject({ state: "refused", name: "TargetNotFoundError" });
+  entries.push({ table: "deleted_runs", seq: 1, keys: ["run:peer"], rowKey: ["peer"], op: "insert" });
+  replica.step();
+  expect(host.readModel.body(key)?.seq).toBe(1);
+  expect(() => buildRunSection(deps, runId, section)).toThrow("fixture-authority-read-outside-render");
 });
