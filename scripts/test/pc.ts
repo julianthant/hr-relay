@@ -77,9 +77,13 @@ export function pcFingerprint(error: string): string {
   return createHash("sha256").update(stable).digest("hex");
 }
 
+export function maskTestDiagnostic(message: string, temp: string | RegExp, root: string): string {
+  return stripVTControlCharacters(message).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
+}
+
 function fileResult(path: string, row: ReportRow, temp: string, root: string): PcResult["files"][number] {
   if (row.status === "passed") return { path, status: "pass", error: null, fingerprint: null };
-  const error = stripVTControlCharacters(row.error).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
+  const error = maskTestDiagnostic(row.error, temp, root);
   return { path, status: "fail", error, fingerprint: pcFingerprint(error) };
 }
 
