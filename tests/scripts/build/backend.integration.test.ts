@@ -96,7 +96,7 @@ it("switches to a new immutable generation without disturbing a reader, an inter
     mkdirSync(join(root, "bundle.manual.old"));
     mkdirSync(join(root, "bundle.manual.next"));
 
-    const second = await buildBackend(target, undefined, (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source);
+    const second = await buildBackend(target, { patch: (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source });
     assert.notEqual(second, first);
     assert.notEqual(computeBuildId(REPO, process.version, true, join(target, second)), computeBuildId(REPO, process.version, true, join(target, first)),
       "a changed module gets a new generation and a new build id");
@@ -110,7 +110,7 @@ it("switches to a new immutable generation without disturbing a reader, an inter
     assert.deepEqual(readdirSync(root).sort(), ["bundle", "bundle.manual.next", "bundle.manual.old"]);
 
     writeFileSync(join(target, second, "relay.js"), "changed");
-    await assert.rejects(buildBackend(target, undefined, (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source), /relay-build-generation-changed/u);
+    await assert.rejects(buildBackend(target, { patch: (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureChanged = 1;\n` : source }), /relay-build-generation-changed/u);
 
     const real = join(root, "real"), alias = join(root, "alias"), sharedAlias = join(root, "shared-alias");
     mkdirSync(real);
@@ -253,15 +253,15 @@ it("keeps the pointer pair whole when a distinct build is interrupted before its
   const target = mkdtempSync(join(cache, "relay-pointer-pair-"));
   const variant = (tag: string) => (url: string, source: string) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureVariant = ${JSON.stringify(tag)};\n` : source;
   try {
-    const a = join(target, await buildBackend(target, undefined, variant("a")));
-    const b = await buildBackend(target, undefined, variant("b"));
+    const a = join(target, await buildBackend(target, { patch: variant("a") }));
+    const b = await buildBackend(target, { patch: variant("b") });
     assert.equal(pointedGeneration(target, "previous"), a);
-    const c = await buildBackend(mkdtempSync(join(cache, "relay-pointer-pair-c-")), undefined, variant("c"));
+    const c = await buildBackend(mkdtempSync(join(cache, "relay-pointer-pair-c-")), { patch: variant("c") });
     mkdirSync(join(target, c));
     writeFileSync(join(target, `current.${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}.tmp`), `${c}\n${b}`);
     assert.equal(pointedGeneration(target, "current"), join(target, b), "an interrupted build leaves the earlier current");
     assert.equal(pointedGeneration(target, "previous"), a, "an interrupted build leaves the earlier previous");
-    assert.equal(await buildBackend(target, undefined, variant("b")), b);
+    assert.equal(await buildBackend(target, { patch: variant("b") }), b);
     assert.equal(pointedGeneration(target, "current"), join(target, b));
     assert.equal(pointedGeneration(target, "previous"), a);
     assert.deepEqual(readdirSync(target).sort(), [basename(a), b, "current", ".build.lock"].sort(), "the unswitched C and its stage are pruned");
@@ -277,7 +277,7 @@ it("keeps a generation pinned for a process's lifetime through two distinct publ
   try {
     const shared = join(target, await buildRelay({ lockPort: await freePort(), outdir: target, pins: [process.pid], write: () => undefined }));
     for (const tag of ["1", "2"]) {
-      await buildBackend(target, undefined, (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureVariant = ${tag};\n` : source);
+      await buildBackend(target, { patch: (url, source) => url.endsWith("/scripts/dev/relay.ts") ? `${source}\nexport const fixtureVariant = ${tag};\n` : source });
     }
     assert.notEqual(pointedGeneration(target, "current"), shared);
     assert.notEqual(pointedGeneration(target, "previous"), shared);
@@ -344,10 +344,10 @@ it("selects, starts and pins a sidecar's generation under the lock while another
 it("composes the bundled workflow registry from build-time fingerprints without hashing a contract", { timeout: 120_000 }, async () => {
   const target = mkdtempSync(join(cache, "relay-workflow-fingerprints-"));
   try {
-    const generation = join(target, await buildBackend(target, { "workflow-registry": "src/backend/app/registries/workflow-registry.ts" },
-      (url, source) => url.endsWith("/src/workflow-kit/fingerprints.ts")
+    const generation = join(target, await buildBackend(target, { entries: { "workflow-registry": "src/backend/app/registries/workflow-registry.ts" },
+      patch: (url, source) => url.endsWith("/src/workflow-kit/fingerprints.ts")
         ? source.replace("export function workflowContractFingerprint(", 'export function workflowContractFingerprint(..._unused: unknown[]): never { throw new Error("relay-fixture-live-fingerprint"); }\nfunction liveContractFingerprint(')
-        : source));
+        : source }));
     const registry = pathToFileURL(join(generation, "app", "workflow-registry.js")).href;
     const loaded = spawnSync(process.execPath, ["--input-type=module", "--eval",
       `const { DESCRIPTORS } = await import(${JSON.stringify(registry)}); process.stdout.write(JSON.stringify(Object.fromEntries(DESCRIPTORS.map(d => [d.id, d.contractFingerprint]))));`],
@@ -367,7 +367,7 @@ it("loads the runtime registry after relocating the resource root without creati
   mkdirSync(join(resources, "config"), { recursive: true });
   for (const file of ["package.json", "config/test-data.json"]) copyFileSync(join(repo, file), join(resources, file));
   copyPackagedFastDuo(resources);
-  const generation = await buildBackend(packagedBackend, { "test-data": "src/backend/app/registries/test-data.ts" }, undefined, undefined, resources);
+  const generation = await buildBackend(packagedBackend, { entries: { "test-data": "src/backend/app/registries/test-data.ts" }, packagedRoot: resources });
   const installed = join(outdir, "installed");
   renameSync(resources, installed);
   const entry = pathToFileURL(join(installed, "dist", "backend", generation, "test-data.js")).href;
@@ -388,7 +388,7 @@ it.skipIf(process.platform === "win32")("stages foreign-owned packaged Fast Duo 
   const resources = join(outdir, "staged-duo");
   copyPackagedFastDuo(resources);
   const generation = await buildBackend(join(resources, "dist", "backend"),
-    { extension: "src/backend/runtime/browser/fast-duo-extension.ts" }, undefined, undefined, resources);
+    { entries: { extension: "src/backend/runtime/browser/fast-duo-extension.ts" }, packagedRoot: resources });
   const installed = join(outdir, "installed-duo");
   renameSync(resources, installed);
   const entry = pathToFileURL(join(installed, "dist", "backend", generation, "app", "extension.js")).href;

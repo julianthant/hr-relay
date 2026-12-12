@@ -92,7 +92,7 @@ async function packageMac(arch: MacArch, store: boolean): Promise<void> {
       catch (error) { process.stderr.write(\`Mac update failed: \${String(error)}\\n\`); process.exitCode = 1; }
     ` } });
     copyTrackedRuntime(runtime);
-    await buildBackend(join(runtime, "dist", "backend"), undefined, undefined, undefined, runtime);
+    await buildBackend(join(runtime, "dist", "backend"), { packagedRoot: runtime });
     installNode(stage, node, arch);
     installRuntimeDependencies(runtime, arch);
     await buildApp({

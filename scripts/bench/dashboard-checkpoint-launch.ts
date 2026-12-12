@@ -121,9 +121,9 @@ export async function checkpointServe(shape: "bundle" | "tsx", custody: ServeCus
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
   const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [z.int().positive().parse(pin)], lockPort: await serveBuildLockPort(custody) }));
   const outdir = fileURLToPath(new URL("../../dist/dashboard-checkpoint", import.meta.url));
-  const generation = await buildBackend(outdir, {
+  const generation = await buildBackend(outdir, { entries: {
     [CHECKPOINT_SERVE_ENTRY]: `scripts/bench/${CHECKPOINT_SERVE_ENTRY}.ts`,
     [CHECKPOINT_FINISHER_ENTRY]: `scripts/bench/${CHECKPOINT_FINISHER_ENTRY}.ts`,
-  }, undefined, workers);
+  }, starts: workers });
   return { entry: join(outdir, generation, `${CHECKPOINT_SERVE_ENTRY}.js`), execArgv: [] };
 }

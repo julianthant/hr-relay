@@ -89,8 +89,8 @@ async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
   const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
-  builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
-    undefined, workers), "footprint-serve.js");
+  builtServe = join(serveBuild, await buildBackend(serveBuild, { entries: { "footprint-serve": "scripts/bench/footprint-serve.ts" },
+    starts: workers }), "footprint-serve.js");
 }
 
 function totals(rows: readonly Measured[]) {

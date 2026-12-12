@@ -88,9 +88,12 @@ function folderFiles(folder: string): Map<string, Buffer> {
 const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
 const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 
-async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, pins = [], onBlocked }: {
+type BuildInputs = {
   readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
   readonly packagedRoot?: string;
+};
+
+async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, pins = [], onBlocked }: BuildInputs & {
   readonly pins?: readonly number[]; readonly onBlocked?: () => void;
 } = {}): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
@@ -161,8 +164,7 @@ function publishGeneration({ generation, target, id, outputs }: { generation: st
   }
 }
 
-export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch,
-  ...[starts, packagedRoot]: [starts?: string, packagedRoot?: string]): Promise<string> {
+export async function buildBackend(outdir: string, { entries, patch, starts, packagedRoot }: BuildInputs = {}): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
