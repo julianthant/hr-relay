@@ -163,17 +163,21 @@ async function measureProfileClone(workspace: string, runs: number, seeded?: See
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
-        try {
-          if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
-          return await measureNotificationScan(admission, database, runs, seeded);
-        } finally { database.close(); }
-      } finally { admission.release(); }
+      return await scanProfile(admission);
     } finally { machine.release(); }
   } finally { await lock.close(); }
+
+  async function scanProfile(admission: RuntimeAdmission) {
+    try {
+      const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+      const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
+        migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
+      try {
+        if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
+        return await measureNotificationScan(admission, database, runs, seeded);
+      } finally { database.close(); }
+    } finally { admission.release(); }
+  }
 }
 
 if (cli !== undefined && profile !== undefined && entry !== undefined) {

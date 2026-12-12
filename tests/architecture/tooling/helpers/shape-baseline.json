@@ -1,16 +1,5 @@
 {
   "eslint/complexity": {
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/bench/idle-three-tab.ts": 1,
-    "scripts/bench/read-lanes.ts": 1,
-    "scripts/bench/search-lane.ts": 1,
-    "scripts/build/backend.ts": 1,
-    "scripts/build/workflow-source.ts": 1,
-    "scripts/ci/names-check.ts": 1,
-    "scripts/dev/dashboard.ts": 2,
-    "scripts/dev/relay-backend.ts": 1,
-    "scripts/dev/relay-start.ts": 1,
-    "scripts/dev/relay.ts": 2,
     "scripts/profiles/copy-signin.ts": 1,
     "scripts/profiles/headless-copy-signin.ts": 1,
     "scripts/profiles/seed-copy.ts": 2,
@@ -626,15 +615,6 @@
     "tests/workflows/separations/workflow.name-search-safety.test.ts": 1
   },
   "eslint/max-depth": {
-    "scripts/bench/footprint-bench.ts": 10,
-    "scripts/bench/notification-scan.ts": 2,
-    "scripts/bench/queue-day.ts": 8,
-    "scripts/bench/read-lanes.ts": 11,
-    "scripts/bench/run-detail-lane.ts": 10,
-    "scripts/bench/search-lane.ts": 8,
-    "scripts/bench/settings-editor.ts": 4,
-    "scripts/build/workflow-source.ts": 1,
-    "scripts/dev/relay.ts": 4,
     "scripts/profiles/copy-signin.ts": 1,
     "scripts/profiles/profile-copy.ts": 1,
     "scripts/release/release.ts": 1,
@@ -899,16 +879,6 @@
     "tests/workflows/crm-doc-download/workflow.integration.test.ts": 4
   },
   "eslint/max-lines-per-function": {
-    "electron/main.ts": 1,
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/bench/idle-three-tab.ts": 1,
-    "scripts/bench/queue-day.ts": 1,
-    "scripts/bench/read-lanes.ts": 4,
-    "scripts/bench/search-lane.ts": 1,
-    "scripts/bench/settings-editor.ts": 1,
-    "scripts/build/backend.ts": 1,
-    "scripts/dev/dashboard.ts": 1,
-    "scripts/dev/relay.ts": 1,
     "scripts/profiles/copy-signin.ts": 1,
     "scripts/profiles/headless-copy-signin.ts": 1,
     "scripts/profiles/profile-copy.ts": 1,
@@ -1475,8 +1445,6 @@
     "tests/support/processes/startup-upgrade-retention-cases.ts": 2
   },
   "eslint/max-nested-callbacks": {
-    "scripts/bench/read-lanes.ts": 6,
-    "scripts/dev/relay.ts": 1,
     "src/backend/app/composition/dashboard/run-detail-descriptors.ts": 3,
     "src/backend/profiles/profile-onboarding.ts": 1,
     "src/backend/runs/lifecycle/delegation-admission.ts": 10,
@@ -1502,8 +1470,6 @@
     "tests/support/fixtures/dashboard/log-preview/log-selected-fixture.ts": 1
   },
   "eslint/max-params": {
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/build/backend.ts": 2,
     "scripts/profiles/seed-copy.ts": 1,
     "scripts/test/ci-files.ts": 1,
     "src/backend/accounts/chatgpt-account-service.ts": 4,

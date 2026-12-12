@@ -15,7 +15,7 @@ const percentile = (values: readonly number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] ?? Number.NaN;
 };
 
-async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+async function editorDependencies() {
   const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
@@ -26,54 +26,70 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("../../src/backend/runtime/settings/settings-runtime.js"),
     import("../../src/backend/runs/queries/settings-editor.js"),
   ]);
+  return { composeProfileRuntime, acquireEntrypointAdmission, acquireRuntimeLifetimeLock, createComposedDashboardReadHost, composeSettings, activeSettingsRuntimeIdentity, buildSettingsEditor };
+}
+
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+  const deps = await editorDependencies();
+  const { acquireRuntimeLifetimeLock, acquireEntrypointAdmission } = deps;
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try {
-      const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
-      const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });
-      try {
-        const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-        if (selected.state !== "active") throw new Error("settings-editor-bench-copy-sign-in-required");
-        const context = owner.storage.selectedContext(selected.token);
-        const lanes = createComposedDashboardReadHost({ admission: context.admission, database: context.database, clock: systemClock });
-        try {
-          let read = 0, protectedCpuMs = 0, buildCpuMs = 0;
-          const fiscalYear = systemClock.fiscalYear();
-          const clock: Clock = { ...systemClock, fiscalYear: (at?: Date) => at === undefined ? fiscalYear + (read % 2) : systemClock.fiscalYear(at) };
-          const selectedId = admission.readProfileRegistry().activeProfileId;
-          if (selectedId === null) throw new Error("settings-editor-bench-profile-missing");
-          const stateRoot = join(admission.stateRoot, "profiles", selectedId);
-          const runtimeStoragePair = Object.freeze({ stateRoot, artifactRoot: join(stateRoot, "artifacts") });
-          const { editable } = composeSettings({ database: context.database, readLanes: lanes, hostFacts, clock, active: activeSettingsRuntimeIdentity, runtimeStoragePair,
-            environment, credentials: { ...context.credentials, read: () => {
-              const cpu = process.threadCpuUsage();
-              try { return context.credentials.read(); } finally { const used = process.threadCpuUsage(cpu); protectedCpuMs += (used.user + used.system) / 1000; }
-            } }, resolveSettings: context.resolveSettings, buildEditor: deps => {
-              const cpu = process.threadCpuUsage();
-              try { return buildSettingsEditor(deps); } finally { const used = process.threadCpuUsage(cpu); buildCpuMs += (used.user + used.system) / 1000; }
-            } });
-          read = 1;
-          await editable();
-          const samples = [];
-          for (read = 0; read < repetitions; read++) {
-            protectedCpuMs = 0; buildCpuMs = 0;
-            const cpu = process.threadCpuUsage(), started = systemClock.monotonicMs();
-            await editable();
-            const used = process.threadCpuUsage(cpu), mainCpuMs = (used.user + used.system) / 1000;
-            samples.push({ mainCpuMs, buildCpuMs, protectedReadCpuMs: protectedCpuMs, editorCpuMs: mainCpuMs - protectedCpuMs, wallMs: systemClock.monotonicMs() - started });
-          }
-          const stats = (values: readonly number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: Math.max(...values) });
-          const build = samples.map(sample => sample.buildCpuMs);
-          return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-            host: { cpus: availableParallelism(), loadavg: loadavg() },
-            mainCpuMs: stats(samples.map(sample => sample.mainCpuMs)), protectedReadCpuMs: stats(samples.map(sample => sample.protectedReadCpuMs)),
-            editorCpuMs: stats(samples.map(sample => sample.editorCpuMs)), buildCpuMs: stats(build),
-            gate: { measure: "buildCpuMs", limitMs: 5, everySampleBuilt: build.every(ms => ms > 0), pass: build.every(ms => ms > 0) && Math.max(...build) <= 5 }, samples };
-        } finally { await lanes.close(); }
-      } finally { await owner.logout.close(); }
-    } finally { admission.release(); }
+    try { return await measureProfile(deps, admission, profile, repetitions); } finally { admission.release(); }
   } finally { await lock.close(); }
+}
+
+type EditorDependencies = Awaited<ReturnType<typeof editorDependencies>>;
+
+async function measureProfile(deps: EditorDependencies, admission: ReturnType<EditorDependencies["acquireEntrypointAdmission"]>,
+  profile: string, repetitions: number) {
+  const { composeProfileRuntime, createComposedDashboardReadHost, composeSettings, activeSettingsRuntimeIdentity, buildSettingsEditor } = deps;
+  const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
+  const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });
+  try {
+    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+    if (selected.state !== "active") throw new Error("settings-editor-bench-copy-sign-in-required");
+    const context = owner.storage.selectedContext(selected.token);
+    const lanes = createComposedDashboardReadHost({ admission: context.admission, database: context.database, clock: systemClock });
+    try {
+      let read = 0, protectedCpuMs = 0, buildCpuMs = 0;
+      const fiscalYear = systemClock.fiscalYear();
+      const clock: Clock = { ...systemClock, fiscalYear: (at?: Date) => at === undefined ? fiscalYear + (read % 2) : systemClock.fiscalYear(at) };
+      const selectedId = admission.readProfileRegistry().activeProfileId;
+      if (selectedId === null) throw new Error("settings-editor-bench-profile-missing");
+      const stateRoot = join(admission.stateRoot, "profiles", selectedId);
+      const runtimeStoragePair = Object.freeze({ stateRoot, artifactRoot: join(stateRoot, "artifacts") });
+      const { editable } = composeSettings({ database: context.database, readLanes: lanes, hostFacts, clock, active: activeSettingsRuntimeIdentity, runtimeStoragePair,
+        environment, credentials: { ...context.credentials, read: () => {
+          const cpu = process.threadCpuUsage();
+          try { return context.credentials.read(); } finally { const used = process.threadCpuUsage(cpu); protectedCpuMs += (used.user + used.system) / 1000; }
+        } }, resolveSettings: context.resolveSettings, buildEditor: deps => {
+          const cpu = process.threadCpuUsage();
+          try { return buildSettingsEditor(deps); } finally { const used = process.threadCpuUsage(cpu); buildCpuMs += (used.user + used.system) / 1000; }
+        } });
+      read = 1;
+      await editable();
+      const samples = [];
+      for (read = 0; read < repetitions; read++) {
+        protectedCpuMs = 0; buildCpuMs = 0;
+        const cpu = process.threadCpuUsage(), started = systemClock.monotonicMs();
+        await editable();
+        const used = process.threadCpuUsage(cpu), mainCpuMs = (used.user + used.system) / 1000;
+        samples.push({ mainCpuMs, buildCpuMs, protectedReadCpuMs: protectedCpuMs, editorCpuMs: mainCpuMs - protectedCpuMs, wallMs: systemClock.monotonicMs() - started });
+      }
+      return editorReport(profile, samples);
+    } finally { await lanes.close(); }
+  } finally { await owner.logout.close(); }
+}
+
+function editorReport(profile: string, samples: { mainCpuMs: number; protectedReadCpuMs: number; editorCpuMs: number; buildCpuMs: number; wallMs: number }[]) {
+  const stats = (values: readonly number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: Math.max(...values) });
+  const build = samples.map(sample => sample.buildCpuMs);
+  return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    host: { cpus: availableParallelism(), loadavg: loadavg() },
+    mainCpuMs: stats(samples.map(sample => sample.mainCpuMs)), protectedReadCpuMs: stats(samples.map(sample => sample.protectedReadCpuMs)),
+    editorCpuMs: stats(samples.map(sample => sample.editorCpuMs)), buildCpuMs: stats(build),
+    gate: { measure: "buildCpuMs", limitMs: 5, everySampleBuilt: build.every(ms => ms > 0), pass: build.every(ms => ms > 0) && Math.max(...build) <= 5 }, samples };
 }
 
 const entryPath = process.argv[1];

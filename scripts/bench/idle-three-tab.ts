@@ -20,7 +20,6 @@ const sampleMs = 20;
 const stallMs = 100;
 const busyLimit = 2;
 const rssFlatBytes = 16 * 1024 * 1024;
-
 const StallsSchema = z.strictObject({ count: z.int().nonnegative(), longestMs: z.number().nonnegative(), totalMs: z.number().nonnegative() });
 const ProbeSchema = z.strictObject({ pid: z.int().positive(), start: z.iso.datetime(), end: z.iso.datetime(),
   elapsedMs: z.number().positive(), stalls: StallsSchema, busyPercent: z.number().nonnegative(),
@@ -28,7 +27,6 @@ const ProbeSchema = z.strictObject({ pid: z.int().positive(), start: z.iso.datet
   rssStartBytes: z.int().positive(), rssEndBytes: z.int().positive() });
 type Probe = z.infer<typeof ProbeSchema>;
 type IdleMetrics = Pick<Probe, "stalls" | "busyPercent" | "rssStartBytes" | "rssEndBytes"> & { readonly errors: number };
-
 export function summarizeIdleRuns(runs: readonly [IdleMetrics, IdleMetrics]) {
   const range = (select: (run: IdleMetrics) => number) => {
     const values = runs.map(select);
@@ -133,7 +131,6 @@ export function probe(path: string, command: "start" | "finish", signal: AbortSi
 }
 
 const archiveRoot = (stateRoot: string) => join(stateRoot, "files", "imported-history.sqlite");
-
 async function measureTabs(session: BenchBrowserSession & { stateRoot: string }, socket: string) {
   const { context, origin, signal, stateRoot } = session;
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
@@ -179,13 +176,18 @@ async function measureTabs(session: BenchBrowserSession & { stateRoot: string },
   }
 }
 
-async function runBenchmark() {
+function idleArguments() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { base: { type: "string" } } });
   const shaSchema = z.string().regex(/^[0-9a-f]{40}$/u);
   const [target] = z.tuple([shaSchema]).parse(positionals);
   const base = shaSchema.optional().parse(values.base);
   if (process.platform !== "darwin") throw new Error("idle-benchmark-host-refused");
   if (target === base) throw new Error("idle-benchmark-base-matches-target");
+  return { target, base };
+}
+
+async function runBenchmark() {
+  const { target, base } = idleArguments();
   process.env[RUNTIME_PROFILE_ENV] = "development";
   const stop = new AbortController();
   const interrupt = () => { stop.abort(new Error("idle-benchmark-interrupted")); };
@@ -207,7 +209,6 @@ async function runBenchmark() {
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
   }
-
   async function runSha(sha: string) {
     stop.signal.throwIfAborted();
     return await withBenchmarkCheckout(sha, async checkout => {
@@ -244,11 +245,7 @@ async function checkIdleBenchSource({ stateRoot, installationId, profileId }: { 
     import("../../src/backend/storage/sqlite/settings-storage.js"),
   ]);
   const history = archiveRoot(stateRoot), local = join(stateRoot, "state.db");
-  for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat === undefined && path !== history && path !== local) continue;
-    if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
-  }
+  checkCopyFiles(history, local, noSymlinkAncestry);
   const archive = openReadOnlyDatabase(history, 250);
   try {
     const binding = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() }).parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
@@ -267,6 +264,14 @@ async function checkIdleBenchSource({ stateRoot, installationId, profileId }: { 
     digest.update(chunk);
   }
   return digest.digest("hex");
+}
+
+function checkCopyFiles(history: string, local: string, noSymlinkAncestry: typeof import("../../src/backend/storage/configuration/credential-safe-file.js").noSymlinkAncestry) {
+  for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat === undefined && path !== history && path !== local) continue;
+    if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
+  }
 }
 
 async function serveIdleClone(workspace: string, socket: string | undefined) {

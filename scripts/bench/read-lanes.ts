@@ -1,5 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
@@ -7,19 +6,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { z } from "zod";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
-import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
-import { CloneDashboardReadySchema } from "./clone-dashboard.js";
-import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
+import { G4LogRunSchema } from "./read-lanes-log-push.js";
+import { serveG4 } from "./read-lanes-g4-backend.js";
+import { withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
-import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
+import { admitG4Copy, measureG4 } from "./read-lanes-measurement.js";
 import { runG4Workload } from "./read-lanes-queue-admission.js";
 import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
-import { fetchG4Days, G4AdmissionError, g4DayEvidence } from "./read-lanes-queue-rows.js";
+import { fetchG4Days, G4AdmissionError } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, measureLaneFirstReads, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
 
 const SETTLE_MS = 500;
@@ -36,7 +34,7 @@ const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number().nonne
   historyArchive: z.boolean(), cursorOffset: z.int().nonnegative(), timelineHighWater: z.int().nonnegative() });
 type Run = z.infer<typeof RunSchema>;
 
-async function measure(shape: Shape, workspace: string): Promise<Run> {
+async function laneDependencies() {
   const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase },
     { createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
@@ -46,6 +44,12 @@ async function measure(shape: Shape, workspace: string): Promise<Run> {
     import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
     import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js"),
   ]);
+  return { acquireRuntimeLifetimeLock, acquireEntrypointAdmission, createCredentialStore, AuthorityDatabase, createDashboardReadHost, createDashboardBackgroundReader };
+}
+
+async function measure(shape: Shape, workspace: string): Promise<Run> {
+  const deps = await laneDependencies();
+  const { acquireRuntimeLifetimeLock, acquireEntrypointAdmission } = deps;
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
@@ -53,43 +57,52 @@ async function measure(shape: Shape, workspace: string): Promise<Run> {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
       const admission = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
-        try {
-          const history = database.history.dashboardHistory();
-          if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
-          const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
-          await delay(SETTLE_MS);
-          const rssBeforeBytes = process.memoryUsage.rss();
-          const started = performance.now();
-          const openHost = () => createDashboardReadHost({ admission, database, clock: systemClock, lanes: LANES[shape], entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
-          const lanes = openHost();
-          try {
-            await lanes.ready;
-            const readyMs = performance.now() - started;
-            const rssReadyBytes = process.memoryUsage.rss();
-            const reader = createDashboardBackgroundReader(lanes);
-            const page = await reader.read({ after: 0, limit: 100, nowMs: systemClock.nowMs() });
-            if (page.through !== timelineHighWater) throw new Error("read-lanes-bench-history-mismatch");
-            await delay(SETTLE_MS);
-            const rssAfterReadBytes = process.memoryUsage.rss();
-            const boundary = { after: Math.max(0, cursorOffset - 3), through: timelineHighWater, limit: 100 };
-            const mixed = await reader.read({ ...boundary, nowMs: systemClock.nowMs() });
-            if (!isDeepStrictEqual(page.records, history.authority.timelineEvents.page({ ...boundary, after: 0 }))
-              || !isDeepStrictEqual(mixed.records, history.authority.timelineEvents.page(boundary))) {
-              throw new Error("read-lanes-bench-timeline-records-mismatch");
-            }
-            await lanes.close();
-            const firstReads = await measureLaneFirstReads({ openHost, shape, history });
-            return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
-              addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes) - rssBeforeBytes, historyArchive: true, cursorOffset, timelineHighWater });
-          } finally { await lanes.close(); }
-        } finally { database.close(); }
-      } finally { admission.release(); }
+      return await measureProfile(shape, admission, deps);
     } finally { machine.release(); }
   } finally { await lock.close(); }
+}
+
+async function measureProfile(shape: Shape, admission: import("../../src/backend/storage/admission/admission.js").RuntimeAdmission,
+  { createCredentialStore, AuthorityDatabase, createDashboardReadHost, createDashboardBackgroundReader }: Awaited<ReturnType<typeof laneDependencies>>) {
+  try {
+    const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+    const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
+      migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
+    try {
+      return await readHistory(database);
+    } finally { database.close(); }
+  } finally { admission.release(); }
+
+  async function readHistory(database: ReturnType<typeof AuthorityDatabase.open>) {
+    const history = database.history.dashboardHistory();
+    if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
+    const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
+    await delay(SETTLE_MS);
+    const rssBeforeBytes = process.memoryUsage.rss();
+    const started = performance.now();
+    const openHost = () => createDashboardReadHost({ admission, database, clock: systemClock, lanes: LANES[shape], entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+    const lanes = openHost();
+    try {
+      await lanes.ready;
+      const readyMs = performance.now() - started;
+      const rssReadyBytes = process.memoryUsage.rss();
+      const reader = createDashboardBackgroundReader(lanes);
+      const page = await reader.read({ after: 0, limit: 100, nowMs: systemClock.nowMs() });
+      if (page.through !== timelineHighWater) throw new Error("read-lanes-bench-history-mismatch");
+      await delay(SETTLE_MS);
+      const rssAfterReadBytes = process.memoryUsage.rss();
+      const boundary = { after: Math.max(0, cursorOffset - 3), through: timelineHighWater, limit: 100 };
+      const mixed = await reader.read({ ...boundary, nowMs: systemClock.nowMs() });
+      if (!isDeepStrictEqual(page.records, history.authority.timelineEvents.page({ ...boundary, after: 0 }))
+        || !isDeepStrictEqual(mixed.records, history.authority.timelineEvents.page(boundary))) {
+        throw new Error("read-lanes-bench-timeline-records-mismatch");
+      }
+      await lanes.close();
+      const firstReads = await measureLaneFirstReads({ openHost, shape, history });
+      return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
+        addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes) - rssBeforeBytes, historyArchive: true, cursorOffset, timelineHighWater });
+    } finally { await lanes.close(); }
+  }
 }
 
 export function summarizeShape(shape: Shape, runs: readonly Run[]) {
@@ -99,8 +112,6 @@ export function summarizeShape(shape: Shape, runs: readonly Run[]) {
     ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
 }
 
-const G4_SAMPLES = 20;
-const G4_TIMEOUT_MS = 30_000;
 const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20 };
 const G4_LOG_PUSH_LIMITS = { deliveryMs: 500, publishMaxMs: 20 };
 const G4_COMPANIONS = ["search", "calendar", "settings", "sse"] as const;
@@ -130,320 +141,6 @@ const percentile = (values: readonly number[], fraction: number) => {
   if (values.length === 0) throw new Error("read-lanes-g4-no-samples");
   return [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
 };
-
-async function admitG4Copy(workspace: string) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase },
-    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay },
-    { upgradeRegisteredPersonStores }, { rebaseCloneSettings }] = await Promise.all([
-    import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
-    import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
-    import("../../src/models/config/host-display.js"),
-    import("../../src/models/config/secrets.js"),
-    import("../../src/backend/app/host/primary-display.js"),
-    import("../../src/backend/app/composition/startup-person-stores.js"),
-    import("../verify/disposable-clone-settings.js"),
-  ]);
-  const lock = await acquireRuntimeLifetimeLock(0);
-  try {
-    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-    await upgradeRegisteredPersonStores(workspace, lock, host);
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
-    try {
-      const { activeProfileId, installationId, profiles } = machine.readProfileRegistry();
-      const row = profiles.find(person => person.profileId === activeProfileId);
-      if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
-        || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
-      const person = machine.profiles.admitProfile(row.profileId);
-      try {
-        const archive = openReadOnlyDatabase(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
-        try {
-          const binding = z.object({ installation_id: z.uuid(), profile_id: z.uuid() })
-            .parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
-          if (binding.installation_id !== installationId || binding.profile_id !== row.profileId
-            || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined) throw new Error("read-lanes-g4-copy-history-required");
-        } finally { archive.close(); }
-        const path = join(person.stateRoot, "state.db");
-        const database = openReadOnlyDatabase(path, 250);
-        try { assertBenchRunsParked(database); } finally { database.close(); }
-        rebaseCloneSettings({ person, workspace, host, owner: "read-lanes-g4" });
-        return row.profileId;
-      } finally { person.release(); }
-    } finally { machine.release(); }
-  } finally { await lock.close(); }
-}
-
-async function withG4Cleanup<T>(run: () => Promise<T>, close: () => Promise<void>): Promise<T> {
-  const [work] = await Promise.allSettled([run()]);
-  const [cleanup] = await Promise.allSettled([close()]);
-  if (cleanup.status === "rejected") {
-    if (work.status === "rejected") {
-      const workError: unknown = work.reason, cleanupError: unknown = cleanup.reason;
-      throw new AggregateError([workError, cleanupError], "read-lanes-g4-work-and-cleanup-failed");
-    }
-    throw new Error("read-lanes-g4-cleanup-failed", { cause: cleanup.reason });
-  }
-  if (work.status === "rejected") throw new Error("read-lanes-g4-work-failed", { cause: work.reason });
-  return work.value;
-}
-
-type G4LogRun = z.infer<typeof G4LogRunSchema>;
-type G4Receive = (type: string, send?: "g4-start" | "g4-finish" | G4LogPushRequest, timeoutMs?: number) => Promise<unknown>;
-
-async function finishG4Probe(receive: G4Receive, input: { page: import("playwright").Page; session: string; run: G4LogRun | undefined }) {
-  const received = input.run === undefined ? undefined : await readG4LogPush({ ...input, run: input.run, timeout: G4_TIMEOUT_MS }, async request => {
-    const reply = await receive("g4-log-push-emitted", request);
-    return z.object({ state: z.literal("emitted"), startedAt: z.number().positive() }).parse(reply).startedAt;
-  });
-  const { metrics } = z.object({ metrics: G4ProbeSchema }).parse(await receive("g4-finished", "g4-finish"));
-  if (received === undefined) return { metrics };
-  if (metrics.logPush?.notes !== received.notes) throw new Error("read-lanes-g4-log-push-receipt-mismatch");
-  return { metrics, logPush: { ...received, publishMaxMs: metrics.logPush.publishMaxMs } };
-}
-
-async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
-  input: { days: readonly [string, string]; workflow: string; query: string; profileId: string; logRun?: G4LogRun; workerArgs: readonly string[]; retainClone: () => void }) {
-  const [
-    { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
-    { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
-    { FrontendBootstrapWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
-  ] = await Promise.all([
-    import("playwright"), import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
-    import("../../src/models/dashboard/search.js"), import("../../src/models/dashboard/calendar.js"),
-    import("../../src/models/dashboard/subscription.js"), import("../../src/rules/commands/commands.js"),
-    import("../../src/models/config/settings.js"),
-    import("../../src/models/dashboard/bootstrap.js"),
-    import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
-  ]);
-  const startLoad = loadavg();
-  const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs], {
-    execArgv: ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }, stdio: ["ignore", "ignore", "inherit", "ipc"],
-  });
-  const closed = new Promise<boolean>(resolve => {
-    child.once("close", (code, signal) => resolve(code === 0 && signal === null));
-    child.once("error", () => resolve(false));
-  });
-  const receive: G4Receive = async (type, send, timeoutMs = G4_TIMEOUT_MS) => {
-    const signal = AbortSignal.timeout(timeoutMs);
-    const received = Promise.withResolvers<unknown>();
-    const listener = (message: unknown) => {
-      if (message !== null && typeof message === "object" && "type" in message && message.type === type) received.resolve(message);
-    };
-    const expire = () => { received.reject(new Error(`read-lanes-g4-timeout-${type}`)); };
-    child.on("message", listener);
-    signal.addEventListener("abort", expire, { once: true });
-    try {
-      if (send !== undefined) child.send(send);
-      return await Promise.race([received.promise, closed.then(() => { throw new Error("read-lanes-g4-backend-closed"); })]);
-    } finally { child.off("message", listener); signal.removeEventListener("abort", expire); }
-  };
-  const stop = () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM"); };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  return await withG4Cleanup(async () => {
-    const { port } = CloneDashboardReadySchema.parse(await receive("hrauto-dashboard-ready", undefined, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS));
-    const origin = `http://127.0.0.1:${String(port)}`;
-    const auth: { proof?: string; session?: string } = {};
-    const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-      const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
-      if (response.ok) {
-        const proof = response.headers.get("x-relay-resume"), session = response.headers.get("x-relay-session");
-        if (proof !== null) auth.proof = proof;
-        if (session !== null) auth.session = session;
-      }
-      return response;
-    } });
-    const state = await client.readProfileSession();
-    if (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true) throw new Error("read-lanes-g4-copy-session-refused");
-    const credentials = operatorCredentials();
-    const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
-    const { proof, session } = auth;
-    if (active.state !== "active") throw new Error(`read-lanes-g4-sign-in-${active.state === "refused" || active.state === "error" ? active.code : active.state}`);
-    if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-sign-in-profile-mismatch");
-    if (active.duoState !== "ready") throw new Error("read-lanes-g4-sign-in-duo-unavailable");
-    if (proof === undefined || session === undefined) throw new Error("read-lanes-g4-sign-in-headers-missing");
-    const browser = await chromium.launch({ headless: true });
-    return await withG4Cleanup(async () => {
-      const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
-      context.setDefaultTimeout(G4_TIMEOUT_MS);
-      await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-      const queue = await context.newPage();
-      await context.addInitScript(({ owner, key, value }) => {
-        if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
-      }, { owner: origin, key: resumeKey, value: proof });
-      const dayPath = `/?${new URLSearchParams({ day: input.days[0], view: JSON.stringify({ workflow: input.workflow }) })}`;
-      const boot = queue.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/bootstrap");
-      await queue.goto(origin + dayPath);
-      const bootstrap = FrontendBootstrapWireSchema.parse(await (await boot).json());
-      await queue.getByRole("complementary", { name: "Workspace" }).waitFor();
-      if (context.pages().length !== 1) throw new Error("read-lanes-g4-window-count");
-      const option = queue.getByRole("button", { name: /^Options/u });
-      const calendar = queue.getByRole("menu", { name: "Pick a date" });
-      const readyQueueRow = '.dashboard-queue-column:not([aria-busy="true"]) [data-queue-scroll] :is([data-queue-open], [data-queue-batch-id])';
-      const sound = "preferences.notifications.sound";
-      try { await queue.locator(readyQueueRow).first().waitFor(); }
-      catch (cause) {
-        const evidence = g4DayEvidence(await fetchG4Days({ origin, session, days: input.days, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
-        const loadFailed = await queue.getByText("Couldn't load the queue.", { exact: true }).isVisible();
-        throw new Error(`read-lanes-g4-initial-queue-unavailable ${JSON.stringify({ loadFailed, evidence })}`, { cause });
-      }
-      const settingsDocument = await client.editableSettings();
-      const original = settingsDocument.sections.flatMap(section => section.leaves).find(leaf => leaf.path === sound);
-      const soundValue = z.enum(["default", "none"]).parse(original?.effectiveValue);
-      if (original === undefined) throw new Error("read-lanes-g4-settings-leaf-missing");
-
-      async function clickDay(day: string) {
-        if (!await calendar.isVisible()) {
-          if (!await queue.getByRole("menu", { name: "Queue options" }).isVisible()) await option.click();
-          const date = queue.getByRole("menuitem", { name: /^Date/u });
-          await date.focus();
-          await date.press("ArrowRight");
-        }
-        const label = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
-        const cell = calendar.getByRole("button", { name: new RegExp(label, "u") });
-        await cell.evaluate(armG4QueueClick, { day, readySelector: readyQueueRow, timeout: G4_TIMEOUT_MS });
-        return async () => {
-          const stream = queue.waitForResponse(response => {
-            const url = new URL(response.url());
-            return url.pathname === "/events/v1" && url.searchParams.get("topics") === `dashboard-day:${day}`;
-          });
-          await cell.click();
-          if (!(await stream).ok()) throw new Error("read-lanes-g4-queue-stream-http");
-          await queue.waitForURL(url => url.searchParams.get("day") === day);
-          await queue.locator(readyQueueRow).first().waitFor();
-          return queue.evaluate(readG4QueueClick);
-        };
-      }
-
-      const read = (path: string, stream = false, contended = false) => queue.evaluate(async ({ path, token, stream, contended, timeout }) => {
-        if (contended) {
-          const started: unknown = Reflect.get(window, "relayG4WorkStart");
-          if (!(started instanceof Promise)) throw new Error("read-lanes-g4-work-start-missing");
-          await started;
-        }
-        const start = performance.timeOrigin + performance.now();
-        const response = await fetch(path, { headers: { "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
-        if (!response.ok) throw new Error(`read-lanes-g4-http-${String(response.status)}`);
-        if (!stream) {
-          const payload: unknown = await response.json();
-          return { start, end: performance.timeOrigin + performance.now(), payload };
-        }
-        const reader = response.body?.getReader();
-        if (reader === undefined || !response.headers.get("content-type")?.startsWith("text/event-stream")) throw new Error("read-lanes-g4-stream-invalid");
-        const decoder = new TextDecoder();
-        let pending = "", first: number | undefined;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) throw new Error("read-lanes-g4-stream-ended");
-            pending += decoder.decode(value, { stream: true });
-            for (let end = pending.indexOf("\n\n"); end !== -1; end = pending.indexOf("\n\n")) {
-              const block = pending.slice(0, end), data = block.split("\n").find(line => line.startsWith("data: "));
-              pending = pending.slice(end + 2);
-              if (data === undefined) continue;
-              const frameAt = performance.timeOrigin + performance.now();
-              first ??= frameAt;
-              const envelope: unknown = JSON.parse(data.slice(6));
-              if (envelope !== null && typeof envelope === "object" && "type" in envelope && envelope.type === "snapshot") {
-                return { start, end: frameAt, firstFrameMs: first - start, payload: envelope };
-              }
-              if (envelope === null || typeof envelope !== "object" || !("type" in envelope) || envelope.type !== "hello") {
-                throw new Error("read-lanes-g4-stream-no-snapshot");
-              }
-            }
-          }
-        } finally { await reader.cancel(); }
-      }, { path, token: session, stream, contended, timeout: G4_TIMEOUT_MS });
-      const snapshot = async (day: string, contended = false) => {
-        const result = await read(`/events/v1?topics=dashboard-day:${day}`, true, contended);
-        const envelope = DashboardStreamEnvelopeSchema.parse(result.payload);
-        if (envelope.type !== "snapshot" || envelope.payload.day !== day || envelope.payload.queueSurfaces.length === 0) {
-          throw new Error("read-lanes-g4-empty-or-mismatched-snapshot");
-        }
-        return { start: result.start, end: result.end, firstFrameMs: z.number().nonnegative().parse(result.firstFrameMs) };
-      };
-      const workload = async (day: string) => {
-        const [found, calendarRead] = await Promise.all([
-          read(`/api/v1/search?${new URLSearchParams({ q: input.query })}`, false, true),
-          read(`/api/v1/calendar?${new URLSearchParams({ month: day.slice(0, 7), day })}`, false, true),
-        ]);
-        if (CrossDateSearchPageSchema.parse(found.payload).results.length === 0
-          || CalendarWireSchema.parse(calendarRead.payload).day !== day) throw new Error("read-lanes-g4-empty-or-mismatched-search");
-        return { search: { start: found.start, end: found.end }, calendar: { start: calendarRead.start, end: calendarRead.end } };
-      };
-      let current = soundValue, revision = settingsDocument.revision;
-      const changeSetting = async () => {
-        const next = current === "default" ? "none" : "default";
-        const patch = SettingsPatchSchema.parse({ [sound]: { set: next } });
-        const command = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: systemClock.now().toISOString(),
-          requestedBy: bootstrap.actor.id, source: "settings-surface", family: "settings", type: "apply-settings",
-          target: { expectedRevision: revision }, payload: { settingsSchemaHash: settingsDocument.settingsSchemaHash,
-            patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
-        const { start, end, payload } = await queue.evaluate(async ({ command, token, timeout }) => {
-          const started: unknown = Reflect.get(window, "relayG4WorkStart");
-          if (!(started instanceof Promise)) throw new Error("read-lanes-g4-work-start-missing");
-          await started;
-          const start = performance.timeOrigin + performance.now();
-          const response = await fetch("/api/v1/commands", { method: "POST", body: JSON.stringify(command),
-            headers: { "content-type": "application/json", "x-relay-session": token }, signal: AbortSignal.timeout(timeout) });
-          if (!response.ok) throw new Error(`read-lanes-g4-settings-http-${String(response.status)}`);
-          const payload: unknown = await response.json();
-          return { start, end: performance.timeOrigin + performance.now(), payload };
-        }, { command, token: session, timeout: G4_TIMEOUT_MS });
-        const result = CommandResultSchema.parse(payload);
-        if (result.state !== "applied" || result.commandId !== command.commandId || result.settingsRevision !== revision + 1) {
-          throw new Error("read-lanes-g4-settings-save-failed");
-        }
-        revision = result.settingsRevision;
-        current = next;
-        return { start, end };
-      };
-
-      type Snapshot = Awaited<ReturnType<typeof snapshot>>;
-      const baseline: Span[] = [], uncontendedSse: Snapshot[] = [];
-      const contention: { click: Span; search: Span; calendar: Span; settings: Span; sse: Snapshot }[] = [];
-      return await withG4Cleanup(async () => {
-        for (let index = 0; index < G4_SAMPLES; index++) {
-          const day = input.days[index % 2 === 0 ? 1 : 0];
-          baseline.push(await (await clickDay(day))());
-          uncontendedSse.push(await snapshot(day));
-        }
-        await receive("g4-started", "g4-start");
-        for (let index = 0; index < G4_SAMPLES; index++) {
-          const day = input.days[index % 2 === 0 ? 1 : 0];
-          const clickDayNow = await clickDay(day);
-          const [click, companions, sse, changed] = await Promise.allSettled([clickDayNow(), workload(day), snapshot(day, true), changeSetting()]);
-          if (click.status !== "fulfilled" || companions.status !== "fulfilled" || sse.status !== "fulfilled" || changed.status !== "fulfilled") {
-            const failed = Object.entries({ click, companions, sse, changed }).flatMap(([name, result]) =>
-              result.status === "rejected" ? [new Error(name, { cause: result.reason })] : []);
-            throw new AggregateError(failed, "read-lanes-g4-contention-workload-failed");
-          }
-          contention.push({ click: click.value, ...companions.value, settings: changed.value, sse: sse.value });
-        }
-        const probe = await finishG4Probe(receive, { page: queue, session, run: input.logRun });
-        return { baseline, uncontendedSse, contention, ...probe, startLoad, endLoad: loadavg() };
-      }, async () => {
-        const latest = await client.editableSettings();
-        const leaf = latest.sections.flatMap(section => section.leaves).find(item => item.path === sound);
-        if (leaf === undefined) throw new Error("read-lanes-g4-settings-restore-unproved");
-        if (leaf.source !== original.source || leaf.settingsValue !== original.settingsValue) {
-          const patch = SettingsPatchSchema.parse({ [sound]: original.settingsValue === undefined ? { clear: true } : { set: original.settingsValue } });
-          const restored = await client.applySettings({ commandId: randomUUID(), requestedAt: systemClock.now().toISOString(),
-            requestedBy: bootstrap.actor.id, source: "settings-surface", family: "settings", type: "apply-settings",
-            target: { expectedRevision: latest.revision }, payload: { settingsSchemaHash: latest.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
-          if (restored.state !== "applied") throw new Error("read-lanes-g4-settings-restore-failed");
-          const restoredLeaf = (await client.editableSettings()).sections.flatMap(section => section.leaves).find(item => item.path === sound);
-          if (restoredLeaf?.source !== original.source || restoredLeaf.settingsValue !== original.settingsValue) throw new Error("read-lanes-g4-settings-restore-unproved");
-        }
-      });
-    }, () => browser.close().catch((error: unknown) => { input.retainClone(); throw error; }));
-  }, async () => {
-    process.removeListener("SIGINT", stop);
-    process.removeListener("SIGTERM", stop);
-    stop();
-    if (!await closed) { input.retainClone(); throw new Error("read-lanes-g4-backend-close-unproved"); }
-  });
-}
 
 type G4Run = Awaited<ReturnType<typeof measureG4>>;
 export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.infer<typeof G2EvidenceSchema>) {
@@ -502,7 +199,7 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
     await runG4Workload({ days, workflow, runs: plan, async measure({ shape, index }, clone, retainClone) {
       process.stderr.write(`G4 ${shape} ${String(index + 1)}/${String(repetitions)}\n`);
       const profileId = await admitG4Copy(clone);
-      results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
+      results[shape].push(await measureG4(shape, profile, clone, { entry: fileURLToPath(import.meta.url), days, workflow, query, profileId, workerArgs, retainClone,
         ...(logRun === undefined ? {} : { logRun }) }));
     } }, { withCopy: use => withBenchProfileClone(profile, use), admit: admitG4Copy, fetchDays: fetchG4Days,
       startBackend: (workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) }) });

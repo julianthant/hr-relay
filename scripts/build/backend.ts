@@ -28,7 +28,7 @@ function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string
         const location = packagedRoot === undefined ? target : join(packagedRoot, relative(ROOT, target));
         return JSON.stringify(relative(outdir, location).split(sep).join("/"));
       };
-      const contents = text.replace(SOURCE_META, (_match, url: string | undefined, directory: string | undefined, _quote, specifier: string | undefined) => {
+      const contents = text.replace(SOURCE_META, (_match, ...[url, directory, , specifier]: (string | undefined)[]) => {
         if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
         if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
         const target = resolve(dirname(path), specifier ?? "");
@@ -123,17 +123,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   for (const [name, contents] of outputs) hash.update(`${name}\0${createHash("sha256").update(contents).digest("hex")}\n`);
   const id = hash.digest("hex"), generation = join(target, id);
   await withOutputLock(target, () => {
-    if (lstatSync(generation, { throwIfNoEntry: false }) === undefined) {
-      const staging = join(target, `${id}.${randomUUID()}.next`);
-      mkdirSync(staging);
-      mkdirSync(join(staging, "app"));
-      if (realpathSync.native(staging) !== staging) throw new Error("relay-build-output-aliased");
-      for (const [name, contents] of outputs) writeFileSync(join(staging, name), contents, { flag: "wx" });
-      renameSync(staging, generation);
-    } else {
-      const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
-      if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
-    }
+    publishGeneration({ generation, target, id, outputs });
     const replaced = currentGeneration(target);
     const previous = replaced !== undefined && replaced !== generation ? replaced : pointedGeneration(target, "previous");
     if (replaced !== generation) {
@@ -142,19 +132,37 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
       renameSync(stage, join(target, "current"));
     }
     if (pins.length > 0) writePin(target, id, pins);
-    const pinned = pinnedGenerations(target);
-    for (const name of readdirSync(target)) {
-      const path = join(target, name);
-      if (STAGING.test(name) || POINTER_STAGE.test(name) || GENERATION_NAME.test(name) && path !== generation && path !== previous && !pinned.has(name)) {
-        rmSync(path, { recursive: true, force: true, maxRetries: 5 });
-      }
-    }
+    pruneGenerations(target, generation, previous);
   }, onBlocked);
   return id;
 }
 
-export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch, starts?: string,
-  packagedRoot?: string): Promise<string> {
+function pruneGenerations(target: string, generation: string, previous: string | undefined) {
+  const pinned = pinnedGenerations(target);
+  for (const name of readdirSync(target)) {
+    const path = join(target, name);
+    if (STAGING.test(name) || POINTER_STAGE.test(name) || GENERATION_NAME.test(name) && path !== generation && path !== previous && !pinned.has(name)) {
+      rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+}
+
+function publishGeneration({ generation, target, id, outputs }: { generation: string; target: string; id: string; outputs: ReadonlyMap<string, Uint8Array> }) {
+  if (lstatSync(generation, { throwIfNoEntry: false }) === undefined) {
+    const staging = join(target, `${id}.${randomUUID()}.next`);
+    mkdirSync(staging);
+    mkdirSync(join(staging, "app"));
+    if (realpathSync.native(staging) !== staging) throw new Error("relay-build-output-aliased");
+    for (const [name, contents] of outputs) writeFileSync(join(staging, name), contents, { flag: "wx" });
+    renameSync(staging, generation);
+  } else {
+    const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
+    if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
+  }
+}
+
+export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch,
+  ...[starts, packagedRoot]: [starts?: string, packagedRoot?: string]): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");

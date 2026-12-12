@@ -1,9 +1,6 @@
 {
   "roleBudgetVersion": 1,
   "files": {
-    "scripts/bench/footprint-bench.ts": 616,
-    "scripts/bench/read-lanes.ts": 568,
-    "scripts/dev/relay.ts": 369,
     "scripts/profiles/seed-copy.ts": 369,
     "scripts/proof/accounts-upgrade-receipt.ts": 485,
     "src/backend/accounts/chatgpt-account-service.ts": 1148,
@@ -393,7 +390,6 @@
     "tests/workflows/onboarding/workflow.integration.test.ts": 619
   },
   "functions": {
-    "scripts/bench/read-lanes.ts#measureG4": 243,
     "src/backend/accounts/chatgpt-account-service.ts#createChatGptAccountService": 959,
     "src/backend/app/composition/dashboard/dashboard-wiring.ts#composeDashboardRuntimeStartup": 478,
     "src/backend/app/composition/dashboard/profile-session-routes.ts#composeDashboardApplication": 510,

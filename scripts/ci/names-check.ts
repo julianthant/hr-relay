@@ -55,7 +55,6 @@ function localBranchNames(): string[] {
 }
 
 function linkedWorktreePaths(): string[] {
-  // The first porcelain record is the main checkout.
   return gitLines(["worktree", "list", "--porcelain"])
     .filter((line) => line.startsWith("worktree "))
     .slice(1)
@@ -76,7 +75,6 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
-  // An origin task branch keeps an older lane segment. A new lane stays kebab-case.
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
   return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
@@ -172,13 +170,7 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
-function main(): void {
-  const request = parse(process.argv.slice(2));
-  if (request.all) {
-    const lines = listOffPattern(request.originBranches);
-    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
-    return;
-  }
+function checkBranch(request: Request) {
   const branch = request.branch ?? (request.worktree !== undefined && request.base === undefined && !request.titleSet
     ? undefined
     : currentBranch());
@@ -194,6 +186,16 @@ function main(): void {
       reject(report(branch, "a staging pull request head must be development or main"));
     }
   }
+}
+
+function main(): void {
+  const request = parse(process.argv.slice(2));
+  if (request.all) {
+    const lines = listOffPattern(request.originBranches);
+    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+  checkBranch(request);
   if (request.titleSet) {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);

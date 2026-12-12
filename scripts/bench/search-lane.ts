@@ -66,13 +66,7 @@ async function timedHttp(origin: string, path: string, init?: RequestInit) {
   } finally { clearInterval(timer); }
 }
 
-export async function measureSearchLaneHttp(input: Parameters<typeof composeShell>[0] & { readLanes: DashboardReadLanes }, repeats: number) {
-  const [{ composeShell }, { registerShellRoutes }, { startDashboardHttpServer }, { failureStatus }] = await Promise.all([
-    import("../../src/backend/app/composition/dashboard/shell.js"),
-    import("../../src/backend/transports/http/routes/shell.js"),
-    import("../../src/backend/transports/http/http-server.js"),
-    import("../../src/backend/transports/http/routes/failure-status.js"),
-  ]);
+function busiestSearch(input: Parameters<typeof composeShell>[0]) {
   const byDay = new Map<string, number>();
   const today = searchPartitionDay(input.clock.now());
   for (const row of input.database.history.dashboardHistory().dashboard.readRunSummaries()) {
@@ -87,6 +81,18 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   const query = CrossDateSearchQuerySchema.omit({ cursor: true }).parse({ q: "", facets: { day }, limit: 50 });
   const searchPath = `/api/v1/search?q=&day=${day}&limit=${String(query.limit)}`;
   const calendarPath = `/api/v1/calendar?day=${day}&month=${month}`;
+  return { day, today, month, runsOnDay, query, searchPath, calendarPath };
+}
+
+export async function measureSearchLaneHttp(input: Parameters<typeof composeShell>[0] & { readLanes: DashboardReadLanes }, repeats: number) {
+  const [{ composeShell }, { registerShellRoutes }, { startDashboardHttpServer }, { failureStatus }] = await Promise.all([
+    import("../../src/backend/app/composition/dashboard/shell.js"),
+    import("../../src/backend/transports/http/routes/shell.js"),
+    import("../../src/backend/transports/http/http-server.js"),
+    import("../../src/backend/transports/http/routes/failure-status.js"),
+  ]);
+  const target = busiestSearch(input);
+  const { day, month, today } = target;
   const sql = countMainSqlite();
   const selectionEnds: number[] = [];
   const readLanes: DashboardReadLanes = { ...input.readLanes,
@@ -107,44 +113,57 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
       const server = await startDashboardHttpServer({ app, port: 0 });
       try {
         const origin = `http://127.0.0.1:${String(server.port)}`;
-        const read = async (path: string) => {
-          const before = sql.count();
-          const { bytes, requestMs, stallMs } = await timedHttp(origin, path);
-          const body: unknown = JSON.parse(bytes.toString("utf8"));
-          return { body, requestMs, stallMs, mainSqliteCalls: sql.count() - before };
-        };
-        const search = [], calendar = [];
-        let page;
-        for (let index = 0; index <= repeats; index++) {
-          const { body: searchBody, ...searchTiming } = await read(searchPath);
-          const { body: calendarBody, ...calendarTiming } = await read(calendarPath);
-          page = CrossDateSearchPageSchema.parse(searchBody);
-          const wire = CalendarWireSchema.parse(calendarBody);
-          if (page.totalMatches !== runsOnDay || page.results.length !== Math.min(query.limit, runsOnDay)
-            || page.results.some(row => row.partitionDay !== day) || JSON.stringify(wire) !== JSON.stringify(expectedCalendar)) {
-            throw new Error("search-lane-bench-busiest-day-mismatch");
-          }
-          if (index !== 0) { search.push(searchTiming); calendar.push(calendarTiming); }
-        }
-        if (page === undefined) throw new Error("search-lane-bench-no-search-page");
-        const before = sql.count();
-        const { response, bytes } = await timedHttp(origin, "/api/v1/exports/xlsx", { method: "POST",
-          headers: { "content-type": "application/json" }, body: JSON.stringify({ requestVersion: 3,
-            selection: { kind: "search", query, snapshot: { ...page.snapshot, generatedAt: page.generatedAt } } }) });
-        const after = sql.count();
-        const [selected] = selectionEnds;
-        if (selected === undefined || selectionEnds.length !== 1 || response.headers.get("content-type") !== OPERATOR_XLSX_MEDIA_TYPE
-          || !response.headers.has("x-operator-export-id") || bytes.readUInt32LE(0) !== 0x04034b50 || after <= selected) {
-          throw new Error("search-lane-bench-xlsx-selection-or-write-missing");
-        }
-        const xlsx = { selectionMainSqliteCalls: selected - before, effectMainSqliteCalls: after - selected };
-        const maxStallMs = Math.max(...[...search, ...calendar].map(row => row.stallMs));
-        return { day, runsOnDay, search, calendar, xlsx, maxStallMs, stallLimitMs: STALL_LIMIT_MS,
-          passed: maxStallMs <= STALL_LIMIT_MS && xlsx.selectionMainSqliteCalls === 0
-            && [...search, ...calendar].every(row => row.mainSqliteCalls === 0) };
+        return await measureRequests({ target, origin, sql, expectedCalendar, selectionEnds, repeats });
       } finally { await server.close(); }
     } finally { shell.hub.close(); }
   } finally { sql.close(); }
+}
+
+async function measureRequests({ target, origin, sql, expectedCalendar, selectionEnds, repeats }: {
+  target: ReturnType<typeof busiestSearch>; origin: string; sql: ReturnType<typeof countMainSqlite>;
+  expectedCalendar: unknown; selectionEnds: number[]; repeats: number;
+}) {
+  const { day, runsOnDay, query, searchPath, calendarPath } = target;
+  const read = async (path: string) => {
+    const before = sql.count();
+    const { bytes, requestMs, stallMs } = await timedHttp(origin, path);
+    const body: unknown = JSON.parse(bytes.toString("utf8"));
+    return { body, requestMs, stallMs, mainSqliteCalls: sql.count() - before };
+  };
+  const search = [], calendar = [];
+  let page;
+  for (let index = 0; index <= repeats; index++) {
+    const { body: searchBody, ...searchTiming } = await read(searchPath);
+    const { body: calendarBody, ...calendarTiming } = await read(calendarPath);
+    page = CrossDateSearchPageSchema.parse(searchBody);
+    const wire = CalendarWireSchema.parse(calendarBody);
+    if (page.totalMatches !== runsOnDay || page.results.length !== Math.min(query.limit, runsOnDay)
+      || page.results.some(row => row.partitionDay !== day) || JSON.stringify(wire) !== JSON.stringify(expectedCalendar)) {
+      throw new Error("search-lane-bench-busiest-day-mismatch");
+    }
+    if (index !== 0) { search.push(searchTiming); calendar.push(calendarTiming); }
+  }
+  if (page === undefined) throw new Error("search-lane-bench-no-search-page");
+  const before = sql.count();
+  const { response, bytes } = await timedHttp(origin, "/api/v1/exports/xlsx", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ requestVersion: 3,
+      selection: { kind: "search", query, snapshot: { ...page.snapshot, generatedAt: page.generatedAt } } }) });
+  const after = sql.count();
+  const selected = selectionEnd(selectionEnds, response, bytes, after);
+  const xlsx = { selectionMainSqliteCalls: selected - before, effectMainSqliteCalls: after - selected };
+  const maxStallMs = Math.max(...[...search, ...calendar].map(row => row.stallMs));
+  return { day, runsOnDay, search, calendar, xlsx, maxStallMs, stallLimitMs: STALL_LIMIT_MS,
+    passed: maxStallMs <= STALL_LIMIT_MS && xlsx.selectionMainSqliteCalls === 0
+      && [...search, ...calendar].every(row => row.mainSqliteCalls === 0) };
+}
+
+function selectionEnd(selectionEnds: number[], response: Response, bytes: Buffer, after: number) {
+  const [selected] = selectionEnds;
+  if (selected === undefined || selectionEnds.length !== 1 || response.headers.get("content-type") !== OPERATOR_XLSX_MEDIA_TYPE
+    || !response.headers.has("x-operator-export-id") || bytes.readUInt32LE(0) !== 0x04034b50 || after <= selected) {
+    throw new Error("search-lane-bench-xlsx-selection-or-write-missing");
+  }
+  return selected;
 }
 
 async function measureCopy(workspace: string, repeats: number) {
@@ -162,30 +181,34 @@ async function measureCopy(workspace: string, repeats: number) {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("search-lane-bench-sign-in-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const clock = systemClock;
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "search-lane-bench" }, clock, undefined, undefined, undefined, credentials);
-        try {
-          if (database.history.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
-          const readLanes = createComposedDashboardReadHost({ admission, database, clock });
-          try {
-            const artifacts = createContentAddressedArtifactWriter({ admission });
-            await Promise.all([artifacts.ready, readLanes.ready]);
-            const unused = (): never => { throw new Error("unexpected search benchmark dependency"); };
-            return await measureSearchLaneHttp({ database, readLanes, clock, artifacts, ids: systemIdFactory,
-              descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor },
-              projection: { onChange: () => () => {}, health: unused, requestDashboardDay: unused, stampDay: unused, foldCursor: unused, whenFolded: unused, recordPublishedDay: unused,
-                generation: unused, cursor: unused, takeCursor: unused, position: unused, descriptorSetHash: unused, runFold: unused },
-              activity: { read: unused, readSelected: unused }, appVersion: "benchmark",
-              actorLabel: unused, descriptorSetHash: FingerprintSchema.parse("0".repeat(64)), preflightReport: unused,
-              workbookCompatibility: unused, backfillGaps: { detected: unused } }, repeats);
-          } finally { await readLanes.close(); }
-        } finally { database.close(); }
-      } finally { admission.release(); }
+      return await measureProfile(admission);
     } finally { machine.release(); }
   } finally { await lock.close(); }
+
+  async function measureProfile(admission: ReturnType<typeof acquireEntrypointAdmission>) {
+    try {
+      const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+      const clock = systemClock;
+      const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
+        migrationOwner: "search-lane-bench" }, clock, undefined, undefined, undefined, credentials);
+      try {
+        if (database.history.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
+        const readLanes = createComposedDashboardReadHost({ admission, database, clock });
+        try {
+          const artifacts = createContentAddressedArtifactWriter({ admission });
+          await Promise.all([artifacts.ready, readLanes.ready]);
+          const unused = (): never => { throw new Error("unexpected search benchmark dependency"); };
+          return await measureSearchLaneHttp({ database, readLanes, clock, artifacts, ids: systemIdFactory,
+            descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor },
+            projection: { onChange: () => () => {}, health: unused, requestDashboardDay: unused, stampDay: unused, foldCursor: unused, whenFolded: unused, recordPublishedDay: unused,
+              generation: unused, cursor: unused, takeCursor: unused, position: unused, descriptorSetHash: unused, runFold: unused },
+            activity: { read: unused, readSelected: unused }, appVersion: "benchmark",
+            actorLabel: unused, descriptorSetHash: FingerprintSchema.parse("0".repeat(64)), preflightReport: unused,
+            workbookCompatibility: unused, backfillGaps: { detected: unused } }, repeats);
+        } finally { await readLanes.close(); }
+      } finally { database.close(); }
+    } finally { admission.release(); }
+  }
 }
 
 const entryPath = process.argv[1];

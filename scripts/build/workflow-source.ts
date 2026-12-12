@@ -1,4 +1,3 @@
-/** Workflow source helpers: the relative-import closure walk and the declared-id parser the layout guard reads. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -46,7 +45,6 @@ function resolveSource(fromFile: string, specifier: string): string {
 
 const closureSources = new Map<string, { content: string; sha256: SourceHash["sha256"]; specifiers: readonly string[] }>();
 
-/** The closure, sorted by repo-relative path so iteration order cannot leak into the hash. */
 export function collectSourceClosure(repoRoot: string, entry: string): readonly SourceHash[] {
   const seen = new Set<string>();
   const sources: SourceHash[] = [];
@@ -69,32 +67,29 @@ export function collectSourceClosure(repoRoot: string, entry: string): readonly 
   return sources.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
 }
 
-/** Reads the id a descriptor declares, never one inferred from its folder. */
+function descriptorSpec(node: ts.CallExpression, source: ts.SourceFile) {
+  if (!ts.isIdentifier(node.expression)) return undefined;
+  const name = node.expression.text;
+  if (!["defineWorkflowDescriptor", "defineWorkflow", "defineStep"].includes(name)) return undefined;
+  const spec = node.arguments[0];
+  if (name !== "defineStep" || spec === undefined || !ts.isObjectLiteralExpression(spec)) return spec;
+  const proof = spec.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText(source) === "proof");
+  return proof !== undefined && ts.isPropertyAssignment(proof) ? proof.initializer : undefined;
+}
+
 export function declaredWorkflowId(entry: string): string {
   const source = ts.createSourceFile(
     entry, readFileSync(entry, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const ids: string[] = [];
   function visit(node: ts.Node): void {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const specIndex = node.expression.text === "defineWorkflowDescriptor"
-        || node.expression.text === "defineWorkflow"
-        || node.expression.text === "defineStep"
-        ? 0
-        : undefined;
-      let spec = specIndex === undefined ? undefined : node.arguments[specIndex];
-      if (node.expression.text === "defineStep" && spec !== undefined && ts.isObjectLiteralExpression(spec)) {
-        const proof = spec.properties.find(property => ts.isPropertyAssignment(property)
-          && property.name.getText(source) === "proof");
-        spec = proof !== undefined && ts.isPropertyAssignment(proof) ? proof.initializer : undefined;
-      }
-      if (spec !== undefined && ts.isObjectLiteralExpression(spec)) {
-        for (const property of spec.properties) {
-          if (ts.isPropertyAssignment(property)
-            && ts.isIdentifier(property.name)
-            && property.name.text === "id"
-            && ts.isStringLiteral(property.initializer)) {
-            ids.push(property.initializer.text);
-          }
+    const spec = ts.isCallExpression(node) ? descriptorSpec(node, source) : undefined;
+    if (spec !== undefined && ts.isObjectLiteralExpression(spec)) {
+      for (const property of spec.properties) {
+        if (ts.isPropertyAssignment(property)
+          && ts.isIdentifier(property.name)
+          && property.name.text === "id"
+          && ts.isStringLiteral(property.initializer)) {
+          ids.push(property.initializer.text);
         }
       }
     }
