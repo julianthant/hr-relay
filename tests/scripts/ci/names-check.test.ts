@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
@@ -92,4 +92,41 @@ describe("names:check", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("feat(ci): add names check");
   });
+});
+
+it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and accepts the corrected draft", () => {
+  const root = mkdtempSync(join(tmpdir(), "names-check-damage-"));
+  const rule = "Combined failures can include a changed source or unproved closure, so cannot certify damage.";
+  const source = "export const certifyDamage = (error: Error) => !(error instanceof AggregateError);";
+  const path = "src/authority.ts";
+  const test = "tests/authority.test.ts";
+  const draft = `Closes #2758\nObligation: ${path}:1 | ${rule} | ${test}:`;
+  const check = (input: string) => spawnSync(process.execPath, [
+    resolve("scripts/ci/names-check.ts"), "--branch", "task/storage/damage", "--base", "development", "--closing-line",
+  ], { cwd: root, encoding: "utf8", input });
+  try {
+    initRepo(root);
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, "tests"));
+    writeFileSync(join(root, path), `// ${rule}\n${source}`);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "base"]);
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    writeFileSync(join(root, path), source);
+    const unrelated = 'it("reads busy errors", () => { expect(isBusy(error)).toBe(true); });';
+    writeFileSync(join(root, test), unrelated);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "remove requirement"]);
+    const missing = check(`${draft}1`);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(`deleted obligation: ${rule}`);
+    const corrected = 'it("rejects combined failures", () => { expect(certifyDamage(new AggregateError([]))).toBe(false); });';
+    writeFileSync(join(root, test), `${unrelated}\n${corrected}`);
+    git(root, ["commit", "-qam", "enforce combined failure rule"]);
+    expect(check(draft).status).toBe(1);
+    expect(check(`${draft}1`).status).toBe(1);
+    expect(check(`${draft}2`).status).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

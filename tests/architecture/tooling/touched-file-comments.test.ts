@@ -112,3 +112,29 @@ describe("touched-file comments", () => {
     expect(auditTouchedFile({ path: sourcePath, before, after })).toEqual([`${sourcePath}:1: /* added */`]);
   });
 });
+
+describe("deleted obligations", () => {
+  it("tracks each removed requirement while ignoring prose, directives and literal text", () => {
+    const before = [
+      '// A plain explanation.',
+      'const text = "// Never certify damage";',
+      '// @ts-expect-error: must reject the invalid value',
+      'invalid();',
+      '/** Bind the profile',
+      ' * at module initialization. */',
+      '// Save before',
+      '// loading the module.',
+      statement,
+    ].join("\n");
+    expect(auditTouchedFile({ path: sourcePath, before, after: statement })).toEqual([
+      "src/example.ts:5: deleted obligation: Bind the profile at module initialization.",
+      "src/example.ts:7: deleted obligation: Save before loading the module.",
+    ]);
+  });
+
+  it.each(["must", "only", "never", "requires", "cannot", "order"])("tracks removed %s language", word => {
+    const before = `// Profile ${word} bind.\n${statement}`;
+    expect(auditTouchedFile({ path: sourcePath, before, after: "" }))
+      .toEqual([`src/example.ts:1: deleted obligation: Profile ${word} bind.`]);
+  });
+});
