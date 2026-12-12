@@ -1,7 +1,7 @@
 import type { SessionContext } from "./session-context.js";
 import { createProfileOnboarding, type DuoDraft } from "./profile-onboarding.js";
 import { readOperations, writeOperation, admittedProfile, releaseOrdinary, deleteOperation, requireSession } from "./session-authority.js";
-import { type SignUpOperation, type DuoReenrolOperation, assertFinishedProfileOnboarding } from "../../models/profiles/profile.js";
+import { type ProfileRegistryRow, type SignUpOperation, type DuoReenrolOperation, assertFinishedProfileOnboarding } from "../../models/profiles/profile.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { withProfileLock } from "./registry.js";
 import { createDuoCredentialStore } from "../storage/configuration/duo-credential-store.js";
@@ -51,7 +51,7 @@ export function wireOnboarding(ctx: SessionContext) {
   });
 }
 
-export function assertPublishedFinish(ctx: SessionContext, operation: SignUpOperation, registration: ReturnType<typeof ctx.registry.read>["profiles"][number]["registration"]): void {
+export function assertPublishedFinish(operation: SignUpOperation, registration: ProfileRegistryRow["registration"]): void {
   assertFinishedProfileOnboarding(operation);
   const draft = operation.onboarding, completion = registration.onboardingCompletion;
   if (operation.phase !== "publishing" || draft?.finish === undefined || completion === undefined
@@ -149,7 +149,7 @@ export function requireOnboarding(ctx: SessionContext, token: string, operationI
   const operation = readOperations(ctx).find((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.operationId === operationId);
   if (operation?.onboarding === undefined || operation.phase !== "applying" && !(operation.phase === "publishing" && operation.onboarding.finish !== undefined)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
   const published = ctx.registry.read().profiles.find(row => row.profileId === operation.profileId);
-  if (published !== undefined) assertPublishedFinish(ctx, operation, published.registration);
+  if (published !== undefined) assertPublishedFinish(operation, published.registration);
   if (!allowAbort && operation.onboarding.abort !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
   return operation;
 }

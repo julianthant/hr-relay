@@ -67,7 +67,7 @@ function admitExistingProfile(ctx: SessionContext, row: ProfileRegistryRow, at: 
   const finishing = readOperations(ctx).filter((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.profileId === row.profileId && entry.onboarding !== undefined);
   if (finishing.length > 1) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
   for (const operation of finishing) {
-    assertPublishedFinish(ctx, operation, row.registration);
+    assertPublishedFinish(operation, row.registration);
     releaseOrdinary(ctx, row.profileId); deleteOperation(ctx, operation.operationId);
   }
   const selection = ctx.registry.read();

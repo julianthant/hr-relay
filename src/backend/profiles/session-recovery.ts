@@ -89,7 +89,7 @@ async function closeAbandonedBrowsers(ctx: SessionContext, operations: readonly 
 function recoverFinishedSignUp(ctx: SessionContext, operation: SignUpOperation, options: NonNullable<Parameters<typeof recoverOnboarding>[1]>): void {
   if (operation.phase !== "publishing") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   const published = ctx.registry.read().profiles.find(row => row.profileId === operation.profileId);
-  if (published !== undefined) assertPublishedFinish(ctx, operation, published.registration);
+  if (published !== undefined) assertPublishedFinish(operation, published.registration);
   else assertFinishedProfileOnboarding(operation);
   withProfileLock(ctx.machineRoot, () => {
     const profileId = settleSignUp(ctx, operation, options.registrationProofs?.find(proof => proof.operationId === operation.operationId));
