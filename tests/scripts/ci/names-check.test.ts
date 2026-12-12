@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -130,6 +130,26 @@ describe("names:check draft documentation impact", () => {
       writeFileSync(join(root, MAP_PAGE), `${corrected} Other files moved.\n`);
       git(root, ["commit", "-qam", "correct the map"]);
       expect(checkDraft(root, "").status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("checks the task merge against its first parent with only PR metadata arguments", () => {
+    const root = mkdtempSync(join(tmpdir(), "docs-merge-"));
+    try {
+      prepare(root, stale);
+      writeFileSync(join(root, upgrade), "store(61)\n");
+      git(root, ["commit", "-qam", "change migration"]);
+      git(root, ["switch", "-q", "main"]);
+      git(root, ["merge", "--no-ff", "-qm", "proposed merge", "task/docs/check"]);
+      git(root, ["branch", "-d", "origin/development"]);
+      const result = spawnSync(process.execPath, [
+        join(process.cwd(), "scripts/ci/names-check.ts"), "--branch", "task/docs/check",
+        "--base", "development", "--closing-line",
+      ], { cwd: root, input: "Closes #2972", encoding: "utf8" });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${MAP_PAGE}:1: ${upgrade} changed`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
