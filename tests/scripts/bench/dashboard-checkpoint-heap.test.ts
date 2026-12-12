@@ -38,13 +38,31 @@ it("reads every running worker's heap and leaves out one that has exited", async
   const result = await readHeapBreakdown([
     { threadId: 4, threadName: "relay-dashboard-read-queue", getHeapStatistics: () => Promise.resolve(stats) },
     { threadId: 5, threadName: null, getHeapStatistics: () => Promise.resolve(stats) },
-    { threadId: 6, threadName: "gone", getHeapStatistics: () => Promise.reject(new Error("ERR_WORKER_NOT_RUNNING")) },
+    { threadId: 6, threadName: "gone", getHeapStatistics: () => Promise.reject(Object.assign(new Error("Worker stopped"), { code: "ERR_WORKER_NOT_RUNNING" })) },
   ]);
   expect(result.rssBytes).toBeGreaterThan(result.heapUsedBytes);
   expect(result.workers).toEqual([
     { name: "relay-dashboard-read-queue", heapUsedBytes: 3 * MiB, heapTotalBytes: 5 * MiB, externalBytes: MiB },
     { name: "thread-5", heapUsedBytes: 3 * MiB, heapTotalBytes: 5 * MiB, externalBytes: MiB },
   ]);
+});
+
+it.each(["statistics unavailable", "ERR_WORKER_NOT_RUNNING"])("refuses a live worker heap failure with message %s", async message => {
+  const failure = new Error(message);
+  const worker = { threadId: 7, threadName: "live", getHeapStatistics: () => Promise.reject(failure) };
+  const read = vi.fn(() => readHeapBreakdown([worker])).mockResolvedValueOnce(breakdown(100 * MiB));
+  const probe = createHeapProbe({ directory: "unused", profiled: false, read });
+  await probe.ready(100 * MiB);
+  await expect(probe.rss(120 * MiB)).rejects.toThrow("checkpoint-heap-worker-read-failed");
+  expect(() => probe.result()).toThrow("checkpoint-heap-worker-read-failed");
+});
+
+it("refuses an unfinished worker heap read at checkpoint publication", async () => {
+  const probe = createHeapProbe({ directory: "unused", profiled: false, read: () => Promise.resolve(breakdown(MiB)) });
+  const pending = probe.ready(MiB);
+  expect(() => probe.result()).toThrow("checkpoint-heap-read-pending");
+  await pending;
+  expect(probe.result().heapReady).toEqual(breakdown(MiB));
 });
 
 it("keeps the breakdown at ready and the one at the highest RSS, reading again only after 16 MiB of growth", async () => {
