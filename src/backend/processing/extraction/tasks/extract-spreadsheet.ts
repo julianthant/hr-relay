@@ -1,4 +1,3 @@
-// Only date-formatted spreadsheet cells become dates; downstream text must not guess a bare Excel serial.
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
   ExtractSpreadsheet,
@@ -11,10 +10,27 @@ import {
   readArtifactBytes,
 } from "../../spreadsheet/spreadsheet-grid.js";
 
-/** How many values per column the mapping grid previews. */
 const SAMPLE_LIMIT = 3;
 
-// Spreadsheet dates are UTC midnight; local getters could shift the calendar day.
+function headerProblem(index: number, grid: string[][], sheet: string) {
+  if (index >= grid.length) return `row ${String(index)} is beyond the ${String(grid.length)} rows in ${sheet}`;
+  if (grid[index].every(cell => cell.trim().length === 0)) return `row ${String(index)} is blank`;
+  if (index === grid.length - 1) return `row ${String(index)} has no data rows beneath it`;
+  return undefined;
+}
+
+function detectData(grid: string[][], chosen: number) {
+  const headers = grid[chosen];
+  const dataRows = grid.slice(chosen + 1).filter((row) => row.some((cell) => cell.trim().length > 0));
+  const samples = headers.map((_header, columnIndex) =>
+    dataRows
+      .map((row) => row[columnIndex] ?? "")
+      .filter((cell) => cell.trim().length > 0)
+      .slice(0, SAMPLE_LIMIT));
+  const columns = detectColumns(headers, samples);
+  return { columns, dataRows };
+}
+
 export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
   sessions: [],
   async run({ input, ctx }) {
@@ -25,8 +41,6 @@ export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
       mediaType: input.artifact.mediaType,
       sheet: input.sheet,
     });
-    // The shared edge reports refusals as data; this contract's codes map
-    // one-to-one and the messages are the ones this task always produced.
     if (parsed.state === "refused") return ctx.fail(parsed.code, parsed.message);
     const sheets = [...parsed.sheets];
     const sheet = parsed.sheet;
@@ -35,23 +49,8 @@ export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
     const discovery = rankHeaderRows(grid);
     const chosen = input.headerRowIndex ?? discovery.headerRowIndex;
     if (input.headerRowIndex !== undefined) {
-      // An explicit selection is honoured exactly or refused. Clamping it would
-      // shift every column by a row and report the damage as bad data.
-      if (input.headerRowIndex >= grid.length) {
-        return ctx.fail(
-          "invalid-header-selection",
-          `row ${String(input.headerRowIndex)} is beyond the ${String(grid.length)} rows in ${sheet}`,
-        );
-      }
-      if (grid[input.headerRowIndex].every((cell) => cell.trim().length === 0)) {
-        return ctx.fail("invalid-header-selection", `row ${String(input.headerRowIndex)} is blank`);
-      }
-      if (input.headerRowIndex === grid.length - 1) {
-        return ctx.fail(
-          "invalid-header-selection",
-          `row ${String(input.headerRowIndex)} has no data rows beneath it`,
-        );
-      }
+      const problem = headerProblem(input.headerRowIndex, grid, sheet);
+      if (problem !== undefined) return ctx.fail("invalid-header-selection", problem);
     }
 
     const headerCandidates = discovery.candidates.map((candidate) => ({
@@ -61,32 +60,16 @@ export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
     }));
 
     if (chosen === null) {
-      // Not a failure: an operator-resolvable state. Returning empty columns
-      // with a null index is what makes "the operator chooses" representable.
       ctx.recordData([
         { direction: "read", field: "sheet", value: sheet },
         { direction: "read", field: "headerRowIndex", value: null },
       ]);
       return ExtractSpreadsheetOutputSchema.parse({
-        sheets,
-        sheet,
-        headerRowIndex: null,
-        headerCandidates,
-        columns: [],
-        rows: [],
-        skippedRows: 0,
+        sheets, sheet, headerRowIndex: null, headerCandidates, columns: [], rows: [], skippedRows: 0,
       });
     }
 
-    const headers = grid[chosen];
-    const dataRows = grid.slice(chosen + 1).filter((row) => row.some((cell) => cell.trim().length > 0));
-    const samples = headers.map((_header, columnIndex) =>
-      dataRows
-        .map((row) => row[columnIndex] ?? "")
-        .filter((cell) => cell.trim().length > 0)
-        .slice(0, SAMPLE_LIMIT));
-    const columns = detectColumns(headers, samples);
-
+    const { columns, dataRows } = detectData(grid, chosen);
     ctx.recordData([
       { direction: "read", field: "sheet", value: sheet },
       { direction: "read", field: "headerRowIndex", value: chosen },
@@ -95,13 +78,7 @@ export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
     ]);
 
     return ExtractSpreadsheetOutputSchema.parse({
-      sheets,
-      sheet,
-      headerRowIndex: chosen,
-      headerCandidates,
-      columns,
-      rows: dataRows,
-      skippedRows: chosen + 1,
+      sheets, sheet, headerRowIndex: chosen, headerCandidates, columns, rows: dataRows, skippedRows: chosen + 1,
     });
   },
 });

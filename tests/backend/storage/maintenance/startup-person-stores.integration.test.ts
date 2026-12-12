@@ -1,19 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import * as inventory from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
+import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
+import { AuthorityDatabase as FixtureAuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
+import { releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
+import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
+import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING, CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const clock = manualClock(new Date(NOW));
@@ -103,6 +113,7 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
         boundProfileCredentials(fixture.admission));
       await backup(fixture, writer);
     }
+    rmSync(join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`));
     fixture.admission.release();
     fixture.machine.release();
     if (kind === "missing") rmSync(fixture.path);
@@ -110,11 +121,208 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
     await bootAndCountRestores(fixture);
     const standing = startupStandingForProfile(fixture.lifetime, profileId);
     expect(standing).toMatchObject({
-      standing: "held", step: "repair", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED",
+      standing: "held", step: "repair", code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED",
     });
     if (kind === "missing") {
-      expect(standing).toMatchObject({ cause: { cause: { cause: { message: "profile-database-binding-required" } } } });
+      expect(standing).toMatchObject({ cause: { message: "stopped-store-witness-missing" } });
       expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
     } else expect(readFileSync(fixture.path)).toEqual(Buffer.alloc(8_192, 0x5a));
   } finally { await fixture.close(); }
+});
+
+function parkAndDelete(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, db: AuthorityDatabase) {
+  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
+    { stateRoot: fixture.stateRoot, artifactRoot: fixture.admission.artifactRoot });
+  const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
+  seedAtomicWriteOwner(db, { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, fixture.path, { preferredPoolIndex: 2, snapshot });
+  fenceWriteFixture(db, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, fixture.path);
+  releaseSeededWriteOwners(db, "2026-10-21T12:00:00.000Z");
+  expect(db.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)?.status).toBe("parked");
+  const other = runRecordOf({ seed: 893, enqueuedAt: NOW });
+  const deleted = other.envelope.runId, service = testRunService(db, clock);
+  db.authority.runs.enqueue({ ...other, envelope: { ...other.envelope, configFingerprint: snapshot.fingerprint } });
+  expect(service.transition({ commandId: randomUUID(), runId: deleted, expectedVersion: other.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }).state).toBe("applied");
+  expect(service.delete({ commandId: randomUUID(), runId: deleted, expectedVersion: other.version + 1 }).state).toBe("deleted");
+  return deleted;
+}
+
+it.each(["missing", "unopenable", "older-backup", "interrupted-restore"] as const)("checks the last committed UNKNOWN and tombstone after loss (%s)", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  const census = vi.spyOn(inventory, "probeAutomaticRestoreBrowsersClosed").mockResolvedValue(undefined);
+  try {
+    let deleted: string;
+    {
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      if (kind === "older-backup") await backup(fixture, writer);
+      deleted = parkAndDelete(fixture, writer);
+      if (kind !== "older-backup") await backup(fixture, writer);
+    }
+    fixture.admission.release();
+    fixture.machine.release();
+    if (kind === "unopenable") writeFileSync(fixture.path, Buffer.alloc(8_192, 0x5a));
+    else rmSync(fixture.path);
+    if (kind === "interrupted-restore") {
+      const journal = join(fixture.workspace, ".tracker", "control", "journal.json"), unlink = fs.unlinkSync;
+      const fault = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
+        if (String(path) === journal) throw new Error("fixture-interrupt-journal-removal");
+        unlink(path);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(bootAndCountRestores(fixture)).rejects.toThrow();
+        expect(existsSync(journal)).toBe(true);
+      } finally { fault.mockRestore(); syncBuiltinESMExports(); }
+      expect(await bootAndCountRestores(fixture)).toBe(0);
+      expect(existsSync(journal)).toBe(false);
+    } else expect(await bootAndCountRestores(fixture)).toBe(1);
+    const standing = startupStandingForProfile(fixture.lifetime, profileId);
+    if (kind === "older-backup") {
+      expect(standing).toMatchObject({ standing: "held", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
+      expect(() => statSync(fixture.path)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+      return;
+    }
+    expect(standing?.standing).toBe("open");
+    using restored = new DatabaseSync(fixture.path, { readOnly: true });
+    const { runId, writeIntentId } = WRITE_INTENT_ATTEMPTING;
+    expect(restored.prepare("SELECT status FROM write_intents WHERE id=?").get(writeIntentId)).toMatchObject({ status: "parked" });
+    expect(restored.prepare("SELECT id FROM write_attempts WHERE intent_id=?").all(writeIntentId)).toEqual([{ id: WRITE_ATTEMPT.writeAttemptId }]);
+    expect(restored.prepare("SELECT state FROM runs WHERE id=?").get(runId)).toMatchObject({ state: "parked-write" });
+    expect(restored.prepare("SELECT run_id FROM deleted_runs WHERE run_id=?").get(deleted)).toBeDefined();
+    expect(restored.prepare("SELECT id FROM runs WHERE id=?").get(deleted)).toBeUndefined();
+  } finally { census.mockRestore(); await fixture.close(); }
+});
+
+it.each(["missing", "stale", "tampered"] as const)("refuses writable admission with a %s stopped-store witness", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  try {
+    const path = join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
+    const prior = readFileSync(path);
+    {
+      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
+        boundProfileCredentials(fixture.admission));
+      writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    }
+    if (kind === "missing") rmSync(path);
+    else writeFileSync(path, kind === "stale" ? prior : "{}");
+    expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow(/stopped-store-witness/u);
+  } finally { await fixture.close(); }
+});
+
+function removeCheckpointedStore(path: string) {
+  {
+    using checkpoint = new DatabaseSync(path);
+    expect(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()).toMatchObject({ busy: 0 });
+  }
+  for (const suffix of ["-wal", "-shm", "-journal"]) expect(existsSync(path + suffix)).toBe(false);
+  rmSync(path);
+}
+
+it.each(["intact", "lost"] as const)("reconciles an interrupted commit only with the %s database present", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  try {
+    const witness = join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
+    {
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      await backup(fixture, writer);
+      const rename = fs.renameSync;
+      const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (String(to) === witness) throw new Error("fixture-interrupt-witness-publication");
+        rename(from, to);
+      });
+      syncBuiltinESMExports();
+      try {
+        expect(() => writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT)).toThrow("fixture-interrupt-witness-publication");
+      } finally { fault.mockRestore(); syncBuiltinESMExports(); }
+      expect(writer.authority.runtimeConfig.get()?.configFingerprint).toBe(CONFIG_SNAPSHOT.fingerprint);
+    }
+    expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow("stopped-store-witness-stale");
+    fixture.admission.release();
+    fixture.machine.release();
+    if (kind === "lost") removeCheckpointedStore(fixture.path);
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    const standing = startupStandingForProfile(fixture.lifetime, profileId);
+    if (kind === "lost") {
+      expect(standing).toMatchObject({ standing: "held", code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED" });
+      expect(existsSync(fixture.path)).toBe(false);
+    } else expect(standing?.standing).toBe("open");
+  } finally { await fixture.close(); }
+});
+
+it("keeps an enrolled person held after both proof files disappear while another person opens", async () => {
+  const first = await createBoundProfileFixture(), { profileId } = first.admission.profileBinding;
+  try {
+    createProfileRegistry(first.machine).advanceSession(null);
+    const witness = join(first.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
+    first.admission.release();
+    first.machine.release();
+    const second = await createBoundProfileFixture({ workspace: first.workspace, lifetime: first.lifetime, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
+    const other = second.admission.profileBinding.profileId;
+    await second.closeController();
+    rmSync(witness);
+    rmSync(join(first.workspace, ".tracker", "control", `stopped-store-${profileId}.pin`));
+    expect(await bootAndCountRestores(first)).toBe(0);
+    expect(startupStandingForProfile(first.lifetime, profileId)).toMatchObject({ standing: "held", code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED" });
+    expect(startupStandingForProfile(first.lifetime, other)?.standing).toBe("open");
+    expect(existsSync(witness)).toBe(false);
+  } finally { await first.close(); }
+});
+
+it.each(["absent", "malformed", "foreign"] as const)("holds writable admission and lost-store recovery with an %s enrollment marker", async kind => {
+  const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
+  const marker = join(fixture.workspace, ".tracker", "control", `stopped-store-${profileId}.enrolled`);
+  try {
+    {
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      await backup(fixture, writer);
+    }
+    const bytes = kind === "foreign" ? randomUUID() : profileId + "\n";
+    if (kind === "absent") rmSync(marker);
+    else writeFileSync(marker, bytes);
+    const refusal = { code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED", message: "stopped-store-witness-enrollment" };
+    expect(() => fixture.machine.profiles.admitProfile(profileId)).toThrow(expect.objectContaining(refusal));
+    fixture.admission.release();
+    fixture.machine.release();
+    removeCheckpointedStore(fixture.path);
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({ standing: "held", code: refusal.code, cause: refusal });
+    expect(existsSync(fixture.path)).toBe(false);
+    if (kind === "absent") expect(existsSync(marker)).toBe(false);
+    else expect(readFileSync(marker, "utf8")).toBe(bytes);
+  } finally { await fixture.close(); }
+});
+
+it.each(["missing", "invalid"] as const)("refuses a readable restore before journaling with a %s witness and opens the other person", async kind => {
+  const other = await createBoundProfileFixture(), otherId = other.admission.profileBinding.profileId;
+  try {
+    createProfileRegistry(other.machine).advanceSession(null);
+    other.admission.release();
+    other.machine.release();
+    const { workspace, lifetime } = other;
+    const fixture = await createBoundProfileFixture({ workspace, lifetime, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
+    const { admission, path, stateRoot } = fixture, { profileId } = admission.profileBinding;
+    const control = join(workspace, ".tracker", "control"), machine = join(fixture.machine.stateRoot, "machine");
+    try {
+      const credentials = boundProfileCredentials(admission);
+      {
+        using writer = AuthorityDatabase.open(admission, { ...OPEN, path }, clock, undefined, undefined, undefined, credentials);
+        await backup(fixture, writer);
+        writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      }
+      const service = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path,
+        suspectDirectory: join(stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
+        processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) }, async () => undefined, clock, undefined, credentials);
+      const witness = join(machine, `stopped-store-${profileId}.json`);
+      if (kind === "missing") rmSync(witness);
+      else writeFileSync(witness, "{}");
+      const originals = [path, join(machine, "profiles.json"), join(control, "profile-registry.json")].map(file => ({ file, bytes: readFileSync(file) }));
+      await expect(service.restoreNewest(admission.machine.acquireOfflineMaintenance())).rejects.toMatchObject({ code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED" });
+      for (const { file, bytes } of originals) expect(readFileSync(file).equals(bytes)).toBe(true);
+      expect(existsSync(join(control, "journal.json"))).toBe(false);
+      expect(existsSync(join(control, `automatic-repair-${profileId}.json`))).toBe(false);
+    } finally { await fixture.closeController(); }
+    expect(await bootAndCountRestores(other)).toBe(0);
+    expect(startupStandingForProfile(lifetime, otherId)?.standing).toBe("open");
+    expect(startupStandingForProfile(lifetime, profileId)?.standing).toBe("held");
+  } finally { await other.close(); }
 });

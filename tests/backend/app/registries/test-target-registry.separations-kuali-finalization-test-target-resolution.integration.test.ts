@@ -6,38 +6,24 @@ import {
 FINALIZATION_PERSON_FACTS_DERIVED_REASON,
 parseTestTargetRegistry,
 resolveSeparationsKualiFinalizationTestTarget,
-SeparationsKualiFinalizationPendingSchema,
+FINALIZATION_WORKFLOW,
+TestTargetWorkflowArmsSchema,
 type TestTargetRegistryInput
 } from "../../../../src/backend/app/registries/test-target-registry.js";
 
 type TestTargetEntryInput = TestTargetRegistryInput["targets"][number];
 type FinalizationArmInput = NonNullable<TestTargetEntryInput["workflows"]["separations-kuali-finalization"]>;
 
-
-
 const DOCUMENT_NUMBER_SECRET = {
   name: "separationsKualiFinalizationCanaryDocumentNumber",
 } as const;
 
-
 const { SUBJECT, OBSERVED_PUBLIC_INPUT, FINALIZATION_ARM, registry, rawRegistry, finalizationSubject, chainSubject } = createTestTargetRegistryFixtures(DOCUMENT_NUMBER_SECRET);
-
-/** Every finalization canonical leaf a live read can observe, minus the four person values. */
-
-
 
 const PENDING_FREE_PUBLIC_INPUT: FinalizationArmInput["publicInput"] = (() => {
   const { terminationEffectiveDate: _staged, ...rest } = OBSERVED_PUBLIC_INPUT;
   return rest;
 })();
-
-/** The same leaves plus the two a run only has once ② has filed and ③ composed. */
-
-
-
-
-
-
 
 const AVAILABLE = {
   state: "available",
@@ -45,22 +31,11 @@ const AVAILABLE = {
   reason: "Synthetic complete fixture.",
 } as const;
 
-
-
-
-
-
-
-
-
-
-/** A source whose private file is invalid: the loader already refused it by key, never by value. */
 const privateRoots: string[] = [];
 afterEach(() => { for (const root of privateRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("separations-kuali-finalization test target resolution", () => {
   it("states the standing refusal in the words the resolver reports", () => {
-    // Pin the reason text independently so a silently emptied shared constant cannot satisfy both sides.
     assert.equal(
       FINALIZATION_PERSON_FACTS_DERIVED_REASON,
       "employee name, EID and timekeeper name are derived live by the composed separations chain "
@@ -163,7 +138,9 @@ describe("separations-kuali-finalization test target resolution", () => {
 
   it("names EVERY pending key the schema declares in the blocked reason", () => {
 
-    const declared = Object.keys(SeparationsKualiFinalizationPendingSchema.shape);
+    const declared = Object.keys(
+      TestTargetWorkflowArmsSchema.shape[FINALIZATION_WORKFLOW].unwrap().shape.pending.unwrap().shape,
+    );
     assert.equal(declared.length > 0, true);
     const parsed = parseTestTargetRegistry(rawRegistry([{
       ...SUBJECT,

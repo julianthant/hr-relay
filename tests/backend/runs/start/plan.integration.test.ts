@@ -216,7 +216,7 @@ const roots: string[] = [];
 const databases: AuthorityDatabase[] = [];
 const profiles: { close(): Promise<void> }[] = [];
 
-const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures(roots, databases, profiles, CLOCK, PLAN_TTL_MS, profileFixtures.create);
+const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures({ databases, profiles }, CLOCK, PLAN_TTL_MS, profileFixtures.create);
 
 const _afterEachFixture0 = async () => {
   while (databases.length > 0) databases.pop()?.close();
@@ -280,8 +280,6 @@ afterEach(_afterEachFixture0);
     assert.equal(plan.planned[0].itemId, deriveItemId("person-lookup", PERSON_EID_MATCH_KEY));
     assert.equal(plan.planned[0].title, "10873698");
     assert.equal(plan.planned[0].subtitle, "Person Lookup");
-    // The canonical snapshot carries resolved defaults, bound to the canonical
-    // schema's own hash rather than the ingress schema's.
     assert.deepEqual(plan.planned[0].input.value, {
       mode: "search", crmCheck: true,
       emplId: "10873698",
@@ -375,8 +373,6 @@ afterEach(_afterEachFixture0);
 
   it("refuses a dry run the GRAPH does not offer, and says which fact refused it", async () => {
     const database = await openDatabase();
-    // Person Lookup is read-only. A dry run of it would execute exactly the same
-    // nodes as a real run, so "supported" would silently redefine the request.
     assert.equal(supportsDryRun(personLookupDescriptor), false);
     assert.deepEqual(workflowDryRunSupport(personLookupDescriptor), {
       state: "unsupported",
@@ -400,14 +396,11 @@ afterEach(_afterEachFixture0);
       const support = workflowDryRunSupport(descriptor);
       assert.equal(support.state, "supported");
       assert.ok("firstTransactionNodeId" in support);
-      // The stop node is the FIRST transaction node, which is where ref task-contract
-      // §10.1 says a preview ends.
       const firstTransaction = descriptorRuntimeNodes(descriptor)
         .find((node) => node.kind === "transaction");
       assert.ok(firstTransaction);
       assert.equal(support.state === "supported" ? support.firstTransactionNodeId : "", String(firstTransaction.id));
     }
-    // The independence, stated in both directions on the shipped set.
     assert.deepEqual(separationsUcpathTerminationDescriptor.surfaces, {});
     assert.deepEqual(separationsKualiFinalizationDescriptor.surfaces, {});
     assert.notEqual(separationsDescriptor.surfaces.inputRun, undefined, "Separations declares typed ingress");

@@ -149,7 +149,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/runtime/workers/worker-pool.ts",
     reason: "A failed spawn releases the prior worker reservation and propagates the failure.",
     statements: [
-      statement("try", "1d80392a765f5b88bd188fb97f28377e942a17f5f7416f27bb6c53ab133c79b2", 1)
+      statement("try", "fb4f886fb6cd7f8cdb75dae182edec221a91b9987fb8675bd3b3d26640c17440", 1)
     ]
   },
   {
@@ -199,7 +199,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/app/bootstrap/secure-env-bootstrap.ts",
     reason: "The root listener or inherited lifetime is acquired before admission. Unproved source closure retains admission and rethrows; typed runtime or source-closure uncertainty retains the outer lifetime, while settled paths await its close. Stopped maintenance releases admission only when custody was not retained. No failed bootstrap becomes successful runtime admission. The real browser closure port is supplied to dashboard admission and offline cancellation without changing the failure-retention path. Layout preparation rethrows typed person-upgrade and automatic-repair refusals unchanged; other layout failures preserve their cause before ordinary admission, so nested closure uncertainty retains the same root listener.",
     statements: [
-      statement("try", "377e736b99ad546fcb6ace4a20d72801979c42b3dd8c670c16bacde0568b6182", 1)
+      statement("try", "fb65afd2aa2e866b806bf5131031fb3981df9d7b60f309e9a80a25222dadb5ef", 1)
     ]
   },
   {
