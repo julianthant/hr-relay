@@ -140,8 +140,7 @@ export function createUcpathPersonOrgDriver(
   assertCurrent: () => void,
   page: Page,
   clock: Clock = systemClock,
-  ...[operations = ucpathPersonOrgOperations, smartHr = ucpathSmartHrOperations]:
-    [operations?: UcpathPersonOrgOperations | undefined, smartHr?: UcpathSmartHrOperations | undefined]
+  operations: UcpathPersonOrgOperations = ucpathPersonOrgOperations,
 ): UcpathStoreDriver {
   const sweep: { emplId?: Eid } = {};
   const hire = createUcpathHireOperations(assertCurrent, page, clock);
@@ -157,7 +156,7 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
-    ...transactionOperations(assertCurrent, page, clock, { smartHr, sweep }),
+    ...transactionOperations(assertCurrent, page, clock, { smartHr: ucpathSmartHrOperations, sweep }),
     async searchPersonOrg(input, retainAssignments) {
       assertCurrent();
       const result = await operations.searchPersonOrg(assertCurrent, page, input, retainAssignments);
