@@ -202,7 +202,8 @@ function fixtureBudget(raw: DatabaseSync, rows: number, ready: boolean) {
   const schemas = startupValidations({ rows, indexed: ready ? rows : 0, commands: count("commands"), audits, native,
     objects: count("sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"),
     tables: count("sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"),
-    slots: count("worker_slots"), facts: count("run_state_facts"), notifications, health, evidence: count("run_evidence") });
+    slots: count("worker_slots"), facts: count("run_state_facts"), notifications, health, evidence: count("run_evidence"),
+    indexedAdmissions: ready ? count("run_state_facts WHERE kind='admitted'") : 0 });
   return { ...expected, ...schemas };
 }
 

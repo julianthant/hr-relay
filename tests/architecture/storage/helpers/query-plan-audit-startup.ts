@@ -101,7 +101,7 @@ export function startupBudget(rows: number, ready: boolean, audits: number) {
 
 export function startupValidations(fixture: {
   rows: number; indexed: number; commands: number; audits: number; native: number; objects: number; tables: number;
-  slots: number; facts: number; notifications: number; health: number; evidence: number;
+  slots: number; facts: number; indexedAdmissions: number; notifications: number; health: number; evidence: number;
 }) {
   const { rows, indexed, commands, audits, native, objects, tables, slots, facts, notifications, health, evidence } = fixture;
   const parse = {
@@ -115,7 +115,7 @@ export function startupValidations(fixture: {
     "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at": commands + 2,
     "id,request_json,parent_id": commands, outcome_json: audits, payload_json: 2 + indexed, search_state: 1 + indexed,
     "id,actor_id,payload_json,publications_json": notifications, "id,payload_json,updated_at": health,
-    "cursor,run_id,payload_json,kind,worker_id": facts + indexed, run_id: indexed,
+    "cursor,run_id,payload_json,kind,worker_id": facts + fixture.indexedAdmissions, run_id: indexed,
     "run_id,workflow,trace,local_day,state,shape,dry_run,enqueued_ms,subject,actor_id,descriptor_version,failure_code,has_receipt,has_diagnostic,systems_json,source_version,declaration_json,actor_source_json,metadata_json,created_at,updated_at,ocr_subject_terms": 3 * indexed,
     "run_id,settlement_version,terminal_run_json": 2 * rows, settlement_version: rows,
     run: rows * 3 + indexed, native: native + 2 + rows * 4,
