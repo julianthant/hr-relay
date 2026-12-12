@@ -450,7 +450,8 @@ A directory includes its descendants.
 Quote globs so Git receives the same pattern Fleet uses. The command compares
 `HEAD` with its merge base with `origin/development`. It lists every changed path outside those
 patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
-one standalone `Closes #<issue>` line starting in column one, without Markdown formatting.
+one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
+Leave a blank line before it after a list or quote and before any following horizontal rule.
 Copy each missing declaration on its own line. Character references in filenames and row
 declarations count as their displayed characters.
 Use visible text in a paragraph, heading or list item. The check ignores inline and block
@@ -472,7 +473,8 @@ Each declaration includes its file path, so listing the path again is unnecessar
   Quote pointers containing spaces as JSON strings, such as `"/guards first"`. A change
   from an array to an object or the reverse uses the pointer to the container.
   Modules use the folder. Frozen imports append `/frozenImports`, importer and target
-  after the folder. Repeated identities number the unmatched rows starting at `[1]`.
+  after the folder. For repeated identities, count every occurrence of that identity in file
+  order starting at `[1]`. List each changed position when you reorder those rows.
   Wire bindings use the binding, selector entries use system and legacy key, and assertion
   rulings use path, title and assertion line. Kept comments use the source path and exact text.
   Include the verification source in the surrounding prose.

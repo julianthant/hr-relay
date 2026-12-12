@@ -78,19 +78,14 @@ function compareRows(pointer: string, before: unknown[], after: unknown[]): Chan
   if (left.has(undefined) || right.has(undefined)) return undefined;
   const changes: Change[] = [];
   for (const key of new Set([...left.keys(), ...right.keys()])) {
-    const remaining = right.get(key) ?? [];
     const previous = left.get(key) ?? [];
-    const repeated = Math.max(previous.length, remaining.length) > 1;
-    const removed = previous.filter(row => {
-      const match = remaining.findIndex(candidate => isDeepStrictEqual(row, candidate));
-      if (match < 0) return true;
-      remaining.splice(match, 1);
-      return false;
-    });
-    for (let i = 0; i < Math.max(removed.length, remaining.length); i++) {
-      const label = rowLabel(removed[i] ?? remaining[i]);
-      const row = repeated ? `${label} [${i + 1}]` : label;
-      changes.push(...compareRow(pointer, row, removed[i], remaining[i]));
+    const current = right.get(key) ?? [];
+    const count = Math.max(previous.length, current.length);
+    for (let i = 0; i < count; i++) {
+      if (isDeepStrictEqual(previous[i], current[i])) continue;
+      const label = rowLabel(previous[i] ?? current[i]);
+      const row = count > 1 ? `${label} [${i + 1}]` : label;
+      changes.push(...compareRow(pointer, row, previous[i], current[i]));
     }
   }
   return changes;
@@ -169,6 +164,10 @@ function visibleContext(ancestors: string[]): boolean {
   return block >= 0 && ancestors.slice(block + 1).every(type => textContainers.has(type));
 }
 
+function plainParagraph(ancestors: string[]): boolean {
+  return ancestors.at(-1) === "paragraph" && ancestors.every(type => type === "content" || type === "paragraph");
+}
+
 function visibleLines(body: string) {
   const closing: string[] = [];
   const endOfLine = /[ \t]*(?:\r?\n|$)/uy;
@@ -190,7 +189,7 @@ function visibleLines(body: string) {
       const text = token.type === "characterReference" ? decodeHTMLStrict(source) : source;
       lines[line] = (lines[line] ?? "") + text;
       endOfLine.lastIndex = token.end.offset;
-      if (token.type === "data" && token.start.column === 1 && /^Closes #\d+[ \t]*$/u.test(text) && endOfLine.test(body)) {
+      if (plainParagraph(ancestors) && token.start.column === 1 && /^Closes #\d+[ \t]*$/u.test(text) && endOfLine.test(body)) {
         closing.push(text.trim());
       }
     }
