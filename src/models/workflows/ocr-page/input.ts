@@ -30,11 +30,13 @@ export function parseManualOcrDocumentValues(lines: readonly string[]) {
   });
 }
 
-export function admitManualOcrPageValues(
-  ...[formType, sourcePage, sourceSha256, actorId, values]: [
-    formType: OcrFormType, sourcePage: number, sourceSha256: string, actorId: string, values: z.output<typeof ManualOcrPageValuesSchema>,
-  ]
-) {
+export function admitManualOcrPageValues({ formType, sourcePage, sourceSha256, actorId, values }: {
+  formType: OcrFormType;
+  sourcePage: number;
+  sourceSha256: string;
+  actorId: string;
+  values: z.output<typeof ManualOcrPageValuesSchema>;
+}) {
   const record = values.record === null ? null : { answers: Object.fromEntries(values.record.answers.map(({ path, answer }) => [path, answer])) };
   const admitted = admitOcrExtraction({ ...values, formType, record, sourcePage, sourceSha256, source: { kind: "operator", actorId } });
   if (!admitted.admitted) throw new Error("The manual reading does not match the declared form and page kind.");
@@ -42,7 +44,9 @@ export function admitManualOcrPageValues(
 }
 
 export function manualOcrPageInput(page: OcrPageInput, actorId: string, values: z.output<typeof ManualOcrPageValuesSchema>) {
-  const admitted = admitManualOcrPageValues(page.formType, page.sourcePage, page.image.sha256, actorId, values);
+  const admitted = admitManualOcrPageValues({
+    formType: page.formType, sourcePage: page.sourcePage, sourceSha256: page.image.sha256, actorId, values,
+  });
   const { extraction } = bindCanonicalManualOcrReading(page, actorId, admitted);
   return { page, reading: { kind: "manual" as const, actorId, extraction } };
 }

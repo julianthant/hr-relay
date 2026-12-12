@@ -57,7 +57,7 @@ const MANUAL_PAGE_READINGS: StepManualDeclaration = {
     const { formType, document } = OcrInputSchema.parse(submission);
     try {
       for (const { sourcePage, values } of parseManualOcrDocumentValues(z.array(z.string()).parse(readings))) {
-        admitManualOcrPageValues(formType, sourcePage, document.sha256, "local-operator", values);
+        admitManualOcrPageValues({ formType, sourcePage, sourceSha256: document.sha256, actorId: "local-operator", values });
       }
       return [];
     } catch {
