@@ -2,7 +2,9 @@ import { createContext, useEffect, type RefObject } from "react";
 
 export const SettingsSearchTargetContext = createContext<{ target?: string; visit: number }>({ visit: 0 });
 
-export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, target: string | undefined, visit: number, section: string | undefined, label?: string, hold = false): void {
+type SettingsSearchArrival = Readonly<{ target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean }>;
+
+export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false }: SettingsSearchArrival): void {
   useEffect(() => {
     const container = content.current;
     if (container === null || target === undefined) return undefined;
@@ -32,11 +34,9 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
       if (label !== undefined) { row.setAttribute("role", "group"); row.setAttribute("aria-label", label); }
       row.focus({ preventScroll: true });
       row.classList.remove("settings-search-arrival");
-      // Restart the brief arrival cue when the same result is selected again.
       void row.offsetWidth;
       row.classList.add("settings-search-arrival");
       const clearCue = () => { row?.classList.remove("settings-search-arrival"); row?.removeAttribute("data-held"); row?.style.removeProperty("--settings-arrival-left"); row?.style.removeProperty("--settings-arrival-right"); };
-      // A Fix landing keeps its cue until the operator touches the row; a search arrival fades.
       if (hold) { row.setAttribute("data-held", "true"); for (const type of ["input", "change", "pointerdown", "keydown"]) row.addEventListener(type, clearCue, { once: true }); }
       else timer = setTimeout(clearCue, 1400);
     };

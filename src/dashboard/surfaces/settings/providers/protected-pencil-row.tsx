@@ -9,7 +9,17 @@ import { ProtectedSettingField } from "./settings-protected-field.js";
 type Editor = ReturnType<typeof useEditableSettings>;
 type Name = Parameters<Editor["protectedEditor"]["update"]>[0];
 
-/** A saved protected value shown as a row; the pencil opens a dialog over the same draft and Save command. */
+type Stored = Extract<Extract<Editor["editor"], { state: "loaded" }>["document"]["protectedSettings"], { state: "available" }>["entries"][Name] | undefined;
+
+function sameUsername(name: Name, stored: Stored, typed: string): boolean {
+  return name === "ucpathUserId" && stored !== undefined && typed === formatSetting(stored.value);
+}
+
+function shownCredential(name: Name, stored: Stored, waiting: string | undefined): string {
+  if (stored === undefined && waiting === undefined) return "Not set";
+  return name === "ucpathUserId" ? waiting ?? formatSetting(stored?.value) : "••••••••";
+}
+
 export function ProtectedPencilRow({ editor, name, label, thing, description }: {
   editor: Editor; name: Name; label: string; thing: string; description: string;
 }) {
@@ -24,10 +34,9 @@ export function ProtectedPencilRow({ editor, name, label, thing, description }: 
   const disabled = credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
   const operation = credentials.draft[name];
   const typed = operation?.kind === "set" ? operation.raw.trim() : "";
-  const changed = typed !== "" && !(name === "ucpathUserId" && stored !== undefined && typed === formatSetting(stored.value));
-  // A username waiting for a fresh revision, or being saved, shows what was typed; after this credential's save fails the row shows the served value and the draft waits for an explicit Save in the dialog.
+  const changed = typed !== "" && !sameUsername(name, stored, typed);
   const waiting = name === "ucpathUserId" && !open && typed !== "" && !credentials.failedNames.includes(name) ? typed : undefined;
-  const shown = stored === undefined && waiting === undefined ? "Not set" : name === "ucpathUserId" ? waiting ?? formatSetting(stored?.value) : "••••••••";
+  const shown = shownCredential(name, stored, waiting);
   const close = (): void => { credentials.reset(name); setOpen(false); };
   return <div data-settings-path={`protected.${name}`}>
     <ResultRow label={label} value={<span className="inline-flex items-center justify-end gap-3">

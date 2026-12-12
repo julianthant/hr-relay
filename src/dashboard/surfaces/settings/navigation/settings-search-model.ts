@@ -14,33 +14,41 @@ export interface SettingsSearchResult {
   readonly terms: string;
 }
 
-/** Search presentation metadata only; values, credentials and paths on disk never enter the index. */
-export function settingsSearchIndex(groups: readonly SettingsNavGroup[], document?: EditableSettingsWire): readonly SettingsSearchResult[] {
-  const results: SettingsSearchResult[] = [];
-  const add = (section: string, label: string, target: string | undefined, description = "", context?: string) => {
+type IndexEntry = Readonly<{ description?: string; context?: string }>;
+
+function hiddenLeaf(sectionId: string, path: string): boolean {
+  if (path === "features.debugScreenshots" || path === "features.duoWebAuthn" || path === "actor.label" || path.startsWith("display.")) return true;
+  if (path.startsWith("preferences.") && !GENERAL_RUN_PATHS.has(path)) return true;
+  return sectionId === "providers" || sectionId === "routes" || sectionId === "paths" && path !== "paths.downloadsDir";
+}
+
+function indexer(groups: readonly SettingsNavGroup[], results: SettingsSearchResult[]) {
+  return (section: string, label: string, target: string | undefined, { description = "", context }: IndexEntry = {}) => {
     const resolution = resolveSettingsSection(groups, section);
     if (resolution.state !== "open") return;
     const entry = resolution.entry;
     results.push({ id: `${entry.id}:${target ?? "page"}`, entry, label, target,
       context: context ?? entry.label, terms: `${label} ${entry.label} ${description} ${context ?? ""}`.toLocaleLowerCase() });
   };
-  for (const group of groups) for (const entry of group.entries) add(entry.id, entry.label, undefined, group.heading, group.heading);
-  add("performance", "Performance", undefined, "Advanced");
-  add("general", "Animations", "appearance.animations", "Appearance subtle motion reduced motion");
-  add("general", "Theme", "appearance.theme", "Appearance dashboard color light dark");
-  add("general", "ChatGPT account", "chatgpt.account", "OpenAI sign in login subscription plan OCR manage usage");
-  add("general", "Full access", "assistant.fullAccess", "Permissions assistant approval confirm actions");
-  add("account", "Duo security key", DUO_SECURITY_TARGET, "Set up Fast Duo", "Account › Security");
+}
+
+export function settingsSearchIndex(groups: readonly SettingsNavGroup[], document?: EditableSettingsWire): readonly SettingsSearchResult[] {
+  const results: SettingsSearchResult[] = [];
+  const add = indexer(groups, results);
+  for (const group of groups) for (const entry of group.entries) add(entry.id, entry.label, undefined, { description: group.heading, context: group.heading });
+  add("performance", "Performance", undefined, { description: "Advanced" });
+  add("general", "Animations", "appearance.animations", { description: "Appearance subtle motion reduced motion" });
+  add("general", "Theme", "appearance.theme", { description: "Appearance dashboard color light dark" });
+  add("general", "ChatGPT account", "chatgpt.account", { description: "OpenAI sign in login subscription plan OCR manage usage" });
+  add("general", "Full access", "assistant.fullAccess", { description: "Permissions assistant approval confirm actions" });
+  add("account", "Duo security key", DUO_SECURITY_TARGET, { description: "Set up Fast Duo", context: "Account › Security" });
   if (document === undefined) return results;
-  for (const fact of PROFILE_WORKFLOW_FACTS) add("credentials", fact.label, fact.target, "Signed-in profile read-only workflow configuration");
+  for (const fact of PROFILE_WORKFLOW_FACTS) add("credentials", fact.label, fact.target, { description: "Signed-in profile read-only workflow configuration" });
   for (const section of document.sections) for (const leaf of section.leaves) {
-    if (leaf.path === "features.debugScreenshots" || leaf.path === "features.duoWebAuthn" || leaf.path === "actor.label" || leaf.path.startsWith("display.") || (leaf.path.startsWith("preferences.") && !GENERAL_RUN_PATHS.has(leaf.path)) || section.id === "providers") continue;
-    if (section.id === "routes" || section.id === "paths" && leaf.path !== "paths.downloadsDir") continue;
-    add(section.id === "paths" ? "general" : section.id, settingTitle(leaf), leaf.path, settingNote(leaf));
+    if (!hiddenLeaf(section.id, leaf.path)) add(section.id === "paths" ? "general" : section.id, settingTitle(leaf), leaf.path, { description: settingNote(leaf) });
   }
   for (const row of document.protectedSettings.rows) {
-    if (row.name === "sharepointOnboardingRosterUrl") continue;
-    add("credentials", row.name === "ucpathUserId" ? "UCPath username" : row.label, `protected.${row.name}`, row.purpose);
+    if (row.name !== "sharepointOnboardingRosterUrl") add("credentials", row.name === "ucpathUserId" ? "UCPath username" : row.label, `protected.${row.name}`, { description: row.purpose });
   }
   return results;
 }
