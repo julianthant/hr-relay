@@ -54,7 +54,22 @@ it.each([
     expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(size.timelineEntries)})`)).toBe(0);
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
     expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
+    expect(count(state, "SELECT count(*) AS count FROM runs WHERE workflow IN ('ocr', 'ocr-page')")).toBe(0);
     expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 180_000);
+
+it("adds one finished OCR review and its page only to the checkpoint's native store", async () => {
+  const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
+  try {
+    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-signin"],
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    const state = findFile(directory, "state.db");
+    expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
+    for (const workflow of ["ocr", "ocr-page"]) {
+      expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done'`)).toBe(1);
+    }
+    expect(count(findFile(directory, "imported-history.sqlite"), "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180_000);
 

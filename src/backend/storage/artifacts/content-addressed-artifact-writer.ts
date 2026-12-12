@@ -33,6 +33,7 @@ export class ArtifactReadClosureUnprovedError extends Error {
   constructor(cause: unknown) { super(ERROR_CATALOG.ARTIFACT_READ_CLOSURE_UNPROVED.text, { cause }); this.name = "ArtifactReadClosureUnprovedError"; }
 }
 
+const ARTIFACT_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const StoredArtifactSchema = z.strictObject({
   ref: ArtifactRefSchema,
   payloadBase64: z.string(),
@@ -105,10 +106,8 @@ export function decodeStoredArtifact(input: unknown, expectedDigest: string): Re
 }
 
 const STORED_REF_KEY = Buffer.from("{\"ref\":"), STORED_PAYLOAD_KEY = Buffer.from(",\"payloadBase64\":\""), STORED_PAYLOAD_END = Buffer.from("\"}");
-// A multiple of 4 so every payload chunk but the last decodes as whole Base64 groups.
 const BASE64_PADDING = 0x3d, DELETION_PROOF_CHUNK_BYTES = 1024 * 1024, DELETION_PROOF_SETTLED_NS = 2_000_000_000n, JSON_WHITESPACE = [0x20, 0x09, 0x0a, 0x0d];
 type DeletionProofIdentity = Readonly<{ device: bigint; inode: bigint; size: bigint; modified: bigint; changed: bigint }>;
-// shortcut: one entry per proved artifact path until it is removed, so it grows with the store; bound it if stores reach hundreds of thousands of files.
 const deletionProofs = new Map<string, Readonly<{ identity: DeletionProofIdentity; stored: ArtifactRef; storedSha256: string; storedBytes: number }>>();
 
 function deletionProofIdentity(status: BigIntStats): DeletionProofIdentity {
@@ -117,11 +116,8 @@ function deletionProofIdentity(status: BigIntStats): DeletionProofIdentity {
 const sameDeletionProofIdentity = (left: DeletionProofIdentity, right: DeletionProofIdentity) => left.device === right.device
   && left.inode === right.inode && left.size === right.size && left.modified === right.modified && left.changed === right.changed;
 
-// Writer-framed files stream once: one hash of the file and a canonical Base64 decode hashed against the ref, with only the ref parsed.
-// Anything else JSON.parse accepted, and every rejection, takes the whole-file decode so the envelope grammar and its verdicts stay unchanged.
 function proveStoredArtifact(handle: number, size: number, digest: string) {
   let framed: ReturnType<typeof streamWriterFramedArtifact>;
-  // A header split that is not a JSON ref is not the writer's framing; the whole-file decode below gives that file its verdict.
   try { framed = streamWriterFramedArtifact(handle, size, digest); }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
   return framed ?? decodeWholeStoredArtifact(handle, size, digest);
@@ -150,7 +146,6 @@ function streamWriterFramedArtifact(handle: number, size: number, digest: string
     storedHash.update(bytes);
     if (position < payloadEnd) {
       const encoded = bytes.subarray(0, Math.min(read, payloadEnd - position));
-      // Padding is canonical only in the payload's last group, so an earlier chunk holding "=" is not canonical Base64.
       if (position + encoded.byteLength < payloadEnd && encoded.includes(BASE64_PADDING)) return undefined;
       const text = encoded.toString("latin1"), decoded = Buffer.from(text, "base64");
       if (decoded.toString("base64") !== text) return undefined;
@@ -181,11 +176,10 @@ function inspectDeletionFile(admission: RuntimeAdmission, input: ArtifactRef) {
   const ref = ArtifactRefSchema.parse(input);
   admission.checks.assertArtifactRoot(admission.artifactRoot);
   const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
-  const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = fstatSync(handle, { bigint: true });
     if (!status.isFile()) throw new Error("artifact-deletion-file-not-regular");
-    // One clear proves each artifact at preflight, execution and removal; an unchanged file identity reuses the first full proof.
     const identity = deletionProofIdentity(status), cached = deletionProofs.get(path);
     let proof = cached !== undefined && sameDeletionProofIdentity(cached.identity, identity) ? cached : undefined;
     if (proof === undefined) {
@@ -193,7 +187,6 @@ function inspectDeletionFile(admission: RuntimeAdmission, input: ArtifactRef) {
       const proved = proveStoredArtifact(handle, privateFileNumber(identity.size), ref.sha256);
       if (!sameDeletionProofIdentity(identity, deletionProofIdentity(fstatSync(handle, { bigint: true })))) throw new Error("artifact-deletion-custody-changed");
       proof = { identity, ...proved };
-      // Coarse filesystem clocks can stamp a same-size rewrite with the old times, so only settled files are reused.
       if (BigInt(systemClock.nowMs()) * 1_000_000n - identity.changed > DELETION_PROOF_SETTLED_NS) deletionProofs.set(path, proof);
     }
     const { stored, storedSha256, storedBytes } = proof;
@@ -229,7 +222,7 @@ export function removeArtifactDeletionFile(admission: RuntimeAdmission,
 
 async function readStoredArtifact(admission: RuntimeAdmission, path: string, expectedDigest: string) {
   admission.assertReadable();
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await open(path, ARTIFACT_READ_FLAGS);
   let outcome: { readonly kind: "read"; readonly text: string } | { readonly kind: "error"; readonly error: unknown };
   try {
     admission.assertReadable();
@@ -365,7 +358,7 @@ function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: st
 }
 
 function inspectOwnedStoredFile(path: string, digest: string) {
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const descriptor = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = descriptorStatus(descriptor);
     if (!status.isFile()) throw new Error("diagnostic-stage-not-regular");
@@ -409,7 +402,6 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
   return names.filter(name => name.endsWith(".diagnostic.tmp")).flatMap(name => {
     let stage: ReturnType<typeof inspectDiagnosticStage>;
-    // Captures dispose stages outside the authority lock, after their bundle commits or fails, so a stage gone mid-inventory is no longer pending.
     try { stage = inspectDiagnosticStage(admission, join(admission.artifactRoot, name)); }
     catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
     return !ordinaryOnly || stage.retention === "ordinary" ? [stage.ref] : [];

@@ -191,7 +191,7 @@ export async function prepareDashboardRuntime(input: DashboardComposeInput, star
   const stopLogWriter = () => { unbindLogPublisher(); return logWriter.close(); };
   startupCleanups.push(() => stopLogWriter().catch((error: unknown) => { if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error); throw error; }));
   const readLanes = (() => {
-    try { return createComposedDashboardReadHost({ admission, database, clock }); }
+    try { return createComposedDashboardReadHost({ admission, database, clock, lanes: ["navigation", "model"] }); }
     catch (error) {
       if (error instanceof ReadLaneStartError) startupCleanups.push(requiredClosure(() => error.exited));
       throw error;

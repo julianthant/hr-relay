@@ -4,16 +4,10 @@ import { afterEach, describe, it } from "vitest";
 import { z } from "zod";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
-import type { WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { requireLifecycleApplied, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
-import { createWriteSequencer, WriteParkedError, type WriteSequencerHooks } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
-import { defineWorkerSessionProvider } from "../../../../src/workflow-kit/session.js";
-import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
-import { defineTask } from "../../../../src/workflow-kit/task.js";
-import { type MutationCapability } from "../../../../src/models/ui/driver.js";
+import { WriteParkedError, type WriteSequencerHooks } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { runClaim } from "../../../../src/models/run/record.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
@@ -21,84 +15,15 @@ import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER 
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { testRunLifecycle, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
-  WriteFixtureCommit, writeFixtureDescriptor, writeFixtureDriverDeclaration, writeFixtureQueuedRun,
-  WriteFixtureProofSchema, WriteFixtureSaveCommit, writeFixtureSaveDescriptor, writeFixtureTraversalDescriptor, type WriteFixtureDriver,
+  absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
+  writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor, writeFixtureTraversalDescriptor,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { createCommitProbe, probingSequencer, type CommitProbe } from "./write-sequencer-commit-probe.js";
 
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
 
 type Harness = Awaited<ReturnType<typeof harness>>;
-
-interface CommitCtx {
-  readonly signal: AbortSignal;
-  readonly driver: WriteFixtureDriver;
-  readonly mutation: MutationCapability;
-  recordData(point: { direction: "write"; field: string; value: string }): void;
-}
-
-/** Records what the commit callback saw; `afterClick` runs between the click and the callback's return. */
-function createCommitProbe() {
-  return {
-    calls: 0,
-    signalAbortedAfterHook: undefined as boolean | undefined,
-    afterClick: undefined as (() => Promise<void> | void) | undefined,
-    captureBoundaries: [] as (string | undefined)[],
-  };
-}
-type CommitProbe = ReturnType<typeof createCommitProbe>;
-
-async function commitBody(h: Harness, probe: CommitProbe, ctx: CommitCtx) {
-  probe.calls += 1;
-  await ctx.driver.commit("ucpath.write-fixture.save-submit", ctx.mutation);
-  await probe.afterClick?.();
-  probe.signalAbortedAfterHook = ctx.signal.aborted;
-  const proof = WriteFixtureProofSchema.parse(h.world.commitOutput);
-  ctx.recordData({ direction: "write", field: "transactionId", value: proof.transactionId });
-  return proof;
-}
-
-const sessionProvider = defineWorkerSessionProvider("ucpath");
-
-/** The fixture registry with both commit tasks replaced by probing copies of the same behaviour. */
-function probingRegistry(h: Harness, probe: CommitProbe) {
-  const base = buildWriteFixtureRegistry(h.world);
-  const sessions = [{ system: "ucpath", access: "transaction", session: "reuse-worker" }] as const;
-  const replacements = {
-    submitWriteFixture: defineTask(writeFixtureDriverDeclaration, WriteFixtureCommit, {
-      sessions, async run({ ctx }) { return commitBody(h, probe, ctx); },
-    }),
-    saveWriteFixture: defineTask(writeFixtureDriverDeclaration, WriteFixtureSaveCommit, {
-      sessions, async run({ ctx }) { return commitBody(h, probe, ctx); },
-    }),
-  };
-  const stores = base.stores.map((store) => {
-    if (store.namespace !== "ucpath") return store;
-    const tasks = (store as unknown as { tasks: Record<string, never> }).tasks;
-    return defineBrowserStore("ucpath", writeFixtureDriverDeclaration, sessionProvider,
-      { ...tasks, ...replacements } as unknown as Record<string, never>);
-  });
-  return defineTaskStoreRegistry(stores, base.corpus);
-}
-
-function probingSequencer(h: Harness, probe: CommitProbe, hooks?: WriteSequencerHooks) {
-  const stores = probingRegistry(h, probe);
-  const sequencer = createWriteSequencer({
-    lifecycle: testRunLifecycle(h.database, h.clock), stores, authority: h.database, sessions: h.manager,
-    emitter: h.emitter.emitter, clock: h.clock, ids: h.ids, scheduler: h.scheduler, taskDeadlineMs: 60_000,
-    operator: "local-operator", log: recordingLogger().log, ...(hooks === undefined ? {} : { hooks }),
-  });
-  const bound = <Result>(run: RunRecord, work: () => Promise<Result>): Promise<Result> =>
-    withBoundRunConfigFingerprint(h.manager, run.envelope.configFingerprint, work, "headless",
-      { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
-  return {
-    stores,
-    sequencer,
-    bound,
-    execute: (context: WriteSequencerContext) => bound(context.run, () => sequencer.executeTransaction(context)),
-  };
-}
 
 function requestPause(h: Harness): void {
   const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
@@ -117,7 +42,6 @@ function requestCancel(h: Harness): void {
   }));
 }
 
-/** A command kernel over the harness database whose worker pool accepts Stop without running anything. */
 function stopKernel(h: Harness) {
   const unused = (): never => { throw new Error("unrequested worker effect"); };
   return createCommandKernel({ authority: h.database, lifecycle: testRunService(h.database, h.clock), clock: h.clock, ids: h.ids,
@@ -127,13 +51,11 @@ function stopKernel(h: Harness) {
     workerRuntime: { pool: { ...unusedWorkerPool(unused), admit: async () => undefined, assertMember: () => "running", start: async () => undefined, stop: async () => undefined } } });
 }
 
-/** #165's Stop: an ordinary run Cancel on the claimed run, which sets cancelRequested while the worker keeps the claim. */
 function requestStop(h: Harness): void {
   requestCancel(h);
   assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.cancelRequested, true);
 }
 
-/** Beat ⑦ rolls back as if a command changed the run version after the settle-time read. */
 function rejectBeatSeven(h: Harness): WriteSequencerHooks {
   return {
     afterSequencedStep(step) {
@@ -241,7 +163,8 @@ describe("pause around a transaction node in a whole claimed run", () => {
   }
 
   function runWhole(h: Harness, probe: CommitProbe, held: ReturnType<typeof claimOnly>,
-    signal = new AbortController().signal, descriptor = writeFixtureDescriptor, hooks?: WriteSequencerHooks) {
+    options: { signal?: AbortSignal; descriptor?: typeof writeFixtureDescriptor; hooks?: WriteSequencerHooks } = {}) {
+    const { signal = new AbortController().signal, descriptor = writeFixtureDescriptor, hooks } = options;
     const { stores, sequencer, bound } = probingSequencer(h, probe, hooks);
     const deps: RunExecutorDependencies = {
       lifecycle: testRunLifecycle(h.database, h.clock), descriptor, stores,
@@ -324,7 +247,6 @@ describe("pause around a transaction node in a whole claimed run", () => {
     assert.equal(h.world.events.filter((event) => event.startsWith("commit-click")).length, 1);
   });
 
-  /** Admits worker Stop's run Cancel; the worker's 250 ms observer then aborts the run's work signal. */
   async function admitStop(h: Harness, workSignal: AbortController): Promise<void> {
     requestStop(h);
     workSignal.abort(new Error("worker-reset-current-work"));
@@ -340,7 +262,7 @@ describe("pause around a transaction node in a whole claimed run", () => {
     const workSignal = new AbortController();
     probe.afterClick = () => admitStop(h, workSignal);
 
-    const outcome = await runWhole(h, probe, held, workSignal.signal, writeFixtureTraversalDescriptor);
+    const outcome = await runWhole(h, probe, held, { signal: workSignal.signal, descriptor: writeFixtureTraversalDescriptor });
 
     assert.equal(outcome.state, "abandoned");
     assert.equal(probe.signalAbortedAfterHook, false);
@@ -433,7 +355,7 @@ describe("pause around a transaction node in a whole claimed run", () => {
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     probe.afterClick = () => requestPause(h);
 
-    const outcome = await runWhole(h, probe, claimOnly(h), undefined, writeFixtureDescriptor, rejectBeatSeven(h));
+    const outcome = await runWhole(h, probe, claimOnly(h), { hooks: rejectBeatSeven(h) });
 
     assertParkedUnknown(h, outcome);
     assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "requested",
@@ -450,7 +372,7 @@ describe("pause around a transaction node in a whole claimed run", () => {
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     probe.afterClick = () => requestCancel(h);
 
-    const outcome = await runWhole(h, probe, claimOnly(h), undefined, writeFixtureDescriptor, rejectBeatSeven(h));
+    const outcome = await runWhole(h, probe, claimOnly(h), { hooks: rejectBeatSeven(h) });
 
     assertParkedUnknown(h, outcome);
     assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.cancelRequested, true);
@@ -462,18 +384,17 @@ describe("pause around a transaction node in a whole claimed run", () => {
   it("worker Stop admitted during the save plus a beat-7 rollback parks the save and a later Stop or Cancel keeps it parked", async () => {
     const probe = createCommitProbe();
     const h = await harness();
-    h.admitWorker(2); // a second member proves no retry; pool admission is closed once Stop is pending
+    h.admitWorker(2);
     h.database.authority.runs.enqueue(writeFixtureQueuedRun());
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const held = claimOnly(h);
     const workSignal = new AbortController();
     probe.afterClick = () => admitStop(h, workSignal);
 
-    const outcome = await runWhole(h, probe, held, workSignal.signal, writeFixtureDescriptor, rejectBeatSeven(h));
+    const outcome = await runWhole(h, probe, held, { signal: workSignal.signal, hooks: rejectBeatSeven(h) });
 
     assertParkedUnknown(h, outcome);
     assert.equal(probe.signalAbortedAfterHook, false);
-    // #165's Stop has no reset settlement: a later Stop leaves the unclaimed parked run alone and a Cancel is refused over its parked save.
     const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(run);
     assert.equal(run.cancelRequested, true);
@@ -529,7 +450,6 @@ describe("pause around a transaction node in a whole claimed run", () => {
       h.database.authority.runs.enqueue(writeFixtureQueuedRun({ dryRun }));
       const held = claimOnly(h);
       h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-      // Released while the probe runs, so the probe's closing step fact meets the owner check without the claim.
       Object.defineProperty(h.world, "probeWait", { configurable: true, get: () => {
         const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
         assert.ok(current);
