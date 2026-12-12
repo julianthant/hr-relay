@@ -46,6 +46,19 @@ it("builds and verifies each package on a native macOS runner", () => {
   expect(mac).toContain('node tests/electron/mac-package-proof.mjs "$proof_root/Relay.app" "$PACKAGE_ARCH"');
 });
 
+it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base gate result %s", proof => {
+  const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script, "Missing Development proof command");
+  const execution = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
+    env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: "success", PACKAGE_CHANGED: "false",
+      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped",
+      RESULTS: JSON.stringify(proof === "missing" ? {} : { "red-on-base": { result: proof } }) },
+    encoding: "utf8",
+  });
+  expect(execution.error).toBeUndefined();
+  expect(execution.status, execution.stderr).toBe(1);
+});
+
 it.each([
   { paths: "success", changed: "true", mac: "success", pair: "success", accepted: true },
   { paths: "success", changed: "false", mac: "skipped", pair: "skipped", accepted: true },
@@ -69,7 +82,8 @@ it.each([
   const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
   assert.ok(script, "Missing Development proof command");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
-    env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
+    env: { ...process.env, CHECKS_RESULT: "success", RESULTS: '{"red-on-base":{"result":"success"}}',
+      PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
       MAC_UPDATE_PAIR_RESULT: pair },
     encoding: "utf8",
   });
