@@ -1,4 +1,10 @@
-import { afterAll, afterEach, describe, it } from "vitest";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
+import { Hono } from "hono";
+import { createApplicationLifecycle } from "../../../../../src/backend/runs/lifecycle/application-lifecycle.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
+import { registerShellRoutes } from "../../../../../src/backend/transports/http/routes/shell.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordColumns } from "../../../../../src/backend/storage/sqlite/run-record-row.js";
 import assert from "node:assert/strict";
@@ -563,4 +569,27 @@ it("validates the whole event query before applying resume headers", async () =>
     assert.equal((await json(response)).code, "SCHEMA_INVALID");
     assert.equal(h.hub.subscriberCount(), 0);
   }
+});
+
+it.each(["deadline", "degraded"] as const)("serves the lifecycle model refusal on %s", async reason => {
+  const { database } = await harness({ profileFixture: profileFixtures.create });
+  const deadline = new AbortController();
+  const host = createReadModel(() => deadline.abort());
+  if (reason === "degraded") host.publish({ state: "degraded" });
+  const applicationLifecycle = createApplicationLifecycle({ database, model: host.readModel,
+    requestQuit() { assert.fail("unexpected quit"); }, onFailure(error) { throw error; } });
+  const app: DashboardApp = new Hono();
+  app.onError((error, c) => { const failure = failureStatus(error); return c.json(failure.body, failure.status); });
+  registerShellRoutes(app, { applicationLifecycle,
+    get bootstrap(): never { assert.fail("unexpected bootstrap"); },
+    get search(): never { assert.fail("unexpected search"); },
+    get hub(): never { assert.fail("unexpected stream"); } });
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  try {
+    const response = await app.request("/api/v1/application-lifecycle");
+    assert.equal(response.status, 500);
+    assert.equal(deadline.signal.aborted, reason === "deadline");
+    assert.deepEqual(await response.json(), { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
+      message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true });
+  } finally { timeout.mockRestore(); applicationLifecycle.dispose(); }
 });

@@ -309,7 +309,9 @@ it("publishes a history view after an ordinary commit moves the source without a
 
 it("refreshes a keyless lease change from the lease table alone", async () => {
   const f = await fixture("read-model-lease-refresh");
+  let cold = true;
   const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: (scope?: string) => {
+    if (cold && scope === "write-intents") return f.database.dashboard.readApplicationActivity().writeIntents;
     if (scope !== "duo-leases") throw new Error("fixture-broad-activity-read");
     return f.database.dashboard.readApplicationActivity(scope);
   } } });
@@ -317,6 +319,7 @@ it("refreshes a keyless lease change from the lease table alone", async () => {
   const lifecycle = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   settle();
   await lifecycle;
+  cold = false;
   const now = new Date().toISOString();
   f.database.withAuthorityTransaction(repositories => {
     const { workerId } = admitFixtureSlot(repositories, "person-lookup", 1, now);
@@ -430,10 +433,16 @@ it("serves peer lease acquisition and release at their committed sequences witho
   expect(service.pause({ runId, expectedVersion: run.version, commandId: "a1000000-0000-4000-8000-000000000042" }).state).toBe("applied");
   const paused = await lifecycle.snapshot();
   expect(paused.pause).toBe("paused");
+  expect(paused.update).toBe("deferred");
+  await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
   expect(paused.targets).toMatchObject([{ runId, expectedVersion: run.version + 1, pause: { state: "paused" } }]);
   expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
   expect(service.resumePaused({ runId, expectedVersion: run.version + 1, commandId: "a1000000-0000-4000-8000-000000000043" }).state).toBe("applied");
-  expect((await lifecycle.snapshot()).pause).toBe("running");
+  const resumed = await lifecycle.snapshot();
+  expect(resumed.pause).toBe("running");
+  expect(resumed.update).toBe("deferred");
+  await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
+  expect(peer.authority.runs.admission().state).toBe("open");
   expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
   expect(reads).not.toHaveBeenCalled();
 });

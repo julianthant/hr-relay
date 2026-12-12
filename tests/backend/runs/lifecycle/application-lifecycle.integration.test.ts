@@ -11,7 +11,10 @@ import { settingsFixture } from "../../../support/helpers/backend/settings-activ
 import { ApplicationAdmissionRefusedError } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
-import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { LATEST } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
+import { testAdmittedWorker, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
@@ -158,7 +161,7 @@ it("defers idle updates while a paused run is retained", async () => {
   assert.equal(f.database.authority.runs.admission().state, "open");
 });
 
-function applicationKernel(f: Awaited<ReturnType<typeof settingsFixture>>) {
+function applicationKernel(f: Pick<Awaited<ReturnType<typeof settingsFixture>>, "database" | "clock" | "service">) {
   const unexpected = (): never => { throw new Error("unexpected kernel effect"); };
   const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
   const kernel = createCommandKernel({ lifecycle: f.service, authority: f.database, clock: f.clock, ids: sequentialIdFactory("d"),
@@ -371,13 +374,78 @@ it("updates quit eligibility at the peer sequence when a parked write returns to
   cleanups.push(() => database.close());
   const model = lifecycleModel(database);
   const lifecycle = createApplicationLifecycle({ database, model, workflowRegistered: () => false,
-    requestQuit() {}, onFailure: error => { throw error; } });
+    requestQuit() {}, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
   cleanups.push(lifecycle.dispose);
-  assert.equal((await lifecycle.snapshot()).quitUnavailable, undefined);
+  const parked = await lifecycle.snapshot();
+  assert.equal(parked.quitUnavailable, undefined);
+  assert.equal(parked.update, "deferred");
+  await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
   assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
   positive(f).apply();
   const queued = await lifecycle.snapshot();
   assert.equal(queued.quitUnavailable, true);
+  assert.equal(queued.update, "deferred");
+  await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
+  assert.equal(f.db.authority.runs.admission().state, "open");
   assert.equal(queued.targets[0]?.runId, f.run.envelope.runId);
   assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
+});
+
+it("keeps updates deferred after deleting a terminal run with a retained retryable intent", async () => {
+  const f = await parkedFixture();
+  cleanups.push(closeParkedWriteFixtures);
+  const runId = f.run.envelope.runId;
+  f.apply();
+  releaseSeededWriteOwners(f.db, LATEST);
+  const service = testRunService(f.db, manualClock(new Date(LATEST)));
+  const run = f.db.authority.runs.get(runId);
+  assert.ok(run);
+  const terminal = requireLifecycleApplied(service.transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
+    lifecycle: { state: "terminal", outcome: "discarded", endedAt: LATEST } }));
+  const model = lifecycleModel(f.db);
+  const lifecycle = createApplicationLifecycle({ database: f.db, model, requestQuit() {}, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
+  cleanups.push(lifecycle.dispose);
+  assert.equal((await lifecycle.snapshot()).update, "deferred");
+  assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.version }).state, "deleted");
+  assert.equal(f.db.authority.runs.get(runId), undefined);
+  assert.equal(f.db.authority.writeIntents.get(f.parked.writeIntentId)?.status, "retryable");
+  const snapshot = await lifecycle.snapshot();
+  assert.deepEqual(snapshot.targets, []);
+  assert.equal(model.body("lifecycle")?.seq, f.db.changes.capturedChangeKey().changeLogSeq);
+  assert.equal(snapshot.update, "deferred");
+  await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
+  assert.equal(f.db.authority.runs.admission().state, "open");
+});
+
+it.each(["parked-write", "paused"] as const)("quits at the peer's committed %s boundary while updates stay deferred", async state => {
+  const f = await parkedFixture();
+  cleanups.push(closeParkedWriteFixtures);
+  const database = AuthorityDatabase.open({ path: f.path, migrationOwner: "quit-peer", busyTimeoutMs: 250 });
+  cleanups.push(() => database.close());
+  const model = lifecycleModel(database);
+  const requestQuit = vi.fn();
+  const lifecycle = createApplicationLifecycle({ database, model, requestQuit, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
+  cleanups.push(lifecycle.dispose);
+  if (state === "paused") positive(f).apply();
+  const before = await lifecycle.snapshot();
+  const clock = manualClock(new Date(LATEST));
+  const { kernel, runtime } = applicationKernel({ database: f.db, clock, service: testRunService(f.db, clock) });
+  const targets = before.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
+  assert.equal(kernel.execute({ commandId: randomUUID(), family: "application", type: "pause-all-and-quit",
+    requestedBy: "local-operator", source: "dashboard", requestedAt: LATEST, target: { runtimeGeneration: runtime.generation },
+    payload: { confirmed: true, targets } }).state, "applied");
+  const seq = f.db.changes.capturedChangeKey().changeLogSeq;
+  const after = await lifecycle.snapshot();
+  if (state === "paused") assert.equal(after.targets[0]?.pause?.state, "paused");
+  assert.equal(after.update, "deferred");
+  await assert.rejects(lifecycle.installIdleUpdate(), /application-update-work-active/u);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  cleanups.push(() => { vi.useRealTimers(); });
+  lifecycle.quitAccepted();
+  await vi.advanceTimersByTimeAsync(50);
+  assert.equal(model.body("lifecycle")?.seq, seq);
+  assert.equal(requestQuit.mock.calls.length, 1);
 });
