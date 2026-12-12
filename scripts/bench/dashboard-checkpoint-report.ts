@@ -8,11 +8,11 @@ export { checkpointMeasures, checkpointTable, SEEDED_BUNDLE_RSS_TARGETS, summari
 const CallFrameSchema = z.object({ functionName: z.string().default(""), url: z.string().default(""), lineNumber: z.number().optional(), columnNumber: z.number().optional() });
 const CpuProfileSchema = z.object({
   nodes: z.array(z.object({ id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional() })),
-  startTime: z.number(), samples: z.array(z.int()), timeDeltas: z.array(z.number()),
+  startTime: z.number().nonnegative(), endTime: z.number().nonnegative(), samples: z.array(z.int()), timeDeltas: z.array(z.int().nonnegative()),
 });
 const TraceEventSchema = z.object({ name: z.string(), id: z.union([z.string(), z.number()]).optional(), pid: z.number().optional(), args: z.unknown().optional() });
 const TraceIdentitySchema = z.object({ pid: z.int().nonnegative(), id: z.union([z.string().regex(/^\S+$/u), z.int().nonnegative()]) });
-const TraceStartSchema = z.object({ data: z.object({ startTime: z.number() }) });
+const TraceStartSchema = z.object({ data: z.object({ startTime: z.number().nonnegative() }) });
 const TraceNodeSchema = z.strictObject({
   id: z.int().positive(), parent: z.int().positive().optional(), deoptReason: z.string().optional(),
   callFrame: z.strictObject({
@@ -29,7 +29,7 @@ const TraceChunkSchema = z.strictObject({ data: z.union([
     }),
     timeDeltas: z.array(z.int().nonnegative()).optional(),
   }),
-  z.strictObject({ source: z.string().optional(), endTime: z.number() }),
+  z.strictObject({ source: z.string().optional(), endTime: z.number().nonnegative() }),
   z.strictObject({ source: z.string() }),
 ]) });
 
@@ -37,7 +37,7 @@ type CallFrame = z.infer<typeof CallFrameSchema>;
 type ProfileNode = { parent?: number; callFrame: CallFrame };
 type Stack = { callFrame: CallFrame; parent?: Stack };
 type SampledProfile = { startUs: number; samples: { stack: Stack; delta: number }[] };
-type RawProfile = { nodes: Map<number, ProfileNode>; startUs?: number; samples: { id: number; delta: number }[] };
+type RawProfile = { nodes: Map<number, ProfileNode>; startUs?: number; endUs?: number; samples: { id: number; delta: number }[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
   kind: "first-use" | "timed" | "relaunch" | "profiled"; launchEpochMs: number; backendReadyMs: number; probe: CheckpointProbe; finisherMs: number;
@@ -57,10 +57,15 @@ function pairedSamples(ids: number[], deltas: number[]) {
 
 function validateSamples(profile: RawProfile): SampledProfile {
   if (profile.startUs === undefined) throw new Error("checkpoint-profile-start-missing");
+  const { endUs } = profile;
+  let at = profile.startUs;
+  if (endUs !== undefined && endUs < at) throw new Error("checkpoint-profile-end-before-start");
   const resolved = new Map<number, Stack>();
   const roots = [...profile.nodes.values()].filter(node => node.parent === undefined);
   if (roots.length > 1) throw new Error("checkpoint-profile-root-conflict");
   const samples = profile.samples.map(({ id: sample, delta }) => {
+    at += delta;
+    if (endUs !== undefined && at > endUs) throw new Error("checkpoint-profile-sample-after-end");
     const cached = resolved.get(sample);
     if (cached !== undefined) return { stack: cached, delta };
     const path = new Map<number, CallFrame>();
@@ -85,7 +90,9 @@ function validateSamples(profile: RawProfile): SampledProfile {
 }
 
 export function parseCpuProfile(value: unknown): SampledProfile {
-  const profile = CpuProfileSchema.parse(value);
+  const parsed = CpuProfileSchema.safeParse(value);
+  if (!parsed.success) throw new Error("checkpoint-profile-invalid", { cause: parsed.error });
+  const profile = parsed.data;
   const nodes = new Map<number, ProfileNode>();
   for (const node of profile.nodes) defineNode(nodes, node.id, { callFrame: node.callFrame });
   for (const node of profile.nodes) {
@@ -99,7 +106,7 @@ export function parseCpuProfile(value: unknown): SampledProfile {
   }
   const samples = pairedSamples(profile.samples, profile.timeDeltas);
   if (!profile.samples.length) throw new Error("checkpoint-profile-samples-missing");
-  return validateSamples({ nodes, startUs: profile.startTime, samples });
+  return validateSamples({ nodes, startUs: profile.startTime, endUs: profile.endTime, samples });
 }
 
 function sampledMs(profile: SampledProfile): number {
@@ -110,16 +117,25 @@ function sampledMs(profile: SampledProfile): number {
   return total / 1000;
 }
 
+function appendTraceSamples(profile: RawProfile, samples?: number[], deltas?: number[]): void {
+  if (samples === undefined && deltas === undefined) return;
+  if (samples === undefined || deltas === undefined) throw new Error("checkpoint-profile-delta-missing");
+  for (const sample of pairedSamples(samples, deltas)) profile.samples.push(sample);
+}
+
 function appendChunk(profile: RawProfile, args: unknown): void {
   const chunk = TraceChunkSchema.safeParse(args);
   if (!chunk.success) throw new Error("checkpoint-trace-chunk-invalid", { cause: chunk.error });
   const data = chunk.data.data;
-  if (!("cpuProfile" in data)) return;
-  const { nodes, samples } = data.cpuProfile;
-  if (samples !== undefined || data.timeDeltas !== undefined) {
-    if (samples === undefined || data.timeDeltas === undefined) throw new Error("checkpoint-profile-delta-missing");
-    for (const sample of pairedSamples(samples, data.timeDeltas)) profile.samples.push(sample);
+  if ("endTime" in data) {
+    if (profile.endUs !== undefined) throw new Error("checkpoint-profile-end-duplicate");
+    profile.endUs = data.endTime;
+    return;
   }
+  if (!("cpuProfile" in data)) return;
+  if (profile.endUs !== undefined) throw new Error("checkpoint-profile-chunk-after-end");
+  const { nodes, samples } = data.cpuProfile;
+  appendTraceSamples(profile, samples, data.timeDeltas);
   if (!nodes?.length && !samples?.length) throw new Error("checkpoint-trace-chunk-empty");
   nodes?.forEach(({ id, parent, callFrame }) => {
     defineNode(profile.nodes, id, { parent, callFrame: { ...callFrame, url: callFrame.url ?? "" } });
