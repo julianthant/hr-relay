@@ -126,7 +126,7 @@ Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
-population. In Options, the Status menu lists Interrupted under Finished with its own count.
+population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
@@ -162,7 +162,7 @@ and served outcome, including successful Inactive and Not found results. Its att
 prior attempts reachable at their exact Logs and timeline. Different starts stay separate even when
 they contain the same person. Single starts and other workflows keep their ordinary item rows.
 
-A failed Person Lookup batch member may serve one Retry icon in its own Logs header. It targets
+A failed Person Lookup batch member may serve one Retry icon in its own Logs body. It targets
 that native root run and revision through the existing command executor. Admission requires the
 current descriptor and runtime authority, open run admission, no reserved reset and no active attempt
 for that person. A source may retain older saved configuration when native root Retry can select the
@@ -204,7 +204,7 @@ status tiers. The native approved snapshot and member binding determine Saving, 
 show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
 and link to the stopped run’s Logs. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
-words. A line has no Retry control: the failed child's own Logs header uses its served action and
+words. Open the failed child’s Logs to retry it. Retry uses the served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
 the selected stable record through a lazy read. Its authority is the OCR run: the review is editable
 only while its served editing version matches the OCR run's own row revision in the loaded day, and
@@ -252,10 +252,11 @@ loaded day shows Run unavailable. The served branch mounts `LogSample`, which re
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
-and decision callbacks. The header repeats the selected row's status treatment and supplies the
-appropriate Review, Resolve, View failure, or Rerun shortcut. A shortcut clears obstructing search,
-opens the relevant body, and focuses the exact entry. Opening the decision is not approval.
-OCR Review opens Records through the route owner. The panel renders its tools and Records through the Logs header.
+and decision callbacks. The header shows the row’s status, navigation, search and More.
+More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
+The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
+Decision cards hold the actions for their steps. Opening a decision never approves it.
+The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -366,7 +367,7 @@ is live. Only Sessions Add workers adds more.
 
 ## OCR Records
 
-Records opens within the workflow's Logs body. Each record card pairs its source PDF page with
+Records opens in a dialog over Logs. Each record card pairs its source PDF page with
 included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
@@ -390,7 +391,7 @@ focus remains in Records; typing fields keep native undo. Approval cannot be und
 Roster and document-type choices share one row. Direct document choices exclude Verify. Field
 matching must use canonical spreadsheet bindings; no match or multiple matches remains explicit.
 OCR lookup and roster matching are described in [Data intake](data-intake-and-edit-data.md#45-roster-matching-and-contact-advice). The served
-Records toggle uses the native record count. Fields and selection save through revision-bound OCR
+Records menu item shows the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
 save retains its exact command and offers read-only Check result without sending it again. Local
@@ -400,9 +401,9 @@ save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
 selected set; deselecting every record alone leaves the editor open.
 
-Served OCR Logs expose failed-child Retry in the header. When changed record evidence invalidates
+The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
-The Records toggle opens the shared editor in the existing Logs body.
+Closing the Records dialog returns to the same Logs panel.
 
 ### Emergency Contact filing
 
@@ -430,7 +431,7 @@ No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. A storage notice opens Settings > General. Repeats fold into one row with a count: a failure folds across runs for the
+on its own row. Storage notices show their details in place. Clear dismisses them without opening Settings. Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
 the shared toast; the bell opens the inbox.
