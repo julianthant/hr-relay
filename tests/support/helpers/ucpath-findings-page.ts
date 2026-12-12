@@ -5,6 +5,14 @@ import { EidSchema } from "../../../src/rules/identity/ids.js";
 const EID = EidSchema.parse("10203262");
 function timeoutError(message: string): Error { const error = new Error(message); error.name = "TimeoutError"; return error; }
 type FindingsOptions = Readonly<{
+  transactionId?: string;
+  receiptCount?: number;
+  rereadTransactionId?: string;
+  coPresent?: "none" | "row" | "empty";
+  preExisting?: "none" | "row" | "empty" | "detail";
+  resultRowTexts?: readonly string[];
+  bodyText?: string;
+  resultRowVisibilities?: readonly boolean[];
   browserPredicateSource?: string;
   rowEid?: string;
   detailName?: string;
@@ -35,16 +43,10 @@ type FindingsOptions = Readonly<{
     displayedName: string;
   }>>>;
 }>;
-type FindingsArgs = [
-  transactionId?: string, receiptCount?: number, rereadTransactionId?: string,
-  coPresent?: "none" | "row" | "empty", preExisting?: "none" | "row" | "empty" | "detail",
-  resultRowTexts?: readonly string[], bodyText?: string, resultRowVisibilities?: readonly boolean[], options?: FindingsOptions,
-];
-
-function findingsState(args: FindingsArgs) {
-  const [transactionId = "T009000001", receiptCount = 1, rereadTransactionId = transactionId,
+function findingsState(options: FindingsOptions) {
+  const { transactionId = "T009000001", receiptCount = 1, rereadTransactionId = transactionId,
     coPresent = "none", preExisting = "none", resultRowTexts = [transactionId], bodyText = resultRowTexts.join(" "),
-    resultRowVisibilities = resultRowTexts.map(() => true), options = {}] = args;
+    resultRowVisibilities = resultRowTexts.map(() => true) } = options;
   const noResultsCount = options.noResultsCount ?? 1;
   const noResultsVisible = options.noResultsVisible ?? true;
   const keyedReceiptPresent = options.keyedReceiptPresent ?? true;
@@ -211,9 +213,9 @@ function textLocator(state: FindingsState, locator: ReturnType<typeof resultLoca
   };
 }
 
-export function singleResultAutoDrillPage(...args: FindingsArgs): Page {
-  const state = findingsState(args);
-  const { options, view } = state;
+export function singleResultAutoDrillPage(options: FindingsOptions = {}): Page {
+  const state = findingsState(options);
+  const { view } = state;
   const locator = resultLocator(state);
   return {
     goto: async (url: string) => {

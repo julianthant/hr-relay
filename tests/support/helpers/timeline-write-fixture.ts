@@ -26,7 +26,7 @@ export function atomicWriteCheckpoint(input: unknown) {
 }
 
 export function seedAtomicWriteOwner(database: AuthorityDatabase, input: unknown, path: string,
-  ...[preferredPoolIndex, snapshot = ConfigSnapshotRecordSchema.parse(CONFIG_SNAPSHOT)]: [preferredPoolIndex?: number, snapshot?: ConfigSnapshotRecord]): void {
+  { preferredPoolIndex, snapshot = ConfigSnapshotRecordSchema.parse(CONFIG_SNAPSHOT) }: { preferredPoolIndex?: number; snapshot?: ConfigSnapshotRecord } = {}): void {
   const commit = currentAtomicWriteFixture(input);
   const ledger = commit.transaction;
   const existing = database.authority.runs.get(ledger.runId);
