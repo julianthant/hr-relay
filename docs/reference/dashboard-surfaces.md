@@ -656,7 +656,8 @@ The workspace distinguishes proposed source-column suggestions from explicit con
 It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
 corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
 revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions.
+IDs rather than labels or column positions; the review names each rejected field by its operator label.
+The outcome band states run blockers once.
 
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
