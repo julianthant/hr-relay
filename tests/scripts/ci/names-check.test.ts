@@ -166,6 +166,9 @@ it("checks topic citations across a shallow PR merge and refuses unavailable his
     git(root, ["commit", "-qam", "development independently removes rule and shifts test"]);
     git(root, ["merge", "-q", "--no-edit", branch]);
     git(root, ["clone", "-q", "--depth=2", "--sparse", pathToFileURL(root).href, checkout]);
+    git(checkout, ["sparse-checkout", "disable"]);
+    expect(check("Closes #2758").status).toBe(1);
+    git(checkout, ["sparse-checkout", "init", "--cone"]);
     git(checkout, ["switch", "-q", "--detach"]);
     mkdirSync(join(checkout, "node_modules/typescript"), { recursive: true });
     expect(check(citation).status).toBe(0);
