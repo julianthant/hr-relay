@@ -472,9 +472,14 @@ Read deadlines abort the underlying request.
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
 shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
-`// @vitest-environment <name>` directive. A kept comment
-must match the approved path and exact text in
+`// @vitest-environment <name>` directive. Leave directives out of
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+Each exception needs the repository `path`, exact one-line comment `text` including delimiters,
+an HTTPS `source` URL for the fact and the Relay issue-comment URL for the operator `ruling`.
+The guard checks new and retained entries, including unchanged files. Each entry must be unique
+and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
+verify the linked evidence and approval. CI checks URL format offline.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title

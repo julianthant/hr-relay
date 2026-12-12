@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import keptComments from "./helpers/kept-comments.json" with { type: "json" };
-import { auditKeptComments, auditTouchedFile, changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+import { auditKeptComments, auditTouchedFile, changedTypeScriptFiles, keptCommentLedger } from "./helpers/touched-file-comments.js";
+
+function ledgerAt(commit: string) {
+  const path = "tests/architecture/tooling/helpers/kept-comments.json";
+  return keptCommentLedger.parse(JSON.parse(git(["show", `${commit}:${path}`]).toString("utf8")));
+}
 
 const proof = {
   source: "https://example.org/vendor",
@@ -14,12 +18,21 @@ const statement = "export const value = 1;";
 describe("touched-file comments", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("reports comments in changed TypeScript files", () => {
     const base = developmentRatchetBase(git);
+    const keptComments = ledgerAt("HEAD");
     const violations = changedTypeScriptFiles(git, base).flatMap(({ path, status }) => auditTouchedFile({
       path,
       before: status === "A" ? undefined : git(["show", `${base}:${path}`]).toString("utf8"),
       after: git(["show", `HEAD:${path}`]).toString("utf8"),
     }, keptComments));
     expect(violations).toEqual([]);
+  });
+
+  it("matches every exception to a live comment and proof", () => {
+    const base = developmentRatchetTarget() === "development" ? ledgerAt(developmentRatchetBase(git)) : [];
+    expect(auditKeptComments(ledgerAt("HEAD"), base, path => {
+      if (!git(["ls-tree", "HEAD", "--", path]).toString("utf8").startsWith("100")) return undefined;
+      return git(["show", `HEAD:${path}`]).toString("utf8");
+    })).toEqual([]);
   });
 
   it.each([
