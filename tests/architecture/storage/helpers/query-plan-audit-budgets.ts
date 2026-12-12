@@ -78,10 +78,11 @@ function pageBudget(table: string, row: unknown) {
 
 function startupChecks(reads: readonly Read[]) {
   return {
-    checkScan(table: string) {
+    checkScan(table: string, expected: number) {
       const scans = reads.filter(read => !read.invariant && read.tables.has(table)
         && !read.tables.has("ocr_review_revisions") && read.lookups() === 0);
       assert.deepEqual(scans.map(read => read.executions()), [1], table + " scan budget");
+      assert.equal(scans[0].tables.get(table), expected, table + " scan reads");
     },
     checkInvariants(table: string, expected: number[]) {
       const matches = reads.filter(read => read.invariant && read.tables.has(table));
@@ -136,12 +137,22 @@ function observeReads(repeat = false, fault?: StartupFault, decodeRunRow = false
   };
 }
 
-function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: number, ready: boolean) {
+function scanBudgets(raw: DatabaseSync) {
+  const prepare = createReadPreparer({ DatabaseSync, constants });
+  return ["runs", "run_failures", "run_receipts"].map(table => {
+    const { tables } = prepare(raw, `SELECT * FROM ${table} ORDER BY id`);
+    const count = tables.get(table);
+    assert.ok(count);
+    return { table, count };
+  });
+}
+
+function checkStartupBudget(observed: ReturnType<typeof observeReads>, rows: number, ready: boolean, scans: ReturnType<typeof scanBudgets>) {
   const indexed = ready ? rows : 0;
   observed.checkInvariants("runs", [1, 10, 31, 15, 5, 2, 7, 13, 1, 3, 7]);
   observed.checkInvariants("run_failures", [7, 2, 4, 4]);
   observed.checkInvariants("run_receipts", []);
-  for (const table of ["runs", "run_failures", "run_receipts"]) observed.checkScan(table);
+  for (const { table, count } of scans) observed.checkScan(table, count);
   assert.equal(observed.count("run_failures", tables => tables.get("run_failures") === 2).queries, indexed, "search failure");
   const coverage = observed.count("runs", tables => tables.has("run_search")).queries;
   const ocr = observed.count("runs", tables => tables.has("ocr_review_revisions")).queries;
@@ -187,14 +198,14 @@ export function auditStartupReads(path: string, rows: number, extra?: StartupFau
   const stored = raw.prepare(`SELECT runs.envelope_json, runs.lifecycle_json, f.payload_json, f.resolution_json, r.payload_json AS receipt_json
     FROM runs JOIN run_failures f ON runs.id=f.run_id JOIN run_receipts r ON runs.id=r.run_id`).all();
   assert.equal(stored.length, rows);
-  const columns = startupColumns(raw, ready);
+  const columns = startupColumns(raw, ready), scans = scanBudgets(raw);
   const observed = observeReads(false, typeof extra === "object" ? extra : undefined, extra === "decode-run-row");
   const { decoded } = observed;
   try {
     assert.equal(inspectOpenDatabase(raw, false, false).quickCheck, "ok");
     if (typeof extra === "function") extra(raw);
     else if (typeof extra === "object" && !extra.name && !extra.replace && !extra.scan) raw.prepare(extra.sql).all();
-    checkStartupBudget(observed, rows, ready);
+    checkStartupBudget(observed, rows, ready, scans);
     checkColumnDecodes(decoded.mock.calls, [...columns, ...stored.map(row => ({
       row, counts: { envelope_json: ready ? 4 : 3, lifecycle_json: ready ? 4 : 3,
         payload_json: ready ? 3 : 2, resolution_json: 2, receipt_json: 1 },

@@ -3,7 +3,7 @@ import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/a
 import assert from "node:assert/strict";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { vi } from "vitest";
-import { measureJournal } from "./sqlite-column-decodes.js";
+import { measureJournal, observeProjectionValidations } from "./sqlite-column-decodes.js";
 import { observeHydration } from "./sqlite-read-audit.js";
 
 function unseekedTableReads(plan: readonly string[]): string[] {
@@ -31,7 +31,6 @@ function recordCandidates({ rows, sql, key }: Candidates, { candidates, projecti
     assert.ok(typeof row.lookup_json === "string" && typeof row.id === "string");
     assert.ok(!unique.has(row.id), "each candidate is decoded once per key");
     unique.add(row.id);
-    hydration.auditIds.add(row.id);
     candidates.push(row);
     projections.push(row.lookup_json);
     const fields = sql.includes("json_array(id)") ? ["manifestId"] : ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId"];
@@ -41,7 +40,6 @@ function recordCandidates({ rows, sql, key }: Candidates, { candidates, projecti
     if (Reflect.get(lookup, "operation") === "delegation-retry") {
       const pause = lifecycleCommandId("delegation-manual-pause", row.id);
       hydration.pauseIds.add(pause);
-      hydration.auditIds.add(pause);
     }
   }
 }
@@ -108,7 +106,15 @@ export function lookupBudget(expected: ReturnType<typeof lookupRead>, fixture: R
   return { first: { commands: [...repeated, ...cached], audits: [...audits] }, second: { commands: repeated, audits: [] } };
 }
 
-export function observeJournalLookups(sqlite: Parameters<typeof observeHydration>[0], passes: number, fault?: "request_json" | "unlisted_json") {
+function checkArchiveScan(prepareProjection: DatabaseSync["prepare"] | undefined) {
+  assert.ok(prepareProjection);
+  const rows = prepareProjection("EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
+  const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
+  assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
+}
+
+export function observeJournalLookups(sqlite: Parameters<typeof observeHydration>[0], schemas: Parameters<typeof observeProjectionValidations>[0],
+  passes: number, fault?: "request_json" | "unlisted_json") {
   const { DatabaseSync } = sqlite;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
@@ -118,7 +124,8 @@ export function observeJournalLookups(sqlite: Parameters<typeof observeHydration
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
   const candidates: Record<string, unknown>[] = [];
-  const read = measureJournal(decoded.mock.calls, candidates, fault);
+  const validations = observeProjectionValidations(schemas);
+  const read = measureJournal(decoded.mock.calls, candidates, hydration.auditIds, fault);
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = hydration.prepare(this, sql);
@@ -144,16 +151,13 @@ export function observeJournalLookups(sqlite: Parameters<typeof observeHydration
     }
     return statement;
   });
-  return { read, reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
-    assert.ok(prepareProjection);
-    const rows = prepareProjection("EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
-    const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
-    assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
-  }, checkBudget() {
-    hydration.check(reads);
-    assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
-    const projected = new Set(projections);
-    const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);
-    assert.deepEqual(parses.sort(), projections.sort(), "one production decode per row");
-  }, restore: () => { spy.mockRestore(); decoded.mockRestore(); hydration.restore(); } };
+  return { read, reads, statements, scans, projections, projectedStatements, repeatValidation: () => validations.repeat(),
+    checkArchiveScan: () => checkArchiveScan(prepareProjection), checkBudget() {
+      hydration.check(reads);
+      assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
+      validations.check(candidates);
+      const projected = new Set(projections);
+      const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);
+      assert.deepEqual(parses.sort(), projections.sort(), "one production decode per row");
+    }, restore: () => { spy.mockRestore(); decoded.mockRestore(); validations.restore(); hydration.restore(); } };
 }

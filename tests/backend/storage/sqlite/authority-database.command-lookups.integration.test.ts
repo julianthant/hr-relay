@@ -130,7 +130,7 @@ async function settledRetriedDelegation() {
 }
 
 function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
-  return observeJournalLookups({ DatabaseSync, StatementSync, constants }, passes, fault);
+  return observeJournalLookups({ DatabaseSync, StatementSync, constants }, projectionSchemas, passes, fault);
 }
 
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
@@ -169,9 +169,6 @@ it("loads no candidates for a missing run and one origin per requested run acros
   assert.ok(origin);
   for (const fault of ["discard audit", "repeat validation"]) {
     const control = observeLookups();
-    const lookup = projectionSchemas.get("lookup");
-    assert.ok(lookup);
-    const validate = vi.spyOn(lookup, "parse");
     try {
       h.database.withAuthorityReadSnapshot(() => {
         h.database.dashboard.summaryWorkflows();
@@ -179,12 +176,11 @@ it("loads no candidates for a missing run and one origin per requested run acros
         if (fault === "discard audit") {
           raw.prepare("SELECT * FROM command_audits WHERE command_id = ? ORDER BY id").all(origin.commandId);
         } else {
-          assert.equal(validate.mock.calls.length, 1);
-          lookup.parse(validate.mock.calls[0][0]);
+          control.repeatValidation();
         }
         assert.throws(() => control.checkBudget(), fault === "discard audit" ? /audit executions/u : /projection validations/u);
       });
-    } finally { validate.mockRestore(); control.restore(); }
+    } finally { control.restore(); }
   }
   for (const scan of [
     () => raw.prepare("SELECT run_id FROM run_references").all(),

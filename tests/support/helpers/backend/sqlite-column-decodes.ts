@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ZodType } from "zod";
 import { vi } from "vitest";
 import * as commands from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
@@ -63,8 +64,27 @@ function observeJournalRows(calls: Parses) {
   return { command, native };
 }
 
-export function measureJournal(calls: Parses, candidates: readonly Record<string, unknown>[], fault?: "request_json" | "unlisted_json") {
+export function observeProjectionValidations(schemas: ReadonlyMap<string, Pick<ZodType, "parse">>) {
+  const row = schemas.get("row"), lookup = schemas.get("lookup");
+  assert.ok(row && lookup && typeof row.parse === "function" && typeof lookup.parse === "function");
+  const stored = vi.spyOn(row, "parse"), projected = vi.spyOn(lookup, "parse");
+  return {
+    check(candidates: readonly Record<string, unknown>[]) {
+      const ids = candidates.map(candidate => field(candidate, "id"));
+      assert.deepEqual(stored.mock.calls.map(([input]) => field(input, "id")), ids, "stored row validations");
+      assert.deepEqual(projected.mock.calls.map(([input]) => field(input, "commandId")), ids, "projection validations");
+    },
+    repeat() {
+      assert.equal(projected.mock.calls.length, 1);
+      lookup.parse(projected.mock.calls[0][0]);
+    },
+    restore() { projected.mockRestore(); stored.mockRestore(); },
+  };
+}
+
+export function measureJournal(calls: Parses, candidates: readonly Record<string, unknown>[], auditIds: string[], fault?: "request_json" | "unlisted_json") {
   return function read<T>(lookup: () => T, expected: Selection) {
+    auditIds.push(...expected.audits);
     const start = calls.length, first = candidates.length;
     const { command, native } = observeJournalRows(calls);
     try {

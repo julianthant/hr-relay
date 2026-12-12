@@ -149,7 +149,7 @@ export function observeHydration(sqlite: SQLite, passes: number) {
     vi.spyOn(StatementSync.prototype, "run"), vi.spyOn(StatementSync.prototype, "get"),
     vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all"),
   ];
-  const auditIds = new Set<string>();
+  const auditIds: string[] = [];
   const sources = new Map<StatementSync, ReadonlyMap<string, number>>();
   let connection: DatabaseSync | undefined;
   return { auditIds, pauseIds, prepare(database: DatabaseSync, sql: string) {
@@ -175,11 +175,12 @@ export function observeHydration(sqlite: SQLite, passes: number) {
           continue;
         }
         assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
-        assert.ok(typeof key === "string" && auditIds.has(key) && !audits.has(key), "one audit per matching command");
+        assert.ok(typeof key === "string" && auditIds.includes(key) && !audits.has(key), "audit executions require one matching command");
         audits.add(key);
       }
     }
     assert.deepEqual(executions, expected, "projection executions");
+    assert.deepEqual([...audits].sort(), [...auditIds].sort(), "audit executions");
     checkCommands(tags.reads, pauseIds, passes);
   }, restore() { tags.restore(); for (const spy of readers) spy.mockRestore(); } };
 }
