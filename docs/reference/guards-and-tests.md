@@ -529,9 +529,11 @@ removing a label reruns the metadata check on development PRs.
 Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
 to paths and links in `docs/reference/`. It reports unchanged sentences and table rows, including
-references to deleted files and both names of a renamed file. Update each reported passage.
+references to deleted files and both names of a renamed file. The codebase map resolves paths
+against the section and row owner in both revisions. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
+Write the explanation in prose. Placeholders, code examples and HTML comments do not count.
 The PR metadata job checks the task body against the proposed merge and its first parent.
 
 With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second

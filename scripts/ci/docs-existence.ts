@@ -24,6 +24,7 @@ interface Tree {
 interface Mention {
   path: string;
   found: boolean;
+  resolved?: string[];
 }
 
 function required(texts: DocsInput["texts"], file: string): string {
@@ -104,13 +105,18 @@ function rowMentions(line: string, base: string, tree: Tree): Mention[] {
   const [, first = "", ...rest] = line.split(/(?<!\\)\|/u);
   const owners = mapPaths(first);
   const siblings = owners.map((path) => `${posix.dirname(base + path)}/`);
-  const column = owners.map((path) => ({ path, found: [base, "", ...siblings].some((folder) => tree.has(folder + path)) }));
+  const locate = (path: string, roots: string[]): Mention => {
+    const resolved = roots.map((root) => root + path).filter(tree.has);
+    return { path, resolved, found: resolved.length > 0 };
+  };
+  const column = owners.map((path) => locate(path, [base, "", ...siblings]));
   const near = owners.flatMap((path) => folders(path.endsWith("/") ? base + path : posix.dirname(base + path)));
   const roots = [...near, base, "", "src/"];
-  const described = mapPaths(rest.join("|")).map((path) => ({
-    path,
-    found: path.replace(/\/$/u, "").includes("/") ? roots.some((folder) => tree.has(folder + path)) : tree.hasName(path),
-  }));
+  const described = mapPaths(rest.join("|")).map((path) => {
+    const mention = locate(path, roots);
+    if (mention.found || path.replace(/\/$/u, "").includes("/")) return mention;
+    return { path, found: tree.hasName(path) };
+  });
   return [...column, ...described];
 }
 
@@ -151,12 +157,34 @@ function draftBase(base: string): string {
   return git("merge-base", `origin/${base}`, "HEAD").trim();
 }
 
+function* activeLines(body: string): Generator<string> {
+  let fence = "";
+  let comment = false;
+  for (const line of body.split(/\r?\n/u)) {
+    if (fence) {
+      const marker = line.trim();
+      if (marker.startsWith(fence) && [...marker].every((char) => char === fence[0])) fence = "";
+      continue;
+    }
+    if (!comment) fence = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1] ?? "";
+    if (fence) continue;
+    let visible = "";
+    for (const part of line.split(/(<!--|-->)/u)) {
+      if (part === "<!--") comment = true;
+      else if (part === "-->") comment = false;
+      else if (!comment) visible += part;
+    }
+    if (!/^(?: {4}|\t)/u.test(visible)) yield visible;
+  }
+}
+
 function exemptions(body: string): Set<string> {
   const pages = new Set<string>();
-  for (const line of body.split(/\r?\n/u)) {
+  for (const line of activeLines(body)) {
     if (!/^\s*Docs unaffected:/iu.test(line)) continue;
     const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(line.trim()) ?? [];
-    if ((reason.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 3) {
+    const words = reason.replace(/<[^>]+>|`[^`]*`/gu, "").split(/\s+/u).filter((word) => /\p{L}/u.test(word));
+    if (words.length < 3 || /^specific reason of at least three words[.!]?$/iu.test(reason)) {
       throw new Error(`Expected Docs unaffected: docs/reference/<page>.md — <specific reason of at least three words> (${line})`);
     }
     pages.add(page);
@@ -202,14 +230,33 @@ function passages(text: string) {
   return result;
 }
 
+function mapChanges(revision: string, rows: ReturnType<typeof passages>, changed: ReadonlySet<string>): Map<string, string> {
+  const tree = readTree(git("ls-tree", "-rz", "--name-only", revision).split("\0").filter(Boolean));
+  const matches = new Map<string, string>();
+  for (const { text, folder } of rows) {
+    if (!text.startsWith("|")) continue;
+    for (const { path, resolved, found } of rowMentions(text, folder, tree)) {
+      if (!found) continue;
+      const match = resolved === undefined
+        ? [...changed].find((file) => file.endsWith(`/${path}`) && tree.has(file))
+        : resolved.find((file) => changed.has(file));
+      if (match) matches.set(text, match);
+    }
+  }
+  return matches;
+}
+
 function impactProblems(page: string, base: string, changed: ReadonlySet<string>): string[] {
   const current = passages(git("show", `HEAD:${page}`));
   const previous = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
+  const rows = page === MAP
+    ? new Map([...mapChanges(base, previous, changed), ...mapChanges("HEAD", current, changed)])
+    : new Map<string, string>();
   const retained = new Set(previous.map(({ text }) => text));
   const problems: string[] = [];
   for (const { text, line, folder } of current) {
     if (!text || !retained.has(text)) continue;
-    const path = passagePaths(page, text, folder).find((candidate) => changed.has(candidate));
+    const path = rows.get(text) ?? passagePaths(page, text, folder).find((candidate) => changed.has(candidate));
     if (path) problems.push(`${page}:${line}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
   }
   return problems;
