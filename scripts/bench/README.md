@@ -57,8 +57,9 @@ node --import tsx scripts/bench/notification-scan.ts --seeded --seed-runs 18260 
 Size options: `--seed-runs` (default 913, the Development copy's count), `--seed-paused`
 (20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
 (100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
-opens the notification model after it catches up and times delivery and decoding alongside a
-navigation click. The store also holds that many native runs, the paused ones plus runs parked
+times the first candidate build in the model worker (`scanMs`) and records the committed sequence
+and indexed run count. The 1× build must take under 10 ms. The 20× build is report-only.
+After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, the paused ones plus runs parked
 at a gate. Native runs use templates that require no artifact files. The bench checks those counts
 before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
 
@@ -266,7 +267,8 @@ The command writes the JSON report in the invoking directory with mode `600`.
 
 G4 forces notification candidate projection in the model worker and records each refresh interval.
 A click without uncached work overlapping the shared workload interval remains inconclusive.
-The probe reports failed refreshes separately.
+The probe counts failures from candidate reads through model publication and waits for the worker
+to flush its events before reporting.
 
 ### One-window log push (G4)
 

@@ -41,28 +41,46 @@ function withG4Routes(lanes: readonly string[], logPush: boolean, target: string
   } });
 }
 
+export function collectNotificationRefreshes(events: ReturnType<typeof notificationProbeChannel>) {
+  let scans: G4Probe["scans"] = [], scanFailures = 0;
+  let pending: PromiseWithResolvers<Pick<G4Probe, "scans" | "scanFailures">> | undefined;
+  events.onmessage = ({ data }) => {
+    if (pending === undefined) return;
+    if (data === "drained") {
+      pending.resolve({ scans, scanFailures });
+      pending = undefined;
+    } else if (data === "failed") scanFailures++;
+    else scans.push(G4ProbeSchema.shape.scans.element.parse(data));
+  };
+  return {
+    start() { scans = []; scanFailures = 0; pending = Promise.withResolvers(); },
+    finish() {
+      if (pending === undefined) throw new Error("read-lanes-g4-probe-not-started");
+      events.postMessage("drain");
+      return pending.promise;
+    },
+  };
+}
+
 export async function serveG4(lanes: readonly string[], workspace: string, logPush: boolean, readHostUrl: string) {
   if (process.send === undefined) throw new Error("read-lanes-g4-ipc-required");
   const histogram = monitorEventLoopDelay({ resolution: 1 });
-  let scans: G4Probe["scans"] = [], scanFailures = 0, measuring = false;
+  let measuring = false;
   const { emit, result, ...logProbe } = createG4LogProbe(() => measuring && logPush);
   Object.defineProperty(globalThis, g4Probe, { configurable: true, value: logProbe });
   const events = notificationProbeChannel();
-  events.onmessage = ({ data }) => {
-    if (!measuring) return;
-    if (data === "failed") scanFailures++;
-    else scans.push(G4ProbeSchema.shape.scans.element.parse(data));
-  };
+  const probe = collectNotificationRefreshes(events);
   const hook = withG4Routes(lanes, logPush, readHostUrl);
   process.on("message", (message: unknown) => {
     if (message === "g4-start") {
-      scans = []; scanFailures = 0; measuring = true;
+      probe.start(); measuring = true;
       histogram.reset(); histogram.enable();
       process.send?.({ type: "g4-started" });
     } else if (message === "g4-finish") {
       measuring = false;
       histogram.disable();
-      process.send?.({ type: "g4-finished", metrics: { stallMs: histogram.max / 1e6, stallSamples: histogram.count, scans, scanFailures, logPush: result() } });
+      const metrics = { stallMs: histogram.max / 1e6, stallSamples: histogram.count, logPush: result() };
+      void probe.finish().then(refreshes => { process.send?.({ type: "g4-finished", metrics: { ...metrics, ...refreshes } }); });
     } else if (typeof message === "object" && message !== null && "type" in message && message.type === "g4-log-push") {
       void emit(message).then(reply => { process.send?.(reply); });
     }

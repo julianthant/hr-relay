@@ -175,12 +175,10 @@ function createNotificationListProjector(input: NotificationProjectionInput, lis
 
 export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
 function renderNotifications(native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[], now: number) {
-  const reader = createRunReadLaneReader(history);
-  const actor = LOCAL_OPERATOR_ACTOR_ID;
+  const reader = createRunReadLaneReader(history), actor = LOCAL_OPERATOR_ACTOR_ID;
   const records = native === history ? notices : composeNotificationReads(native, history).list(actor);
   const target = createHistoryNotificationTarget(history, reader, notificationDescriptors);
   const deps = createProjectionDependencies({ database: history, lifecycle: reader, descriptors: notificationDescriptors });
-  const list = notificationListProjection(records, now, deps());
   const targets = records.map(({ notificationId }) => [notificationId, target(notificationId, actor)]);
   const collections = NotificationCollectionOperationSchema.options.map(op => [op, notificationCollectionTarget(notices, actor, op)]);
   let until = Infinity;
@@ -189,20 +187,23 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     const expiry = Date.parse(record.snooze.until);
     if (expiry > now) until = Math.min(until, expiry);
   }
-  return { from: now, until, view: { list, targets, collections } };
+  return { from: now, until, view: { list: notificationListProjection(records, now, deps()), targets, collections } };
 }
 
 const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
-export const notificationView: NotificationView = {
-  update: updateNotificationIndex,
-  render(entities, native, history) {
-    const key = entities.globals, now = systemClock.nowMs(), prior = modelLists.get(key);
-    const current = prior !== undefined && prior.from <= now && now < prior.until
-      ? prior : renderNotifications(native, history, key.notices, now);
-    modelLists.set(key, current);
-    return { sources: notificationCandidates(entities, native), ...current.view };
+export const notificationView = {
+  update(entities, changes) {
+    const dirty = updateNotificationIndex(entities, changes);
+    if (dirty) modelLists.delete(entities);
+    return dirty;
   },
-};
+  render(entities, native, history) {
+    const sources = notificationCandidates(entities, native), now = systemClock.nowMs(), prior = modelLists.get(entities);
+    const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, now);
+    modelLists.set(entities, current);
+    return { sources, ...current.view };
+  },
+} satisfies NotificationView;
 
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
@@ -218,8 +219,7 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
   const { project, position, retained, within } = createNotificationListProjector(input, list);
   const snapshot = (actor: string) => database.withAuthorityReadSnapshot(() => project(actor, clock.nowMs()));
   let streamed: readonly NotificationWire[] | undefined;
-  let pollFailure: Error | undefined;
-  let pollPending: Promise<void> | undefined;
+  let pollFailure: Error | undefined, pollPending: Promise<void> | undefined;
   const model = readLanes?.model;
   if (readLanes !== undefined && model === undefined) throw new Error("notification-model-missing");
   const listListeners = new Set<() => void>();

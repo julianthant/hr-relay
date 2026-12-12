@@ -13,9 +13,35 @@ export function instrumentModelLaunch(source: string) {
 
 export function instrumentNotificationRefresh(source: string) {
   const cached = /if\s*\(index\.sources\s*!==\s*(?:void 0|undefined)\)\s*return index\.sources;/u;
-  const render = /index\.sources\s*=\s*(projectCandidates\([^;]+\));/u;
-  if (source.split(cached).length !== 2 || !render.test(source)) throw new Error("read-lanes-g4-refresh-seam-changed");
-  return source.replace(cached, "").replace(render, `index.sources = globalThis[Symbol.for("${symbol}")](() => $1);`);
+  if (source.split(cached).length !== 2) throw new Error("read-lanes-g4-refresh-seam-changed");
+  return source.replace(cached, `globalThis[Symbol.for("${symbol}")].begin();`);
+}
+
+export function instrumentModelStep(source: string) {
+  const call = /provedModelStep\(\s*(\{[^{}]+send:\s*sendFrame\s*\})\s*\)/u;
+  if (source.split(call).length !== 3) throw new Error("read-lanes-g4-publication-seam-changed");
+  return source.replace(call, `globalThis[Symbol.for("${symbol}")].step(provedModelStep, $1)`);
+}
+
+type ModelStep = typeof import("../../src/backend/storage/sqlite/read-model/model-lane.js").provedModelStep;
+
+function refreshProbe(events: BroadcastChannel) {
+  let start: number | undefined;
+  return {
+    begin() { start = systemClock.nowMs(); },
+    step(run: ModelStep, input: Parameters<ModelStep>[0]) {
+      let published = false;
+      try {
+        return run({ ...input, send(frame) {
+          input.send(frame);
+          if (frame.state === "live" && frame.views.some(view => view.key === "notifications")) published = true;
+        } });
+      } finally {
+        if (start !== undefined) events.postMessage(published ? { start, end: systemClock.nowMs(), cached: false } : "failed");
+        start = undefined;
+      }
+    },
+  };
 }
 
 export function notificationProbeChannel() {
@@ -25,22 +51,14 @@ export function notificationProbeChannel() {
 if (!isMainThread && process.execArgv.includes(import.meta.url)) {
   const events = notificationProbeChannel();
   events.unref();
-  Object.defineProperty(globalThis, Symbol.for(symbol), { value: (refresh: () => unknown) => {
-    const start = systemClock.nowMs();
-    try {
-      const result = refresh();
-      events.postMessage({ start, end: systemClock.nowMs(), cached: false });
-      return result;
-    } catch (error) {
-      events.postMessage("failed");
-      throw error;
-    }
-  } });
+  events.onmessage = ({ data }) => { if (data === "drain") events.postMessage("drained"); };
+  Object.defineProperty(globalThis, Symbol.for(symbol), { value: refreshProbe(events) });
+  const lane = new URL("../../src/backend/storage/sqlite/read-model/model-lane.ts", import.meta.url).href;
   const view = new URL("../../src/backend/runs/projections/read-model/notification-view.ts", import.meta.url).href;
   registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== view) return loaded;
+    if (url !== view && url !== lane) return loaded;
     if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-refresh-source-refused");
-    return { ...loaded, source: instrumentNotificationRefresh(loaded.source) };
+    return { ...loaded, source: url === lane ? instrumentModelStep(loaded.source) : instrumentNotificationRefresh(loaded.source) };
   } });
 }

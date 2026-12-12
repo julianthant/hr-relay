@@ -38,10 +38,12 @@ export class MalformedCommandJsonError extends Error {
   }
 }
 
-// Map status by typed refusal kind, never by substrings in an error message.
 export function failureStatus(
   error: unknown,
 ): { status: 400 | 403 | 404 | 409 | 500 | 503; body: Record<string, unknown> } {
+  if (error instanceof Error && error.name === "DashboardReadModelError" && "code" in error && error.code === "DASHBOARD_READ_MODEL_UNAVAILABLE") {
+    return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
+  }
   if (error instanceof CredentialMaintenanceHold) return { status: 409, body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };
   if (error instanceof OcrSourceRefusedError || error instanceof OcrReviewRefusedError) return { status: 409,
     body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };

@@ -1,7 +1,7 @@
 import { GATE_PARK_WATCH_MS } from "./timeline.js";
 import { startStartupObservation } from "./startup-observation.js";
 import { createNotificationObserver } from "../../../runs/notifications/observation.js";
-import { createModelNotificationSourceReader, readNotificationSources } from "./notification-sources.js";
+import { createModelNotificationSourceReader } from "./notification-sources.js";
 import { NOTIFICATION_SOURCE_TABLES } from "../../../runs/projections/read-model/notification-view.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { createNotificationHealthObserver, readNotificationHealth } from "./notification-health.js";
@@ -42,18 +42,24 @@ export function readGateParks(database: AuthorityDatabase, reader: TrustRunReade
   }));
 }
 
-export function createTrustNotifications(input: { admission?: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; ids: IdFactory;
-  reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "model">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] }) {
+type NotificationInput = { admission?: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; ids: IdFactory;
+  reader: Pick<RunRecordService, "read" | "list">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] };
+
+export function createTrustNotifications(input: NotificationInput & { readLanes: Pick<DashboardReadLanes, "model"> }) {
+  const model = input.readLanes?.model;
+  if (model === undefined) throw new Error("notification-model-missing");
+  return composeTrustNotifications(input, signal => createModelNotificationSourceReader(model, signal), true);
+}
+
+export function composeTrustNotifications(input: NotificationInput,
+  source: (signal: AbortSignal) => Parameters<typeof createNotificationObserver>[0]["read"], sourceReadOnLane: boolean) {
   const { database, clock, ids, stateRoot, sampleLogWriterState } = input;
   const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: input.reader, actorId: LOCAL_OPERATOR_ACTOR_ID });
   const stopping = new AbortController(), signal = stopping.signal;
   const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
     read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
-  const model = input.readLanes?.model;
-  if (input.readLanes !== undefined && model === undefined) throw new Error("notification-model-missing");
-  const read = model === undefined ? () => readNotificationSources(database) : createModelNotificationSourceReader(model, signal);
-  const observation = createNotificationObserver({ inbox, read,
+  const observation = createNotificationObserver({ inbox, read: source(signal),
     health: async () => {
       if (observeHealth === undefined) return;
       await observeHealth();
@@ -63,7 +69,7 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
       healthDueAt = Date.parse(sample.observedAt) + 60_000;
     },
   });
-  const observer = Object.freeze({ ...observation, ...(input.readLanes === undefined ? {} : { sourceReadOnLane: true }),
+  const observer = Object.freeze({ ...observation, ...(sourceReadOnLane ? { sourceReadOnLane } : {}),
     healthDueAt: () => healthDueAt, async stop() { stopping.abort(); await observation.stop(); } });
   return { observer, inbox, backfillGapNotifier: createBackfillGapNotifier({ inbox }), gateParkNotifier: createGateParkNotifier({ inbox }), readParks: () => readGateParks(database, input.reader) };
 }

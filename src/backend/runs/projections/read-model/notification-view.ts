@@ -126,3 +126,9 @@ export function notificationCandidates(model: ModelEntities, database: Authority
   index.sources = projectCandidates([...index.rows.values()].sort(candidateOrder), index.publications, true);
   return index.sources;
 }
+
+export function notificationCandidateCount(model: ModelEntities) {
+  const index = indexes.get(model);
+  if (index?.sources === undefined) throw new Error("notification-candidates-unavailable");
+  return index.rows.size;
+}
