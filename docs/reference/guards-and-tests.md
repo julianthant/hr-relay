@@ -241,6 +241,14 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 | 1 | at least one file is red | written |
 | 2 | the run could not start or finish (arguments, HEAD mismatch, preparation, a missing or inconsistent report) | absent |
 
+Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
+each path to a single project and run exact specifications. Confirmation rejects duplicate or
+missing results and files with no completed cases. A skipped or pending case prevents a green
+receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
+The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
+report parsing there, including summary counts and the JSON success flag. Existing duration and
+past-cap artifact readers retain their current fields.
+
 The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ```json
@@ -308,9 +316,12 @@ classifies every changed test path, including a path with no case change, with
 matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
 prefix. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
-A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
-`fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary
-names the hook (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
+The result must match the collected ID, module, declaration line and column, and full case name.
+Proof runs override configured and per-test retries and repeats with zero. The disposable overlay
+records handler entry after fixture resolution. A red result requires one entry, the same error
+escaping the handler and the test function, and exactly one recorded error. Setup, teardown,
+suite and module errors invalidate proof. Unattributed failures report `ambiguous` and exit 1.
+The summary retains known hook names, for example `ambiguous: hook-failed (afterEach)`. A listed file that cannot import or collect on the base
 counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
 needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
 with its reason.

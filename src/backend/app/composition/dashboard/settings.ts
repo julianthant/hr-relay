@@ -17,23 +17,16 @@ import { HostConfigFactsSchema } from "../../../../models/config/host-display.js
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 
-// The settings record is authenticated against its command and audit rows, so those rows back every settings read.
 const SETTINGS_TABLES = ["settings", "settings_snapshots", "commands", "command_audits"] as const;
 const fileRecord = SettingsFileRecordSchema.shape;
-/** The store's authenticated record, as `readSettings` returns it: the file form's `lastApplied` is not part of it. */
 const StoredSettingsRecordSchema = z.strictObject({ revision: fileRecord.revision, settingsSchemaHash: fileRecord.settingsSchemaHash,
   settingsFingerprint: fileRecord.settingsFingerprint, settings: fileRecord.settings });
 const SettingsStorePartSchema = z.strictObject({ record: StoredSettingsRecordSchema, active: SettingsRuntimeIdentitySchema,
   activeConfig: StoredConfigSchema, activePreferences: PersonPreferencesSchema,
   resolutions: z.strictObject({ record: ResolvedConfigSchema, defaults: ResolvedConfigSchema }) });
 
-/**
- * The store part of the settings editor: the saved record, the active identity and its snapshot, and the record's and the
- * defaults' resolutions (gate G6: resolving on main costs more than the editor's budget). Protected settings never reach a lane.
- */
 const settingsStorePartRead = defineLaneRead(import.meta.url, "settings-store-part", {
   lane: "navigation", priority: "interactive", tables: SETTINGS_TABLES,
-  // resolve validates the pair itself.
   args: z.strictObject({ hostFacts: HostConfigFactsSchema, runtimeStoragePair: z.strictObject({ stateRoot: z.string(), artifactRoot: z.string() }).optional() }),
   run({ native: { authority } }, { hostFacts, runtimeStoragePair }) {
     const active = activeSettingsRuntimeIdentity(authority);
@@ -47,7 +40,6 @@ const settingsStorePartRead = defineLaneRead(import.meta.url, "settings-store-pa
   },
 });
 
-/** The same facts key the reuse and build the document. */
 async function readProtectedFacts(read: () => ProtectedSettingsEditorFacts | Promise<ProtectedSettingsEditorFacts>):
   Promise<Readonly<{ state: "read"; facts: ProtectedSettingsEditorFacts }> | Readonly<{ state: "unreadable"; error: unknown }>> {
   try { return { state: "read", facts: await read() }; }
@@ -61,26 +53,21 @@ export function composeProfileSettings(input: Parameters<typeof createSettingsRu
   return Object.freeze({ read: () => input.database.withAuthorityReadSnapshot(() => reader.read(input.database.authority)) });
 }
 
-export function composeSettings(input: Parameters<typeof createSettingsRuntimeReader>[0] & {
+type SettingsInput = Parameters<typeof createSettingsRuntimeReader>[0] & {
   database: Pick<AuthorityDatabase, "withAuthorityReadSnapshot" | "authority">;
   environment: Readonly<Record<string, string | undefined>>; credentials: ReturnType<typeof createCredentialStore>;
   readProtectedSettings?: () => Promise<ProtectedSettingsEditorFacts>;
   assertCurrent?: () => void;
   resolveSettings?: Parameters<typeof createSettingsApplicationExecutor>[0];
-  /** Seam for the settings store-part lane read and the stream row. */
   readLanes?: Pick<DashboardReadLanes, "read">;
-  /** The profile's browser-root custody check, run on main for each lane resolution at every editor read. */
   assertBrowserRoot?: (path: string) => void;
   withReadProof?: <T>(read: () => T) => Promise<T>;
-  /** Builds the editor document on main; the G6 bench times it through this. */
   buildEditor?: typeof buildSettingsEditor;
-  /** Runs `task` every `ms` until the returned stop; the fiscal-year watch's timer. */
   every?: (ms: number, task: () => void) => () => void;
-}) {
-  const { database, clock, hostFacts } = input;
-  const reader = createSettingsRuntimeReader(input);
-  const resolveSettings = input.resolveSettings ?? (settings => resolveConfigWithProvenance(settings, hostFacts, clock, input.runtimeStoragePair));
-  // Protected commits and the fiscal-year rollover change the editor without an ordinary settings commit.
+};
+
+function settingsSubscriptions(input: SettingsInput) {
+  const { clock } = input;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of [...listeners]) listener(); };
   const every = input.every ?? ((ms, task) => { const timer = setInterval(task, ms); timer.unref(); return () => { clearInterval(timer); }; });
@@ -89,7 +76,6 @@ export function composeSettings(input: Parameters<typeof createSettingsRuntimeRe
     listeners.add(listener);
     if (stopRollover === undefined) {
       let watched = clock.fiscalYear();
-      // shortcut: polls once a minute, so the rollover reaches subscribers up to a minute late; schedule the boundary if that matters.
       stopRollover = every(60_000, () => { const fiscalYear = clock.fiscalYear(); if (fiscalYear !== watched) { watched = fiscalYear; notify(); } });
     }
     return () => {
@@ -97,10 +83,51 @@ export function composeSettings(input: Parameters<typeof createSettingsRuntimeRe
       if (listeners.size === 0) { stopRollover?.(); stopRollover = undefined; }
     };
   };
+  return { onChange, notify };
+}
+
+function editorRead(input: SettingsInput, routes: SettingsRouteDeps, lanes: NonNullable<SettingsInput["readLanes"]>) {
+  const { clock, hostFacts } = input;
+  let last: { key: string; browserRoots: readonly string[]; document: EditableSettingsWire } | undefined;
+  const readProtected = input.readProtectedSettings ?? (() => routes.settingsEditor.protectedSettings.read());
+  const withReadProof = input.withReadProof ?? (<T>(read: () => T) => Promise.resolve().then(read));
+  const assertBrowserRoots = (roots: readonly string[]) => { for (const root of roots) input.assertBrowserRoot?.(root); };
+  const editable = async (): Promise<EditableSettingsWire> => {
+    await withReadProof(() => input.assertCurrent?.());
+    const { body } = await lanes.read(settingsStorePartRead, { hostFacts, ...(input.runtimeStoragePair === undefined ? {} : { runtimeStoragePair: input.runtimeStoragePair }) });
+    await withReadProof(() => input.assertCurrent?.());
+    const protectedFacts = await readProtectedFacts(readProtected);
+    return withReadProof(() => {
+      input.assertCurrent?.();
+      const key = canonicalJsonStringify({ body, protectedFacts: protectedFacts.state === "read" ? protectedFacts.facts : null, fiscalYear: clock.fiscalYear() });
+      if (last?.key === key) {
+        assertBrowserRoots(last.browserRoots);
+        return last.document;
+      }
+      const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
+      const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
+      assertBrowserRoots(browserRoots);
+      const document = (input.buildEditor ?? buildSettingsEditor)({ ...routes.settingsEditor, resolutions,
+        settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
+        protectedSettings: { read: () => {
+          if (protectedFacts.state === "unreadable") throw protectedFacts.error;
+          return protectedFacts.facts;
+        } } });
+      last = { key, browserRoots, document };
+      return document;
+    });
+  };
+  return editable;
+}
+
+export function composeSettings(input: SettingsInput) {
+  const { database, clock, hostFacts } = input;
+  const reader = createSettingsRuntimeReader(input);
+  const resolveSettings = input.resolveSettings ?? (settings => resolveConfigWithProvenance(settings, hostFacts, clock, input.runtimeStoragePair));
+  const { onChange, notify } = settingsSubscriptions(input);
   const applications = createSettingsApplicationExecutor(resolveSettings, input.credentials);
   const executor = Object.freeze<SettingsApplicationExecutor>({ ...applications, commitPrivate: command => {
     const refusal = applications.commitPrivate(command);
-    // The private store commits here, ahead of the kernel's SQLite transaction; subscribers read after it settles.
     if (refusal === undefined) queueMicrotask(notify);
     return refusal;
   } });
@@ -122,43 +149,11 @@ export function composeSettings(input: Parameters<typeof createSettingsRuntimeRe
       resolve: resolveSettings,
     },
   };
-  // The document `GET /settings/editable` serves, also read for the stream's settings row.
   const lanes = input.readLanes;
   if (lanes === undefined) {
     const editable = () => buildSettingsEditor(routes.settingsEditor);
     return { routes, editable, onChange, executor };
   }
-  // Reused while the store part, the protected facts and the fiscal year are unchanged; any of them changing builds again.
-  let last: { key: string; browserRoots: readonly string[]; document: EditableSettingsWire } | undefined;
-  const readProtected = input.readProtectedSettings ?? (() => routes.settingsEditor.protectedSettings.read());
-  const withReadProof = input.withReadProof ?? (<T>(read: () => T) => Promise.resolve().then(read));
-  // The root on disk can stop qualifying after startup, so a reused document is checked again.
-  const assertBrowserRoots = (roots: readonly string[]) => { for (const root of roots) input.assertBrowserRoot?.(root); };
-  const editable = async (): Promise<EditableSettingsWire> => {
-    await withReadProof(() => input.assertCurrent?.());
-    const { body } = await lanes.read(settingsStorePartRead, { hostFacts, ...(input.runtimeStoragePair === undefined ? {} : { runtimeStoragePair: input.runtimeStoragePair }) });
-    await withReadProof(() => input.assertCurrent?.());
-    const protectedFacts = await readProtectedFacts(readProtected);
-    return withReadProof(() => {
-      input.assertCurrent?.();
-      const key = canonicalJsonStringify({ body, protectedFacts: protectedFacts.state === "read" ? protectedFacts.facts : null, fiscalYear: clock.fiscalYear() });
-      if (last?.key === key) {
-        assertBrowserRoots(last.browserRoots);
-        return last.document;
-      }
-      const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
-      const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
-      assertBrowserRoots(browserRoots);
-      const document = (input.buildEditor ?? buildSettingsEditor)({ ...routes.settingsEditor, resolutions,
-        settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
-        // The editor shows an unreadable protected store as unknown; the read's own error is what it sees.
-        protectedSettings: { read: () => {
-          if (protectedFacts.state === "unreadable") throw protectedFacts.error;
-          return protectedFacts.facts;
-        } } });
-      last = { key, browserRoots, document };
-      return document;
-    });
-  };
+  const editable = editorRead(input, routes, lanes);
   return { routes: { ...routes, settingsLane: { editable } }, editable, onChange, executor };
 }
