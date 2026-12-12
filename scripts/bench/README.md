@@ -265,10 +265,13 @@ run is ready within 5 s, adds at most 350 MiB and reads each of its modules firs
 because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
-G4 forces notification candidate projection in the model worker and records each refresh interval.
+G4 starts the installed clone with navigation and model workers for shape A. Shape B adds
+the search worker. G4 forces notification candidate projection in the model worker and
+records each refresh interval.
 A click without uncached work overlapping the shared workload interval remains inconclusive.
-The probe counts failures from candidate reads through model publication and waits for the worker
-to flush its events before reporting.
+The probe counts failed steps from the change-page read through model publication, including
+errors the replica recovers from before rendering. It waits for the worker to flush its events
+before reporting. Any failed step makes the run inconclusive.
 
 ### One-window log push (G4)
 

@@ -19,6 +19,12 @@ export const G4ProbeSchema = z.strictObject({
 const g4Probe = Symbol.for("relay.read-lanes.g4");
 type G4Probe = z.infer<typeof G4ProbeSchema>;
 
+export function instrumentG4Host(source: string, lanes: readonly string[]) {
+  const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
+  if (source.split(route).length !== 2) throw new Error("read-lanes-bench-route-seam-changed");
+  return instrumentModelLaunch(source.replace(route, JSON.stringify([...lanes, "model"])));
+}
+
 function withG4Routes(lanes: readonly string[], logPush: boolean, target: string) {
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
   const workerProcess = new URL("worker-process.ts", wiring).href;
@@ -34,10 +40,7 @@ function withG4Routes(lanes: readonly string[], logPush: boolean, target: string
     if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-loader-source-refused");
     const source = loaded.source;
     if (instrument !== undefined) return { ...loaded, source: instrument(source) };
-    const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
-    if (source.split(route).length !== 2) throw new Error("read-lanes-bench-route-seam-changed");
-    const routed = lanes.length === 1 ? source : source.replace(route, `input.lanes ?? ${JSON.stringify(lanes)}`);
-    return { ...loaded, source: instrumentModelLaunch(routed) };
+    return { ...loaded, source: instrumentG4Host(source, lanes) };
   } });
 }
 
