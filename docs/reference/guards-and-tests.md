@@ -592,7 +592,23 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+The `docs-impact` check compares committed changes since the merge base with `origin/development`
+to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
+including references to deleted files and both names of a renamed file. Each reference resolves to
+one path. The check searches for paths under the section or row owner in both revisions before
+falling back to the repository root. A shortened path can identify a file or
+directory when its suffix is unique. Moving or removing the directory flags its reference.
+Editing a file inside the directory keeps the directory reference valid. Update each
+reported passage.
+If the page still describes the behavior, give a specific reason of at least three words on its own
+line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
+Start at column zero and write the explanation in prose. The check reports the line number for
+TODOs, template prompts and any use of `Docs unaffected` outside a declaration, including in
+lists, code examples and HTML comments.
+The PR metadata job checks the task body against the proposed merge and its first parent.
+
+With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
 half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
 and fails on:
 

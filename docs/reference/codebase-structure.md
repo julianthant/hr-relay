@@ -277,6 +277,12 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/write-safety/` | `negative-settlement.ts` evaluates recovery probe evidence and owns the settlement schemas. `write-safety.ts` owns intent and attempt records. `write-binding-proof.ts` validates binding proofs and derives digests. |
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
+| `src/workflow-kit/workflow-entries.ts` and `workflow-entry-author.ts` | Private entry contracts and factories for workflow authors and step identities. |
+| `src/workflow-kit/workflow-entry-graph.ts` | Step membership, omission and dependency checks, and entry ordering. |
+| `src/workflow-kit/workflow-reference-stages.ts` | Reference comparisons, review gates and run timeline placement. |
+| `src/workflow-kit/workflow-graph-compiler.ts` | Flow emission, reference dependencies, timeline and contract fingerprint. |
+| `src/workflow-kit/flow-builder.ts` | Graph construction and target checks behind `flow.ts`. |
+| `src/workflow-kit/validation/scenario-manifest.ts` | Scenario registrations used by the execution and corpus audits. |
 | `src/workflow-kit/workflow-review-validation.ts` | Private review checks against the compiled descriptor and authored steps. |
 | `src/workflow-kit/workflow.ts` | Public descriptor factory, planning and projection access, and terminal execution bound to each descriptor. |
 | `src/workflow-kit/workflow-authoring.ts` | Descriptor declarations, step identity, required facts, and workbook requirements exposed through `workflow.ts`. |
@@ -508,8 +514,11 @@ Fixture servers that serve built frontend files validate the regular dashboard b
 In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, log storage and HTTP serving.
 `served-fixtures/` builds queue state and outcomes and runs scripted workflows with their workbook references.
 The run-start dialog harness uses `run-start-dialog-fixtures.ts` for data and `run-start-dialog-controls.ts` for interactions.
-The state gallery is under `tests/smoke/`.
+The state gallery is under `tests/smoke/`. In that folder, `dashboard-workflow-trace.smoke.ts` registers
+the workflow cases and uses `document-traces.ts` and `employment-traces.ts` for their Playwright callbacks.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
+The graph budget compiles `tests/types/flow-graph.typecheck.ts`, which imports the contracts and workflow inputs
+from `flow-graph-inputs.ts` and the invalid builder calls from `flow-graph-negative.ts`.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.
 
