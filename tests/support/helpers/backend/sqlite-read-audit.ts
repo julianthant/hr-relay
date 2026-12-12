@@ -1,21 +1,26 @@
 import assert from "node:assert/strict";
-import { constants, DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
+import type { constants, DatabaseSync, StatementSync, SQLTagStore } from "node:sqlite";
 import { vi } from "vitest";
 
-// eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
-const prepare = DatabaseSync.prototype.prepare;
+type SQLite = { constants: typeof constants; DatabaseSync: typeof DatabaseSync; StatementSync: typeof StatementSync };
 
-export function prepareRead(database: DatabaseSync, sql: string) {
-  const tables = new Map<string, number>();
-  database.setAuthorizer((action, table) => {
-    if (action === constants.SQLITE_READ && table !== null) tables.set(table, (tables.get(table) ?? 0) + 1);
-    return constants.SQLITE_OK;
-  });
-  try { return { statement: prepare.call(database, sql), tables }; }
-  finally { database.setAuthorizer(null); }
+export function createReadPreparer({ DatabaseSync, constants }: Pick<SQLite, "DatabaseSync" | "constants">) {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const prepare = DatabaseSync.prototype.prepare;
+  return function prepareRead(database: DatabaseSync, sql: string) {
+    const tables = new Map<string, number>();
+    database.setAuthorizer((action, table) => {
+      if (action === constants.SQLITE_READ && table !== null) tables.set(table, (tables.get(table) ?? 0) + 1);
+      return constants.SQLITE_OK;
+    });
+    try { return { statement: prepare.call(database, sql), tables }; }
+    finally { database.setAuthorizer(null); }
+  };
 }
 
-export function observeReceiptReads() {
+export function observeReceiptReads(sqlite: SQLite) {
+  const { DatabaseSync, StatementSync } = sqlite;
+  const prepareRead = createReadPreparer(sqlite);
   const decoded = vi.spyOn(JSON, "parse");
   const results = new Set<unknown>();
   let receiptQuery: StatementSync | undefined;
@@ -57,18 +62,44 @@ function isTagPrototype(value: unknown): value is SQLTagStore {
   return typeof value === "object" && value !== null && ["all", "get", "iterate"].every(name => typeof Reflect.get(value, name) === "function");
 }
 
-export function observeHydration(passes: number) {
+function journal(tables: ReadonlyMap<string, number>) {
+  return tables.has("commands") || tables.has("command_audits");
+}
+
+function observeCommands({ DatabaseSync }: SQLite, prepareRead: ReturnType<typeof createReadPreparer>, passes: number) {
+  const pauseIds = new Set<string>();
   using probe = new DatabaseSync(":memory:");
   const prototype = Reflect.getPrototypeOf(probe.createTagStore());
   assert.ok(isTagPrototype(prototype));
   const tags = [vi.spyOn(prototype, "get"), vi.spyOn(prototype, "all"), vi.spyOn(prototype, "iterate")];
+  return { tags, pauseIds, checkCommands };
+
+  function checkCommands() {
+    const commands = new Map<string, number>();
+    for (const tag of tags) {
+      for (const [index, [parts, key]] of tag.mock.calls.entries()) {
+        const sql = parts.join("?");
+        const store = tag.mock.contexts[index];
+        assert.ok(isTagPrototype(store));
+        if (!journal(prepareRead(store.db, sql).tables)) continue;
+        assert.equal(sql, "SELECT * FROM commands WHERE id = ?", "unprojected journal read");
+        assert.ok(typeof key === "string" && pauseIds.has(key), "only retry pause commands need hydration");
+        const count = (commands.get(key) ?? 0) + 1;
+        commands.set(key, count);
+        assert.ok(count <= passes, "at most one missing pause lookup per pass");
+      }
+    }
+  }
+}
+
+export function observeHydration(sqlite: SQLite, passes: number) {
+  const { StatementSync } = sqlite;
+  const prepareRead = createReadPreparer(sqlite);
+  const { tags, pauseIds, checkCommands } = observeCommands(sqlite, prepareRead, passes);
   const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
-  const auditIds = new Set<string>(), pauseIds = new Set<string>();
+  const auditIds = new Set<string>();
   const sources = new Map<StatementSync, ReadonlyMap<string, number>>();
   let connection: DatabaseSync | undefined;
-  function journal(tables: ReadonlyMap<string, number>) {
-    return tables.has("commands") || tables.has("command_audits");
-  }
   return { auditIds, pauseIds, prepare(database: DatabaseSync, sql: string) {
     connection = database;
     const { statement, tables } = prepareRead(database, sql);
@@ -91,21 +122,4 @@ export function observeHydration(passes: number) {
     }
     checkCommands();
   }, restore() { for (const spy of [...tags, ...readers]) spy.mockRestore(); } };
-
-  function checkCommands() {
-    const commands = new Map<string, number>();
-    for (const tag of tags) {
-      for (const [index, [parts, key]] of tag.mock.calls.entries()) {
-        const sql = parts.join("?");
-        const store = tag.mock.contexts[index];
-        assert.ok(isTagPrototype(store));
-        if (!journal(prepareRead(store.db, sql).tables)) continue;
-        assert.equal(sql, "SELECT * FROM commands WHERE id = ?", "unprojected journal read");
-        assert.ok(typeof key === "string" && pauseIds.has(key), "only retry pause commands need hydration");
-        const count = (commands.get(key) ?? 0) + 1;
-        commands.set(key, count);
-        assert.ok(count <= passes, "at most one missing pause lookup per pass");
-      }
-    }
-  }
 }

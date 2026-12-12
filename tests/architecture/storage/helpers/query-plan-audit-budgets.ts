@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as storedRows from "../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
-import { prepareRead } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { createReadPreparer } from "../../../support/helpers/backend/sqlite-read-audit.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
@@ -23,7 +23,7 @@ type Read = {
   restore: () => void;
 };
 
-function trackRead(database: DatabaseSync, sql: string, invariant: boolean, repeat: boolean): Read & ReturnType<typeof prepareRead> {
+function trackRead(database: DatabaseSync, sql: string, prepareRead: ReturnType<typeof createReadPreparer>, repeat: boolean) {
   const { statement, tables } = prepareRead(database, sql);
   const execute = statement.all.bind(statement);
   let executions = 0;
@@ -34,7 +34,7 @@ function trackRead(database: DatabaseSync, sql: string, invariant: boolean, repe
   });
   const get = vi.spyOn(statement, "get");
   const iterate = vi.spyOn(statement, "iterate");
-  return { statement, tables, invariant, lookups: () => get.mock.calls.length,
+  return { statement, tables, lookups: () => get.mock.calls.length,
     executions: () => executions + get.mock.calls.length + iterate.mock.calls.length,
     restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); } };
 }
@@ -42,6 +42,7 @@ function trackRead(database: DatabaseSync, sql: string, invariant: boolean, repe
 type StartupFault = { name?: string; replace?: string; sql: string };
 
 function observeReads(repeat = false, fault?: StartupFault) {
+  const prepareRead = createReadPreparer({ DatabaseSync, constants });
   const reads: Read[] = [];
   const decode = vi.spyOn(records, "nativeOrdinaryRecordFromRow");
   const target = fault?.replace && storedRows.invariantQueries().find(query => query.name === fault.replace);
@@ -58,8 +59,8 @@ function observeReads(repeat = false, fault?: StartupFault) {
   });
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const injected = invariant && target && fault && sql === target.sql ? sql + fault.sql : sql;
-    const read = trackRead(this, injected, invariant, repeat);
-    reads.push(read);
+    const read = trackRead(this, injected, prepareRead, repeat);
+    reads.push({ ...read, invariant });
     return read.statement;
   });
   return {

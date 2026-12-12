@@ -2,8 +2,8 @@ import { recordHistoricalRecover } from "../../../support/helpers/backend/record
 import assert from "node:assert/strict";
 import { deriveEvidenceReceiptId } from "../../../../src/models/trust/evidence-identity.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { observeHydration, observeReceiptReads, prepareRead } from "../../../support/helpers/backend/sqlite-read-audit.js";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { createReadPreparer, observeHydration, observeReceiptReads } from "../../../support/helpers/backend/sqlite-read-audit.js";
+import { constants, DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
@@ -45,6 +45,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
   h.database.dashboard.summaryWorkflows();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const original = DatabaseSync.prototype.prepare;
+  const prepareRead = createReadPreparer({ DatabaseSync, constants });
   const scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const { statement, tables } = prepareRead(this, sql);
@@ -126,7 +127,7 @@ function unseekedTableReads(plan: readonly string[]): string[] {
 function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
-  const hydration = observeHydration(passes);
+  const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
   const reads = new Map<string, number>(), projections: string[] = [], statements: string[] = [], scans: string[] = [];
@@ -224,7 +225,7 @@ function checkRefreshedReceipt(f: Awaited<ReturnType<typeof settledRetriedDelega
     receiptId: deriveEvidenceReceiptId(runId, attempt, version), descriptorFingerprint: contractFingerprint, configFingerprint,
   });
   const batch = () => evidenceReceipts.findByRuns([runId]).get(runId);
-  const observed = observeReceiptReads();
+  const observed = observeReceiptReads({ DatabaseSync, StatementSync, constants });
   let receiptQuery: StatementSync;
   try {
     assert.deepEqual(batch(), receipt);
