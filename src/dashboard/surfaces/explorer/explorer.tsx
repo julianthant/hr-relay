@@ -10,8 +10,12 @@ import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.j
 import { explorerMainWorkflowId, explorerPickerEntries } from "./explorer-picker-model.js";
 import { ExplorerPage, ExplorerSpecView } from "./explorer-spec-view.js";
 
+function startingChoice(catalog: readonly WorkflowCatalogEntry[], startingWorkflow: string | undefined): string {
+  return startingWorkflow ?? catalog.find(entry => entry.source === "served")?.id ?? "";
+}
+
 export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalog: readonly WorkflowCatalogEntry[]; client?: DashboardClient; startingWorkflow?: string }) {
-  const [chosen, setWorkflowId] = useViewState("explorerWorkflow", startingWorkflow ?? catalog.find(entry => entry.source === "served")?.id ?? "");
+  const [chosen, setWorkflowId] = useViewState("explorerWorkflow", startingChoice(catalog, startingWorkflow));
   const [known, setKnown] = useState<readonly ExplorerWorkflowWire[] | undefined>();
   const workflows = useMemo(() => explorerPickerEntries(catalog), [catalog]);
   const workflowId = explorerMainWorkflowId(chosen, workflows, known);
