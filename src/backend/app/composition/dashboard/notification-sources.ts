@@ -29,7 +29,8 @@ export async function openNotifications(model: ReadModel, signal?: AbortSignal) 
   const deadline = AbortSignal.timeout(10_000);
   try {
     const read = AbortSignal.any(signal === undefined ? [owner.signal, deadline] : [owner.signal, deadline, signal]);
-    const body = await model.open("notifications", read);
+    const openView = model.open.bind(model, "notifications");
+    const body = await openView(read);
     const prior = decoded.get(model);
     if (prior?.body === body) return prior.view;
     const view = ViewSchema.parse(JSON.parse(body));

@@ -1,3 +1,5 @@
+import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
+import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationReadsOnModel, openNotifications } from "./notification-sources.js";
 import { compareNotificationRows, notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
@@ -191,14 +193,16 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
 }
 
 const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
-
-export function projectNotificationView(key: object, native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[]) {
-  const now = systemClock.nowMs(), prior = modelLists.get(key);
-  if (prior !== undefined && prior.from <= now && now < prior.until) return prior.view;
-  const current = renderNotifications(native, history, notices, now);
-  modelLists.set(key, current);
-  return current.view;
-}
+export const notificationView: NotificationView = {
+  update: updateNotificationIndex,
+  render(entities, native, history) {
+    const key = entities.globals, now = systemClock.nowMs(), prior = modelLists.get(key);
+    const current = prior !== undefined && prior.from <= now && now < prior.until
+      ? prior : renderNotifications(native, history, key.notices, now);
+    modelLists.set(key, current);
+    return { sources: notificationCandidates(entities, native), ...current.view };
+  },
+};
 
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
@@ -219,10 +223,6 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
   const model = readLanes?.model;
   if (readLanes !== undefined && model === undefined) throw new Error("notification-model-missing");
   const listListeners = new Set<() => void>();
-  const readModelList = async () => {
-    if (model === undefined) throw new Error("notification-model-missing");
-    return (await openNotifications(model)).list;
-  };
   const notify = () => { for (const listener of listListeners) listener(); };
   const settlePoll = (rows: NotificationWire[]) => {
     const changed = pollFailure !== undefined || !isDeepStrictEqual(rows, streamed);
@@ -254,12 +254,12 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     status: notificationObserver.status,
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
     streamList: {
-      read: readLanes === undefined ? () => {
+      read: model === undefined ? () => {
         const rows = snapshot(LOCAL_OPERATOR_ACTOR_ID);
         streamed ??= rows;
         return rows;
       } : async () => {
-        const rows = await readModelList();
+        const rows = (await openNotifications(model)).list;
         streamed ??= rows;
         return rows;
       },
@@ -270,10 +270,10 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     },
     pollList: () => {
       if (streamed === undefined || listListeners.size === 0) return;
-      if (readLanes !== undefined) {
+      if (model !== undefined) {
         if (pollPending !== undefined) return pollPending;
         const before = streamed;
-        pollPending = readModelList().then(rows => {
+        pollPending = openNotifications(model).then(({ list: rows }) => {
           if (streamed === before) settlePoll(rows);
         }, (error: unknown) => {
           if (streamed === before) reportPollFailure(error);

@@ -20,4 +20,4 @@ const search = new Map<string, () => Promise<unknown>>([
 
 runReadLaneWorker(new Map([...navigation, ...search]), {
   navigation: [...navigation.keys()], search: [...search.keys()], prerequisites: new Map([[activityModule, taskRegistry]]),
-});
+}, () => import("./notification-wiring.js"));

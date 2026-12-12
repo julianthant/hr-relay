@@ -43,7 +43,7 @@ export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
 runReadLaneWorker(new Map<string, () => Promise<unknown>>([
   [import.meta.resolve("../../src/backend/runs/queries/bootstrap.js"), () => import("../../src/backend/runs/queries/bootstrap.js")],
   [import.meta.resolve("../../src/backend/app/composition/dashboard/queue.js"), () => import("../../src/backend/app/composition/dashboard/queue.js")],
-]));
+]), {}, () => import("../../src/backend/app/composition/dashboard/notification-wiring.js"));
 
 async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Promise<number> {
   const [{ laneAuthorityMeta }, { queueDayRead }] = await Promise.all([

@@ -85,12 +85,17 @@ type Index = {
 };
 const indexes = new WeakMap<ModelEntities, Index>();
 
-export function updateNotificationIndex(model: ModelEntities, changes: Changes) {
+const DISPLAY_TABLES = ["notification_states", "commands", "command_audits", "worker_slots", "run_checkpoints",
+  "gate_results", "run_state_facts", "run_delegations"] as const;
+
+export function updateNotificationIndex(model: ModelEntities, changes: Changes): boolean {
+  if (!NOTIFICATION_SOURCE_TABLES.some(table => changes.tables.has(table))) return DISPLAY_TABLES.some(table => changes.tables.has(table));
   const index = indexes.get(model);
-  if (index === undefined || !NOTIFICATION_SOURCE_TABLES.some(table => changes.tables.has(table))) return;
+  if (index === undefined) return true;
   if (changes.tables.has("notifications")) delete index.publications;
   for (const key of changes.changed.keys()) index.pending.add(key);
   delete index.sources;
+  return true;
 }
 
 function candidateOrder(a: Candidate, b: Candidate) {
