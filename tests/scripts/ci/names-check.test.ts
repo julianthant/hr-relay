@@ -113,6 +113,7 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "base"]);
     git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["switch", "-qc", "task/storage/damage"]);
     writeFileSync(join(root, path), source);
     const unrelated = 'it("reads busy errors", () => { expect(certifyDamage(busyError)).toBe(false); });';
     writeFileSync(join(root, test), unrelated);
@@ -131,6 +132,10 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
     expect(check(draft).status).toBe(1);
     expect(check(`${draft}1`).status).toBe(1);
     expect(check(`${draft}2`).status).toBe(0);
+    git(root, ["switch", "-q", "main"]);
+    const mismatch = check("Closes #2758");
+    expect(mismatch.status).toBe(1);
+    expect(mismatch.stderr).toContain("task/storage/damage");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -122,11 +122,15 @@ describe("deleted obligations", () => {
       '// loading the module.',
       'load();',
       '// Columns follow INTERRUPTS: the pending interrupt before the event.',
+      '// Before this refactor, both calls lived here.',
+      '// After the migration, the old names were removed.',
+      '// Save after binding the profile.',
       statement,
     ].join("\n");
     expect(auditTouchedFile({ path: sourcePath, before, after: statement })).toEqual([
       "src/example.ts:5: deleted obligation: Bind the profile at module initialization.",
       "src/example.ts:7: deleted obligation: Save before loading the module.",
+      "src/example.ts:10: deleted obligation: Save after binding the profile.",
     ]);
   });
 
@@ -138,6 +142,8 @@ describe("deleted obligations", () => {
 });
 
 it.each([
+  ["tests/each.test.ts", 'it.each(rows)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
+  ["tests/run.test.ts", 'test.runIf(true)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
   ["src/profile.ts", 'type ProfileBinding = { moduleInitialization: true };'],
   ["scripts/lint/profile.ts", 'context.report({ message: "Check profile binding at module initialization" });'],
   ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
@@ -158,6 +164,11 @@ it.each([
 
 it.each([
   'it("checks module initialization", () => { expect(profileBinding).toBeDefined(); });',
+  'it("binds", () => { expect(profileBinding.phase).not.toBe("module initialization"); });',
+  'it("binds", () => { expect(profileBinding.phase).toBe("after module initialization"); });',
+  'it("binds", () => { const check = () => expect(profileBinding.phase).toBe("module initialization"); });',
+  'it("binds", () => { function check() { expect(profileBinding.phase).toBe("module initialization"); } });',
+  'describe["skip"]("suite", () => { it("binds", () => { expect(profileBinding.phase).toBe("module initialization"); }); });',
   ...["skipIf(true)", "runIf(false)", "skip", "todo", "fails"].flatMap(modifier => {
     const assertion = 'expect(profileBinding.phase).toBe("module initialization");';
     return [
@@ -178,4 +189,22 @@ it.each([
   expect(auditChanges(read, "base", [])).toEqual([
     "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
   ]);
+});
+
+it.each([
+  'expect(certifyDamage(busyError), "combined failures cannot certify damage").toBe(false)',
+  'expect(certifyDamage(new AggregateError([busyError]))).toBe(false)',
+  'expect(certifyDamage(new AggregateError([]))).toBe(false)',
+  'expect(certifyDamage(new AggregateError([a, b]))).toBe(true)',
+  'expect(certifyDamage(new AggregateError([a, b]))).not.toBe(false)',
+  'expect(certifyDamage(busyError)).toBe(false, "combined failures cannot certify damage")',
+])("rejects unrelated combined failure proof in %s", assertion => {
+  const rule = "Combined failures cannot certify damage.";
+  const read = (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from("D\0src/damage.ts\0A\0tests/damage.test.ts\0");
+    if (args[1] === "base:src/damage.ts") return Buffer.from(`// ${rule}`);
+    if (args[1] === "HEAD:tests/damage.test.ts") return Buffer.from(`it("rejects", () => { ${assertion}; });`);
+    throw new Error(args.join(" "));
+  };
+  expect(auditChanges(read, "base", [])).toEqual([`src/damage.ts:1: deleted obligation: ${rule}`]);
 });
