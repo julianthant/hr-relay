@@ -178,11 +178,15 @@ if (isDirectExecution(import.meta.url)) {
     const { reportsDir, repo, deadlineMs, ...rest } = z.object({ reportsDir: z.string(), repo: z.string(), deadlineMs: z.number() }).passthrough().parse(input);
     const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
     if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
-    const sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
-      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
-    if (!sent) {
-      process.exitCode = 1;
-      process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
+    let sent = false;
+    try {
+      sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
+    } finally {
+      if (!sent) {
+        process.exitCode = 1;
+        process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
+      }
     }
     result = { files, filed: sent };
   } else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
