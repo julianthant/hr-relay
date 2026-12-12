@@ -61,7 +61,7 @@ const requirement = /\b(?:must|before|only|never|requires?|cannot|order(?:ing)?|
 function commentBlocks(source: ts.SourceFile, comments: readonly Comment[]): Comment[] {
   const blocks: Comment[] = [];
   for (const comment of comments) {
-    if (isToolDirective(comment) || isEnvironmentDirective(comment)) continue;
+    if (isToolDirective(comment.text) || isEnvironmentDirective(comment)) continue;
     const last = blocks.at(-1);
     const gap = last && source.text.slice(last.start + last.text.length, comment.start);
     if (last && last.text.startsWith("//") && comment.text.startsWith("//") && gap && /^[ \t]*\r?\n[ \t]*$/u.test(gap)) {
