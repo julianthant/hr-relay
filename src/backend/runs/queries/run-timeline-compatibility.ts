@@ -134,7 +134,7 @@ export function assertRunTimelineCompatible(
   run: RunRecord,
   timeline: RunDetailDescriptorView["timeline"],
   source: RunTimelineEvidenceSource,
-  ...[row, records, allowHistoricalNodes = false]: [row?: RunFoldRecord, records?: readonly TimelineEventRecord[], allowHistoricalNodes?: boolean]
+  { row, records, allowHistoricalNodes = false }: { row?: RunFoldRecord; records?: readonly TimelineEventRecord[]; allowHistoricalNodes?: boolean } = {}
 ): ReadonlySet<string> {
   if (timeline === undefined) return new Set();
   const { node, historicalNodes } = compatibleNodes(timeline, allowHistoricalNodes);

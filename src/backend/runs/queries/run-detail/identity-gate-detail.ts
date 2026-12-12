@@ -30,8 +30,10 @@ export function identityDetail(deps: RunDetailQueryDeps, authority: RunRecord, f
       options: facts.options.map(({ ref, displayName, maskedEid, origin }) => ({ ref, displayName, maskedEid, origin })),
       approvalShape: facts.options.length > 1 ? "choose-a-candidate" : "one-click",
       actions,
-      decision: identityGateDecision(facts.options, actions, facts.arms, deps.projection.queueSurface(facts.runId)?.actions,
-        { documentName: facts.packet.documentName }, correction),
+      decision: identityGateDecision(facts.options, actions, facts.arms, {
+        rowActions: deps.projection.queueSurface(facts.runId)?.actions,
+        subject: { documentName: facts.packet.documentName }, typed: correction,
+      }),
       ...(correction === undefined ? {} : { correction }),
     }),
   };
@@ -84,10 +86,11 @@ export function identityGateDecision(
   options: readonly Pick<IdentityOption, "ref" | "displayName" | "maskedEid" | "origin">[],
   actions: readonly ActionDescriptorWire[],
   arms: readonly Readonly<{ outcome: string; label: string; hint?: string }>[],
-  ...[rowActions, subject, typed]: [
-    rowActions: readonly ActionDescriptorWire[] | undefined, subject?: Readonly<{ documentName: string }>,
-    typed?: Readonly<{ label: string; placeholder: string; pattern: string }>,
-  ]
+  { rowActions, subject, typed }: {
+    rowActions: readonly ActionDescriptorWire[] | undefined;
+    subject?: Readonly<{ documentName: string }>;
+    typed?: Readonly<{ label: string; placeholder: string; pattern: string }>;
+  }
 ): RunDecisionWire {
   const find = (resolution: "approved" | "rejected") => actions.find(action => action.kind === "command" && action.resolution === resolution);
   const approved = find("approved"), approve = approved?.key, reject = find("rejected")?.key;

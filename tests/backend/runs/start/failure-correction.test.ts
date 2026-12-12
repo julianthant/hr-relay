@@ -47,7 +47,7 @@ function fixture() {
 describe("failed-run single-field rerun", () => {
   it("changes only the declared field and retains the exact failure provenance", () => {
     const { original, run, failure, request } = fixture();
-    const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, request);
+    const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, { request });
     assert.deepEqual(submission, { documentNumber: original.documentNumber, searchTimeoutMs: original.searchTimeoutMs,
       reRead: original.reRead, operatorEmployeeId: "10800001" });
     assert.deepEqual(run.input.parsed.value, original);
@@ -58,23 +58,22 @@ describe("failed-run single-field rerun", () => {
   it("refuses stale revisions, invalid EIDs, extra changes and undeclared failures", () => {
     const { run, failure, request } = fixture();
     assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure,
-      StartPlanIngressSchema.parse({ ...request, rerunSource: { ...request.rerunSource, expectedVersion: run.version + 1 } })),
+      { request: StartPlanIngressSchema.parse({ ...request, rerunSource: { ...request.rerunSource, expectedVersion: run.version + 1 } }) }),
     (error: unknown) => error instanceof RerunRefusedError && error.code === "source-stale");
     for (const submissions of [[{ operatorEmployeeId: "12345678" }], [{ operatorEmployeeId: "10800001", documentNumber: "4502" }], [{}]]) {
-      assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { ...request, submissions }),
+      assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { request: { ...request, submissions } }),
         (error: unknown) => error instanceof RerunRefusedError && error.code === "invalid-value");
     }
     for (const changed of [{ code: "document-unavailable" }, { nodeId: "other" }, { writeState: "unknown", action: { operation: "commit" } }, { runId: uuidOf(4) }]) {
-      assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, FailureRecordSchema.parse({ ...failure, ...changed }), request));
+      assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, FailureRecordSchema.parse({ ...failure, ...changed }), { request }));
     }
-    assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { ...request, dryRun: !request.dryRun }));
+    assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { request: { ...request, dryRun: !request.dryRun } }));
   });
 });
 
 
 it("serves only the declared durable failure and carries its provenance through the normal rerun owner", () => {
   const { run, failure, request } = fixture();
-  // In-memory read ports exercise the actual planner and projection without native admission.
   const repositories = { deletedRuns: { get: () => undefined }, runs: { get: () => run }, failures: { get: () => failure },
     writeIntents: { listAttemptingByItem: () => [], listByRun: () => [], listByBusinessKey: () => [] },
     timelineEvents: debugTimelineFixture().repository,
@@ -90,7 +89,7 @@ it("serves only the declared durable failure and carries its provenance through 
   for (const change of [{ code: "OTHER_FAILURE" }, { nodeId: "other" }, { writeState: "unknown", action: { operation: "commit" } }]) {
     assert.deepEqual(failureRecovery(deps, run, FailureRecordSchema.parse({ ...failure, ...change })), {});
   }
-  const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, request);
+  const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, { request });
   const planned = PlannedRunSchema.parse({ itemId: run.envelope.itemId, title: "Separation 4510", rawInput: submission,
     input: { ...run.input.parsed, value: { ...z.record(z.string(), JsonValueSchema).parse(run.input.parsed.value), operatorEmployeeId: "10800001" } },
     canonicalInputDigest: "b".repeat(64), matchKey: "4510" });
@@ -124,11 +123,11 @@ it("replans a missing Kuali document as the corrected item, preserving lineage a
     assert.deepEqual(failureRecovery(deps, run, FailureRecordSchema.parse({ ...failure, ...change })), {});
   }
   for (const submissions of [[{ documentNumber: "12" }], [{ documentNumber: "4502", operatorEmployeeId: "10800001" }], [{}]]) {
-    assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { ...request, submissions }),
+    assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { request: { ...request, submissions } }),
       (error: unknown) => error instanceof RerunRefusedError && error.code === "invalid-value");
   }
 
-  const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, request);
+  const submission = failureCorrectionSubmission(separationsDescriptor, run, failure, { request });
   assert.deepEqual(submission, { documentNumber: "4502", searchTimeoutMs: original.searchTimeoutMs, reRead: original.reRead });
   const protectedSecrets = protectedSecretSource({ profileName: "Fresh Synthetic Operator" });
   const freshIdentity = readProfileIdentity(protectedSecrets);
@@ -175,7 +174,7 @@ it.each(["employee-id-absent", "employee-id-no-match"] as const)("refuses a manu
     withAuthorityReadSnapshot: <T>(read: () => T): T => read() } } } as unknown as RunDetailQueryDeps;
   assert.deepEqual(failureRecovery(deps, run, failure), {});
   const corrected = { ...request, rerunSource: { ...request.rerunSource, failureCorrection: { failureId: failure.failureId, inputField: "operatorEmployeeId" } } };
-  assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, StartPlanIngressSchema.parse(corrected)),
+  assert.throws(() => failureCorrectionSubmission(separationsDescriptor, run, failure, { request: StartPlanIngressSchema.parse(corrected) }),
     /Failure correction requires exactly its declared input value/u);
 });
 
@@ -206,6 +205,6 @@ it("refuses a correction whose source never recorded its browser mode instead of
   const { run, failure, request } = fixture();
   const { browserMode: _recorded, ...envelope } = run.envelope;
   const older = RunRecordSchema.parse({ ...run, envelope });
-  assert.throws(() => failureCorrectionSubmission(separationsDescriptor, older, failure, request),
+  assert.throws(() => failureCorrectionSubmission(separationsDescriptor, older, failure, { request }),
     (error: unknown) => error instanceof RerunRefusedError && error.code === "invalid-value");
 });

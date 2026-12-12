@@ -11,7 +11,7 @@ import { RerunRefusedError } from "./rerun.js";
 import { protectedDeclarationPaths } from "../../../models/write-safety/protected-input.js";
 
 export function failureCorrectionSubmission(descriptor: AnyWorkflowDescriptor, run: RunRecord, failure: FailureRecord | undefined,
-  ...[request, sourceBrowserMode = run.envelope.browserMode]: [request: StartPlanIngress, sourceBrowserMode?: BrowserPresentationMode]) {
+  { request, sourceBrowserMode = run.envelope.browserMode }: { request: StartPlanIngress; sourceBrowserMode?: BrowserPresentationMode }) {
   const source = request.rerunSource;
   const correction = source?.failureCorrection;
   if (source === undefined || correction === undefined || source.gateCorrection !== undefined) throw new RerunRefusedError("invalid-value", "Failure correction source is required");

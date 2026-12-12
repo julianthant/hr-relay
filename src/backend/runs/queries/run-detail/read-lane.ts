@@ -150,7 +150,7 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
         if (request.kind === "section") {
-          return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
+          return buildRunSection(resources.forRun(request.runId), request.runId, request.section, { cursorInput: request.cursor, noteScanCache });
         }
         if (request.kind === "detail") return projectDetail(resources.forRun(request.runId), request.runId, request.captures);
         const panel = ({ runId, captures }: z.output<typeof RunPanelTargetSchema>): ServedLanePanel => {

@@ -309,7 +309,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const expected = [
     ["", JSON.stringify(await readRunDetail(detailDeps, runId))],
     ["/logs", JSON.stringify(firstLogs)],
-    [`/logs?cursor=${encodeURIComponent(cursor)}`, JSON.stringify(await readRunSection(detailDeps, runId, "logs", cursor))],
+    [`/logs?cursor=${encodeURIComponent(cursor)}`, JSON.stringify(await readRunSection(detailDeps, runId, "logs", { cursorInput: cursor }))],
     ["/workbook-writes", JSON.stringify(await readRunSection(detailDeps, runId, "workbook-writes"))],
     ["/failure", JSON.stringify(await readRunSection(detailDeps, runId, "failure"))],
     ["/receipt", receipt],

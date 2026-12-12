@@ -56,8 +56,12 @@ type HireNames = Pick<z.infer<typeof HirePlanSchema>["employee"], "firstName" | 
 const nameParts = (first: string, middle: string, last: string) => `last ${last}, first ${first}${middle === "" ? "" : `, middle ${middle}`}`;
 
 export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<typeof SearchPersonMatchOutputSchema>, names: HireNames,
-  ...[arms, gateId, expectedVersion, protectedRoster = false]: [arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
-    gateId: string, expectedVersion: number, protectedRoster?: boolean]): RunDecisionWire | undefined {
+  { arms, gateId, expectedVersion, protectedRoster = false }: {
+    arms: readonly Readonly<{ value: string; label: string; hint?: string }>[];
+    gateId: string;
+    expectedVersion: number;
+    protectedRoster?: boolean;
+  }): RunDecisionWire | undefined {
   const choices = safeHireReviewChoices(mode, match, names);
   if (choices === undefined) return undefined;
   const unconfirmed = match.hits.length > 0 && match.confirmed.length === 0, count = match.hits.length;

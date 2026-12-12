@@ -25,7 +25,6 @@ afterEach(async () => {
   for (const w of worlds.splice(0)) await w.dispose();
 });
 
-/** A settled `done` run, fold and authority agreeing, as the projector sees one. */
 
 
 function countAuthorityReads<Result>(
@@ -87,7 +86,6 @@ function boundReceipt(w: DashboardWorld, receipt: RunEvidenceReceipt): RunEviden
 }
 
 describe("member preview slices before joining", () => {
-  /** A group of `members` members, each titled so the preview can be read. */
   function groupOf(w: DashboardWorld, members: number): void {
     queuedEventOf(w, { seed: 1, shape: "operation", title: "Termination batch" });
     for (let index = 0; index < members; index += 1) {
@@ -396,7 +394,7 @@ describe("native logs snapshot scans a run once", () => {
     const messages: string[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 10; page += 1) {
-      const section = buildRunSection(depsOf(w), uuidOf(1), "logs", cursor, cache);
+      const section = buildRunSection(depsOf(w), uuidOf(1), "logs", { cursorInput: cursor, noteScanCache: cache });
       assert.equal(section.section, "logs");
       messages.push(...section.payload.notes.map((note) => note.message));
       if (section.payload.nextCursor.state === "absent") break;

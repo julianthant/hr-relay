@@ -34,8 +34,10 @@ export function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: R
   if (gateId !== ONBOARDING_WRITE_REVIEW_GATE || arms === undefined) return undefined;
   const review = hireReviewFacts(deps, authority);
   return review === undefined ? undefined
-    : hireReviewDecision(review.mode, review.match, review.plan.employee, arms, gateId, authority.version,
-      hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)));
+    : hireReviewDecision(review.mode, review.match, review.plan.employee, {
+      arms, gateId, expectedVersion: authority.version,
+      protectedRoster: hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)),
+    });
 }
 
 function referenceDecision(deps: RunDetailQueryDeps, authority: RunRecord,

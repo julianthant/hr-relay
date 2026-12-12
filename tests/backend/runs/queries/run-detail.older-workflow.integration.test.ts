@@ -33,7 +33,6 @@ afterAll(() => profileFixtures.close());
 const { world, queuedEventOf, runRecordOf, cleanup } = createLogFoldedProjectionWorld(profileFixtures.create);
 afterEach(cleanup);
 
-// The Queue resolves the same registered workflow as run detail, so their served workflow IDs agree.
 const queueDescriptors = { resolve: (id: string) => id === personLookupModule.descriptor.id ? personLookupModule.descriptor : undefined };
 
 async function fixture(attempt = 1) {
@@ -77,7 +76,7 @@ it.each([0, 1])("loads older run detail and Logs with current names after a fing
   const step = detail.timeline.steps?.find(step => step.key === "searching");
   assert.equal(step?.label, "Current person search");
   assert.equal(step.members.find(member => member.nodeId === "searching")?.label, "Current search task");
-  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run);
+  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: run });
   const snapshot = await readRunLogs({ runDetail: async () => buildRunDetail(deps, run.envelope.runId), runSection: async () => logs },
     { row, workflowLabel: "Person lookup" }, new AbortController().signal);
   const projected = projectRunLogs(snapshot, { artifactUrl: () => "unused" });
@@ -258,7 +257,6 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
           nodeId: "removed-node", taskId: "ucpath/search-person-org", attempt: 1, claimGeneration: 1, taskAttempt: 1,
           invocationId: "search", occurrencePath: ["search"], logicalActionId: "search", occurrence: 1,
           logicalSessionId: "ucpath" } } : {}) } } } });
-  // The world's timeline reads the log files; ingesting the action note refreshes the touched run's panel.
   const hub = createDashboardStreamHub({ projection: w.projection,
     backfillGaps: { detected: () => assert.fail("unexpected stream backfill") },
     runPanels: { read: (id, signal) => readRunPanel(deps, id, signal), describeRefusal: failureStatus },
@@ -311,7 +309,7 @@ it.each(["gate.opened", "gate.resolved", "data.observed", "transaction.fenced", 
   const record = TimelineEventRecordSchema.parse({ schemaVersion: 1, eventId: uuidOf(903), cursor: 1,
     workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId }, occurredAt: at,
     recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, payload: { kind: "span", event: { ...common, ...extra } } });
-  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, [record]), LogIdentityRefusedError);
+  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [record] }), LogIdentityRefusedError);
 });
 
 it.each([false, true])("validates folded gate identity without native gate records (resolved %s)", async resolved => {
@@ -323,7 +321,7 @@ it.each([false, true])("validates folded gate identity without native gate recor
   w.projection.ingestFromTimeline();
   const row = w.projection.runFold(run.envelope.runId);
   assert.ok(row);
-  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, row, []), LogIdentityRefusedError);
+  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { row, records: [] }), LogIdentityRefusedError);
 });
 
 it.each(["same-run", "foreign-run", "nested-child-result"] as const)("checks nested action lineage without importing child workflow nodes (%s)", async source => {
@@ -346,8 +344,8 @@ it.each(["same-run", "foreign-run", "nested-child-result"] as const)("checks nes
             : { kind: "task-output", entryId: "searching", path: "results" }, identities: [upstream],
           ...(source === "nested-child-result" ? { childResults } : {}) }] },
         consumed: { state: "observed", value: "Synthetic query" } } } } } } });
-  if (source !== "foreign-run") assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, [record]), LogIdentityRefusedError);
-  else assert.doesNotThrow(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, [record]));
+  if (source !== "foreign-run") assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [record] }), LogIdentityRefusedError);
+  else assert.doesNotThrow(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [record] }));
 });
 
 it.each(["nodeId", "gateId"] as const)("validates gate result %s independently of its other mapped identity", async missing => {
@@ -356,7 +354,7 @@ it.each(["nodeId", "gateId"] as const)("validates gate result %s independently o
     gateId: missing === "gateId" ? "removed-node" : "searching", commandId: uuidOf(904), expectedVersion: 1,
     resolvedBy: "local-operator", resolvedAt: w.clock.now().toISOString(), checkpointFingerprint: HASH_B,
     result: { schemaHash: HASH_B, value: { decision: "approved" } } });
-  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, []), LogIdentityRefusedError);
+  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [] }), LogIdentityRefusedError);
 });
 
 it("validates replayed checkpoint references without importing unrelated item attempts", async () => {
@@ -367,14 +365,14 @@ it("validates replayed checkpoint references without importing unrelated item at
     descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
     implFingerprint: HASH_B, provenance: [], writtenAt: at });
   w.authority.putCheckpoint(checkpoint);
-  assert.doesNotThrow(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, []));
+  assert.doesNotThrow(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [] }));
   const record = TimelineEventRecordSchema.parse({ schemaVersion: 1, eventId: uuidOf(906), cursor: 1,
     workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId }, occurredAt: at,
     recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, payload: { kind: "checkpoint-replayed",
       runId: run.envelope.runId, workflow: run.envelope.workflow, attempt: 1, claimGeneration: 1,
       checkpoint: { workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
         runId: checkpoint.runId, attempt: 1, claimGeneration: 1, outputDigest: HASH_B, writtenAt: at } } });
-  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, undefined, [record]), LogIdentityRefusedError);
+  assert.throws(() => assertRunTimelineCompatible(run, descriptor.timeline, deps, { records: [record] }), LogIdentityRefusedError);
 });
 
 it("loads a current-version run with a recorded checkpoint node outside the live timeline", async () => {

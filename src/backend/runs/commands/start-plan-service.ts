@@ -168,7 +168,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
           stepOmissions: run.envelope.stepOmissions, supersedeRunId: run.envelope.runId };
       }
       if (correction === undefined) return retained;
-      const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), ingress, sourceBrowserMode(repositories, run));
+      const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), { request: ingress, sourceBrowserMode: sourceBrowserMode(repositories, run) });
       return { ...retained, submissions: [submission], stepOmissions: run.envelope.stepOmissions };
     });
     const submissions = source?.submissions ?? ingress.submissions;

@@ -95,7 +95,7 @@ async function fixture(ambiguous=false) {
     authorityPath,
     processLockRoot,
     busyTimeoutMs: 500,
-  }, clock);
+  }, { clock });
   return { repoRoot, stateRoot, authorityPath, processLockRoot, clock, run, plan, service, get operation() { return operation ??= issueOperation(); },issueOperation,admission:profile.admission };
 }
 

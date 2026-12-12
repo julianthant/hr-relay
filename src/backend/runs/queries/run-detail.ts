@@ -1,4 +1,3 @@
-// Serve each section through its own evidence state; absent sections never look like empty successful reads.
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { readStoredGateRecords, readStoredRunTimeline, readStoredRunTitle, readStoredRunWorkflow } from "./stored-run-read.js";
@@ -112,7 +111,6 @@ function spanNotRunReason(
 }
 
 
-/** Nodes whose latest span skipped a branch this run did not take; the served timeline leaves them out of both stages and events. */
 function untakenBranchNodes(row: RunFoldRecord | undefined): ReadonlySet<string> {
   const latest = new Map<string, RunFoldRecord["taskSpans"][number]>();
   for (const span of row?.taskSpans ?? []) {
@@ -181,7 +179,6 @@ function buildTimelineSteps(
   } => {
     const executions = spansByNode.get(node.id) ?? [];
     if (executions.length === 0) {
-      // A gate owns no task span; its category presence IS its state.
       if (row.openGates.some((gate) => gate.gate === node.id)) {
         return { nodeId: node.id, label: node.label, state: "blocked", executions: 0 };
       }
@@ -315,7 +312,7 @@ export function buildRunDetail(
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) },
-    }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
+    }, { row, records: skipTimeline ? undefined : nativeRecords, allowHistoricalNodes: descriptorDrift });
     if (descriptorView?.timeline !== undefined && historicalNodes.size > 0) {
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
       timeline = projectRunTimeline(descriptorView.timeline, [...historicalNodes].map(id => ({
@@ -356,7 +353,6 @@ export function buildRunDetail(
     native: NativeRunEventWire;
     categoryKey?: string;
   }[] = [];
-  // A gate has no measured task span; its duration is unknown even when a decision exists.
   const gateDuration = {
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
@@ -369,7 +365,6 @@ export function buildRunDetail(
     if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
       || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
-    // A skip without its recorded reason cannot imply a guarded condition or cancellation.
     const spanReason = spanNotRunReason(span, nodeId);
     const notRun = state !== "skipped"
       ? { state: "absent", reason: "this step ran" } as const
@@ -424,7 +419,6 @@ export function buildRunDetail(
   const rehearsed = lifecycle.state === "terminal"
     && lifecycle.outcome === "done"
     && authority.envelope.dryRun;
-  // Omitted steps cannot claim measured execution or verified workflow completion.
   const omitted = lifecycle.state === "terminal"
     && lifecycle.outcome === "done"
     && omittedSteps.length > 0;
@@ -508,7 +502,6 @@ export function buildRunDetail(
             authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
             (nodeId) => replaySourceOf(checkpoints, authority, nodeId),
             delegationWait,
-            // Canonical-backed like the review read: the typed values are read against the exact descriptor and its graph.
             canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
             untaken,
             referenceReviews,
@@ -519,8 +512,6 @@ export function buildRunDetail(
     outcome,
     ...(cancellation === undefined ? {} : { cancellation }),
     context: {
-      // Every done task recorded provenance-validated data (1f mandate); a settled delegation join records no checkpoint and observed nothing.
-      // The evidence service is 2g, so its count is genuinely zero today.
       dataFacts: row?.taskSpans.filter((span) => span.outcome === "done"
         && readCheckpoints().some(checkpoint => checkpoint.runId === authority.envelope.runId && checkpoint.nodeId === nodeIdOfTaskSpanPath(span.spanPath))).length ?? 0,
       evidenceFacts: 0,
@@ -532,7 +523,6 @@ export function buildRunDetail(
   }, authority, id => deps.authority.getRun(id));
 }
 
-/** The run-level decision: a failed member's own retry (D9), a cancel that has not settled (D16), a paused run (D13) or an interrupted one (D14); run controls send the queue row's own descriptors. */
 export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey?: string; paused: boolean; stalled: boolean; rowActions?: readonly ActionDescriptorWire[] }>): RunDecisionWire | undefined {
   if (facts.childRetryKey !== undefined) return projectDecision("member-failed", [{ id: "retry", send: { via: "action", actionKey: facts.childRetryKey } }]);
   if (facts.status === "cancelling") return projectDecision("cancelling", []);
@@ -565,7 +555,7 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
   const body = section === "captures" ? undefined : await requestRunRead(deps, {
     kind: "section", runId, section, ...(cursor === undefined ? {} : { cursor }),
   }, signal, tab);
-  return body ?? JSON.stringify(await readRunSection(deps, runId, section, cursor, signal));
+  return body ?? JSON.stringify(await readRunSection(deps, runId, section, { cursorInput: cursor, signal }));
 }
 
 export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader" | "canonical" | "descriptors">, runId: string, notes: readonly TimelineEventRecord[]) {
@@ -601,12 +591,11 @@ export async function readRunPanels(deps: RunDetailQueryDeps, ids: readonly stri
 async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typeof LanePanelSchema.parse>, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>> {
   signal.throwIfAborted();
   const sections = panel.detail.captures?.state === "available"
-    ? [await readRunSection(deps, panel.detail.runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
+    ? [await readRunSection(deps, panel.detail.runId, "captures", { signal }), ...panel.sections] : panel.sections;
   signal.throwIfAborted();
   return { ...panel, state: "available", sections };
 }
 
-/** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */
 export async function readRunPanel(
   deps: RunDetailQueryDeps,
   runId: string,
@@ -626,12 +615,11 @@ export async function readRunPanel(
   const logs = readWholePanelLogs(deps, runId, detail);
   const sections = await Promise.all(PANEL_SECTIONS
     .filter(name => detail.availableSections.includes(name) && (name !== "captures" || detail.captures?.state === "available"))
-    .map(name => readRunSection(deps, runId, name, undefined, signal)));
+    .map(name => readRunSection(deps, runId, name, { signal })));
   signal.throwIfAborted();
   return { state: "available", detail, logs, sections };
 }
 
-/** The live route adds async capture verification; Archive's synchronous `buildRunDetail` freeze does not inspect that authority. */
 export async function readRunDetail(
   deps: RunDetailQueryDeps,
   runId: string,

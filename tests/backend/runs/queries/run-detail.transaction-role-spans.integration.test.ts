@@ -54,7 +54,7 @@ it.each([false, true])("serves sequencer transaction role spans through run deta
   assert.deepEqual(detail.timeline.events.map(event => event.state), roles.map(() => "done"));
   assert.deepEqual(detail.timeline.steps?.flatMap(step => step.members.map(member => ({ nodeId: member.nodeId, state: member.state }))), [{ nodeId: "submit-write", state: "done" }]);
   assert.equal(detail.timeline.steps?.[0].executions, roles.length);
-  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), current);
+  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: current });
   assert.equal(logs.section, "logs");
   assert.equal(logs.payload.runId, run.envelope.runId);
   const row = w.projection.buildDashboardDayWire(run.envelope.enqueuedAt.slice(0, 10)).queueSurfaces.find(row => row.runId === run.envelope.runId);

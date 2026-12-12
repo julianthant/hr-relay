@@ -85,7 +85,7 @@ for (const [label, observe] of Object.entries(observationPaths)) it(`serves no I
     descriptors: { resolve: () => ({ dataOrigins }) } };
   const contextData = buildDataSection(deps, run.envelope.runId, "context-data");
   assert.ok(contextData.section === "context-data");
-  const logs = buildRunLogsSection(deps, run.envelope.runId, undefined, run);
+  const logs = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run });
   assert.ok(logs.section === "logs");
   const answers = logs.payload.rows?.flatMap(row => row.kind === "observed" ? row.displayFields ?? [] : [])
     .filter(field => field.label === "Answer").map(field => "value" in field ? field.value : undefined);

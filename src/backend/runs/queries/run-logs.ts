@@ -234,7 +234,7 @@ export function buildRunLogsSection(
   deps: RunDetailQueryDeps,
   runId: string,
   row: RunFoldRecord | undefined,
-  ...[authority, cursorInput, noteScanCache]: [authority: RunRecord, cursorInput?: string, noteScanCache?: RunNoteScanCache]
+  { authority, cursorInput, noteScanCache }: { authority: RunRecord; cursorInput?: string; noteScanCache?: RunNoteScanCache }
 ): RunDetailSectionResponse {
   const snapshots = logSnapshotsFor(deps, noteScanCache);
   if (cursorInput === undefined) {

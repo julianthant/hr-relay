@@ -186,7 +186,7 @@ describe("the run panel read", () => {
 
       const first = await readRunSection(deps, uuidOf(1), "logs");
       if (first.section !== "logs" || first.payload.nextCursor.state !== "present") assert.fail("expected a paged log");
-      const second = await readRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
+      const second = await readRunSection(deps, uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value });
       if (second.section !== "logs") assert.fail("expected the second log page");
       assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
       assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);

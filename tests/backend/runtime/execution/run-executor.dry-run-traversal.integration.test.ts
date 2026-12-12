@@ -64,7 +64,7 @@ it("previews both ordered writes and accounts for a skipped gate and unavailable
       timeline: { ...h.database.authority.timelineEvents, ...logFiles.reader }, projection: world.projection,
       canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors: { resolve: () => writeFixtureTraversalDescriptor } },
       descriptors: { resolve: () => writeFixtureTraversalDescriptor },
-    }, WRITE_FIXTURE_RUN_ID, undefined, run);
+    }, WRITE_FIXTURE_RUN_ID, undefined, { authority: run });
     assert.ok(section.section === "logs");
     assert.ok(section.payload.dryRunPreview?.state === "available");
     assert.deepEqual(section.payload.dryRunPreview.stages.map(stage => stage.state), ["exercised", "exercised", "skipped", "unavailable"]);
@@ -134,7 +134,7 @@ describe("publication preview boundary", () => {
       const section = buildRunLogsSection({ stateRoot: world.stateRoot, authority: world.authority,
         timeline: { ...database.authority.timelineEvents, ...logFiles.reader }, projection: world.projection,
         canonical: { database, reader: testRunService(database, clock), descriptors: resolver }, descriptors: resolver,
-      }, RUN_ID, undefined, finished);
+      }, RUN_ID, undefined, { authority: finished });
       assert.ok(section.section === "logs");
       assert.ok(section.payload.dryRunPreview?.state === "available");
       const [saved, after] = section.payload.dryRunPreview.stages;
@@ -220,7 +220,6 @@ describe("publication preview boundary", () => {
         const finished = database.authority.runs.get(runId);
         return finished?.lifecycle.state === "terminal" && finished.lifecycle.failureId !== undefined ? database.authority.failures.get(finished.lifecycle.failureId) : undefined;
       };
-      /** An ordinary run of the item that completes, approving its gate when it parks. */
       const ordinary = async (n: number) => {
         enqueue(n, { dryRun: false });
         let outcome = await runNext();

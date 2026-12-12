@@ -175,7 +175,10 @@ export function retry(
       return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
     }
     if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle)).continuation;
+    const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, {
+      sourceCommandId: delegation.source.commandId,
+      schemaReader: dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle),
+    }).continuation;
     return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
       kind: "retry", command: journal.command, delegation, continuation, appVersion: request.appVersion, publication,
     });
@@ -226,8 +229,15 @@ export function recover(
     }
     if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
     if (request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint) return refused({ reason: "runtime-stale" });
-    const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle))
-      : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle));
+    const plan = request.continuationOwner === undefined
+      ? planRunRecovery(repositories, descriptor, run, {
+        sourceCommandId: request.sourceCommandId,
+        schemaReader: dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle),
+      })
+      : planDelegatedRetry(repositories, descriptor, run, {
+        sourceCommandId: request.sourceCommandId, continuationOwner: request.continuationOwner,
+        schemaReader: dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle),
+      });
     assertOcrRecoverySnapshotCurrent(repositories, port, run, workflowId => dependencies.resolveDescriptor?.(workflowId));
     return enqueueSuccessorAttempt(dependencies, port, repositories, run, descriptor, {
       kind: "recover", command: journal.command, delegation, continuation: plan.continuation,

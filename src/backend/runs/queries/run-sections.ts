@@ -24,19 +24,19 @@ export async function readRunSection(
   deps: RunDetailQueryDeps,
   runId: string,
   sectionInput: string,
-  ...[cursorInput, signal]: [cursorInput?: string, signal?: AbortSignal]
+  { cursorInput, signal }: { cursorInput?: string; signal?: AbortSignal } = {}
 ): Promise<ServedRunProjection<RunDetailSectionResponse>> {
   RunIdSchema.parse(runId);
   const section = RunDetailSectionSchema.parse(sectionInput);
   if (section === "captures") return serveSection(deps, runId, await readRunCaptureSection(deps, runId, signal));
-  return buildRunSection(deps, runId, section, cursorInput);
+  return buildRunSection(deps, runId, section, { cursorInput });
 }
 
 export function buildRunSection(
   deps: RunDetailQueryDeps,
   runId: string,
   sectionInput: string,
-  ...[cursorInput, noteScanCache]: [cursorInput?: string, noteScanCache?: RunNoteScanCache]
+  { cursorInput, noteScanCache }: { cursorInput?: string; noteScanCache?: RunNoteScanCache } = {}
 ): ServedRunProjection<RunDetailSectionResponse> {
   const section = RunDetailSectionSchema.parse(sectionInput);
   return serveSection(deps, runId, projectSection(deps, runId, section, { cursorInput, noteScanCache }));

@@ -38,7 +38,7 @@ export function recordHistoricalRecover({ database, clock, lifecycle }: { databa
         const descriptor = typeof descriptorOf === "function" ? descriptorOf(source.envelope.workflow) : descriptorOf;
         if (descriptor === undefined) throw new Error("Historical Recover needs the source descriptor");
         repositories.runtimeConfig.requireSettingsCurrent();
-        planRunRecovery(repositories, descriptor, source, request.commandId, database.runLifecycle.evidenceSchemaHash.bind(database));
+        planRunRecovery(repositories, descriptor, source, { sourceCommandId: request.commandId, schemaReader: database.runLifecycle.evidenceSchemaHash.bind(database) });
         const planning = workflowPlanning(descriptor);
         const related: RelatedRunChange[] = [];
         const run = lifecycleRun(request, lifecycle.recover({ commandId: lifecycleCommandId("operator-recover-run", request.commandId),

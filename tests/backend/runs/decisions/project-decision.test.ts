@@ -37,7 +37,7 @@ describe("decision instance text", () => {
   });
 
   it("asks the person pick as a question naming the document's person and counting the candidates", () => {
-    const decision = identityGateDecision([option("10000001"), option("10000042")], [approve], [], undefined, { documentName: "Bea Morrow" });
+    const decision = identityGateDecision([option("10000001"), option("10000042")], [approve], [], { rowActions: undefined, subject: { documentName: "Bea Morrow" } });
     assert.equal(decision.title, "Which Bea Morrow is this run about?");
     assert.equal(decision.context, "2 UCPath name matches");
   });

@@ -67,7 +67,7 @@ function verifySettlement(context: Context, node: Transaction, outcome: ReturnTy
 }
 
 export function validateCompletedTransactionContinuations(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
-  run: RunRecord, ...[input = run.input.parsed.value, schemaReader]: [input?: JsonValue, schemaReader?: EvidenceSchemaReader]): ReadonlySet<string> {
+  run: RunRecord, { input = run.input.parsed.value, schemaReader }: { input?: JsonValue; schemaReader?: EvidenceSchemaReader } = {}): ReadonlySet<string> {
   const continuation = captureRunContinuation(repositories, run);
   const sources = new Map([run, ...validateRunContinuation(repositories, run.envelope)].map(source => [source.envelope.runId, source]));
   const ownedIntents = [...sources.values()].flatMap(source => repositories.writeIntents.listByRun(source.envelope.runId));

@@ -98,18 +98,15 @@ export const FINALIZATION_ITEM_ID = UUID_3;
 export const FINALIZATION_NOW = "2026-08-14T10:00:00.000Z";
 export const FINALIZATION_CONFIG_FINGERPRINT = FingerprintSchema.parse(CONFIG_SNAPSHOT.fingerprint);
 
-/** The department the fold resolved — the option text the fake's control offers. */
 export const FINALIZATION_DEPARTMENT_OPTION =
   "000412 - Housing/Dining/Hospitality";
 
-/** The staged VARIABLES, exactly as the descriptor's binds compose them. */
 export const FINALIZATION_VARIABLES: KualiFinalizationVariables = Object.freeze(
   {
     department: FINALIZATION_DEPARTMENT_OPTION,
     payrollTitleCode: "004921",
     payrollTitle: "STDT 2",
     timekeeperName: "Deterministic Timekeeper",
-    // Finalization effective date is separation date plus one day; last day worked is one day earlier.
     lastDayWorked: "06/09/2026",
     separationDate: "06/10/2026",
     terminationEffectiveDate: "06/11/2026",
@@ -120,7 +117,6 @@ export const FINALIZATION_VARIABLES: KualiFinalizationVariables = Object.freeze(
   },
 );
 
-/** Variables + the three §4g/§4e assertions — recomputed here, never copied. */
 export const FINALIZATION_FIELDS: KualiFinalizationFields =
   kualiFinalizationFields(FINALIZATION_VARIABLES);
 
@@ -156,7 +152,6 @@ export const FINALIZATION_RUN_INPUT = Object.freeze({
   observedExistingComments: FINALIZATION_VARIABLES.observedExistingComments,
 });
 
-/** The current UCPath fake answers consumed by the descriptor's two read nodes. */
 export const FINALIZATION_NAME_SEARCH_OUTPUT =
   SearchPersonOrgOutputSchema.parse({
     results: [
@@ -227,7 +222,6 @@ export const FINALIZATION_JOB_SUMMARY_READ = UcpathJobSummaryReadSchema.parse({
   },
 });
 
-/** The natural key the commit contract derives — recomputed, never copied. */
 export const FINALIZATION_IDEMPOTENCY_KEY = kualiFinalizationIdempotencyKey({
   actionId: FINALIZATION_ACTION_ID,
   documentNumber: FINALIZATION_DOCUMENT,
@@ -235,7 +229,6 @@ export const FINALIZATION_IDEMPOTENCY_KEY = kualiFinalizationIdempotencyKey({
   variables: FINALIZATION_VARIABLES,
 });
 
-/** The post-gate scope the transaction node binds against. */
 export const FINALIZATION_SCOPE_OUTPUTS = Object.freeze({
   approval: {
     documentNumber: FINALIZATION_DOCUMENT,
@@ -314,7 +307,7 @@ export function finalizationQueuedRun(
   const binding = ProtectedInputBindingSchema.parse({ kind: "profile", inputPath: "timekeeperName",
     name: "timekeeperName", profileId: signer.profileId, sessionEpoch: signer.sessionEpoch });
   const admitted = admitProtectedInput(separationsKualiFinalizationDescriptor, [FINALIZATION_RUN_INPUT],
-    source, undefined, [binding])[0];
+    source, { sourceBindings: [binding] })[0];
   if (admitted === undefined) throw new Error("fixture protected input admission missing");
   return {
     envelope: {
@@ -379,15 +372,11 @@ const retainedFinalizationOwners = new Set<object>();
 
 export async function finalizationHarness(
   options: Readonly<{
-    /** Seed the document as ALREADY finalized with exactly these ten values. */
     persistedFinalization?: KualiFinalizationFields;
-    /** What the EID field shows AFTER the prepare stages — the beat-③ mismatch arm. */
     displayedEidAfterStage?: string;
-    /** Controls the page silently drops — the `fillWithVerify` refusal. */
     stagingDrops?: readonly KualiFinalizationFieldName[];
 
     commitDoesNotPersist?: boolean;
-    /** Values offered by the live Department control. */
     departmentOptions?: readonly string[];
   }> = {},
 ): Promise<FinalizationHarness> {
@@ -589,7 +578,6 @@ function finalizationNodeImplFingerprint(nodeId: string) {
   throw new Error(`finalization fixture has no task node ${nodeId}`);
 }
 
-/** Authenticated upstream checkpoint evidence required to seal a preview. */
 export function finalizationPreviewDependencies(
   run: RunRecord,
 ): readonly unknown[] {
@@ -699,8 +687,6 @@ export function finalizationDurableFootprint(
     FINALIZATION_ITEM_ID,
     FINALIZATION_NODE,
   );
-  // Retain this shared fixture field for existing callers; its evidence is now
-  // immutable native confirmations, so zero-write assertions remain substantive.
   const outboxes = harness.database.authority.timelineEvents
     .page({})
     .filter(

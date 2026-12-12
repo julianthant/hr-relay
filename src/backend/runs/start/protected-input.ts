@@ -159,7 +159,10 @@ export function admitProtectedInput(
   descriptor: AnyWorkflowDescriptor,
   submissions: readonly unknown[],
   source?: ProtectedSecretSource,
-  ...[retained, sourceBindings]: [retained?: readonly SchemaBoundCanonicalValue[], sourceBindings?: readonly ProtectedInputBinding[]]
+  { retained, sourceBindings }: {
+    retained?: readonly SchemaBoundCanonicalValue[];
+    sourceBindings?: readonly ProtectedInputBinding[];
+  } = {}
 ): readonly Readonly<{ raw: JsonValue; admitted: JsonValue; bindings: readonly ProtectedInputBinding[] }>[] {
   const declarations = descriptor.protectedInputs ?? [];
   refuseProtectedOverrides(submissions, declarations);

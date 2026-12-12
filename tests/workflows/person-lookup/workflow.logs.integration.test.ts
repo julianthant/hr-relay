@@ -35,7 +35,7 @@ it.each([
   w.projection.ingestFromTimeline();
   const section = buildRunLogsSection({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
     projection: w.projection, authority: w.authority,
-    descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } }, run.envelope.runId, undefined, run);
+    descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } }, run.envelope.runId, undefined, { authority: run });
   assert.ok(section.section === "logs");
   const fields = section.payload.rows?.flatMap(row => row.kind === "observed" ? row.displayFields ?? [] : []) ?? [];
   assert.deepEqual(fields.map(field => [field.label, "value" in field ? field.value : "unread"]), [
@@ -55,7 +55,7 @@ it.each([
   const w=await world();queuedEventOf(w,{seed:86,descriptor:personLookupModule.descriptor});const run=w.authority.records.get(uuidOf(86));assert.ok(run);
   const at=w.clock.now().toISOString();w.writer.emit({t:"data.observed",ts:at,observedAt:at,workflow:"person-lookup",runId:run.envelope.runId,attempt:1,traceId:run.envelope.traceId,spanPath:`${run.envelope.traceId}/${nodeId}#1.1`,nodeId,taskId,points:[{direction:"read",field,values:[{key:field,state:"allowed",classification:"safe-diagnostic",transform:"allow",value}]}]});w.projection.ingestFromTimeline();
   const deps={runReader:w.runReader,timeline:w.timeline,stateRoot:w.stateRoot,projection:w.projection,authority:w.authority,descriptors:{resolve:()=>({dataOrigins:dataOriginViewsOf(personLookupModule)})}};
-  const section=buildRunLogsSection(deps,run.envelope.runId,undefined,run);assert.ok(section.section==="logs");
+  const section=buildRunLogsSection(deps,run.envelope.runId,undefined,{ authority: run });assert.ok(section.section==="logs");
   const fields=section.payload.rows?.flatMap(row=>row.kind==="observed"?row.displayFields??[]:[])??[];
   assert.deepEqual(fields.map(field=>[field.label,"value" in field?field.value:"unread"]),text===null?[]:[[label,text]]);
 });
@@ -68,7 +68,7 @@ it.each([
  w.writer.emit({t:"data.observed",ts:at,observedAt:at,workflow:"person-lookup",runId:run.envelope.runId,attempt:1,traceId:run.envelope.traceId,spanPath:`${run.envelope.traceId}/${nodeId}#1.1`,nodeId,taskId,points:[{direction:"read",field,values:[redacted?{key:field,state:"redacted",classification:"sensitive-hr",transform:"drop"}:{key:field,state:"allowed",classification:"safe-diagnostic",transform:"allow",value}]}]});
  w.projection.ingestFromTimeline();
  const deps={runReader:w.runReader,timeline:w.timeline,stateRoot:w.stateRoot,projection:w.projection,authority:w.authority,descriptors:{resolve:()=>({dataOrigins:dataOriginViewsOf(personLookupModule)})}};
- const read=()=>buildRunLogsSection(deps,run.envelope.runId,undefined,run);
+ const read=()=>buildRunLogsSection(deps,run.envelope.runId,undefined,{ authority: run });
  if(refused)assert.throws(read,{code:"RUN_LOG_DISPLAY_VALUE_UNMAPPED"});
  else {const section=read();assert.ok(section.section==="logs");assert.deepEqual(section.payload.rows?.flatMap(row=>row.kind==="observed"?row.displayFields?.map(field=>"value" in field?field.value:"unread")??[]:[]),redacted?["Redacted"]:[]);}
 });
@@ -83,7 +83,7 @@ it("serves reference comparison notes without exposing the retained row values",
     address: { runId: run.envelope.runId, attempt: 1, traceId: traceOf(87), spanPath: `${traceOf(87)}/reference-fields-start#1.1` } });
   w.projection.ingestFromTimeline();
   const section = buildRunLogsSection({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
-    descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } }, run.envelope.runId, undefined, run);
+    descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } }, run.envelope.runId, undefined, { authority: run });
   assert.ok(section.section === "logs");
   assert.deepEqual(section.payload.rows?.flatMap(row => row.kind === "note" ? [row.note.message] : []), lines);
 });

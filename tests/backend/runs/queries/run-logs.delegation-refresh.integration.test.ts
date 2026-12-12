@@ -28,7 +28,7 @@ it("shows a dry-run parent reopened by a waiting delegation refresh as pending, 
         timeline: h.database.authority.timelineEvents, projection: world.projection,
         canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors: { resolve: () => writeFixtureTraversalDescriptor } },
         descriptors: { resolve: () => writeFixtureTraversalDescriptor },
-      }, WRITE_FIXTURE_RUN_ID, undefined, run);
+      }, WRITE_FIXTURE_RUN_ID, undefined, { authority: run });
       assert.ok(section.section === "logs");
       return section.payload.dryRunPreview;
     };

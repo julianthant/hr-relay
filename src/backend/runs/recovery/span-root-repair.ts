@@ -164,7 +164,7 @@ export class OfflineSpanRootRepairService {
     browserClosure: ProfileBrowserClosure,
     runtimeAdmission: RuntimeAdmission,
     input: unknown,
-    ...[clock = systemClock, pid = process.pid]: [clock?: Clock, pid?: number]
+    { clock = systemClock, pid = process.pid }: { clock?: Clock; pid?: number } = {}
   ) {
     this.#browserClosure = browserClosure;
     this.#runtimeAdmission = requireRuntimeAdmission(runtimeAdmission);

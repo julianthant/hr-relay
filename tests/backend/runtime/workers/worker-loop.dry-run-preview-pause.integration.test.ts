@@ -19,7 +19,6 @@ afterEach(cleanup);
 type Harness = Awaited<ReturnType<typeof harness>>;
 const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
 
-/** Fires the work-control poll and idle re-poll timers until the condition holds. */
 async function pump(h: Harness, until: () => boolean): Promise<void> {
   for (let i = 0; i < 400; i++) {
     if (until()) return;
@@ -85,7 +84,7 @@ describe("a dry run paused mid-preview resumes in the same process (ref workers-
           const section = buildRunLogsSection({ stateRoot: logs.stateRoot, authority: logs.authority,
             timeline: { ...h.database.authority.timelineEvents, ...logFiles.reader },
             projection: logs.projection, canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors }, descriptors,
-          }, WRITE_FIXTURE_RUN_ID, undefined, current(h));
+          }, WRITE_FIXTURE_RUN_ID, undefined, { authority: current(h) });
           assert.ok(section.section === "logs" && section.payload.dryRunPreview?.state === "available");
           assert.deepEqual(section.payload.dryRunPreview.stages.map(stage => stage.state), ["exercised"]);
         } finally { await logs.dispose(); }

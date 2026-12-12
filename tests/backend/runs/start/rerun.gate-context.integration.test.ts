@@ -178,7 +178,7 @@ it("refuses missing gate authority when corrected input makes the conditional ga
   const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID, "supplied-eid"));
   assert.equal((await h.execute(source)).state, "failed");
   const before = transactionEffects(h);
-  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.fresh(source), { eid: WRITE_FIXTURE_EID, memo: "needs-approval" }),
+  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.fresh(source), { input: { eid: WRITE_FIXTURE_EID, memo: "needs-approval" } }),
     error => error instanceof RerunRefusedError && error.code === "invalid-value" && /dependency is unavailable/u.test(error.message));
   assert.deepEqual(transactionEffects(h), before);
 });

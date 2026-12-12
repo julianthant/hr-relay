@@ -178,7 +178,7 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
   const typedDates = applyTypedDates(descriptor, rawSubmissions);
   const admittedSubmissions = interruptedRun === undefined
     ? admitProtectedInput(descriptor, "submissions" in typedDates ? typedDates.submissions : rawSubmissions,
-      deps.protectedSecrets, request.retainedInputs, request.protectedSubmissionBindings) : [];
+      deps.protectedSecrets, { retained: request.retainedInputs, sourceBindings: request.protectedSubmissionBindings }) : [];
   const planning = workflowPlanning(descriptor);
   const now = IsoInstantSchema.parse(deps.clock.now().toISOString());
   const ingressSchemaHash = deriveSchemaHash(descriptor.input, "input");

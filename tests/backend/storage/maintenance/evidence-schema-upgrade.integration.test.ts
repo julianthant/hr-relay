@@ -120,7 +120,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
           ledger: { foldActivityRange: () => { throw new Error("unrequested-activity"); } } });
         projection.rebuildFromTimeline();
         const detail = createOperatorRunDetail({ database, runReader: reader, projection, stateRoot: f.stateRoot, canonical: { database, reader, descriptors } });
-        assert.equal(buildRunLogsSection(detail, f.run.envelope.runId, projection.runFold(f.run.envelope.runId), f.run).section, "logs");
+        assert.equal(buildRunLogsSection(detail, f.run.envelope.runId, projection.runFold(f.run.envelope.runId), { authority: f.run }).section, "logs");
         assert.deepEqual(frozenRows(f.path), before);
         const owner = { kind: "run-input" as const, id: f.run.envelope.runId };
         const current = deriveSchemaHash(descriptor.canonicalInput, "output"), old = f.run.input.parsed.schemaHash;

@@ -155,7 +155,6 @@ function formatSpanRootRepairReport(report: SpanRootRepairReport): string {
   ].join("\n");
 }
 
-/** The whole `cause` chain, so a refusal names the condition and not just its wrapper. */
 function messageChain(error: unknown): string {
   const parts: string[] = [];
   let current: unknown = error;
@@ -198,7 +197,6 @@ async function repairSpanRootCommand(
     ].join("\n"),
     exitCode: 1,
   });
-  // Each person keeps their own store under the machine root, so the machine admission repairs under the admission of the person who holds the run.
   let holder: string | undefined;
   if (admission.checks.isInstallation()) {
     try { holder = findRunHolder(admission, runId, person); }
@@ -219,7 +217,7 @@ async function repairSpanRootCommand(
       authorityPath,
       processLockRoot,
       busyTimeoutMs: 5000,
-    }, clock);
+    }, { clock });
     const report = await service.repair({ runId }, operation);
     if (owner !== admission) owner.release();
     return {
@@ -287,7 +285,6 @@ export async function composeStorageCommand(
       if (error instanceof OfflineMaintenanceOperationUnavailableError && error.reason === "offline-maintenance-already-consumed") throw error;
       if (hasUnprovedSourceClosure(error)) throw retainAuthoritySourceClosure([error], { admission, restore: operation });
       operation.release();
-      // Unvalidated parser/OS error text can contain input. Emit only a named outcome.
       const unavailable = error instanceof StorageMaintenanceCustodyUnavailableError
         && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined;
       const code = unavailable ? "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE"

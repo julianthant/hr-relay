@@ -86,7 +86,6 @@ it("corrupt protected annotation JSON fails by name without echoing private text
   const f = await resolutionFixture(); const sql = new DatabaseSync(f.path);
   try {
     sql.exec("PRAGMA ignore_check_constraints=ON");
-    // Fault injection removes only this disposable fixture's immutable update trigger.
     const triggers = sql.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='run_failures'").all();
     const original = sql.prepare("SELECT resolution_json FROM run_failures WHERE id=?").get(f.record.failureId); assert.ok(original);
     for (const row of triggers) { assert.equal(typeof row.name, "string"); sql.exec(`DROP TRIGGER "${String(row.name).replaceAll('"', '""')}"`); }
@@ -160,7 +159,7 @@ afterEach(_afterEachFixture0);
     const cursor = first.payload.nextCursor; assert.equal(cursor.state, "present");
     if (cursor.state !== "present") throw new Error("missing next page");
     append("late note");
-    const second = buildRunSection(deps, id, "logs", cursor.value);
+    const second = buildRunSection(deps, id, "logs", { cursorInput: cursor.value });
     assert.equal(second.section, "logs"); if (second.section !== "logs") throw new Error("wrong section");
     assert.ok(second.payload.rows);
     assert.equal(second.payload.rows.length, 1);
@@ -168,7 +167,7 @@ afterEach(_afterEachFixture0);
     assert.equal(source.filter(row => row.payload.kind === "note").length, 202);
     const terminal = f.cancel(run, 2);
     assert.equal(f.service.delete({ commandId: uuidOf(3), runId: id, expectedVersion: terminal.version }).state, "deleted");
-    assert.throws(() => buildRunSection(deps, id, "logs", cursor.value), /deleted/);
+    assert.throws(() => buildRunSection(deps, id, "logs", { cursorInput: cursor.value }), /deleted/);
     assert.deepEqual(logs.reader.page({ runId: id }), []);
     assert.throws(() => buildRunSection(deps, uuidOf(88), "logs"), /absent/);
   });

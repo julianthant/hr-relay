@@ -29,7 +29,7 @@ export function assertRunRecoveryCommandScope(repositories: AuthorityRepositorie
 }
 
 export function planRunRecovery(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, run: RunRecord,
-  ...[sourceCommandId, schemaReader]: [sourceCommandId?: string, schemaReader?: EvidenceSchemaReader]) {
+  { sourceCommandId, schemaReader }: { sourceCommandId?: string; schemaReader?: EvidenceSchemaReader } = {}) {
   assertRunRecoveryCommandScope(repositories, sourceCommandId);
   return planCheckpointContinuation(repositories, descriptor, run, { intent: "recover", schemaReader });
 }
@@ -75,7 +75,11 @@ export function interruptedRetainedSteps(repositories: AuthorityRepositories, de
 }
 
 export function planDelegatedRetry(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, run: RunRecord,
-  ...[sourceCommandId, continuationOwner, schemaReader]: [sourceCommandId: string | undefined, continuationOwner?: NonNullable<Parameters<typeof prepareDelegationRetry>[2]["continuationOwner"]>, schemaReader?: EvidenceSchemaReader]) {
+  { sourceCommandId, continuationOwner, schemaReader }: {
+    sourceCommandId: string | undefined;
+    continuationOwner?: NonNullable<Parameters<typeof prepareDelegationRetry>[2]["continuationOwner"]>;
+    schemaReader?: EvidenceSchemaReader;
+  }) {
   if (sourceCommandId === undefined) throw new RunContinuationRefusedError("delegation-retry-source-unavailable");
   if (continuationOwner !== undefined) {
     prepareDelegationRetry(repositories, run, { sourceCommandId, continuationOwner,
@@ -127,7 +131,7 @@ function planCheckpointContinuation(repositories: AuthorityRepositories, descrip
   const active = repositories.runtimeConfig.get();
   if (active === undefined || active.configFingerprint !== run.envelope.configFingerprint)
     throw new RerunRefusedError("schema-mismatch", "Checkpoint recovery requires the original runtime fingerprint.");
-  validateCompletedTransactionContinuations(repositories, descriptor, run, run.input.parsed.value, schemaReader);
+  validateCompletedTransactionContinuations(repositories, descriptor, run, { input: run.input.parsed.value, schemaReader });
   return RunRecoveryPlanSchema.parse({ kind: "checkpoint-recovery",
     source: { runId: run.envelope.runId, expectedVersion: run.version, attempt: run.envelope.attempt,
       inputDigest: continuationEvidenceDigest(run.input) },
