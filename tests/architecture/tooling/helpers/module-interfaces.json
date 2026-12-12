@@ -1,6 +1,24 @@
 {
   "modules": [
     {
+      "folder": "src/backend/assistant",
+      "interfaces": ["src/backend/assistant/typed-proposals.ts"],
+      "private": [
+        "src/backend/assistant/proposal-display.ts",
+        "src/backend/assistant/proposal-draft.ts",
+        "src/backend/assistant/proposal-execution.ts",
+        "src/backend/assistant/proposal-planning.ts",
+        "src/backend/assistant/proposal-tools.ts"
+      ],
+      "privateImporters": [
+        "src/backend/assistant/proposal-draft.ts",
+        "src/backend/assistant/proposal-execution.ts",
+        "src/backend/assistant/proposal-tools.ts",
+        "src/backend/assistant/typed-proposals.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/app/composition/dashboard",
       "interfaces": ["src/backend/app/composition/dashboard/compose.ts"],
       "private": ["src/backend/app/composition/dashboard/profile-account-routes.ts"],
