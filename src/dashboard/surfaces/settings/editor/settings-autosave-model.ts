@@ -9,17 +9,15 @@ export function blurredSettingsPath(event: SettingsBlurEvent): string | undefine
   return field.dataset.settingsPath;
 }
 
-/** The browser drops focus from a control the save lock just disabled; that loss is not an operator choice. */
 function lostToDisabling(element: HTMLElement): boolean {
   return element.matches(":disabled") || element.getAttribute("aria-disabled") === "true" || element.closest("[aria-disabled='true'], [data-disabled]") !== null;
 }
 
-/** Owns a Settings form's blur flush and keeps keyboard focus across its save lock. */
 export function useSettingsFormFocus<T extends HTMLElement>(locked: boolean, onFieldBlur: (event: SettingsBlurEvent) => void): (element: T | null) => () => void {
   const lockedRef = useRef(locked);
   const displaced = useRef<HTMLElement | null>(null);
   const flush = useRef(onFieldBlur);
-  useEffect(() => { flush.current = onFieldBlur; }, [onFieldBlur]);
+  flush.current = onFieldBlur;
   const attach = useCallback((element: T | null) => {
     const focusOut = (event: FocusEvent): void => {
       if (event.relatedTarget === null && event.target instanceof HTMLElement && (lockedRef.current || lostToDisabling(event.target))) displaced.current = event.target;
