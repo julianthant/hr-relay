@@ -26,7 +26,7 @@ it("labels every observed candidate by exact declared container paths while omit
   w.projection.ingestFromTimeline();
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
     projection: w.projection, authority: w.authority, descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } };
-  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, run);
+  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run });
   assert.ok(section.section === "logs");
   const row = section.payload.rows?.find(row => row.kind === "observed"); assert.ok(row?.kind === "observed");
   const fields = row.displayFields ?? [];
@@ -42,7 +42,7 @@ it("labels every observed candidate by exact declared container paths while omit
   assert.equal(row.points.length, 9);
   assert.doesNotMatch(JSON.stringify(row.points), /internalKey/u);
   assert.match(JSON.stringify(runDataObservationsForRun(deps, run, run.envelope.runId)[0].points), /internalKey/u);
-  const unlabelled = buildRunLogsSection({ ...deps, descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule).map(origin => ({ ...origin, operatorFields: [] })) }) } }, run.envelope.runId, undefined, run);
+  const unlabelled = buildRunLogsSection({ ...deps, descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule).map(origin => ({ ...origin, operatorFields: [] })) }) } }, run.envelope.runId, undefined, { authority: run });
   assert.ok(unlabelled.section === "logs");
   assert.equal(unlabelled.payload.rows?.some(row => row.kind === "observed"), false);
 });
@@ -72,7 +72,7 @@ it("groups the normal registered Person Lookup helper nodes into walkthrough hea
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ ...personLookupModule.descriptor, dataOrigins: dataOriginViewsOf(personLookupModule) }) } };
   const detail = buildRunDetail(deps, run.envelope.runId);
-  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run); assert.ok(section.section === "logs");
+  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: run }); assert.ok(section.section === "logs");
   const projected = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
   const headings = [["Search for person", "UCPath"], ["Cross-check identity", "CRM"], ["Read employment status", undefined]];
   assert.deepEqual(projected.steps.map(step => [step.title, step.system]), [...headings, ...headings]);
@@ -102,7 +102,7 @@ it("lists retained M1b hits and each dropped candidate with its reason through s
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ ...personLookupModule.descriptor, dataOrigins: dataOriginViewsOf(personLookupModule) }) } };
   const detail = buildRunDetail(deps, run.envelope.runId);
-  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run); assert.ok(section.section === "logs");
+  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: run }); assert.ok(section.section === "logs");
   const row = section.payload.rows?.find(row => row.kind === "observed"); assert.ok(row?.kind === "observed", "retained M1b candidates must enter served Logs");
   assert.deepEqual(row.displayFields?.map(field => [field.label, "value" in field ? field.value : "unread"]), [
     ...hits.flatMap(hit => [["Employee ID", hit.emplId], ["Name", hit.name]]),
@@ -134,7 +134,7 @@ it("shows Queued and Paused with their recorded times before the Paused card for
     descriptors: { resolve: () => ({ ...personLookupModule.descriptor, dataOrigins: dataOriginViewsOf(personLookupModule) }) } };
   const detail = buildRunDetail(deps, run.envelope.runId);
   assert.deepEqual(detail.heldBeforeStart, { queuedAt: run.envelope.enqueuedAt, pausedAt });
-  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run); assert.ok(section.section === "logs");
+  const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: run }); assert.ok(section.section === "logs");
   const { steps } = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
   assert.deepEqual(steps.map(step => step.title), ["Queued", "Paused", "Run paused"]);
   assert.ok(steps.every(step => step.time !== "—"));

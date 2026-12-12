@@ -41,7 +41,7 @@ export async function personLookupServedProducer(person?: SearchPersonOrgOutput)
     projection.ingestFromTimeline();
     const deps=createOperatorRunDetail({database,timeline,stateRoot,projection,runReader});
     const detail=buildRunDetail(deps,run.envelope.runId);
-    const section=buildRunLogsSection(deps,run.envelope.runId,projection.runFold(run.envelope.runId),run);if(section.section!=="logs")throw Error("synthetic producer Logs missing");
+    const section=buildRunLogsSection(deps,run.envelope.runId,projection.runFold(run.envelope.runId),{ authority: run });if(section.section!=="logs")throw Error("synthetic producer Logs missing");
     const snapshot:RunLogSnapshot={detail,logs:section.payload,sections:[],unavailableEvidence:[]};
     return{harness,run,projection,deps,snapshot,dispose};
   }catch(error){await dispose();throw error;}
