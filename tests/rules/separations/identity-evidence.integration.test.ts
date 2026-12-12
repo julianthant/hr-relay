@@ -30,6 +30,12 @@ describe("separations — start planning through the existing service", () => {
 
 describe("separations — the identity-gate wire", () => {
 
+  it("retains unreadable job cells alongside the active employment decision", () => {
+    const { jobs } = packetWithPlan();
+    assert.equal(jobs.disposition, "single-active-job");
+    assert.deepEqual(jobs.unreadableCells, ["row 0 (empl record 0): Expected Job End Date"]);
+  });
+
   it("moves the evidence digest when a PLANNED VALUE moves, not only when the person does", () => {
 
     const packet = packetWithPlan();

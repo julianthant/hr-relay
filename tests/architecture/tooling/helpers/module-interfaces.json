@@ -1664,8 +1664,10 @@
         "src/rules/commands/parse-command.ts"
       ],
       "private": [
+        "src/rules/commands/command-actions.ts",
         "src/rules/commands/command-effects.ts",
         "src/rules/commands/command-records.ts",
+        "src/rules/commands/command-results.ts",
         "src/rules/commands/families/*.ts"
       ],
       "frozenImports": []

@@ -16,48 +16,56 @@ import { resolveWorksheetRows } from "../spreadsheets/reference-rows.js";
 
 type Person = z.output<typeof I9CheckPeopleSchema>["people"][number];
 const mergeFields = ["firstName", "lastName", "dob", "ssn", "hireDate"] as const;
+type ApprovedInput = z.output<typeof ReadI9CheckPeople.input>;
+type ApprovedSource = Extract<ApprovedInput["selection"], { state: "ready" }>["sources"][number];
+
+function collectPeople(source: ApprovedSource, request: ApprovedInput["request"], people: Map<string, Person>) {
+  const { review, snapshot } = source, document = review.accounting.manifest.document;
+  for (const record of snapshot.records) {
+    if (record.assertedEid === null) throw new Error("i9-check-approved-record-unavailable");
+    const pages = ocrRecordSourcePages(review.records, record);
+    const values = new Map(record.fields.answers.flatMap(answer => answer.state === "read" && typeof answer.value === "string" ? [[answer.path, answer.value] as const] : []));
+    const firstName = values.get("firstName"), lastName = values.get("lastName");
+    if (firstName === undefined || lastName === undefined) throw new Error("i9-check-approved-name-unavailable");
+    const sources = pages.map(sourcePage => ({ documentId: document.id, documentSha256: document.sha256, ocrRunId: snapshot.sourceRunId,
+      snapshotId: snapshot.snapshotId, recordId: record.recordId, sourcePage }));
+    const candidate = I9CheckInput.parse({ ocrRunId: snapshot.sourceRunId, recordId: deriveStableUuid("i9-check-person", record.assertedEid),
+      asOf: request.asOf, reviewerName: request.reviewerName, roster: { rows: [] }, person: {
+        name: `${lastName}, ${firstName}`, firstName, lastName, sourcePages: pages,
+        ...(values.has("dateOfBirth") ? { dob: values.get("dateOfBirth") } : {}),
+        ...(values.has("ssn") ? { ssn: values.get("ssn") } : {}),
+        ...(values.has("hireDate") ? { hireDate: values.get("hireDate") } : {}),
+      } });
+    const previous = people.get(record.assertedEid);
+    if (previous === undefined) {
+      people.set(record.assertedEid, { eid: record.assertedEid, ocrRunId: candidate.ocrRunId,
+        recordId: candidate.recordId, person: candidate.person, sources });
+      continue;
+    }
+    for (const field of mergeFields) {
+      const held = previous.person[field], next = candidate.person[field];
+      if (held !== undefined && next !== undefined && held.toLowerCase() !== next.toLowerCase()) throw new Error("i9-check-contradictory-person-fields");
+    }
+    const person = I9CheckInput.parse({ ...candidate, person: { ...candidate.person, ...previous.person,
+      ...Object.fromEntries(mergeFields.flatMap(field => previous.person[field] === undefined && candidate.person[field] !== undefined ? [[field, candidate.person[field]]] : [])),
+      sourcePages: [...new Set([...previous.person.sourcePages, ...(previous.ocrRunId === snapshot.sourceRunId ? pages : [])])],
+    } }).person;
+    people.set(record.assertedEid, { ...previous, person, sources: [...previous.sources, ...sources] });
+  }
+}
+
 export function i9CheckApprovedPeople({ request, selection }: z.output<typeof ReadI9CheckPeople.input>) {
   if (selection.state !== "ready" || selection.sources.length !== request.documents.length) throw new Error("i9-check-approved-sources-unavailable");
   const people = new Map<string, Person>(), documents = new Set<string>();
   for (const source of selection.sources) {
-    const { review, snapshot } = source, document = review.accounting.manifest.document;
+    const { review } = source, document = review.accounting.manifest.document;
     const requested = request.documents.find(entry => entry.document.id === document.id && entry.document.sha256 === document.sha256);
     if (review.formType !== "i9" || requested === undefined || documents.has(document.id)
       || review.accounting.readingId !== requested.readingId || review.accounting.outcomes.some(outcome => outcome.state !== "done")) {
       throw new Error("i9-check-incomplete-source-accounting");
     }
     documents.add(document.id);
-    for (const record of snapshot.records) {
-      if (record.assertedEid === null) throw new Error("i9-check-approved-record-unavailable");
-      const pages = ocrRecordSourcePages(review.records, record);
-      const values = new Map(record.fields.answers.flatMap(answer => answer.state === "read" && typeof answer.value === "string" ? [[answer.path, answer.value] as const] : []));
-      const firstName = values.get("firstName"), lastName = values.get("lastName");
-      if (firstName === undefined || lastName === undefined) throw new Error("i9-check-approved-name-unavailable");
-      const sources = pages.map(sourcePage => ({ documentId: document.id, documentSha256: document.sha256, ocrRunId: snapshot.sourceRunId,
-        snapshotId: snapshot.snapshotId, recordId: record.recordId, sourcePage }));
-      const candidate = I9CheckInput.parse({ ocrRunId: snapshot.sourceRunId, recordId: deriveStableUuid("i9-check-person", record.assertedEid),
-        asOf: request.asOf, reviewerName: request.reviewerName, roster: { rows: [] }, person: {
-          name: `${lastName}, ${firstName}`, firstName, lastName, sourcePages: pages,
-          ...(values.has("dateOfBirth") ? { dob: values.get("dateOfBirth") } : {}),
-          ...(values.has("ssn") ? { ssn: values.get("ssn") } : {}),
-          ...(values.has("hireDate") ? { hireDate: values.get("hireDate") } : {}),
-        } });
-      const previous = people.get(record.assertedEid);
-      if (previous === undefined) {
-        people.set(record.assertedEid, { eid: record.assertedEid, ocrRunId: candidate.ocrRunId,
-          recordId: candidate.recordId, person: candidate.person, sources });
-        continue;
-      }
-      for (const field of mergeFields) {
-        const held = previous.person[field], next = candidate.person[field];
-        if (held !== undefined && next !== undefined && held.toLowerCase() !== next.toLowerCase()) throw new Error("i9-check-contradictory-person-fields");
-      }
-      const person = I9CheckInput.parse({ ...candidate, person: { ...candidate.person, ...previous.person,
-        ...Object.fromEntries(mergeFields.flatMap(field => previous.person[field] === undefined && candidate.person[field] !== undefined ? [[field, candidate.person[field]]] : [])),
-        sourcePages: [...new Set([...previous.person.sourcePages, ...(previous.ocrRunId === snapshot.sourceRunId ? pages : [])])],
-      } }).person;
-      people.set(record.assertedEid, { ...previous, person, sources: [...previous.sources, ...sources] });
-    }
+    collectPeople(source, request, people);
   }
   return I9CheckPeopleSchema.parse({ people: [...people.values()] });
 }

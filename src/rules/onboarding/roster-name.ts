@@ -15,9 +15,8 @@ const matches = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((word, index) => key(word) === key(right[index] ?? ""));
 const anchorWords = (anchors: readonly string[]) => anchors.map(words).filter(anchor => anchor.length > 0);
 
-function splitGiven(given: readonly string[], anchors: Anchors): Pick<RosterPersonName, "firstName" | "middleName"> {
+function givenNameSplits(given: readonly string[], anchors: Anchors) {
   const n = given.length;
-  if (n === 1) return { firstName: given[0] ?? "", middleName: "" };
   const points = new Set<number>();
   for (const anchor of anchorWords(anchors.first)) if (anchor.length <= n && matches(given.slice(0, anchor.length), anchor)) points.add(anchor.length);
   for (const anchor of anchorWords(anchors.middle)) {
@@ -25,12 +24,18 @@ function splitGiven(given: readonly string[], anchors: Anchors): Pick<RosterPers
     const initial = anchor.length === 1 ? key(anchor[0] ?? "") : "";
     if (initial.length === 1 && initial === key(given[n - 1] ?? "").charAt(0)) points.add(n - 1);
   }
+  return points;
+}
+
+function splitGiven(given: readonly string[], anchors: Anchors): Pick<RosterPersonName, "firstName" | "middleName"> {
+  const n = given.length;
+  if (n === 1) return { firstName: given[0] ?? "", middleName: "" };
+  const points = givenNameSplits(given, anchors);
   const [point] = points;
   if (points.size !== 1 || point === undefined) throw new RosterNameUnresolvedError();
   return { firstName: given.slice(0, point).join(" "), middleName: given.slice(point).join(" ") };
 }
 
-/** Split a whole roster name cell, accepting only a split its own comma or a CRM anchor proves. */
 export function splitRosterName(name: string, anchors: Anchors): RosterPersonName {
   const sides = name.split(",");
   if (sides.length > 2) throw new RosterNameUnresolvedError();
@@ -46,7 +51,6 @@ export function splitRosterName(name: string, anchors: Anchors): RosterPersonNam
   return { ...splitGiven(all.slice(0, all.length - last.length), anchors), lastName: all.slice(all.length - last.length).join(" ") };
 }
 
-/** `crm` holds the CRM name fields after placeholder cleaning. */
 export function rosterHireNames(references: z.output<typeof OnboardingRosterSnapshotRowSchema>["references"],
   crm: Pick<CrmHireFields, "firstName" | "middleName" | "lastName">): { legal: RosterPersonName; preferred: RosterPersonName } {
   const legal = splitRosterName(references.legalName, { last: [crm.lastName], first: [crm.firstName], middle: [crm.middleName] });
