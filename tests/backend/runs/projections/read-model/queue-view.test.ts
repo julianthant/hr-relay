@@ -49,3 +49,26 @@ it("reuses a pushed day until worker facts change and rejects the old generation
   host.publish({ state: "rebuilding" });
   expect(fresh.current()).toBe(false);
 });
+
+it("reopens a cached expired card and discards a replacement that expires during rendering", async () => {
+  const send = vi.fn();
+  const host = createReadModel(send);
+  const publish = (body: string, acknowledged: number, validUntil: number) => host.publish({ state: "live", seq: 1, acknowledged,
+    views: [{ key, body, pinned: false, processRevision: 1, validUntil }], removed: [] });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(100);
+    publish("expired", 0, 100);
+    const read = readQueueDay(host.readModel, day, {}, workers);
+    vi.setSystemTime(101);
+    publish("expired during render", 1, 101);
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "model-open", request: 2 }));
+    publish("fresh", 2, 102);
+    const result = await read;
+    expect(result.body).toBe("fresh");
+    expect(result.current()).toBe(true);
+    vi.setSystemTime(102);
+    expect(result.current()).toBe(false);
+  } finally { vi.useRealTimers(); }
+});

@@ -7,7 +7,7 @@ import { runClaim } from "../../../../../src/models/run/record.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import type { AuthorityDatabase as Database } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createModelReplica, type QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -115,10 +115,10 @@ it("advances the model generation after the authority generation resets", async 
   await vi.waitFor(() => expect(model.position()).toMatchObject({ generation: before.generation + 1, state: "live", seq: before.seq }));
 });
 
-function lane(database: Database, options: { history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
+function lane(database: Database, options: { queueView?: QueueView; history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
   const frames: ModelFrame[] = [];
   const host = createReadModel(request => { replica.request(request); }, options.limit);
-  const replica = createModelReplica({ database, queueView: () => ({ value: [] }), history: options.history ?? database, limit: options.limit, clock: options.clock,
+  const replica = createModelReplica({ database, queueView: options.queueView ?? (() => ({ value: [] })), history: options.history ?? database, limit: options.limit, clock: options.clock,
     emit: frame => { frames.push(frame); host.publish(frame); } });
   const settle = () => {
     for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
@@ -399,4 +399,52 @@ it("rereads only the run row for a heartbeat-only update", async () => {
   settle();
   expect(reads).toEqual(["runs.get"]);
   expect(JSON.parse(host.readModel.body(`run-detail:${run.envelope.runId}`)?.body ?? "null")).toMatchObject({ run: { version: renewed.state === "renewed" ? renewed.run.version : -1 } });
+});
+
+it("rejects only the unreadable Queue day and removes its previously published body", async () => {
+  const f = await fixture("read-model-day-failure");
+  let broken = false;
+  const bad = "queue-day:2026-09-08", good = "queue-day:2026-09-09";
+  const { host: { readModel }, settle, frames } = lane(f.database, { queueView: ({ key }) => {
+    if (broken && key === bad) throw new Error("unreadable enrichment");
+    return { value: key };
+  } });
+  const owner = new AbortController();
+  const first = readModel.open(bad, owner.signal);
+  settle();
+  expect(await first).toBe(JSON.stringify(bad));
+  const before = readModel.position();
+  broken = true;
+  const failed = expect(readModel.open(bad, owner.signal)).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+  const healthy = readModel.open(good, owner.signal);
+  const live = readModel.open("lifecycle", owner.signal);
+  settle();
+  await failed;
+  expect(await healthy).toBe(JSON.stringify(good));
+  expect(await live).toBe(readModel.body("lifecycle")?.body);
+  expect(readModel.body(bad)).toBeUndefined();
+  expect(readModel.position()).toEqual(before);
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  broken = false;
+  const retry = readModel.open(bad, owner.signal);
+  settle();
+  expect(await retry).toBe(JSON.stringify(bad));
+  owner.abort();
+  settle();
+});
+
+it("retries a changed authority snapshot before publishing the Queue view", async () => {
+  const f = await fixture("read-model-queue-snapshot");
+  let attempts = 0;
+  const { host: { readModel }, settle } = lane(f.database, { queueView: () => {
+    if (++attempts === 1) throw new AuthoritySnapshotChangedError();
+    return { value: "current" };
+  } });
+  const owner = new AbortController();
+  const result = readModel.open("queue-day:2026-09-09", owner.signal);
+  settle();
+  expect(await result).toBe(JSON.stringify("current"));
+  expect(attempts).toBe(2);
+  owner.abort();
+  settle();
 });
