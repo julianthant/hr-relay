@@ -124,7 +124,34 @@ const retained = { importer: "a", target: "two" };
 const moduleRow = { folder: "stable", frozenImports: [retained] };
 const ruling = { path: "example.test.ts", title: "case", line: "first" };
 
+const folder = "src/backend/storage/admission";
+const installation = `${folder}/installation.ts`;
+const first = {
+  folder, interfaces: [installation], private: [`${folder}/flat-worker-custody.ts`],
+  privateImporters: [installation], frozenImports: [],
+};
+const second = { ...first, private: [`${folder}/installation/**`] };
+const siblings = {
+  path: "tests/architecture/tooling/helpers/module-interfaces.json",
+  before: { modules: [first, second] },
+};
+
 export const inventoryChanges = [
+  {
+    ...siblings, label: "the first of two rows for one folder",
+    after: { modules: [{ ...first, privateImporters: [] }, second] },
+    changes: [`changed /modules ${folder} [1]`],
+  },
+  {
+    ...siblings, label: "the second of two rows for one folder",
+    after: { modules: [first, { ...second, privateImporters: [] }] },
+    changes: [`changed /modules ${folder} [2]`],
+  },
+  {
+    ...siblings, label: "a swap within a repeated folder",
+    after: { modules: [second, first] },
+    changes: [`changed /modules ${folder} [1]`, `changed /modules ${folder} [2]`],
+  },
   {
     path: "tests/architecture/inventory.json",
     label: "unknown nested leaves and added, changed and removed rows",

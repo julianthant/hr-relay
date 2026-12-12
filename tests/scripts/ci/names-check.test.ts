@@ -121,6 +121,18 @@ describe("task PR declarations", () => {
     });
   });
 
+  it.each(["Closes #2706\n---", "Closes #2706\n===", "> Quote\nCloses #2706", "- Item\nCloses #2706", "1. Item\nCloses #2706"])(
+    "requires a top-level paragraph instead of %s",
+    nested => {
+      withTask(root => {
+        const rejected = draftResult(root, nested);
+        expect(rejected.status).toBe(1);
+        expect(rejected.stderr.trim()).toBe("PR_BODY: expected only Closes #2706");
+        expect(draftResult(root, nested + "\n\nCloses #2706").status).toBe(0);
+      });
+    },
+  );
+
   it("distinguishes rules for the same source and both sides of an implied move", () => {
     withTask(root => {
       const shape = "tests/architecture/tooling/helpers/shape-baseline.json";
