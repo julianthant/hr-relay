@@ -38,7 +38,21 @@ function hiddenLiteral(node: ts.Node, path: string): boolean {
   return path.startsWith(processes) && /^\.\/[\w.-]+\.[cm]?[jt]s$/u.test(value);
 }
 
+function launcherNames(source: ts.SourceFile): Set<string> {
+  const names = new Set(["fork", "spawnSync", "spawn", "execFileSync", "execFile", "URL", "fileURLToPath"]);
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const imports = statement.importClause?.namedBindings;
+    if (!imports || !ts.isNamedImports(imports)) continue;
+    for (const item of imports.elements) {
+      if (item.propertyName && names.has(item.propertyName.text)) names.add(item.name.text);
+    }
+  }
+  return names;
+}
+
 function boundFixturePath(source: ts.SourceFile, path: string): boolean {
+  const launchers = launcherNames(source);
   const bindings = new Map<string, ts.Expression[]>();
   const argumentsToCheck: ts.Node[] = [];
   function collect(node: ts.Node): void {
@@ -47,7 +61,7 @@ function boundFixturePath(source: ts.SourceFile, path: string): boolean {
       bindings.set(name, [...bindings.get(name) ?? [], node.initializer]);
     }
     if ((ts.isCallExpression(node) || ts.isNewExpression(node))
-      && /(?:^|\.)(?:fork|spawnSync|spawn|execFileSync|execFile|URL|fileURLToPath)$/u.test(node.expression.getText())) {
+      && launchers.has(ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText())) {
       argumentsToCheck.push(...node.arguments ?? []);
     }
     ts.forEachChild(node, collect);
@@ -60,7 +74,7 @@ function boundFixturePath(source: ts.SourceFile, path: string): boolean {
     if (ts.isIdentifier(node)) return bindings.get(node.text)?.some(referencesFixture) ?? false;
     if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       const value = node.text.replaceAll("\\", "/");
-      return /(?:^|\/)processes(?:\/|$)/u.test(value) || (path.startsWith(processes) && /^\.\/[\w.-]+\.[cm]?[jt]s$/u.test(value));
+      return /(?:^|\/)processes(?:\/|$)/u.test(value) || (path.startsWith(processes) && /^(?:\.\/)?[\w.-]+\.[cm]?[jt]s$/u.test(value));
     }
     return ts.forEachChild(node, referencesFixture) === true;
   }

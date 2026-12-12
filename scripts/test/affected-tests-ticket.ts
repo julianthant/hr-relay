@@ -34,7 +34,7 @@ export async function resolveTaskTicket(branch: string, read = readPage): Promis
 
 export function requiredTests(body: string, files: readonly string[]): string[] {
   const paths = new Set<string>();
-  const plain = body.replace(/(?<![\w*/])([*]{1,3}|_{1,3})([\w./-]+\.test\.[cm]?[jt]sx?)\1(?![\w*/])/gu, "$2");
+  const plain = body.replace(/(?<![\w*/])([*]{1,3}|_{1,3})(?![\s*/])([^*\r\n]+?)(?<!\s)\1(?![\w*/])/gu, "$2");
   for (const [name] of plain.matchAll(/(?<![\w.*?/-])(?:[\w.-]+\/)*[\w.-]+\.test\.[cm]?[jt]sx?\b/gu)) {
     const path = name.replace(/^\.\//u, "");
     const matches = files.filter(file => file.startsWith("tests/") && (file === path || !path.startsWith("tests/") && file.endsWith(`/${path}`)));

@@ -5,7 +5,7 @@ import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { hiddenFixturePath } from "./helpers/process-fixture-urls.js";
 
 it("requires imported URL exports for child process fixtures", () => {
-  const files = gitVisibleFiles(["tests"]).filter(file => /\.[cm]?[jt]sx?$/u.test(file));
+  const files = gitVisibleFiles(["tests", "scripts", "src"]).filter(file => /\.[cm]?[jt]sx?$/u.test(file));
   for (const root of ["tests", "scripts", "src"]) expect(files.some(file => file.startsWith(`${root}/`))).toBe(true);
   expect(files.filter(file => hiddenFixturePath(file, readFileSync(join(REPO_ROOT, file), "utf8")))).toEqual([]);
 });

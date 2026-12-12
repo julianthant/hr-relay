@@ -288,7 +288,7 @@ dispatches bypass the draft limit.
 Select the union for mixed changes. For a task push, the planner reads the repository's open
 GitHub issues and requires one trusted issue with an exact `Branch:` match. It resolves explicit
 test filenames in the body against the pushed tree. Missing or ambiguous matches fail planning.
-Markdown emphasis around a filename counts. Glob patterns do not name individual tests.
+Markdown emphasis can enclose filenames, line references or lists. Glob patterns do not name individual tests.
 The same selection rules apply to transitive test consumers of changed child fixtures.
 Named unit and architecture tests enable their suites. Named portable integrations outside the
 usual eight shards get additional duration-packed shards. Named native or serial tests require
@@ -300,7 +300,7 @@ The task gate checks the selected job results.
 Child-process callers import the URL from the matching module in
 `tests/support/helpers/process-urls/`. Each module exports one URL relative to its own
 `import.meta.url`. The planner follows runtime imports and literal paths to the fixture.
-The process fixture guard rejects direct path construction in callers. The graph also follows
+The guard scans `tests/`, `scripts/` and `src/` for hidden fixture paths, including sibling launches and aliased calls. The graph also follows
 direct, segmented and sibling paths in older trees and reports unresolved fixture paths.
 
 Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
