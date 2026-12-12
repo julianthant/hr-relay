@@ -1,92 +1,61 @@
 // @vitest-environment jsdom
-import { vi } from "vitest";
-import assert_m0 from 'node:assert/strict';
-import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,it as it_m0 } from 'vitest';
-import { parseRoute as parseRoute_m0,routeToSearch as routeToSearch_m0 } from '../../../../src/dashboard/app/navigation/url-state.js';
-import { parseViewRoute as parseViewRoute_m0 } from '../../../../src/dashboard/app/navigation/view-route-model.js';
-
-import assert_m1 from "node:assert/strict";
-import { describe as describe_m1,it as it_m1 } from "vitest";
-import { routeForCrossDateSearchResult as routeForCrossDateSearchResult_m1,routeToSearch as routeToSearch_m1 } from "../../../../src/dashboard/app/navigation/url-state.js";
-
-import assert_m2 from "node:assert/strict";
-import { describe as describe_m2,it as it_m2 } from "vitest";
-import { activeTakeover as activeTakeover_m2,shellViewOf as shellViewOf_m2,type ActiveTakeover as ActiveTakeover_m2 } from "../../../../src/dashboard/app/navigation/url-state.js";
-import { SHELL_VIEWS as SHELL_VIEWS_m2,type ShellViewSelection as ShellViewSelection_m2 } from "../../../../src/dashboard/surfaces/shell/top-bar-model.js";
-
-import assert_m3 from "node:assert/strict";
-import { describe as describe_m3,it as it_m3 } from "vitest";
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { resolveDateSelection, routeForDay, routeForStartedRun } from "../../../../src/dashboard/app/navigation/date-state-model.js";
 import {
-activeTakeover as activeTakeover_m3,
-parseRoute as parseRoute_m3,
-routeToSearch as routeToSearch_m3
+  activeTakeover,
+  parseRoute,
+  routeAdvancesHistory,
+  routeForCrossDateSearchResult,
+  routeToSearch,
+  routeWithoutTakeovers,
+  shellViewOf,
+  type ActiveTakeover,
+  type AppRouteState,
 } from "../../../../src/dashboard/app/navigation/url-state.js";
-import { default as assert_m4,default as assert_m5,default as assert_m6 } from "node:assert/strict";
-import { act as act_m4 } from "react";
-import { type Root as Root_m4 } from "react-dom/client";
-import { afterEach as afterEach_m4,describe as describe_m4,describe as describe_m5,it as it_m4,it as it_m5,it as it_m6 } from "vitest";
-import { resolveDateSelection as resolveDateSelection_m6,routeForDay as routeForDay_m6,routeForStartedRun as routeForStartedRun_m6 } from "../../../../src/dashboard/app/navigation/date-state-model.js";
-import { parseRoute as parseRoute_m4,parseRoute as parseRoute_m5,parseRoute as parseRoute_m6,routeAdvancesHistory as routeAdvancesHistory_m6,routeToSearch as routeToSearch_m4,routeToSearch as routeToSearch_m5,routeToSearch as routeToSearch_m6,routeWithoutTakeovers as routeWithoutTakeovers_m4,routeWithoutTakeovers as routeWithoutTakeovers_m5 } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { parseViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { SETTINGS_KEYBOARD_SECTION_ID } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
+import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { SHELL_VIEWS, type ShellViewSelection } from "../../../../src/dashboard/surfaces/shell/top-bar-model.js";
 
-import assert_m7 from "node:assert/strict";
-import { createElement as createElement_m7 } from "react";
-import { renderToStaticMarkup as renderToStaticMarkup_m7 } from "react-dom/server";
-import { describe as describe_m7,it as it_m7 } from "vitest";
-import {
-activeTakeover as activeTakeover_m7,
-parseRoute as parseRoute_m7,
-routeAdvancesHistory as routeAdvancesHistory_m7,
-routeToSearch as routeToSearch_m7,
-type AppRouteState as AppRouteState_m7
-} from "../../../../src/dashboard/app/navigation/url-state.js";
-import type { DashboardClient as DashboardClient_m7 } from "../../../../src/dashboard/client/index.js";
-import { DashboardClientProvider as DashboardClientProvider_m7 } from "../../../../src/dashboard/state/client-context.js";
-import { SETTINGS_KEYBOARD_SECTION_ID as SETTINGS_KEYBOARD_SECTION_ID_m7 } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
-import { SettingsPage as SettingsPage_m7 } from "../../../../src/dashboard/surfaces/settings/settings.js";
-import assert_m8 from "node:assert/strict";
-import { act as act_m8,createElement as createElement_m8,useRef as useRef_m8,useState as useState_m8 } from "react";
-import { createRoot as createRoot_m8,type Root as Root_m8 } from "react-dom/client";
-import { afterEach as afterEach_m8,describe as describe_m8,it as it_m8 } from "vitest";
-import { useRoute as useRoute_m8,type PopstateRouteHandler as PopstateRouteHandler_m8 } from "../../../../src/dashboard/app/navigation/route-history-model.js";
-import { parseRoute as parseRoute_m8,routeToSearch as routeToSearch_m8 } from "../../../../src/dashboard/app/navigation/url-state.js";
-import { ViewNavigationProvider as ViewNavigationProvider_m8 } from "../../../../src/dashboard/app/navigation/view-navigation.js";
-import { parseViewRoute as parseViewRoute_m8,useViewState as useViewState_m8,ViewRouteSchema as ViewRouteSchema_m8 } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-
-{
-
-
-const _beforeEachFixture0 = () => {
+const stubActivityGlobals = () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 };
-const _afterEachFixture1 = () => vi.unstubAllGlobals();
 
-describe_m0('Activity drilldown records and navigation', () => {
-beforeEach_m0(_beforeEachFixture0);
-afterEach_m0(_afterEachFixture1);
+const resetExplorerDocument = () => {
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+};
 
-  it_m0('bounds and validates public Activity coordinates in the existing history schema', () => {
+describe('Activity drilldown records and navigation', () => {
+beforeEach(stubActivityGlobals);
+afterEach(() => vi.unstubAllGlobals());
+
+  it('bounds and validates public Activity coordinates in the existing history schema', () => {
     const browse = { metric: 'timed', workflow: 'sample-separations', page: 1, run: 'activity-sample-4', sort: { column: 'duration', direction: 'descending' }, query: 'Jordan' } as const;
-    assert_m0.deepEqual(parseViewRoute_m0(JSON.stringify({ activityBrowse: browse })), { activityBrowse: browse });
+    assert.deepEqual(parseViewRoute(JSON.stringify({ activityBrowse: browse })), { activityBrowse: browse });
     for (const invalid of [{ ...browse, metric: 'all' }, { ...browse, page: -1 }, { ...browse, subject: 'private draft' },
       { ...browse, sort: { column: 'status', direction: 'ascending' } }, { ...browse, sort: { column: 'name', direction: 'random' } },
-      { ...browse, sort: { column: 'duration', direction: 'ascending', subject: 'private draft' } }, { ...browse, query: 'a'.repeat(501) }]) assert_m0.equal(parseViewRoute_m0(JSON.stringify({ activityBrowse: invalid })), null);
-    const fixture = parseRoute_m0('?settings=activity&activityPreview=empty');
-    assert_m0.equal(fixture.view?.activityPreview, 'empty');
-    assert_m0.equal(parseRoute_m0(routeToSearch_m0({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityPreview, 'empty');
-    assert_m0.deepEqual(parseRoute_m0(routeToSearch_m0({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityBrowse, browse);
-    assert_m0.equal(parseRoute_m0('?settings=activity&activityPreview=missing').viewInvalid, true);
+      { ...browse, sort: { column: 'duration', direction: 'ascending', subject: 'private draft' } }, { ...browse, query: 'a'.repeat(501) }]) assert.equal(parseViewRoute(JSON.stringify({ activityBrowse: invalid })), null);
+    const fixture = parseRoute('?settings=activity&activityPreview=empty');
+    assert.equal(fixture.view?.activityPreview, 'empty');
+    assert.equal(parseRoute(routeToSearch({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityPreview, 'empty');
+    assert.deepEqual(parseRoute(routeToSearch({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityBrowse, browse);
+    assert.equal(parseRoute('?settings=activity&activityPreview=missing').viewInvalid, true);
   });
 });
-}
 
-{
-
-
-describe_m1("a cross-date search result", () => {
-  it_m1("opens its exact run in its partition rather than the current day", () => {
-    const next = routeForCrossDateSearchResult_m1(
+describe("a cross-date search result", () => {
+  it("opens its exact run in its partition rather than the current day", () => {
+    const next = routeForCrossDateSearchResult(
       {
         start: false,
         day: "2026-08-28",
@@ -100,16 +69,11 @@ describe_m1("a cross-date search result", () => {
       },
     );
 
-    assert_m1.equal(routeToSearch_m1(next), "?day=2026-08-21&run=3b8f0a1e-2c4d-4e6f-8a9b-0c1d2e3f4a5b");
+    assert.equal(routeToSearch(next), "?day=2026-08-21&run=3b8f0a1e-2c4d-4e6f-8a9b-0c1d2e3f4a5b");
   });
 });
-}
-
-{
-
 
 const BASE = { start: false } as const;
-
 
 const SEGMENT_OF = {
   settings: "none",
@@ -118,45 +82,44 @@ const SEGMENT_OF = {
   explore: "explorer",
   activity: "activity",
   none: "queue",
-} as const satisfies Record<ActiveTakeover_m2, ShellViewSelection_m2>;
+} as const satisfies Record<ActiveTakeover, ShellViewSelection>;
 
-describe_m2("the Top Bar switcher's pressed segment", () => {
-  it_m2("presses nothing for every takeover the switcher does not name", () => {
+describe("the Top Bar switcher's pressed segment", () => {
+  it("presses nothing for every takeover the switcher does not name", () => {
     for (const [route, takeover] of [
       [{ ...BASE, settings: "storage" }, "settings"],
       [{ ...BASE, intake: "e1f2a3b4-0000-4000-8000-000000000001" }, "intake"],
     ] as const) {
-      assert_m2.equal(activeTakeover_m2(route), takeover);
-      assert_m2.equal(shellViewOf_m2(activeTakeover_m2(route)), "none", `${takeover} must press no segment`);
+      assert.equal(activeTakeover(route), takeover);
+      assert.equal(shellViewOf(activeTakeover(route)), "none", `${takeover} must press no segment`);
     }
   });
 
-  it_m2("presses the segment that owns the main region for the three it does name", () => {
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, archive: "index" })), "none", "the retired Archive notice has no switcher segment");
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, explore: "separations" })), "explorer");
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, activity: "" })), "activity");
+  it("presses the segment that owns the main region for the three it does name", () => {
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, archive: "index" })), "none", "the retired Archive notice has no switcher segment");
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, explore: "separations" })), "explorer");
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, activity: "" })), "activity");
   });
 
-  it_m2("presses Dashboard only when no takeover owns the main region", () => {
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, day: "2026-08-27" })), "queue");
+  it("presses Dashboard only when no takeover owns the main region", () => {
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, day: "2026-08-27" })), "queue");
   });
 
-  it_m2("follows the route's own precedence rather than a second copy of it", () => {
+  it("follows the route's own precedence rather than a second copy of it", () => {
 
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, settings: "", archive: "index" })), "none");
-    assert_m2.equal(shellViewOf_m2(activeTakeover_m2({ ...BASE, archive: "index", explore: "separations" })), "none");
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, settings: "", archive: "index" })), "none");
+    assert.equal(shellViewOf(activeTakeover({ ...BASE, archive: "index", explore: "separations" })), "none");
   });
 
-
-  it_m2("presses the segment its arm names, for every takeover in the union", () => {
+  it("presses the segment its arm names, for every takeover in the union", () => {
     for (const [takeover, segment] of Object.entries(SEGMENT_OF) as readonly (readonly [
-      ActiveTakeover_m2,
-      ShellViewSelection_m2,
+      ActiveTakeover,
+      ShellViewSelection,
     ])[]) {
-      assert_m2.equal(shellViewOf_m2(takeover), segment, `shellViewOf(${takeover}) pressed the wrong segment`);
+      assert.equal(shellViewOf(takeover), segment, `shellViewOf(${takeover}) pressed the wrong segment`);
       if (segment !== "none") {
-        assert_m2.ok(
-          SHELL_VIEWS_m2.includes(segment),
+        assert.ok(
+          SHELL_VIEWS.includes(segment),
           `${takeover} names ${segment}, which the switcher draws no button for`,
         );
       }
@@ -164,168 +127,135 @@ describe_m2("the Top Bar switcher's pressed segment", () => {
   });
 });
 
-}
-
-{
-
-
-
-describe_m3("the explorer and catalog route keys", () => {
-  it_m3("round-trips both keys through the query string", () => {
-    const route = parseRoute_m3(
+describe("the explorer and catalog route keys", () => {
+  it("round-trips both keys through the query string", () => {
+    const route = parseRoute(
       "?day=2026-08-09&explore=person-lookup&settings=ui-catalog&catalog=kuali%20save",
     );
-    assert_m3.equal(route.explore, "person-lookup");
-    assert_m3.equal(
-      routeToSearch_m3(route),
+    assert.equal(route.explore, "person-lookup");
+    assert.equal(
+      routeToSearch(route),
       "?day=2026-08-09&explore=person-lookup&catalog=kuali+save&settings=ui-catalog",
     );
   });
 
-  it_m3("does not read the retired ?archive= address", () => {
+  it("does not read the retired ?archive= address", () => {
     for (const search of ["?archive=", "?archive=index&archiveView=versions", "?archive=&archiveDashboard=2.0&archiveWorkflow=person-lookup&archiveBrowse=%7B"]) {
-      const route = parseRoute_m3(search);
-      assert_m3.deepEqual(route, { start: false });
-      assert_m3.equal(activeTakeover_m3(route), "none");
+      const route = parseRoute(search);
+      assert.deepEqual(route, { start: false });
+      assert.equal(activeTakeover(route), "none");
     }
   });
 
-  it_m3("drops an empty explore value, because a workflow id is never blank", () => {
-    assert_m3.equal(parseRoute_m3("?explore=").explore, undefined);
-    assert_m3.equal(activeTakeover_m3(parseRoute_m3("?explore=")), "none");
+  it("drops an empty explore value, because a workflow id is never blank", () => {
+    assert.equal(parseRoute("?explore=").explore, undefined);
+    assert.equal(activeTakeover(parseRoute("?explore=")), "none");
   });
 
-  it_m3("resolves ONE takeover when a link carries several", () => {
-    assert_m3.equal(activeTakeover_m3(parseRoute_m3("?intake=abc&explore=x&settings=ui-catalog")), "settings");
-    assert_m3.equal(activeTakeover_m3(parseRoute_m3("?intake=abc&explore=x")), "intake");
-    assert_m3.equal(activeTakeover_m3(parseRoute_m3("?explore=x&catalog=y")), "explore");
-    assert_m3.equal(activeTakeover_m3(parseRoute_m3("?day=2026-08-09")), "none");
-  });
-});
-
-}
-
-{
-
-
-describe_m4("approved Explorer presentation", () => {
-afterEach_m4(_afterEachFixture0);
-
-  it_m4("uses the canonical Explorer route and ignores the retired preview switch", () => {
-    const route = parseRoute_m4("?explore=fixture");
-    assert_m4.deepEqual(parseRoute_m4(routeToSearch_m4(route)), route);
-    assert_m4.equal(routeWithoutTakeovers_m4(route).explore, undefined);
-    assert_m4.deepEqual(parseRoute_m4("?explore=fixture&explorerPreview=1"), route);
-    assert_m4.deepEqual(parseRoute_m4("?explore=fixture&explorerPreview=invalid"), route);
-    assert_m4.equal(parseRoute_m4("?explorerPreview=1").explore, undefined);
-    assert_m4.doesNotMatch(routeToSearch_m4(route), /explorerPreview/);
+  it("resolves ONE takeover when a link carries several", () => {
+    assert.equal(activeTakeover(parseRoute("?intake=abc&explore=x&settings=ui-catalog")), "settings");
+    assert.equal(activeTakeover(parseRoute("?intake=abc&explore=x")), "intake");
+    assert.equal(activeTakeover(parseRoute("?explore=x&catalog=y")), "explore");
+    assert.equal(activeTakeover(parseRoute("?day=2026-08-09")), "none");
   });
 });
 
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-let mounted: Root_m4 | undefined;
-const _afterEachFixture0 = async () => {
-  if (mounted) await act_m4(async () => mounted?.unmount());
-  mounted = undefined;
-  document.body.replaceChildren();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-};
-}
+describe("approved Explorer presentation", () => {
+afterEach(resetExplorerDocument);
 
-{
-
-
-describe_m5("Settings field search", () => {
-
-  it_m5("keeps exact targets subordinate to Settings in links, reloads and exits", () => {
-    const route = parseRoute_m5("?settings=performance&settingsTarget=ocr.backoffBaseMs");
-    assert_m5.equal(route.settingsTarget, "ocr.backoffBaseMs");
-    assert_m5.equal(routeToSearch_m5(route), "?settings=performance&settingsTarget=ocr.backoffBaseMs");
-    assert_m5.equal(parseRoute_m5("?settingsTarget=ocr.backoffBaseMs").settingsTarget, undefined);
-    assert_m5.equal(routeWithoutTakeovers_m5(route).settingsTarget, undefined);
-    assert_m5.equal(parseRoute_m5(`?settings=general&settingsTarget=${"a".repeat(201)}`).settingsTarget, undefined);
-    assert_m5.ok(!routeToSearch_m5({ start: false, settingsTarget: "ocr.backoffBaseMs" }).includes("settingsTarget"));
-  });
-
-  it_m5("marks Settings opened from a Run dialog Fix only while that dialog is open", () => {
-    const route = parseRoute_m5("?start=1&settings=account&settingsFrom=run");
-    assert_m5.equal(route.settingsFrom, "run");
-    assert_m5.equal(routeToSearch_m5(route), "?start=1&settings=account&settingsFrom=run");
-    assert_m5.equal(parseRoute_m5("?settings=account&settingsFrom=run").settingsFrom, undefined);
-    assert_m5.equal(parseRoute_m5("?start=1&settings=account&settingsFrom=other").settingsFrom, undefined);
-    assert_m5.equal(routeWithoutTakeovers_m5(route).settingsFrom, undefined);
-    assert_m5.equal(routeWithoutTakeovers_m5(route).start, true, "leaving Settings returns to the open dialog");
+  it("uses the canonical Explorer route and ignores the retired preview switch", () => {
+    const route = parseRoute("?explore=fixture");
+    assert.deepEqual(parseRoute(routeToSearch(route)), route);
+    assert.equal(routeWithoutTakeovers(route).explore, undefined);
+    assert.deepEqual(parseRoute("?explore=fixture&explorerPreview=1"), route);
+    assert.deepEqual(parseRoute("?explore=fixture&explorerPreview=invalid"), route);
+    assert.equal(parseRoute("?explorerPreview=1").explore, undefined);
+    assert.doesNotMatch(routeToSearch(route), /explorerPreview/);
   });
 });
-}
 
-{
+describe("Settings field search", () => {
 
+  it("keeps exact targets subordinate to Settings in links, reloads and exits", () => {
+    const route = parseRoute("?settings=performance&settingsTarget=ocr.backoffBaseMs");
+    assert.equal(route.settingsTarget, "ocr.backoffBaseMs");
+    assert.equal(routeToSearch(route), "?settings=performance&settingsTarget=ocr.backoffBaseMs");
+    assert.equal(parseRoute("?settingsTarget=ocr.backoffBaseMs").settingsTarget, undefined);
+    assert.equal(routeWithoutTakeovers(route).settingsTarget, undefined);
+    assert.equal(parseRoute(`?settings=general&settingsTarget=${"a".repeat(201)}`).settingsTarget, undefined);
+    assert.ok(!routeToSearch({ start: false, settingsTarget: "ocr.backoffBaseMs" }).includes("settingsTarget"));
+  });
 
-it_m6("drops a run section the panel does not know", () => {
-  assert_m6.equal(parseRoute_m6("?run=exact-run&section=nonsense").section, undefined);
-  assert_m6.equal(parseRoute_m6("?run=exact-run&section=review").section, "review");
+  it("marks Settings opened from a Run dialog Fix only while that dialog is open", () => {
+    const route = parseRoute("?start=1&settings=account&settingsFrom=run");
+    assert.equal(route.settingsFrom, "run");
+    assert.equal(routeToSearch(route), "?start=1&settings=account&settingsFrom=run");
+    assert.equal(parseRoute("?settings=account&settingsFrom=run").settingsFrom, undefined);
+    assert.equal(parseRoute("?start=1&settings=account&settingsFrom=other").settingsFrom, undefined);
+    assert.equal(routeWithoutTakeovers(route).settingsFrom, undefined);
+    assert.equal(routeWithoutTakeovers(route).start, true, "leaving Settings returns to the open dialog");
+  });
 });
 
-it_m6("preserves raw invalid identities, refuses future links and accepts leap/empty historical dates", () => {
+it("drops a run section the panel does not know", () => {
+  assert.equal(parseRoute("?run=exact-run&section=nonsense").section, undefined);
+  assert.equal(parseRoute("?run=exact-run&section=review").section, "review");
+});
+
+it("preserves raw invalid identities, refuses future links and accepts leap/empty historical dates", () => {
   for (const requested of ["2026-02-30", "2025-02-29", "tomorrow", ""]) {
-    const route = parseRoute_m6(`?day=${requested}&run=exact-run&section=receipt`);
-    assert_m6.equal(route.day, requested);
-    assert_m6.equal(route.run, "exact-run");
-    assert_m6.equal(resolveDateSelection_m6(route.day, "2026-09-18").state, "invalid");
-    assert_m6.equal(parseRoute_m6(routeToSearch_m6(route)).day, requested);
-    assert_m6.deepEqual(routeForDay_m6(route, undefined), { day: undefined, run: undefined, section: undefined, start: false });
+    const route = parseRoute(`?day=${requested}&run=exact-run&section=receipt`);
+    assert.equal(route.day, requested);
+    assert.equal(route.run, "exact-run");
+    assert.equal(resolveDateSelection(route.day, "2026-09-18").state, "invalid");
+    assert.equal(parseRoute(routeToSearch(route)).day, requested);
+    assert.deepEqual(routeForDay(route, undefined), { day: undefined, run: undefined, section: undefined, start: false });
   }
-  assert_m6.deepEqual(resolveDateSelection_m6("2026-09-19", "2026-09-18"), { state: "invalid", requested: "2026-09-19", reason: "future" });
+  assert.deepEqual(resolveDateSelection("2026-09-19", "2026-09-18"), { state: "invalid", requested: "2026-09-19", reason: "future" });
   for (const day of ["2024-02-29", "2025-12-31", "2026-01-01"]) {
-    assert_m6.deepEqual(resolveDateSelection_m6(day, "2026-09-18"), { state: "valid", day, followToday: false });
+    assert.deepEqual(resolveDateSelection(day, "2026-09-18"), { state: "valid", day, followToday: false });
   }
-  const route = parseRoute_m6("?day=2024-02-29&run=a");
-  assert_m6.equal(routeForDay_m6(route, "2024-02-29"), route);
-  assert_m6.equal(routeAdvancesHistory_m6(route, routeToSearch_m6(route)), false);
+  const route = parseRoute("?day=2024-02-29&run=a");
+  assert.equal(routeForDay(route, "2024-02-29"), route);
+  assert.equal(routeAdvancesHistory(route, routeToSearch(route)), false);
 });
 
-it_m6("opens today's queue after a start, clearing an older run and takeover", () => {
-  const route = parseRoute_m6("?day=2026-09-28&run=older-run&section=logs&start=1");
-  const next = routeForStartedRun_m6(route);
-  assert_m6.equal(next.day, undefined);
-  assert_m6.equal(next.run, undefined);
-  assert_m6.equal(next.section, undefined);
-  assert_m6.equal(next.archive, undefined);
-  assert_m6.equal(next.start, true);
+it("opens today's queue after a start, clearing an older run and takeover", () => {
+  const route = parseRoute("?day=2026-09-28&run=older-run&section=logs&start=1");
+  const next = routeForStartedRun(route);
+  assert.equal(next.day, undefined);
+  assert.equal(next.run, undefined);
+  assert.equal(next.section, undefined);
+  assert.equal(next.archive, undefined);
+  assert.equal(next.start, true);
 });
-}
 
-{
+const STATIC_SETTINGS_CLIENT = {} as DashboardClient;
 
-
-const STATIC_SETTINGS_CLIENT = {} as DashboardClient_m7;
-
-describe_m7("the settings route", () => {
-  it_m7("carries an EMPTY value, because that is the page's first section", () => {
-    const route = parseRoute_m7("?settings=");
-    assert_m7.equal(route.settings, "");
-    assert_m7.equal(activeTakeover_m7(route), "settings");
-    assert_m7.equal(routeToSearch_m7(route), "?settings=");
+describe("the settings route", () => {
+  it("carries an EMPTY value, because that is the page's first section", () => {
+    const route = parseRoute("?settings=");
+    assert.equal(route.settings, "");
+    assert.equal(activeTakeover(route), "settings");
+    assert.equal(routeToSearch(route), "?settings=");
   });
 
-  it_m7("carries a named section both ways", () => {
-    const route = parseRoute_m7("?settings=keyboard");
-    assert_m7.equal(route.settings, SETTINGS_KEYBOARD_SECTION_ID_m7);
-    assert_m7.equal(routeToSearch_m7(route), "?settings=keyboard");
+  it("carries a named section both ways", () => {
+    const route = parseRoute("?settings=keyboard");
+    assert.equal(route.settings, SETTINGS_KEYBOARD_SECTION_ID);
+    assert.equal(routeToSearch(route), "?settings=keyboard");
   });
 
-  it_m7("is absent when the key is absent, and then owns nothing", () => {
-    const route = parseRoute_m7("?day=2026-08-26");
-    assert_m7.equal(route.settings, undefined);
-    assert_m7.equal(activeTakeover_m7(route), "none");
-    assert_m7.equal(routeToSearch_m7(route), "?day=2026-08-26");
+  it("is absent when the key is absent, and then owns nothing", () => {
+    const route = parseRoute("?day=2026-08-26");
+    assert.equal(route.settings, undefined);
+    assert.equal(activeTakeover(route), "none");
+    assert.equal(routeToSearch(route), "?day=2026-08-26");
   });
 
-  it_m7("OUTRANKS every other takeover key", () => {
+  it("OUTRANKS every other takeover key", () => {
 
-    const layered: AppRouteState_m7 = {
+    const layered: AppRouteState = {
       start: false,
       settings: "",
       intake: "e1f2a3b4-0000-4000-8000-000000000001",
@@ -334,14 +264,14 @@ describe_m7("the settings route", () => {
       explore: "person-lookup",
       catalog: "",
     };
-    assert_m7.equal(activeTakeover_m7(layered), "settings");
+    assert.equal(activeTakeover(layered), "settings");
     const { settings: _dropped, ...withoutSettings } = layered;
-    assert_m7.equal(activeTakeover_m7(withoutSettings), "intake");
+    assert.equal(activeTakeover(withoutSettings), "intake");
   });
 });
 
-describe_m7("history push on re-press (unit F4b finding 2)", () => {
-  const base: AppRouteState_m7 = {
+describe("history push on re-press (unit F4b finding 2)", () => {
+  const base: AppRouteState = {
     start: false,
     settings: "",
     intake: undefined,
@@ -351,128 +281,47 @@ describe_m7("history push on re-press (unit F4b finding 2)", () => {
     catalog: undefined,
   };
 
-  it_m7("does NOT advance history when the next route serialises to the current search", () => {
+  it("does NOT advance history when the next route serialises to the current search", () => {
 
-    assert_m7.equal(routeAdvancesHistory_m7(base, routeToSearch_m7(base)), false);
+    assert.equal(routeAdvancesHistory(base, routeToSearch(base)), false);
   });
 
-  it_m7("DOES advance history when the next route is a different place", () => {
-    const toKeyboard: AppRouteState_m7 = { ...base, settings: SETTINGS_KEYBOARD_SECTION_ID_m7 };
-    assert_m7.equal(routeAdvancesHistory_m7(toKeyboard, routeToSearch_m7(base)), true);
+  it("DOES advance history when the next route is a different place", () => {
+    const toKeyboard: AppRouteState = { ...base, settings: SETTINGS_KEYBOARD_SECTION_ID };
+    assert.equal(routeAdvancesHistory(toKeyboard, routeToSearch(base)), true);
   });
 
-  it_m7("advances on the very first navigation, from an unrelated current search", () => {
-    assert_m7.equal(routeAdvancesHistory_m7(base, "?day=2026-08-26"), true);
+  it("advances on the very first navigation, from an unrelated current search", () => {
+    assert.equal(routeAdvancesHistory(base, "?day=2026-08-26"), true);
   });
 });
 
-describe_m7("the settings nav renders real navigation, not buttons (unit F4b finding 4)", () => {
-  const markup = renderToStaticMarkup_m7(createElement_m7(DashboardClientProvider_m7, {
+describe("the settings nav renders real navigation, not buttons (unit F4b finding 4)", () => {
+  const markup = renderToStaticMarkup(createElement(DashboardClientProvider, {
     client: STATIC_SETTINGS_CLIENT,
-    children: createElement_m7(SettingsPage_m7, { profileName: "Synthetic Operator", onClose: () => undefined,
+    children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
 
-    section: SETTINGS_KEYBOARD_SECTION_ID_m7,
+    section: SETTINGS_KEYBOARD_SECTION_ID,
     actorId: "local-operator",
     descriptorFingerprint: "a".repeat(64),
     onSection: () => undefined,
     }),
   }));
 
-  it_m7("renders no plain <button> for a nav entry any more", () => {
-    assert_m7.ok(!/<button[^>]*aria-current/u.test(markup), markup);
+  it("renders no plain <button> for a nav entry any more", () => {
+    assert.ok(!/<button[^>]*aria-current/u.test(markup), markup);
   });
 });
-}
 
-{
-
-
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-let root: Root_m8 | undefined;
-const _afterEachFixture0 = async () => { await act_m8(async () => root?.unmount()); root = undefined; document.body.innerHTML = ""; vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); };
-function Controls() {
-  const [tab, setTab] = useViewState_m8("spreadsheetTab", "registered");
-  const [stage, setStage] = useViewState_m8("launchStage", "Input");
-  const [query, setQuery] = useViewState_m8("searchQuery", "", "replace");
-  const [draft, setDraft] = useState_m8("private employee draft");
-  return createElement_m8("div", null,
-    createElement_m8("output", null, `${tab}/${stage}/${query}/${draft}`),
-    createElement_m8("button", { onClick: () => { setTab("types"); setStage("Start"); } }, "Next"),
-    createElement_m8("button", { onClick: () => setQuery("exact run") }, "Find"),
-    createElement_m8("button", { onClick: () => setDraft("edited private draft") }, "Edit"));
-}
-async function mount() {
-  function Harness() {
-    const handler = useRef_m8<PopstateRouteHandler_m8 | undefined>(undefined);
-    const [route, setRoute] = useRoute_m8(handler);
-    return createElement_m8(ViewNavigationProvider_m8, { route, setRoute, children: createElement_m8(Controls) });
-  }
-  const host = document.createElement("div"); document.body.append(host); root = createRoot_m8(host);
-  await act_m8(async () => root?.render(createElement_m8(Harness)));
-}
-async function click(label: string) { const button = [...document.querySelectorAll("button")].find(node => node.textContent === label); assert_m8.ok(button); await act_m8(async () => button.click()); }
-async function move(method: "back" | "forward") {
-  await act_m8(async () => { const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true })); window.history[method](); await popped; });
-}
-describe_m8("view navigation", () => {
-afterEach_m8(_afterEachFixture0);
-
-  const retiredView = {
-    bumpScope: "dashboard",
-    bumpSelection: ["workflow"],
-    bumpReview: "review",
-    preflightScope: "workflow",
-    capabilitiesQuery: "search",
-  };
-  it_m8("omits retired coordinates when writing dashboard links", () => {
-    const search = routeToSearch_m8({ start: false, view: { ...retiredView, spreadsheetTab: "types" } });
-    assert_m8.equal(new URLSearchParams(search).get("view"), '{"spreadsheetTab":"types"}');
-  });
-  it_m8("opens saved dashboard links after stripping retired coordinates", () => {
-    const savedLink = (view: object) => `?settings=spreadsheets&${new URLSearchParams({ view: JSON.stringify(view) })}`;
-    assert_m8.deepEqual(parseRoute_m8(savedLink({ ...retiredView, spreadsheetTab: "types" })), {
-      start: false, settings: "spreadsheets", view: { spreadsheetTab: "types" },
-    });
-    assert_m8.equal(routeToSearch_m8(parseRoute_m8(savedLink(retiredView))), "?settings=spreadsheets");
-    assert_m8.equal(parseRoute_m8(savedLink({ ...retiredView, spreadsheetTab: "unknown" })).viewInvalid, true);
-    assert_m8.equal(parseRoute_m8(savedLink({ ...retiredView, unknown: true })).viewInvalid, true);
-  });
-
-  it_m8("round-trips only bounded navigation metadata and refuses corrupt/private payloads", () => {
-    const route = { start: true, settings: "spreadsheets", view: ViewRouteSchema_m8.parse({ spreadsheetTab: "types", launchStage: "Start", search: true, reviewPages: { "record-1": 1 }, launchRerun: { runId: "00000000-0000-4000-8000-000000000001", expectedVersion: 1 }, queueOpen: ["batch-1"] }) };
-    assert_m8.deepEqual(parseRoute_m8(routeToSearch_m8(route)), route);
-    for (const raw of ['{"draft":"secret"}', '{"launchStage":"Unknown"}', '{"spreadsheetPage":-1}', "{", "x".repeat(16001)]) assert_m8.equal(parseViewRoute_m8(raw), null);
-    assert_m8.equal(parseRoute_m8("?view=%7B").viewInvalid, true);
-    assert_m8.deepEqual(parseViewRoute_m8(null), {});
-  });
-  it_m8("batches one gesture into one history entry, restores views, and retains private edits", async () => {
-    await mount(); const push = vi.spyOn(window.history, "pushState");
-    await click("Next"); assert_m8.equal(push.mock.calls.length, 1);
-    assert_m8.match(document.querySelector("output")?.textContent ?? "", /types\/Start/);
-    await click("Edit"); assert_m8.doesNotMatch(location.search, /private|employee|draft/);
-    await move("back"); assert_m8.match(document.querySelector("output")?.textContent ?? "", /registered\/Input\/\/edited private draft/);
-    await move("forward"); assert_m8.match(document.querySelector("output")?.textContent ?? "", /types\/Start\/\/edited private draft/);
-    assert_m8.equal(push.mock.calls.length, 1, "traversal must not create another entry");
-  });
-  it_m8("replaces typed search state without adding a character-by-character history trail", async () => {
-    await mount(); await click("Next"); const push = vi.spyOn(window.history, "pushState");
-    await click("Find"); assert_m8.equal(push.mock.calls.length, 0);
-    assert_m8.equal(parseRoute_m8(location.search).view?.searchQuery, "exact run");
-    await move("back"); assert_m8.match(document.querySelector("output")?.textContent ?? "", /registered\/Input\/\//);
-  });
-
-});
-}
-
-it_m0("round trips HUB onboarding and mock setup through the one URL owner", () => {
+it("round trips HUB onboarding and mock setup through the one URL owner", () => {
   for (const onboarding of ["login", "signup", "duo", "ready"] as const) {
     const route = { start: false, onboarding };
-    assert_m0.deepEqual(parseRoute_m0(routeToSearch_m0(route)), route);
+    assert.deepEqual(parseRoute(routeToSearch(route)), route);
   }
   for (const onboardingSetup of ["fast", "duo"] as const) {
     const route = { start: false, onboardingSetup };
-    assert_m0.deepEqual(parseRoute_m0(routeToSearch_m0(route)), route);
+    assert.deepEqual(parseRoute(routeToSearch(route)), route);
   }
-  assert_m0.equal(parseRoute_m0("?onboarding=unknown").viewInvalid, true);
-  assert_m0.equal(parseRoute_m0("?onboardingSetup=unknown").viewInvalid, true);
+  assert.equal(parseRoute("?onboarding=unknown").viewInvalid, true);
+  assert.equal(parseRoute("?onboardingSetup=unknown").viewInvalid, true);
 });

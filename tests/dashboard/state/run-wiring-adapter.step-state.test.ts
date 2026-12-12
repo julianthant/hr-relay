@@ -16,13 +16,13 @@ const TRACE = row.traceId;
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const native = (order: number, nodeId: string) => NativeRunEventWireSchema.parse({ eventId: id(order), order, runId: RUN, attempt: 1, traceId: TRACE, nodeId, spanPath: `${TRACE}/${nodeId}#1` });
 const logs = NotePageSchema.parse({ runId: RUN, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
-const event = (order: number, nodeId: string, label: string, state: "done" | "failed", at: string) =>
+const event = ({ order, nodeId, label, state, at }: { order: number; nodeId: string; label: string; state: "done" | "failed"; at: string }) =>
   ({ native: native(order, nodeId), categoryKey: "crm", noteId: id(100 + order), sequence: order, at, label, state, notRun: { state: "absent", reason: "ran" } });
 const detail = () => RunDetailWireSchema.parse({ runId: RUN, rowRevision: row.rowRevision, panelKind: "run",
   header: { runId: RUN, workflowId: row.workflowId, traceId: TRACE, title: row.title, status: "queued", attempt: row.attempt },
   timeline: { steps: [{ key: "crm", label: "Read hire data", state: "failed", system: "crm", members: [
     { nodeId: "a", categoryKey: "crm", label: "Read record", state: "done" }, { nodeId: "b", categoryKey: "crm", label: "Read dates", state: "failed" }] }],
-    events: [event(1, "a", "Read record", "done", "2026-08-03T10:58:00.000Z"), event(2, "b", "Read dates", "failed", "2026-08-03T10:58:20.000Z")] },
+    events: [event({ order: 1, nodeId: "a", label: "Read record", state: "done", at: "2026-08-03T10:58:00.000Z" }), event({ order: 2, nodeId: "b", label: "Read dates", state: "failed", at: "2026-08-03T10:58:20.000Z" })] },
   gate: { state: "absent", reason: "no gate" }, outcome: { state: "absent", reason: "not complete" }, decision: projectDecision("paused", []),
   pausedAt: "2026-08-03T10:58:40.000Z",
   context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, captures: { state: "absent", reason: "not-captured" }, availableSections: ["logs"] });

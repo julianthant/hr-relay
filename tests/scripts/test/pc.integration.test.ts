@@ -60,6 +60,7 @@ function realVitest(root: string, sources: Readonly<Record<string, string>>): Pc
     if (program !== process.execPath) return 0;
     const child = spawnSync(program, args, { cwd: root, env, encoding: "utf8" });
     if (child.status === null) throw child.error ?? new Error(`Vitest stopped by ${child.signal}`);
+    if (args[3] === "--vitest-report" && !existsSync(args[4])) throw new Error(`Missing Vitest report: ${child.stderr}`);
     return child.status;
   };
 }
@@ -136,6 +137,27 @@ describe("full-suite run command", () => {
     const f = fixture(() => files);
     await expect(runPc(["--sha", f.sha, "--files", green], f.host)).resolves.toBe(2);
     expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("refuses confirmation when a passing file contains a skipped callback", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stderr.mock.calls.join("")).toContain("parked: skipped");
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("confirms only the exact file and keeps the beforeEach error from #2777 7c32fb9c38", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, {
+      [green]: 'beforeEach(() => { throw new Error("setup stopped"); }); it("proof", () => { throw new Error("callback red"); });',
+      [green + ".extra.test.ts"]: 'it("unselected", () => {});',
+    });
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(1);
+    const { files } = f.read();
+    expect(files).toMatchObject([{ path: green, status: "fail" }]);
+    expect(files[0].error).toContain("setup stopped");
   });
 
   it("reports the original error from a real nested Vitest hook failure", async () => {

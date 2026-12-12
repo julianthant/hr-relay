@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { benchGit, startBenchRuntime } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -58,10 +58,9 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
 }
 
 async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
-  const [{ rebuildRuntimeIsolation }, { composeDashboardRuntime }, { composeProfileRuntime },
+  const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
     { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
-    import("../../src/backend/app/composition/dashboard/compose.js"),
     import("../../src/backend/app/composition/profile-runtime.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
@@ -83,9 +82,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
           }).length > 0);
         if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
         const unexpectedWorker = new AbortController();
-        const runtime = await composeDashboardRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
+        const runtime = await startBenchRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
           profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
-          backendPortOverride: 0, frontendPortOverride: 0, workerProcess: { spawn() {
+          workerProcess: { spawn() {
             const error = new Error("run-detail-bench-workflow-start-refused");
             unexpectedWorker.abort(error);
             throw error;
@@ -100,7 +99,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             results.push({ routes, panelMs });
           }
           unexpectedWorker.signal.throwIfAborted();
-          return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }
       } finally { await owner.logout.close(); }
