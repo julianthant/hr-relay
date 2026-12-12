@@ -90,7 +90,7 @@ it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previ
         children: createElement(ToastProvider, { children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID,
           children: createElement(RunStartDialog, { open: route.start === true, onOpenChange() {},
             catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
-            panelWorkflowId: h.WORKFLOWS[0].workflowId, actorId: h.ACTOR_ID, onOpenIntake() {} }) }) }) }) });
+            panelWorkflowId: h.WORKFLOWS[0].workflowId, actorId: h.ACTOR_ID }) }) }) }) });
   }
   await act(async () => root.render(createElement(Harness)));
   if (path !== "restored route") await act(async () => openOnboarding());

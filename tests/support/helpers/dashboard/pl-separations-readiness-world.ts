@@ -75,8 +75,8 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
           children: createElement(RunStartDialog, { open: true, onOpenChange: next => closed.push(next),
             catalog: buildWorkflowCatalog([h.workflow], { [h.descriptor.id]: "served" }),
             panelWorkflowId: h.descriptor.id, actorId: "local-operator",
-            ...(source === undefined ? {} : { rerunSource: { runId: source.envelope.runId, expectedVersion: source.version } }),
-            onApplied: workflowId => applied.push(workflowId), onOpenIntake: () => assert.fail("typed launch cannot hand off to Intake") }) }) }) }) })));
+            ...(source === undefined ? {} : { rerun: { source: { runId: source.envelope.runId, expectedVersion: source.version } } }),
+            onApplied: workflowId => applied.push(workflowId) }) }) }) }) })));
     return { applied, closed };
   }
 

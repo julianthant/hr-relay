@@ -24,7 +24,6 @@ import type { PreflightReadinessWire } from "../../../../src/models/preflight/pr
 import { FIXTURE_BOOTSTRAP } from "./mock-world/fixture-day.js";
 
 export function createRunStartDialogHarness() {
-  // jsdom lacks overlay measurement APIs; these stubs supply capabilities without asserting geometry.
   class MeasurementFreeResizeObserver {
     observe(): void {}
     unobserve(): void {}
@@ -129,7 +128,6 @@ export function createRunStartDialogHarness() {
     message: "The start plan was built against version 4.",
   });
 
-  /** One served readiness report: every named check with its verdict; a failed or warned check carries its summary. */
   type ServedCheck = Readonly<{ check: string; status: "pass" | "warning" | "fail"; summary?: string }>;
   function readiness(checks: readonly ServedCheck[]): PreflightReadinessWire {
     const results = checks.map(({ check, status, summary }) => status === "pass" ? { status, check, summary: summary ?? `${check} is ready` }
@@ -203,7 +201,6 @@ export function createRunStartDialogHarness() {
 
   let mounted: Root | undefined;
 
-  // Flush one settlement microtask inside act so React reports no out-of-scope state update.
   async function settle(): Promise<void> {
     await act(async () => {
       await Promise.resolve();
@@ -243,7 +240,6 @@ export function createRunStartDialogHarness() {
     readonly stage: () => string;
     readonly text: () => string;
     readonly press: (name: string) => Promise<void>;
-    /** Draws the same dialog again with other props, as the shell does while Settings is open over it. */
     readonly rerender: (extra: Partial<ComponentProps<typeof RunStartDialog>>) => Promise<void>;
     readonly type: (next: string) => Promise<void>;
     readonly enter: (options?: { shift?: boolean; on?: Element }) => Promise<boolean>;
@@ -269,7 +265,6 @@ export function createRunStartDialogHarness() {
     return (button.textContent ?? "").trim();
   }
 
-  // Use the native value setter to bypass React tracking before dispatching input.
   function typeInto(node: HTMLTextAreaElement | HTMLSelectElement | HTMLInputElement, next: string): void {
     const prototype = node instanceof HTMLSelectElement
       ? HTMLSelectElement.prototype
@@ -308,12 +303,8 @@ export function createRunStartDialogHarness() {
         catalog,
         panelWorkflowId: catalogue.panelWorkflowId,
         actorId: ACTOR_ID,
-        rerunSource: catalogue.rerunSource,
-        rerunInOneClick: catalogue.rerunInOneClick,
+        rerun: catalogue.rerunSource === undefined ? undefined : { source: catalogue.rerunSource, oneClick: catalogue.rerunInOneClick },
         onApplied,
-        onOpenIntake: (workflowId: string, intakeSessionId: string) => {
-          intakeHandoffs.push({ workflowId, intakeSessionId });
-        },
         ...extra,
       }) }),
     }) }));
@@ -339,7 +330,6 @@ export function createRunStartDialogHarness() {
 
     const switchNamed = (name: string): HTMLInputElement | undefined => [...document.body.querySelectorAll<HTMLInputElement>('[role="switch"], [role="checkbox"]')]
       .find(node => [name, `Include ${name}`, `${name} (required)`].includes(node.closest("label")?.querySelector(".ds-switch-copy > span")?.textContent ?? "") || node.getAttribute("aria-label") === name);
-    /** Start is the last stage and holds the Start button; a press of Start from an earlier stage goes there first and waits for the checks. */
     const press = async (name: string): Promise<void> => {
       if (/^(Start|Create rerun)/u.test(name) && !buttons().some(button => buttonName(button) === name)) {
         for (let guard = 0; guard < 6 && stage() !== "Start"; guard += 1) {
@@ -363,7 +353,6 @@ export function createRunStartDialogHarness() {
           + `[${buttons().map((button) => JSON.stringify(buttonName(button))).join(", ")}]`,
         );
       }
-      // jsdom click does not move focus; focus the control before testing its handoff.
       only.focus();
       await act(async () => {
         only.click();
@@ -398,7 +387,6 @@ export function createRunStartDialogHarness() {
     const choosePriority = (value: string) => chooseSwitch("Priority", value === "interactive");
     const chooseBrowserMode = (value: string) => chooseRadio("Browser mode", value);
 
-    // jsdom has no DataTransfer; install FileList on the Dropzone input.
     const drop = async (file: File): Promise<void> => {
       const input = document.body.querySelector('input[type="file"]');
       if (!(input instanceof HTMLInputElement)) {
@@ -437,8 +425,6 @@ export function createRunStartDialogHarness() {
       }
       await act(async () => {
         typeInto(control, next);
-        // React maps `onBlur` onto the BUBBLING `focusout`; a non-bubbling
-
         control.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
       });
     };
@@ -468,7 +454,6 @@ export function createRunStartDialogHarness() {
     };
   }
 
-  /** Chooses a spreadsheet from References and optionally changes its worksheet selection. */
   async function chooseWorksheets(worksheets: readonly string[]): Promise<void> {
     const trigger = buttons().find(button => /worksheets?, /u.test(button.getAttribute("aria-label") ?? ""));
     if (trigger === undefined) throw new Error("the reference row draws no worksheet menu");
@@ -500,7 +485,6 @@ export function createRunStartDialogHarness() {
     if (worksheet !== undefined) await chooseWorksheets([worksheet]);
   }
 
-  // Compare presence as a boolean; formatting a jsdom node can exhaust the assertion budget.
   function planIsDrawn(): boolean {
     return document.body.querySelector("#run-start-plan") !== null;
   }

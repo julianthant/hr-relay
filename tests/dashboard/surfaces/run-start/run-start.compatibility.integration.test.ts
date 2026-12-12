@@ -86,7 +86,7 @@ describe("closing Start run", () => {
         const launch = useRunLaunch(false, "main");
         return createElement(RunStartDialog, { open: launch.open, onOpenChange: launch.setOpen,
           catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
-          panelWorkflowId: h.WORKFLOWS[0].workflowId, actorId: h.ACTOR_ID, onOpenIntake() {} });
+          panelWorkflowId: h.WORKFLOWS[0].workflowId, actorId: h.ACTOR_ID });
       }
       function Harness() {
         const [route, setRoute] = useState<AppRouteState>({ start: true, view: { search: true, launchServed: opened, launchStage: "Input", launchCustomize: false } });
