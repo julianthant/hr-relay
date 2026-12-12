@@ -20,7 +20,6 @@
     "src/backend/runs/commands/intake-service.ts": 1,
     "src/backend/runs/commands/run-worker-capacity.ts": 1,
     "src/backend/runs/exports/search-metadata-export.ts": 1,
-    "src/backend/runs/provenance/evidence-receipt.ts": 1,
     "src/backend/runs/queries/storage.ts": 1,
     "src/backend/runs/queries/stored-run-read.ts": 1,
     "src/backend/runtime/browser/browser-session-factory.ts": 1,

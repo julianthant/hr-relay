@@ -83,16 +83,8 @@ const sharedConfig = defineConfig({
     env: { TZ: "America/Los_Angeles" },
     setupFiles: ["tests/support/duo-ceremony-setup.ts", "tests/support/dashboard-lazy-import-setup.ts"],
     passWithNoTests: false,
-    // One human stream for every Vitest entry point: project, file, suite and
-    // full behavior/refusal title. Commands do not layer a second reporter on
-    // top, and focused callers may still deliberately override it.
     reporters: [...REBUILD_TEST_REPORTERS],
-    // Node's process-global experimental localStorage is neither browser state
-    // nor isolated test state. Disable it in workers instead of suppressing its
-    // warning; browser tests exercise real window.localStorage in Playwright.
     execArgv: [...REBUILD_TEST_EXEC_ARGV],
-    // Each test file runs in its own isolated fork, so process.env mutations
-    // and module-level caches are per-file no matter the scheduling.
     pool: "forks",
     isolate: true,
     globals: false,
@@ -127,6 +119,14 @@ const sharedConfig = defineConfig({
         "src/backend/runs/commands/write-resolution-command.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/provenance/evidence-receipt.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/provenance/receipt-persistence.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-admission.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-entries.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-gates.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-history.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-nodes.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-observations.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-output.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
+        "src/backend/runs/provenance/receipt-write-proof.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/lifecycle/failure-resolution.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/processing/providers/provider-client.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/lifecycle/run-claim-admission.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
@@ -237,7 +237,6 @@ export default defineConfig({
   test: {
     ...sharedConfig.test,
     globalSetup: ["tests/support/private-temp-setup.ts"],
-    // Keep the cap at the root so CLI limits also apply to named projects.
     maxWorkers: Math.min(4, availableParallelism()),
     projects: REBUILD_TEST_PROJECTS.map(({ name, include, exclude }) => ({
       ...sharedConfig,

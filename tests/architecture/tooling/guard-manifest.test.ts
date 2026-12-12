@@ -1,26 +1,17 @@
 import assert from "node:assert/strict";
+import { availableParallelism, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { existsSync,globSync,mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname,join,relative } from "node:path";
 import ts from "typescript";
 import { describe,it } from "vitest";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { projectOwnershipViolations } from "../../../scripts/test/project-policy.js";
 import vitestConfig,{
-REBUILD_ARCHITECTURE_TEST_EXCLUDE,
-REBUILD_ARCHITECTURE_TEST_INCLUDE,
-REBUILD_COVERAGE_EXCLUSIONS,
-REBUILD_COVERAGE_FLOORS,
-REBUILD_INTEGRATION_TEST_EXCLUDE,
-REBUILD_INTEGRATION_TEST_INCLUDE,
-REBUILD_PERF_TEST_EXCLUDE,
-REBUILD_PERF_TEST_INCLUDE,
-REBUILD_TEST_PROJECTS,
-REBUILD_TEST_REPORTERS,
-REBUILD_UNIT_TEST_EXCLUDE,
-REBUILD_UNIT_TEST_INCLUDE,
-nativeRunExcludes,
+  REBUILD_ARCHITECTURE_TEST_EXCLUDE, REBUILD_ARCHITECTURE_TEST_INCLUDE, REBUILD_COVERAGE_EXCLUSIONS,
+  REBUILD_COVERAGE_FLOORS, REBUILD_INTEGRATION_TEST_EXCLUDE, REBUILD_INTEGRATION_TEST_INCLUDE,
+  REBUILD_PERF_TEST_EXCLUDE, REBUILD_PERF_TEST_INCLUDE, REBUILD_TEST_PROJECTS, REBUILD_TEST_REPORTERS,
+  REBUILD_UNIT_TEST_EXCLUDE, REBUILD_UNIT_TEST_INCLUDE, nativeRunExcludes,
 } from "../../../vitest.config.js";
 import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
@@ -332,6 +323,13 @@ describe("reviewed architecture guard manifest", () => {
     }
   });
 
+  it("runs isolated forks without process-global web storage under the root worker cap", () => {
+    assert.equal(vitestConfig.test?.pool, "forks");
+    assert.equal(vitestConfig.test?.isolate, true);
+    assert.deepEqual(vitestConfig.test?.execArgv, ["--no-experimental-webstorage"]);
+    assert.equal(vitestConfig.test?.maxWorkers, Math.min(4, availableParallelism()));
+  });
+
   it("pins independently activated coverage exclusions and ratified floors", () => {
     const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
@@ -397,7 +395,8 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runs/commands/worker-pool-commands.ts",
       "src/backend/runs/commands/write-resolution-command.ts",
       "src/backend/runs/provenance/evidence-receipt.ts",
-      "src/backend/runs/provenance/receipt-persistence.ts",
+      ...["admission", "entries", "gates", "history", "nodes", "observations", "output", "persistence", "write-proof"]
+        .map(file => `src/backend/runs/provenance/receipt-${file}.ts`),
       "src/backend/runs/lifecycle/failure-resolution.ts",
       "src/backend/processing/providers/provider-client.ts",
       "src/backend/runs/lifecycle/run-claim-admission.ts",

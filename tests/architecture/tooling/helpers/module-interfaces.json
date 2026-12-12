@@ -1593,8 +1593,49 @@
     {
       "folder": "src/backend/runs/provenance",
       "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
-      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
-      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": [
+        "src/backend/runs/provenance/receipt-admission.ts",
+        "src/backend/runs/provenance/receipt-entries.ts",
+        "src/backend/runs/provenance/receipt-gates.ts",
+        "src/backend/runs/provenance/receipt-history.ts",
+        "src/backend/runs/provenance/receipt-nodes.ts",
+        "src/backend/runs/provenance/receipt-observations.ts",
+        "src/backend/runs/provenance/receipt-output.ts",
+        "src/backend/runs/provenance/receipt-persistence.ts",
+        "src/backend/runs/provenance/receipt-write-proof.ts"
+      ],
+      "privateImporters": [
+        "src/backend/runs/provenance/evidence-receipt.ts",
+        "src/backend/runs/provenance/receipt-admission.ts",
+        "src/backend/runs/provenance/receipt-entries.ts",
+        "src/backend/runs/provenance/receipt-gates.ts",
+        "src/backend/runs/provenance/receipt-history.ts",
+        "src/backend/runs/provenance/receipt-nodes.ts",
+        "src/backend/runs/provenance/receipt-observations.ts",
+        "src/backend/runs/provenance/receipt-output.ts",
+        "src/backend/runs/provenance/receipt-write-proof.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/activity-analytics.ts"],
+      "private": ["src/backend/runs/queries/activity-report-totals.ts"],
+      "privateImporters": ["src/backend/runs/queries/activity-analytics.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/data.ts"],
+      "private": ["src/backend/runs/queries/checkpoint-values.ts"],
+      "privateImporters": ["src/backend/runs/queries/data.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/diagnostic-bundle.ts"],
+      "private": ["src/backend/runs/queries/diagnostic-verification.ts"],
+      "privateImporters": ["src/backend/runs/queries/diagnostic-bundle.ts"],
       "frozenImports": []
     },
     {
