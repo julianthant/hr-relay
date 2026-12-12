@@ -51,21 +51,19 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     }
     const envelope = claimed?.envelope;
     const timeline = envelope === undefined ? undefined : createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+    const emitWork = () => {
+      if (envelope === undefined || timeline === undefined) return;
+      const spanPath = `${envelope.traceId}/owner-image-work#${String(count + 1)}`;
+      const identity = { ts: clock.now().toISOString(), workflow: envelope.workflow, runId: envelope.runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath };
+      timeline.emit({ ...identity, t: "span.started", kind: "task", parentSpanPath: envelope.traceId, name: "owner-image-work" });
+      timeline.emit({ ...identity, t: "span.ended", kind: "task", parentSpanPath: envelope.traceId, outcome: "done" });
+    };
     send({ type: "ready" });
     while (!stopped) {
-      // A frozen clock would make repeated renewals no-op writes.
       clock.advanceWall(1);
-      if (envelope !== undefined && timeline !== undefined) {
-        requireLifecycleApplied(lifecycle.renewClaim({ commandId: randomUUID(), runId: request.runId, claim }));
-        const spanPath = `${envelope.traceId}/owner-image-work#${String(count + 1)}`;
-        const identity = { ts: clock.now().toISOString(), workflow: envelope.workflow, runId: envelope.runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath };
-        timeline.emit({ ...identity, t: "span.started", kind: "task", parentSpanPath: envelope.traceId, name: "owner-image-work" });
-        timeline.emit({ ...identity, t: "span.ended", kind: "task", parentSpanPath: envelope.traceId, outcome: "done" });
-      } else {
-        requireLifecycleApplied(lifecycle.renewClaim({ commandId: randomUUID(), runId: request.runId, claim }));
-      }
+      requireLifecycleApplied(lifecycle.renewClaim({ commandId: randomUUID(), runId: request.runId, claim }));
+      emitWork();
       count += 1;
-      // A short gap keeps the claimer's write lock reachable; back-to-back commits starve it with SQLITE_BUSY.
       await new Promise<void>(resolve => { setTimeout(resolve, 2); });
     }
     try { database.close(); admission.release(); machine.release(); }
