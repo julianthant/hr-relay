@@ -18,13 +18,12 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { currentBuildId } from "../build-id.js";
-import type { TransactionRuntimeNode, WriteBindingRepositories, WriteResolutionArm } from "./write-resolution-binding.js";
+import type { TransactionRuntimeNode, WriteBindingRepositories, WriteCommitInputRebuildFailure, WriteResolutionArm } from "./write-resolution-binding.js";
 
 export const WriteCommitInputRebuildFailureSchema = z.strictObject({
   category: z.enum(["missing-evidence", "schema-failure", "key-drift"]),
   evidenceDigest: FingerprintSchema,
 });
-export type WriteCommitInputRebuildFailure = z.infer<typeof WriteCommitInputRebuildFailureSchema>;
 
 export class WriteCommitInputRebuildError extends Error {
   readonly failure: WriteCommitInputRebuildFailure;

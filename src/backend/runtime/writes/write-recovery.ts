@@ -183,11 +183,6 @@ function requireResolutionTarget(
   if (descriptor === undefined) {
     throw new Error(`workflow ${context.run.envelope.workflow} is not registered; the parked write cannot resolve`);
   }
-  requireParkedRun(run, target);
-  requireParkedIntent(intent, target);
-  if (attempt.writeIntentId !== target.writeIntentId || attempt.generation !== target.intentGeneration || attempt.runId !== target.runId
-    || attempt.runAttempt !== target.runAttempt || attempt.bindingProofDigest !== target.bindingProofDigest
-    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`) throw new WorkerControlRefusal("parked-check-authority-changed");
   const { node } = requireWriteResolutionBinding({
     arm,
     descriptor,

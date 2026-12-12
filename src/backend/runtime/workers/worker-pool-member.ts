@@ -181,9 +181,9 @@ function receiveReady(pool: MessagePorts, record: MemberRecord, message: Extract
 
 interface MessagePorts {
   deps: WorkerPoolDependencies;
-  fault(record: MemberRecord, error: unknown, immediate?: boolean): void;
-  changed(record: MemberRecord): void;
-  refreshIdle(workflowId: string): void;
+  fault: (record: MemberRecord, error: unknown, immediate?: boolean) => void;
+  changed: (record: MemberRecord) => void;
+  refreshIdle: (workflowId: string) => void;
 }
 
 export function receive(pool: MessagePorts, record: MemberRecord, raw: unknown): void {

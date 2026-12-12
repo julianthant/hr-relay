@@ -10,7 +10,6 @@ import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
 import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild, rebuildCommitInput } from "./write-input-rebuild.js";
-import type { WriteCommitInputRebuildFailure } from "./write-input-rebuild.js";
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
@@ -33,7 +32,8 @@ export const WriteBindingCheckSchema = z.enum([
 ]);
 export type WriteBindingCheck = z.infer<typeof WriteBindingCheckSchema>;
 
-export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, type WriteCommitInputRebuildFailure, rebuildCommitInput };
+export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput };
+export type WriteCommitInputRebuildFailure = z.infer<typeof WriteCommitInputRebuildFailureSchema>;
 
 export const WriteBindingCheckResultSchema = z.strictObject({
   check: WriteBindingCheckSchema,
