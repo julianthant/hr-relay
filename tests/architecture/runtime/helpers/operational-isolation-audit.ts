@@ -80,13 +80,17 @@ function literalValue(node: ts.Expression): string | number | undefined {
 
 type RuntimeConfig = NonNullable<RuntimeSideContract["runtimeConfig"]>;
 
-function configArgument(statement: ts.Statement, source: ts.SourceFile, config: RuntimeConfig) {
+function singleExportedConst(statement: ts.Statement) {
   if (!ts.isVariableStatement(statement)
     || (statement.declarationList.flags & ts.NodeFlags.Const) === 0
     || !hasModifier(statement, ts.SyntaxKind.ExportKeyword)
     || statement.declarationList.declarations.length !== 1) return undefined;
-  const declaration = statement.declarationList.declarations[0];
-  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== config.exportName
+  return statement.declarationList.declarations[0];
+}
+
+function configArgument(statement: ts.Statement, source: ts.SourceFile, config: RuntimeConfig) {
+  const declaration = singleExportedConst(statement);
+  if (!declaration || !ts.isIdentifier(declaration.name) || declaration.name.text !== config.exportName
     || !declaration.initializer || !ts.isCallExpression(declaration.initializer)
     || !ts.isIdentifier(declaration.initializer.expression)
     || declaration.initializer.expression.text !== config.factory

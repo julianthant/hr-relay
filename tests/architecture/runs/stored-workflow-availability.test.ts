@@ -51,7 +51,7 @@ const strictOwners = new Map<string, readonly string[]>([
     "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/trust.ts",
     "src/backend/app/composition/dashboard/write-safety.ts",
-    "src/backend/app/composition/explain-compose.ts", // The CLI diagnostic requires an exact registered graph before deriving a receipt.
+    "src/backend/app/composition/explain-compose.ts",
   ]],
   ["resolveDashboardRunReceipt", ["src/backend/app/composition/dashboard/trust.ts", "src/backend/app/composition/dashboard/write-safety.ts"]],
   ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
@@ -67,7 +67,7 @@ const gatePortWiring = [
   "src/backend/app/composition/dashboard/run-detail.ts",
 ];
 const payloadOwners = new Map<string, readonly string[]>([
-  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueLogs]], // Compatibility and the Queue Logs fold native timeline identity.
+  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueLogs]],
   ["runLogSnapshot", [storedRunReader, queueProjection]],
   ["searchStepNotes", [storedRunReader]],
   ["projectNoteForOperator", []],
@@ -86,8 +86,7 @@ const payloadOwners = new Map<string, readonly string[]>([
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 
 const compositionReaders = new Map<string, readonly string[]>([
-  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts", // Retention prunes the log; it serves nothing.
-
+  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/app/composition/dashboard/dashboard-wiring.ts"]],
 ]);
 const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].map(name => name.replace("()", "")).join("|")})\\b`, "u");
