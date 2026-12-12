@@ -3,7 +3,7 @@ import { ChatGptAuthorizationUrlSchema } from "../../../../models/dashboard/chat
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAuthorizationWindow } from "./chatgpt-account-model.js";
 import { completeSignIn } from "./chatgpt-account-reads.js";
-import { accept, checkCompleted, closePopup, isCurrent, notifyAccount, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, shownState, signingIn, type ServedAccount } from "./chatgpt-account-served.js";
+import { accept, checkCompleted, closePopup, isCurrent, notifyAccount, problem, reconcileProblem, scheduleSignInExpiry, shownState, signingIn, type ServedAccount } from "./chatgpt-account-served.js";
 
 type SignInInput = { readonly usePlan: boolean };
 
@@ -13,7 +13,7 @@ function requestSignOut(m: ServedAccount) {
 
 async function reread(m: ServedAccount, request: number): Promise<void> {
   try {
-    const account = await queryAccount(m);
+    const account = (await m.queryStatus()).account;
     if (isCurrent(m, request) && account.state !== "signing-in") accept(m, account);
   } catch { return; }
 }
@@ -82,7 +82,7 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
 
 async function afterCancelled(m: ServedAccount, request: number): Promise<void> {
   closePopup(m);
-  const account = await queryAccount(m);
+  const account = (await m.queryStatus()).account;
   if (!isCurrent(m, request)) return;
   if (account.state === "signing-in") problem(m, "uncertain", "CHATGPT_AUTH_UNAVAILABLE", account);
   else if (account.state === "signed-out") accept(m, account);
