@@ -2,6 +2,7 @@ import { posix, resolve } from "node:path";
 import ts from "typescript";
 
 export const SHAPE_ARM_RULES = {
+  failureDefault: "shape/failure-default",
   genericFileName: "shape/generic-file-name",
   valueExports: "shape/value-exports",
   componentHooks: "shape/component-hooks",
@@ -11,6 +12,7 @@ export const SHAPE_ARM_RULES = {
 } as const;
 
 export const SHAPE_RULE_FIXES: Readonly<Record<string, string>> = Object.freeze({
+  [SHAPE_ARM_RULES.failureDefault]: "Reject missing measurements or results explicitly.",
   [SHAPE_ARM_RULES.effectHooks]: "Derive the value during render, move the subscription behind the shared hook that owns it, or use the store's own timing instead of an effect.",
   [SHAPE_ARM_RULES.timerCalls]: "Derive the value during render, move the timer behind the shared hook that owns it, or use the store's own timing instead of a timer call.",
 });
@@ -21,7 +23,7 @@ const COMPONENT_PROP_LIMIT = 10;
 const REACT_WRAPPERS = new Set(["memo", "forwardRef"]);
 const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect"]);
 const TIMER_FUNCTIONS = new Set(["setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback"]);
-const JSX_RESULT_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
+const FALLBACK_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
 export function hasGenericFileName(file: string): boolean {
   return /^(?:utils|helpers|common|misc|shared|types|constants)(?:\.|$)/u.test(posix.basename(file));
@@ -44,7 +46,6 @@ function reExportNames(statement: ts.ExportDeclaration): string[] {
   if (statement.isTypeOnly) return [];
   const clause = statement.exportClause;
   if (clause === undefined) {
-    // A wildcard counts once because the source-only scan sees one file at a time.
     const target = statement.moduleSpecifier;
     return target && ts.isStringLiteral(target) ? [`*:${target.text}`] : [];
   }
@@ -87,6 +88,21 @@ function unwrapExpression(expression: ts.Expression): ts.Expression {
   return wrapsExpression(expression) ? unwrapExpression(expression.expression) : expression;
 }
 
+export function failureDefaults(file: string, source: string): number {
+  let count = 0;
+  function visit(node: ts.Node): void {
+    if (ts.isBinaryExpression(node) && FALLBACK_OPERATORS.has(node.operatorToken.kind)) {
+      const fallback = unwrapExpression(node.right);
+      const zero = ts.isNumericLiteral(fallback) && Number(fallback.text) === 0;
+      const empty = ts.isArrayLiteralExpression(fallback) && fallback.elements.length === 0;
+      if (zero || (empty && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) count++;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+  return count;
+}
+
 function calledName(expression: ts.Expression): string | undefined {
   const target = unwrapExpression(expression);
   if (ts.isIdentifier(target)) return target.text;
@@ -126,7 +142,7 @@ function returnsJsx(expression: ts.Expression, checker: ts.TypeChecker, seen = n
   }
   if (ts.isBinaryExpression(value)) {
     if (value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return returnsJsx(value.right, checker, seen);
-    return JSX_RESULT_OPERATORS.has(value.operatorToken.kind)
+    return FALLBACK_OPERATORS.has(value.operatorToken.kind)
       && (returnsJsx(value.left, checker, seen) || returnsJsx(value.right, checker, seen));
   }
   if (ts.isArrayLiteralExpression(value)) return value.elements.some(element => returnsJsx(element, checker, seen));

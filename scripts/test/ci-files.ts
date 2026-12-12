@@ -150,8 +150,8 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   if (missing.length > 0) throw new Error(`CI file lists name files Vitest does not list: ${missing.join(", ")}`);
   const known = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const seconds = (file: string) => Math.max(0.1, durations[file] ?? known[Math.floor(known.length / 2)] ?? 1);
-  if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1] ?? [];
-  const bin = balance(native, jobs, file => isSingleWorker(file) ? seconds(file) : seconds(file) / 2)[job - 1] ?? [];
+  if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1];
+  const bin = balance(native, jobs, file => isSingleWorker(file) ? seconds(file) : seconds(file) / 2)[job - 1];
   const selected = runner === "serial" ? SERIAL_FILES : runner === "storage" ? SERIAL_STORAGE_FILES
     : NATIVE_FILES.filter(file => !SERIAL_STORAGE_FILES.includes(file));
   return bin.filter(file => projectOf(file) === project && selected.includes(file));
@@ -181,7 +181,7 @@ export function durationsFromReports(reports: readonly unknown[]): Record<string
     return [normalized.slice(root + 1), Math.round((endTime - startTime) / 100) / 10] as const;
   }));
   const slowest = new Map<string, number>();
-  for (const [file, seconds] of entries) slowest.set(file, Math.max(slowest.get(file) ?? 0, seconds));
+  for (const [file, seconds] of entries) slowest.set(file, Math.max(slowest.get(file) ?? seconds, seconds));
   return Object.fromEntries([...slowest].sort(([a], [b]) => a.localeCompare(b)));
 }
 

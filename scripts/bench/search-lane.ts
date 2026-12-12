@@ -78,7 +78,8 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   for (const row of input.database.history.dashboardHistory().dashboard.readRunSummaries()) {
     if (row.workflow === "ocr" && row.parent !== null) continue;
     const day = searchPartitionDay(new Date(row.enqueuedAt));
-    if (day <= today) byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    const count = byDay.get(day);
+    if (day <= today) byDay.set(day, count === undefined ? 1 : count + 1);
   }
   const busiest = [...byDay].sort(([dayA, countA], [dayB, countB]) => countB - countA || dayB.localeCompare(dayA))[0];
   if (busiest === undefined) throw new Error("search-lane-bench-no-history");

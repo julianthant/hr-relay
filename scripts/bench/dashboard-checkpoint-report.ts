@@ -37,19 +37,21 @@ export function parseCpuProfile(value: unknown): SampledProfile {
   const profile = CpuProfileSchema.parse(value);
   const nodes = new Map<number, ProfileNode>(profile.nodes.map(node => [node.id, { callFrame: node.callFrame }]));
   for (const node of profile.nodes) {
-    for (const child of node.children ?? []) {
+    if (!node.children) continue;
+    for (const child of node.children) {
       const entry = nodes.get(child);
       if (entry === undefined) throw new Error("checkpoint-profile-child-missing");
       entry.parent = node.id;
     }
   }
+  if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
   return { nodes, startUs: profile.startTime, samples: profile.samples, timeDeltas: profile.timeDeltas };
 }
 
 function sampledMs(profile: SampledProfile): number {
   let total = 0;
   profile.samples.forEach((id, index) => {
-    if (!idleFrames.has(profile.nodes.get(id)?.callFrame.functionName ?? "")) total += profile.timeDeltas[index] ?? 0;
+    if (!idleFrames.has(profile.nodes.get(id)?.callFrame.functionName ?? "")) total += profile.timeDeltas[index];
   });
   return total / 1000;
 }
@@ -67,11 +69,14 @@ export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
       continue;
     }
     const { cpuProfile, timeDeltas } = TraceChunkSchema.parse(event.data.args).data;
-    for (const node of cpuProfile?.nodes ?? []) profile.nodes.set(node.id, { parent: node.parent, callFrame: node.callFrame });
-    profile.samples.push(...cpuProfile?.samples ?? []);
-    profile.timeDeltas.push(...timeDeltas ?? []);
+    cpuProfile?.nodes?.forEach(node => profile.nodes.set(node.id, { parent: node.parent, callFrame: node.callFrame }));
+    if (cpuProfile?.samples) profile.samples.push(...cpuProfile.samples);
+    if (timeDeltas) profile.timeDeltas.push(...timeDeltas);
   }
-  const busiest = [...profiles.values()].sort((a, b) => sampledMs(b) - sampledMs(a))[0];
+  for (const profile of profiles.values()) {
+    if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
+  }
+  const busiest = [...profiles.values()].filter(profile => profile.samples.length > 0).sort((a, b) => sampledMs(b) - sampledMs(a))[0];
   if (busiest === undefined) throw new Error("checkpoint-trace-profile-missing");
   return busiest;
 }
@@ -80,7 +85,8 @@ export function frameLabel(frame: CallFrame, checkout: string): string | undefin
   if (idleFrames.has(frame.functionName)) return undefined;
   const name = frame.functionName === "" ? "(anonymous)" : frame.functionName;
   if (frame.url === "") return name;
-  const position = `:${String((frame.lineNumber ?? 0) + 1)}:${String((frame.columnNumber ?? 0) + 1)}`;
+  const { lineNumber = 0, columnNumber = 0 } = frame;
+  const position = `:${String(lineNumber + 1)}:${String(columnNumber + 1)}`;
   const modules = frame.url.lastIndexOf("/node_modules/");
   if (modules >= 0) return `${name} (${frame.url.slice(modules + 1)}${position})`;
   const local = `file://${checkout}/`;
@@ -90,6 +96,11 @@ export function frameLabel(frame: CallFrame, checkout: string): string | undefin
   return `${name} (${frame.url.slice(frame.url.lastIndexOf("/") + 1)}${position})`;
 }
 
+function addSample(totals: Map<string, number>, label: string, amount: number): void {
+  const prior = totals.get(label);
+  totals.set(label, prior === undefined ? amount : prior + amount);
+}
+
 export function topInclusive(profile: SampledProfile, options: {
   checkout: string; window?: { fromUs: number; toUs: number }; own?: (url: string) => boolean; limit?: number;
 }): InclusiveFunction[] {
@@ -97,7 +108,7 @@ export function topInclusive(profile: SampledProfile, options: {
   const totals = new Map<string, number>();
   let at = profile.startUs;
   profile.samples.forEach((id, index) => {
-    const delta = profile.timeDeltas[index] ?? 0;
+    const delta = profile.timeDeltas[index];
     at += delta;
     if (window !== undefined && (at < window.fromUs || at > window.toUs)) return;
     const seen = new Set<string>();
@@ -105,7 +116,7 @@ export function topInclusive(profile: SampledProfile, options: {
       const label = own(node.callFrame.url) ? frameLabel(node.callFrame, checkout) : undefined;
       if (label === undefined || seen.has(label)) continue;
       seen.add(label);
-      totals.set(label, (totals.get(label) ?? 0) + delta);
+      addSample(totals, label, delta);
     }
   });
   return [...totals].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, micros]) => ({ name, ms: Math.round(micros / 100) / 10 }));
@@ -113,6 +124,7 @@ export function topInclusive(profile: SampledProfile, options: {
 
 export function summarizeMeasure(measure: CheckpointMeasure) {
   const { name, unit, samples, target, note } = measure;
+  if (!samples.every(Number.isFinite)) throw new Error(`checkpoint-sample-invalid: ${name}`);
   if (samples.length === 0) return { name, unit, runs: 0, target, over: false, note };
   const { p50, p95, range } = percentiles(samples);
   const observed = target === undefined ? undefined : target.p === "max" ? range[1] : target.p === "p50" ? p50 : p95;
@@ -234,8 +246,8 @@ export function heapSites(value: unknown, checkout: string, limit = 6) {
     const label = frameLabel(node.callFrame, checkout);
     const next = label !== undefined && own(node.callFrame.url) && !stack.includes(label) ? [...stack, label] : stack;
     totalBytes += node.selfSize;
-    self.set(label ?? "(root)", (self.get(label ?? "(root)") ?? 0) + node.selfSize);
-    for (const entry of next) inclusive.set(entry, (inclusive.get(entry) ?? 0) + node.selfSize);
+    addSample(self, label ?? "(root)", node.selfSize);
+    for (const entry of next) addSample(inclusive, entry, node.selfSize);
     for (const child of node.children) visit(child, next);
   };
   visit(HeapProfileSchema.parse(value).head, []);

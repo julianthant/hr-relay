@@ -51,6 +51,13 @@ function loaderLanes(source = readFileSync(ENTRY_URL, "utf8")): readonly { id: s
 }
 
 export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+  if (!runs.length) throw new Error("read-lanes-startup-samples-missing");
+  for (const run of runs) {
+    if (!Number.isFinite(run.readyMs)) throw new Error("read-lanes-readyMs-missing");
+    if (!Number.isFinite(run.addedRssBytes)) throw new Error("read-lanes-addedRssBytes-missing");
+    const reads = Object.values(run.firstReads);
+    if (!reads.length || !reads.every(Number.isFinite)) throw new Error("read-lanes-first-read-missing");
+  }
   return [
     ...(runs.some(run => run.readyMs > READY_LIMIT_MS) ? ["ready-time"] : []),
     ...(runs.some(run => run.addedRssBytes > ADDED_RSS_LIMIT_BYTES) ? ["added-rss"] : []),
@@ -63,9 +70,8 @@ export function collectFirstReads(results: Readonly<Record<string, readonly { fi
   for (const runs of Object.values(results)) {
     for (const run of runs) {
       for (const [id, ms] of Object.entries(run.firstReads)) {
-        const lane = samples[id] ?? [];
-        lane.push(ms);
-        samples[id] = lane;
+        if (Object.hasOwn(samples, id)) samples[id].push(ms);
+        else samples[id] = [ms];
       }
     }
   }

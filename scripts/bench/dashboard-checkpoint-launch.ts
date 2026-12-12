@@ -27,7 +27,7 @@ export type PendingLaunch = { launch: Omit<CheckpointLaunch, "finisherMs">; fini
 
 export function trackLoad(): () => HostLoad {
   const start = loadavg(), peak = [...start];
-  const timer = setInterval(() => { loadavg().forEach((value, index) => { peak[index] = Math.max(peak[index] ?? 0, value); }); }, 5000);
+  const timer = setInterval(() => { loadavg().forEach((value, index) => { peak[index] = Math.max(peak[index], value); }); }, 5000);
   return () => {
     clearInterval(timer);
     return { cpus: availableParallelism(), oneMinute: { start: start[0], peak: peak[0] }, fiveMinute: { start: start[1], peak: peak[1] } };

@@ -31,7 +31,7 @@ const runDetailReady = (mode: CheckpointMode) => RUN_DETAIL_READY[mode.kind === 
 const runDetailLine = (mode: CheckpointMode) => `Run Detail with Logs reads end at the ${runDetailReady(mode)}; figures with a different endpoint are not comparable.`;
 const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
 
-function attribution(profiled: CheckpointLaunch, output: string, skipped: readonly string[]): string {
+function attribution(profiled: CheckpointLaunch, output: string, skipped: readonly string[] = []): string {
   const checkout = process.cwd();
   const read = (file: string) => parseCpuProfile(JSON.parse(readFileSync(join(output, file), "utf8")));
   const backendProfile = read(CHECKPOINT_PROFILE_FILE);
@@ -88,7 +88,7 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
     "", checkpointTable(result.measures)].join("\n");
   writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, runDetailReady: runDetailReady(mode), ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
-  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens ?? [])}`;
+  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens)}`;
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
   process.stdout.write(`${summary}\n`);
   process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);

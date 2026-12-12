@@ -128,13 +128,10 @@ export function roleChargeDrift(
   checkpoint: readonly Pick<Measured, "role" | "privateBytes">[],
 ): Map<string, number> {
   if (preceding.length === 0) throw new IncompleteTrialError("footprint-idle-drift-coverage-missing");
-  const charges = [...preceding, checkpoint].map(rows => {
-    const byRole = new Map<string, number>();
-    for (const row of rows) byRole.set(row.role, (byRole.get(row.role) ?? 0) + row.privateBytes);
-    return byRole;
-  });
-  const roles = new Set(charges.flatMap(byRole => [...byRole.keys()]));
-  return new Map([...roles].map(role => [role, spreadPercent(charges.map(byRole => byRole.get(role) ?? 0))]));
+  const readings = [...preceding, checkpoint];
+  const roles = new Set(readings.flatMap(rows => rows.map(row => row.role)));
+  const charges = (role: string) => readings.map(rows => rows.filter(row => row.role === role).reduce((sum, row) => sum + row.privateBytes, 0));
+  return new Map([...roles].map(role => [role, spreadPercent(charges(role))]));
 }
 
 type ProcessIdentity = Pick<Classified, "pid" | "role" | "browserPid">;
@@ -502,17 +499,14 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
 }
 
 function totals(rows: readonly Measured[]) {
-  return { rssBytes: rows.reduce((sum, row) => sum + row.rssBytes, 0),
-    privateBytes: rows.reduce((sum, row) => sum + row.privateBytes, 0) };
+  return { rssBytes: rows.reduce((sum, row) => sum + row.rssBytes, 0), privateBytes: rows.reduce((sum, row) => sum + row.privateBytes, 0) };
 }
 
 function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
   const values = new Map([["start to ready (ms)", run.readyMs]]);
   for (const { checkpoint, processes: rows } of run.samples) {
-    const groups = new Map<string, Measured[]>([["total", rows]]);
-    for (const row of rows) {
-      groups.set(row.role, [...groups.get(row.role) ?? [], row]);
-    }
+    if (!rows.length || !Number.isFinite(run.readyMs)) throw new Error("footprint-sample-missing");
+    const groups = Map.groupBy(rows, row => row.role).set("total", rows);
     for (const [group, measurements] of groups) {
       for (const [metric, bytes] of Object.entries(totals(measurements))) values.set(`${checkpoint} / ${group} / ${metric}`, bytes);
     }
@@ -521,9 +515,15 @@ function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
 }
 
 export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
+  if (runs.length !== 3 || runs.some(run => !run.samples.length)) throw new Error("footprint-sample-missing");
   const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
   const measures = [...keys].map(key => {
-    const ordered = tables.map(table => table.get(key) ?? 0).sort((a, b) => a - b);
+    const ordered = tables.map(table => {
+      const value = table.get(key);
+      if (!table.has(key) && key.includes(" / ") && !key.includes(" / total / ")) return 0;
+      if (value === undefined || !Number.isFinite(value)) throw new Error("footprint-sample-missing");
+      return value;
+    }).sort((a, b) => a - b);
     const spread = spreadPercent(ordered);
     const gate = key.endsWith(" / total / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
     return { key, ordered, spread, gate };
@@ -533,11 +533,11 @@ export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "s
 
 function printTrial(index: number, run: Trial) {
   process.stdout.write(`\nTrial ${String(index)} | ready ${run.readyMs.toFixed(1)} ms | backend ready ${run.backendReadyMs.toFixed(1)} ms | starting load ${run.startLoad.join(", ")}\n`);
-  for (const { checkpoint, processes: rows, load, roleDrift } of run.samples) {
-    const trees = new Set(rows.flatMap(row => row.browserPid ?? []));
+  for (const { checkpoint, processes: rows, load, roleDrift = new Map<string, number>() } of run.samples) {
+    const trees = new Set(rows.flatMap(row => row.browserPid === undefined ? [] : [row.browserPid]));
     process.stdout.write(`\n${checkpoint} | load (1m, 5m, 15m) ${load.join(", ")}\nPID\tChromium root\tRole\tRSS bytes\tPrivate charge bytes\tIdle role drift (%)\n`);
     for (const row of rows) process.stdout.write(`${row.pid}\t${row.browserPid ?? ""}\t${row.role}\t${row.rssBytes}\t${row.privateBytes}\t${roleDrift?.get(row.role)?.toFixed(2) ?? ""}\n`);
-    for (const [role, drift] of roleDrift ?? []) {
+    for (const [role, drift] of roleDrift) {
       if (!rows.some(row => row.role === role)) process.stdout.write(`\t\t${role}\t0\t0\t${drift.toFixed(2)}\n`);
     }
     for (const pid of trees) {

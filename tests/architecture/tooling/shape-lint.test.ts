@@ -45,7 +45,6 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
     .filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
   if (introduced.length === 0) return base;
 
-  // New rules freeze findings from development under the candidate config.
   const measured = measureDevelopmentShape(commit);
   for (const rule of introduced) base[rule] = measured[rule] ?? {};
   return base;
@@ -155,7 +154,6 @@ describe("shape lint", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
     const hooks = "useState(); ";
     const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
-    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
     const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
     const fixtures = {
       "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,

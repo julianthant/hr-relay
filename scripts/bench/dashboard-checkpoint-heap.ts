@@ -89,8 +89,7 @@ function startHeapSampling(directory: string) {
 }
 
 export function createHeapProbe(options: { directory: string; profiled: boolean; read?: () => Promise<HeapBreakdown> }) {
-  const workers = options.read === undefined ? trackWorkers() : undefined;
-  const read = options.read ?? (() => readHeapBreakdown(workers ?? []));
+  const read = options.read ?? readHeapBreakdown.bind(undefined, trackWorkers());
   const capture = options.profiled ? startHeapSampling(options.directory) : undefined;
   let ready: HeapBreakdown | undefined, peak: HeapBreakdown | undefined, readAt = 0, capturedAt = 0;
   const readNow = (rssBytes: number) => {

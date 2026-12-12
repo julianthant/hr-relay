@@ -558,6 +558,10 @@ live in the sibling `*-model.ts`.
 
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
 
+In `scripts/bench/` and `scripts/test/`, shape lint rejects `?? 0`, `|| 0` and `?? []` so missing
+measurements and incomplete runs stay visible. Check for missing samples before grading a run.
+Initialize counters and groups explicitly when the first observation arrives.
+
 The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
 `tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
 ordinary roles and 1,500 for the named failure and migration catalogs. The CLI composition

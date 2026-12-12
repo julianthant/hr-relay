@@ -98,12 +98,15 @@ function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cas
 
 function changedCases(before: TestCase[], after: TestCase[]): TestCase[] {
   const remaining = new Map<string, number>();
-  for (const { syntax } of before) remaining.set(syntax, (remaining.get(syntax) ?? 0) + 1);
+  for (const { syntax } of before) {
+    const prior = remaining.get(syntax);
+    remaining.set(syntax, prior === undefined ? 1 : prior + 1);
+  }
   const changed: TestCase[] = [];
   for (const test of after) {
     const { syntax } = test;
-    const count = remaining.get(syntax) ?? 0;
-    if (count > 0) {
+    const count = remaining.get(syntax);
+    if (count !== undefined && count > 0) {
       remaining.set(syntax, count - 1);
     } else {
       changed.push(test);
