@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -19,7 +20,8 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 async function waitForStartup(lanes: Promise<void>, model: Promise<void>, signal: AbortSignal) {
-  await Promise.all([lanes, model]);
+  signal.throwIfAborted();
+  await Promise.race([Promise.all([lanes, model]), once(signal, "abort")]);
   signal.throwIfAborted();
 }
 
