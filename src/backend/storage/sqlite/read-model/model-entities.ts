@@ -13,8 +13,7 @@ const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "
 const runFamilies: Partial<Record<ChangeEntry["table"], readonly Family[]>> = {
   runs: ["run"], deleted_runs: ["run"], run_state_facts: ["fact"], write_intents: ["intents"], run_failures: ["failures"],
   run_receipts: ["receipts"], run_results: ["result"], run_checkpoints: ["checkpoints"], run_delegations: EVERY_FAMILY,
-  delegation_dependencies: ["edges"], gate_results: ["gates"], run_evidence: [], write_attempts: [],
-  ocr_review_revisions: [], ocr_approved_snapshots: [],
+  delegation_dependencies: ["edges"], gate_results: ["gates"],
 };
 
 export function runEvidence(authority: AuthorityRepositories, run: RunRecord) {
@@ -87,7 +86,7 @@ function readGlobals(database: AuthorityDatabase) {
 
 export interface ModelEntities {
   readonly runs: Map<string, RunEntity>;
-  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string; readonly item: string; readonly parentId: string | undefined }>;
+  readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string }>;
   globals: ReturnType<typeof readGlobals>;
 }
 
@@ -100,9 +99,9 @@ export function readColdModelPage(database: AuthorityDatabase, history: Authorit
     const page = history.authority.runs.listPage({ offset, limit: RUN_PAGE });
     const rows = [], archive = [];
     for (const run of page) {
-      const { runId, enqueuedAt, workflow, itemId, parent } = run.envelope;
+      const { runId, enqueuedAt } = run.envelope;
       const native = database === history ? run : database.authority.runs.get(runId);
-      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version, item: JSON.stringify([workflow, itemId]), parentId: parent?.runId });
+      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version });
       else rows.push(runEvidence(database.authority, native));
     }
     return { rows, archive, next: page.length === RUN_PAGE ? offset + RUN_PAGE : undefined };
@@ -160,5 +159,5 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  return { changed, globals, tables, items, workbook: entries.some(entry => entry.keys.includes("family:workbook")) };
+  return { changed, globals, tables, items };
 }

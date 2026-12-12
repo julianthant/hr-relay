@@ -457,8 +457,10 @@ waits for queued timeline work that affects its requested runs before opening th
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
-The model lane keeps active and open run details and panels pinned. It refreshes them after
-committed run-tree and item changes and when the presentation log advances. A read waits for a live
+The model lane pins active and open run details and panels. Each render records the run keys,
+checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
+refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
+pinned bodies when the presentation log advances or worker facts change. A read waits for a live
 model within its deadline or fails with `DASHBOARD_READ_MODEL_UNAVAILABLE`. Capture availability
 is verified for each request. In one tab, a newer detail request for the same run or a panel batch
 for the same set of runs supersedes the pending read with HTTP 409 and `READ_SUPERSEDED`.

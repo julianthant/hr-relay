@@ -1,11 +1,12 @@
-import { runClaim, type RunRecord } from "../../../../models/run/record.js";
+import type { AuthorityDatabase } from "../authority-database.js";
+import type { ViewKey } from "./model-protocol.js";
 import type { LaneReadContext } from "../dashboard-read-host.js";
-import type { ModelEntities, readModelChanges } from "./model-entities.js";
+import { runEvidence, type ModelEntities, type readModelChanges } from "./model-entities.js";
 
 export interface RunViewInput {
   readonly id: string;
   readonly panel: boolean;
-  readonly entities: ModelEntities;
+  readonly entities: { readonly runs: Pick<ModelEntities["runs"], "get"> };
   readonly entity: ReturnType<ModelEntities["runs"]["get"]>;
 }
 
@@ -27,86 +28,60 @@ export function loadRunView() {
   return load?.();
 }
 
-function parentOf(model: ModelEntities, id: string) {
-  return model.runs.get(id)?.parent?.runId ?? model.archived.get(id)?.parentId;
+export interface RunReads {
+  readonly tables: Set<string>;
+  readonly runs: Set<string>;
+  readonly items: Set<string>;
 }
 
-function ancestors(id: string, model: ModelEntities, affected: Set<string>) {
-  let current: string | undefined = id;
-  while (current !== undefined && !affected.has(current)) {
-    affected.add(current);
-    current = parentOf(model, current);
-  }
+interface RunSource {
+  readonly database: AuthorityDatabase;
+  readonly history: AuthorityDatabase;
+  readonly runView?: RunView | undefined;
+  readonly reads: Map<ViewKey, RunReads>;
 }
 
-type Changes = ReturnType<typeof readModelChanges>;
-
-function claimedWorkerId(run: RunRecord | undefined) {
-  return run && runClaim(run)?.workerId;
+function observe<T>({ database, history }: RunSource, reads: RunReads, render: () => T): T {
+  const record = (table: string) => { reads.tables.add(table); };
+  const native = database.changes.observeReads;
+  const archived = history.changes.observeReads;
+  if (native === archived) return native(record, render);
+  return database.withAuthorityReadSnapshot(() => native(record, () => archived(record, render)));
 }
 
-function parkedCheckDependencies(model: ModelEntities, changes: Changes) {
-  if (changes.tables.has("command_audits") || changes.tables.has("worker_slots")) return () => true;
-  const workflows = new Set<string>();
-  for (const [id, next] of changes.changed) {
-    const previous = model.runs.get(id)?.run;
-    const current = next?.run;
-    if (previous === current) continue;
-    const before = claimedWorkerId(previous);
-    const after = claimedWorkerId(current);
-    if (before === after) continue;
-    if (previous && before) workflows.add(previous.envelope.workflow);
-    if (current && after) workflows.add(current.envelope.workflow);
-  }
-  return (workflow: string) => workflows.has(workflow);
+function recordItem(reads: RunReads, entity: RunViewInput["entity"]) {
+  if (!entity) return;
+  const { workflow, itemId } = entity.run.envelope;
+  reads.items.add(JSON.stringify([workflow, itemId]));
 }
 
-function panelDependencies(model: ModelEntities, changes: Changes) {
-  const checkChanged = parkedCheckDependencies(model, changes);
-  const items = new Set<string>(), fingerprints = new Set<string>();
-  const attemptsChanged = changes.tables.has("runs") || changes.tables.has("deleted_runs");
-  const failuresChanged = changes.tables.has("run_failures");
-  for (const [id, next] of changes.changed) {
-    for (const row of [model.runs.get(id), next]) {
-      if (row === undefined) continue;
-      const { workflow, itemId } = row.run.envelope;
-      if (attemptsChanged) items.add(JSON.stringify([workflow, itemId]));
-      if (failuresChanged) row.failures.forEach(failure => fingerprints.add(failure.fingerprint));
-    }
-  }
-  return (id: string) => {
-    const row = model.runs.get(id);
-    if (row === undefined) {
-      const archived = model.archived.get(id);
-      return archived !== undefined && (changes.workbook || failuresChanged || items.has(archived.item));
-    }
-    if (changes.workbook && row.run.input.workbookReferences !== undefined) return true;
-    const { workflow, itemId } = row.run.envelope;
-    if (row.run.lifecycle.state === "parked-write" && checkChanged(workflow)) return true;
-    if (row.failures.length === 0) return false;
-    return items.has(JSON.stringify([workflow, itemId])) || row.failures.some(failure => fingerprints.has(failure.fingerprint));
+export function renderRun(source: RunSource, model: ModelEntities, key: ViewKey, id: string) {
+  const reads: RunReads = { tables: new Set(), runs: new Set(), items: new Set() };
+  const get = (runId: string) => {
+    reads.runs.add(runId);
+    const entity = model.runs.get(runId);
+    recordItem(reads, entity);
+    return entity;
   };
+  const body = observe(source, reads, () => {
+    let entity = get(id);
+    if (model.archived.has(id)) {
+      const run = source.history.authority.runs.get(id);
+      if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
+      entity = runEvidence(source.history.authority, run);
+      recordItem(reads, entity);
+    }
+    if (source.runView === undefined) return entity ?? null;
+    return source.runView.render({ entities: { runs: { get } }, entity, id, panel: key.startsWith("run-panel:") });
+  });
+  source.reads.set(key, reads);
+  return body;
 }
 
-export function affectedRuns(model: ModelEntities, changes: Changes) {
-  const panelAffected = panelDependencies(model, changes);
-  const affected = new Set<string>();
-  for (const [id, next] of changes.changed) {
-    ancestors(id, model, affected);
-    if (next?.parent !== undefined) ancestors(next.parent.runId, model, affected);
-  }
-  if (changes.items.size > 0) {
-    for (const [id, row] of model.archived) if (changes.items.has(row.item)) ancestors(id, model, affected);
-  }
-  return (id: string, panel: boolean) => {
-    if (panel && panelAffected(id)) return true;
-    const seen = new Set<string>();
-    let current: string | undefined = id;
-    while (current !== undefined && !seen.has(current)) {
-      if (affected.has(current)) return true;
-      seen.add(current);
-      current = parentOf(model, current);
-    }
-    return false;
-  };
+export function runChanged(reads: RunReads | undefined, changes: ReturnType<typeof readModelChanges>): boolean {
+  if (!reads) throw new Error("dashboard-model-run-reads-missing");
+  for (const table of changes.tables) if (reads.tables.has(table)) return true;
+  for (const id of reads.runs) if (changes.changed.has(id)) return true;
+  for (const item of reads.items) if (changes.items.has(item)) return true;
+  return false;
 }
