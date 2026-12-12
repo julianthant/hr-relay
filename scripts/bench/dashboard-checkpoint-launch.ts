@@ -1,6 +1,7 @@
-import { constants, copyFileSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { benchDirectory, listenBench } from "./profile-launch.js";
+import { constants, copyFileSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { availableParallelism, loadavg, tmpdir } from "node:os";
+import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -38,7 +39,7 @@ export function trackLoad(): () => HostLoad {
 export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
   const { captures, kind, serve, workspace, profileId, targets, warmReads, output, signal, retainClone, lockPort, checkout = process.cwd(), signin } = input;
   signal.throwIfAborted();
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), `relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`));
+  const directory = benchDirectory(`relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`);
   let retained = false, started = false;
   const retain = () => {
     if (retained) return;
@@ -121,11 +122,8 @@ function collectProfiles(directory: string, output: string, captures: Ledger, fi
 
 export async function freeLockPort(): Promise<number> {
   const server = createServer();
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve); });
-  const address = server.address();
-  await new Promise<void>(resolve => { server.close(() => { resolve(); }); });
-  if (address === null || typeof address === "string") throw new Error("checkpoint-lock-port-missing");
-  return address.port;
+  try { return await listenBench(server); }
+  finally { await new Promise<void>(resolve => { server.close(() => { resolve(); }); }); }
 }
 
 type ServeCustody = "private" | "development" | "staging";

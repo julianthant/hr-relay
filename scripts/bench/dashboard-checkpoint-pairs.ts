@@ -1,9 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { benchGit, benchDirectory, buildBenchCheckout, buildBenchServe } from "./profile-launch.js";
+import { rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { CHECKPOINT_BUILD_ENTRY } from "./dashboard-checkpoint-build.js";
 import type { Ledger } from "./dashboard-checkpoint-captures.js";
 import { pairLaunchOrder, type CompareSide, type HostLoad } from "./dashboard-checkpoint-compare.js";
@@ -22,13 +20,12 @@ type PairInput = Readonly<{ captures: Ledger; base: string; head: string; size: 
 export type PairResult = Readonly<{ base: readonly CheckpointLaunch[]; head: readonly CheckpointLaunch[]; load: HostLoad }>;
 
 function assertSeededHarness(sha: string): void {
-  try { execFileSync("git", ["cat-file", "-e", `${sha}:${CHECKPOINT_BUILD_ENTRY}`], { stdio: "ignore" }); }
+  try { benchGit(["cat-file", "-e", `${sha}:${CHECKPOINT_BUILD_ENTRY}`]); }
   catch (cause) { throw new Error(`checkpoint-compare-sha-unsupported: ${sha}`, { cause }); }
 }
 
 export function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntry {
-  const output = execFileSync(process.execPath, ["--import", "tsx", CHECKPOINT_BUILD_ENTRY, shape, String(process.pid)],
-    { cwd: checkout, env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const output = buildBenchServe(checkout, CHECKPOINT_BUILD_ENTRY, shape);
   const line = output.trim().split("\n").at(-1);
   if (line === undefined) throw new Error("checkpoint-compare-serve-missing");
   return ServeEntrySchema.parse(JSON.parse(line));
@@ -36,15 +33,13 @@ export function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntr
 
 async function withCheckpointCheckout<T>(sha: string, use: (checkout: Checkout) => Promise<T>): Promise<T> {
   const { checkoutGit } = await import("../profiles/headless-copy-signin.js");
-  const repo = process.cwd(), root = mkdtempSync(join(realpathSync(tmpdir()), "relay-bench-code-"));
+  const repo = process.cwd(), root = benchDirectory("relay-bench-code-");
   const path = join(root, "checkout");
   let added = false, retained = false;
   try {
     checkoutGit(repo, ["worktree", "add", "--detach", path, sha]);
     added = true;
-    const options = { cwd: path, env: workerBootstrapEnvironment(), stdio: "inherit" } as const;
-    execFileSync("npm", ["ci"], options);
-    execFileSync("npm", ["run", "web:build"], options);
+    buildBenchCheckout(path, true);
     return await use({ path, retain: () => { retained = true; } });
   } finally {
     if (retained) process.stderr.write(`Checkpoint checkout retained for closure verification at ${path}\n`);

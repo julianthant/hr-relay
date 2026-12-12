@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { benchGit } from "./profile-launch.js";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -13,7 +13,7 @@ import {
   backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, heapAttribution, heapBreakdownList, HeapProfileSchema, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile, NOT_SEEDED_NOTE, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS } from "./dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointTraceFile, RUN_DETAIL_READY } from "./dashboard-checkpoint-screens.js";
 import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROFILE_FILE } from "./dashboard-checkpoint-serve.js";
 import { withCheckpointStore } from "./dashboard-checkpoint-store.js";
 
@@ -23,16 +23,13 @@ function launchAll(base: Omit<LaunchInput, "kind">, runs: number): Promise<Check
   return launchInOrder(checkpointLaunchKinds(runs), kind => walkLaunch({ ...base, kind }));
 }
 
-const unseeded = (mode: CheckpointMode) => mode.kind === "copy" ? undefined : { screens: SEEDED_SKIPPED_SCREENS, note: NOT_SEEDED_NOTE };
-const measureOptions = (mode: CheckpointMode, shape: BackendShape) => {
-  const skipped = unseeded(mode);
-  return { ...skipped === undefined ? {} : { skipped }, ...mode.kind !== "copy" && shape === "bundle" ? { rssTargets: SEEDED_BUNDLE_RSS_TARGETS } : {} };
-};
+const measureOptions = (mode: CheckpointMode, shape: BackendShape) =>
+  mode.kind !== "copy" && shape === "bundle" ? { rssTargets: SEEDED_BUNDLE_RSS_TARGETS } : {};
 const runDetailReady = (mode: CheckpointMode) => RUN_DETAIL_READY[mode.kind === "copy" ? "copy" : "seeded"].endpoint;
 const runDetailLine = (mode: CheckpointMode) => `Run Detail with Logs reads end at the ${runDetailReady(mode)}; figures with a different endpoint are not comparable.`;
 const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
 
-function attribution(profiled: CheckpointLaunch, output: string, files: readonly Capture[], skipped: readonly string[] = []): string {
+function attribution(profiled: CheckpointLaunch, output: string, files: readonly Capture[]): string {
   const checkout = process.cwd();
   const captured = (file: string): unknown => {
     const entry = files.find(item => item.id === file);
@@ -44,7 +41,7 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
   const lanes = files.filter(entry => CHECKPOINT_LANE_PROFILE.test(entry.id)).sort((a, b) => a.id.localeCompare(b.id))
     .map(entry => laneAttribution(profiled, { name: entry.id.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""),
       profile: parseCpuProfile(readArtifact(output, entry)) }, { backendStartUs: backendProfile.startUs, checkout }));
-  const browser = CHECKPOINT_SCREENS.filter(screen => !skipped.includes(screen)).map(screen => {
+  const browser = CHECKPOINT_SCREENS.map(screen => {
     const trace = z.strictObject({ traceEvents: z.array(z.unknown()) }).parse(captured(checkpointTraceFile(screen)));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
   });
@@ -106,13 +103,13 @@ const writePrivate = (path: string, text: string) => { writeFileSync(path, text,
 async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions): Promise<void> {
   const { shape, runs, warmReads, output } = options;
   const { result, files } = await collectCheckpoint(output, captures => runCheckpoint(mode, options, captures));
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), dataMode = checkpointDataMode(mode);
+  const commit = benchGit(), dataMode = checkpointDataMode(mode);
   const table = [`Dashboard checkpoint on ${commit}, ${dataMode}, backend ${backendLabel(shape)}, Node ${process.version}, ${String(runs)} timed launches, ${String(warmReads)} warm passes each.`,
     hostLoadLine(result.load), runDetailLine(mode),
     `First use after the ${mode.kind === "copy" ? "clone" : "seeding"} reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     `A relaunch started once the last timed quit's finisher had exited and released the lifetime lock reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     "", checkpointTable(result.measures)].join("\n");
-  const summary = `${table}\n\n${attribution(result.profiled, output, files, unseeded(mode)?.screens)}`;
+  const summary = `${table}\n\n${attribution(result.profiled, output, files)}`;
   writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, runDetailReady: runDetailReady(mode), ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);

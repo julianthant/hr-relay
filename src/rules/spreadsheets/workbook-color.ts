@@ -1,6 +1,4 @@
 import type { Fill } from '@shbernal/ts-xlsx';
-import type { SaxesTagNS } from 'saxes';
-import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
 import type { EditableWorkbook, SheetCell } from './workbook-io.js';
 
 const indexedColors = ['000000','FFFFFF','FF0000','00FF00','0000FF','FFFF00','FF00FF','00FFFF','000000','FFFFFF','FF0000','00FF00','0000FF','FFFF00','FF00FF','00FFFF','800000','008000','000080','808000','800080','008080','C0C0C0','808080','9999FF','993366','FFFFCC','CCFFFF','660066','FF8080','0066CC','CCCCFF','000080','FF00FF','FFFF00','00FFFF','800080','800000','008080','0000FF','00CCFF','CCFFFF','CCFFCC','FFFF99','99CCFF','FF99CC','CC99FF','FFCC99','3366FF','33CCCC','99CC00','FFCC00','FF9900','FF6600','666699','969696','003366','339966','003300','333300','993300','993366','333399','333333'];
@@ -21,8 +19,11 @@ export function spreadsheetColor(color: Color | undefined, themes: EditableWorkb
   if (!source || !/^[0-9a-f]{6}$/i.test(source)) throw new Error('SPREADSHEET_FILL_COLOR_UNSUPPORTED');
   const tint = color.tint ?? 0;
   if (tint < -1 || tint > 1) throw new Error('SPREADSHEET_FILL_TINT_INVALID');
+  return tintedColor(source, tint);
+}
+
+function tintedColor(source: string, tint: number): string {
   const rgb = [0, 2, 4].map(index => parseInt(source.slice(index, index + 2), 16));
-  // Excel tint adjusts HSL luminance, preserving hue and saturation.
   const [r, g, b] = rgb.map(value => value / 255) as [number, number, number];
   const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
   const lum = (max + min) / 2;
@@ -70,192 +71,4 @@ export function defaultCellFont(font: unknown): boolean {
     && value.name === 'Calibri' && value.size === 11 && value.family === 2 && value.scheme === 'minor'
     && value.color !== null && typeof value.color === 'object'
     && Object.keys(value.color).length === 1 && (value.color as Record<string, unknown>).theme === 1;
-}
-/** Imports retain all records; Excel's table filter rules are presentation metadata. */
-export async function spreadsheetValueInput(data: ArrayBuffer): Promise<{ data: ArrayBuffer; dimensions: ReadonlyMap<string, { width: number; height: number }> }> {
-  const [{ default: JSZip }, { SaxesParser }] = await Promise.all([import('jszip'), import('saxes')]);
-  const archive = await JSZip.loadAsync(data);
-  const mainNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-  const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const sheets: { name: string; relationship: string }[] = [];
-  const targets = new Map<string, string>();
-  const dimensions = new Map<string, { width: number; height: number }>();
-  const scan = async (path: string, onTag: (tag: SaxesTagNS) => void): Promise<void> => {
-    const entry = archive.file(path);
-    if (!entry) throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`);
-    const parser = new SaxesParser({ xmlns: true });
-    parser.on('opentag', onTag);
-    parser.on('error', cause => { throw new Error(`SPREADSHEET_WORKBOOK_XML_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKBOOK_XML_INVALID.text}`, { cause }); });
-    parser.write(await entry.async('string')).close();
-  };
-  await scan('xl/workbook.xml', tag => {
-    if (tag.local !== 'sheet' || tag.uri !== mainNamespace) return;
-    const name = tag.attributes.name?.value;
-    const relationship = Object.values(tag.attributes).find(attribute => attribute.local === 'id' && attribute.uri === relationshipNamespace)?.value;
-    if (!name || !relationship || sheets.some(sheet => sheet.name === name)) throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`);
-    sheets.push({ name, relationship });
-  });
-  await scan('xl/_rels/workbook.xml.rels', tag => {
-    if (tag.local !== 'Relationship' || tag.uri !== 'http://schemas.openxmlformats.org/package/2006/relationships' || tag.attributes.Type?.value !== `${relationshipNamespace}/worksheet`) return;
-    const id = tag.attributes.Id?.value, target = tag.attributes.Target?.value;
-    if (!id || !target || targets.has(id) || tag.attributes.TargetMode?.value === 'External'
-      || /^[a-z][a-z\d+.-]*:/iu.test(target) || target.startsWith('//') || target.includes('\\')) throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`);
-    let url: URL, path: string;
-    try { url = new URL(target, 'https://relay.invalid/xl/workbook.xml'); path = decodeURIComponent(url.pathname).slice(1); }
-    catch (cause) { throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`, { cause }); }
-    if (url.origin !== 'https://relay.invalid' || url.search || url.hash || path.includes('\\')
-      || path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`);
-    targets.set(id, path);
-  });
-  for (const sheet of sheets) {
-    const target = targets.get(sheet.relationship);
-    if (!target) throw new Error(`SPREADSHEET_WORKSHEET_REFERENCE_INVALID: ${ERROR_CATALOG.SPREADSHEET_WORKSHEET_REFERENCE_INVALID.text}`);
-    await scan(target, tag => {
-      if (tag.local !== 'dimension' || tag.uri !== mainNamespace) return;
-      const match = /^\$?([A-Z]{1,3})\$?([1-9]\d*)(?::\$?([A-Z]{1,3})\$?([1-9]\d*))?$/iu.exec(tag.attributes.ref?.value ?? '');
-      if (!match || dimensions.has(sheet.name)) throw new Error(`SPREADSHEET_DIMENSIONS_INVALID: ${ERROR_CATALOG.SPREADSHEET_DIMENSIONS_INVALID.text}`);
-      const column = (letters: string) => [...letters.toUpperCase()].reduce((value, letter) => value * 26 + letter.charCodeAt(0) - 64, 0);
-      const left = column(match[1]), top = Number(match[2]), width = column(match[3] ?? match[1]), height = Number(match[4] ?? match[2]);
-      if (left > width || top > height || width > 16_384 || height > 1_048_576) throw new Error(`SPREADSHEET_DIMENSIONS_INVALID: ${ERROR_CATALOG.SPREADSHEET_DIMENSIONS_INVALID.text}`);
-      dimensions.set(sheet.name, { width, height });
-    });
-  }
-  let changed = false;
-  for (const entry of Object.values(archive.files).filter(file => /^xl\/tables\/[^/]+\.xml$/u.test(file.name))) {
-    const xml = await entry.async('string');
-    const ranges: { start: number; end: number }[] = [];
-    const parser = new SaxesParser({ xmlns: true });
-    let depth = 0, tagStart = 0, filterStart = 0;
-    let filterDepth: number | undefined;
-    parser.on('opentagstart', () => { tagStart = xml.lastIndexOf('<', parser.position - 1); });
-    parser.on('opentag', tag => {
-      depth++;
-      if (depth === 2 && tag.local === 'autoFilter' && tag.uri === 'http://schemas.openxmlformats.org/spreadsheetml/2006/main') {
-        filterStart = tagStart;
-        filterDepth = depth;
-      }
-    });
-    parser.on('closetag', () => {
-      if (depth === filterDepth) {
-        ranges.push({ start: filterStart, end: parser.position });
-        filterDepth = undefined;
-      }
-      depth--;
-    });
-    try { parser.write(xml).close(); }
-    catch (cause) { throw new Error('SPREADSHEET_TABLE_XML_INVALID', { cause }); }
-    if (!ranges.length) continue;
-    let cursor = 0;
-    const retained = ranges.map(range => {
-      const content = xml.slice(cursor, range.start);
-      cursor = range.end;
-      return content;
-    }).join('') + xml.slice(cursor);
-    archive.file(entry.name, retained);
-    changed = true;
-  }
-  return { data: changed ? await archive.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' }) : data, dimensions };
-}
-export async function hasUnsupportedMetadata(data: ArrayBuffer): Promise<boolean> {
-  const [{ default: JSZip }, { SaxesParser }] = await Promise.all([import('jszip'), import('saxes')]);
-  const archive = await JSZip.loadAsync(data);
-  const supportedPart = /^(?:\[Content_Types\]\.xml|_rels\/\.rels|docProps\/(?:app|core)\.xml|xl\/(?:workbook\.xml|_rels\/workbook\.xml\.rels|styles\.xml|sharedStrings\.xml|theme\/theme1\.xml|worksheets\/sheet\d+\.xml|worksheets\/_rels\/sheet\d+\.xml\.rels|tables\/table\d+\.xml))$/u;
-  const unsupportedParts = Object.values(archive.files).some(entry => !entry.dir && !supportedPart.test(entry.name));
-  if (unsupportedParts) return true;
-  const workbookElements = new Set(['workbook', 'bookViews', 'workbookView', 'sheets', 'sheet']);
-  const defaultWorkbookView: Readonly<Record<string, string>> = { activeTab: '0', xWindow: '-110', yWindow: '-110', windowWidth: '19420', windowHeight: '12220' };
-  const sheetElements = new Set(['worksheet', 'dimension', 'sheetViews', 'sheetView', 'sheetFormatPr', 'cols', 'col', 'sheetData', 'row', 'c', 'v', 'is', 't', 'r', 'rPr', 'rFont', 'b', 'i', 'u', 'strike', 'sz', 'color', 'family', 'scheme', 'vertAlign', 'charset', 'f', 'hyperlinks', 'hyperlink']);
-  const styleElements = new Set(['styleSheet', 'numFmts', 'numFmt', 'fonts', 'font', 'sz', 'color', 'name', 'family', 'scheme', 'b', 'i', 'u', 'strike', 'vertAlign', 'charset', 'fills', 'fill', 'patternFill', 'fgColor', 'bgColor', 'gradientFill', 'stop', 'borders', 'border', 'left', 'right', 'top', 'bottom', 'diagonal', 'cellStyleXfs', 'xf', 'cellXfs', 'cellStyles', 'cellStyle', 'dxfs']);
-  const stringElements = new Set(['sst', 'si', 't', 'r', 'rPr', 'rFont', 'b', 'i', 'u', 'strike', 'sz', 'color', 'family', 'scheme', 'vertAlign', 'charset']);
-  const elementAttributes: Record<string, readonly string[]> = {
-    workbookView: ['activeTab', 'xWindow', 'yWindow', 'windowWidth', 'windowHeight'], sheet: ['name', 'sheetId'], dimension: ['ref'],
-    sheetView: ['workbookViewId', 'tabSelected'], sheetFormatPr: ['defaultRowHeight'],
-    col: ['min', 'max', 'hidden'], row: ['r', 'spans'], c: ['r', 's', 't'],
-    hyperlink: ['ref', 'location', 'tooltip'], sst: ['count', 'uniqueCount'],
-    numFmts: ['count'], numFmt: ['numFmtId', 'formatCode'], fonts: ['count'],
-    sz: ['val'], color: ['rgb', 'theme', 'indexed', 'tint'], name: ['val'], rFont: ['val'],
-    family: ['val'], scheme: ['val'], b: ['val'], i: ['val'], u: ['val'], strike: ['val'],
-    vertAlign: ['val'], charset: ['val'], fills: ['count'], patternFill: ['patternType'],
-    fgColor: ['rgb', 'theme', 'indexed', 'tint'], bgColor: ['rgb', 'theme', 'indexed', 'tint'],
-    gradientFill: ['type', 'degree', 'left', 'right', 'top', 'bottom'], stop: ['position'],
-    borders: ['count'], cellStyleXfs: ['count'], cellXfs: ['count'],
-    xf: ['numFmtId', 'fontId', 'fillId', 'borderId', 'xfId', 'quotePrefix', 'applyNumberFormat', 'applyFont', 'applyFill', 'applyBorder'],
-    cellStyles: ['count'], cellStyle: ['name', 'xfId', 'builtinId'], dxfs: ['count'],
-  };
-  for (const entry of Object.values(archive.files)) {
-    const isWorkbook = entry.name === 'xl/workbook.xml';
-    const isSheet = /^xl\/worksheets\/sheet\d+\.xml$/u.test(entry.name);
-    const isStyles = entry.name === 'xl/styles.xml', isStrings = entry.name === 'xl/sharedStrings.xml';
-    const isCore = entry.name === 'docProps/core.xml', isApp = entry.name === 'docProps/app.xml';
-    if (!isWorkbook && !isSheet && !isStyles && !isStrings && !isCore && !isApp) continue;
-    let unsupported = false;
-    let fontOpen = false;
-    const fontParts: string[] = [];
-    const parents: string[] = [];
-    let propertyText = '';
-    const parser = new SaxesParser({ xmlns: true });
-    parser.on('opentag', tag => {
-      const parent = parents.at(-1);
-      parents.push(tag.local);
-      if (unsupported) return;
-      const contentAttributes = Object.values(tag.attributes).filter(attribute => attribute.uri !== 'http://www.w3.org/2000/xmlns/');
-      if (isCore) {
-        const root = parent === undefined && tag.local === 'coreProperties' && tag.uri === 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
-        const stamp = parent === 'coreProperties' && parents.length === 2 && ['created', 'modified'].includes(tag.local) && tag.uri === 'http://purl.org/dc/terms/';
-        if (!root && !stamp) unsupported = true;
-        if (root && contentAttributes.length > 0) unsupported = true;
-        if (stamp) {
-          propertyText = '';
-          if (contentAttributes.length !== 1 || contentAttributes[0].uri !== 'http://www.w3.org/2001/XMLSchema-instance' || contentAttributes[0].local !== 'type') unsupported = true;
-          const [prefix, local] = (contentAttributes[0]?.value ?? '').split(':');
-          if (local !== 'W3CDTF' || parser.resolve(prefix) !== 'http://purl.org/dc/terms/') unsupported = true;
-        }
-        return;
-      }
-      if (isApp) {
-        if (tag.uri !== 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties'
-          || !(parent === undefined && tag.local === 'Properties' || parent === 'Properties' && parents.length === 2 && tag.local === 'Application')
-          || contentAttributes.length > 0) unsupported = true;
-        return;
-      }
-      if (tag.uri !== 'http://schemas.openxmlformats.org/spreadsheetml/2006/main' || !(isWorkbook ? workbookElements : isSheet ? sheetElements : isStyles ? styleElements : stringElements).has(tag.local)) { unsupported = true; return; }
-      if (contentAttributes.some(attribute => attribute.uri === ''
-        ? !(elementAttributes[tag.local] ?? []).includes(attribute.local)
-        : !(attribute.uri === 'http://schemas.openxmlformats.org/officeDocument/2006/relationships' && attribute.local === 'id' && ['sheet', 'hyperlink'].includes(tag.local))
-          && !(attribute.uri === 'http://www.w3.org/XML/1998/namespace' && attribute.local === 'space' && tag.local === 't'))) unsupported = true;
-      const attributes = Object.values(tag.attributes).filter(attribute => attribute.uri === '' || attribute.uri === 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
-      const attribute = (name: string) => attributes.find(value => value.local === name)?.value;
-      if (isStyles) {
-        if (tag.local === 'font') fontOpen = true;
-        else if (fontOpen) fontParts.push(`${tag.local}:${attribute('val') ?? attribute('theme') ?? ''}`);
-        if (['fonts', 'borders', 'cellStyleXfs', 'cellStyles'].includes(tag.local) && Number(attribute('count')) > 1) unsupported = true;
-        if (tag.local === 'dxfs' && Number(attribute('count')) !== 0) unsupported = true;
-        if (tag.local === 'xf' && ((attribute('quotePrefix') !== undefined && attribute('quotePrefix') !== '0') || (attribute('xfId') !== undefined && attribute('xfId') !== '0'))) unsupported = true;
-        if (tag.local === 'cellStyle' && (attribute('name') !== 'Normal' || attribute('xfId') !== '0' || attribute('builtinId') !== undefined && attribute('builtinId') !== '0')) unsupported = true;
-        return;
-      }
-      if (isStrings) return;
-      if (isWorkbook) {
-        if (tag.local === 'workbookView' && attributes.some(value => value.value !== defaultWorkbookView[value.local])) unsupported = true;
-        if (tag.local === 'sheet' && attributes.some(value => !['name', 'sheetId', 'id'].includes(value.local))) unsupported = true;
-      } else {
-        if (tag.local === 'sheetView' && attributes.some(value => !(value.local === 'workbookViewId' && value.value === '0') && !(value.local === 'tabSelected' && value.value === '1'))) unsupported = true;
-        if (tag.local === 'sheetFormatPr' && attributes.some(value => value.local !== 'defaultRowHeight' || value.value !== '15')) unsupported = true;
-        if (tag.local === 'col' && attributes.some(value => !['min', 'max', 'hidden'].includes(value.local))) unsupported = true;
-        if (tag.local === 'row' && attributes.some(value => !['r', 'spans'].includes(value.local))) unsupported = true;
-        if (tag.local === 'c' && attributes.some(value => !['r', 's', 't'].includes(value.local))) unsupported = true;
-        if (tag.local === 'hyperlink' && (attribute('ref') === undefined || attribute('ref')!.includes(':') || attributes.some(value => !['ref', 'id', 'location', 'tooltip'].includes(value.local)))) unsupported = true;
-      }
-    });
-    parser.on('text', text => { if (isCore && parents.length === 2) propertyText += text; });
-    parser.on('closetag', tag => {
-      if (isStyles && tag.local === 'font') fontOpen = false;
-      if (isCore && ['created', 'modified'].includes(tag.local) && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u.test(propertyText) || !Number.isFinite(Date.parse(propertyText)))) unsupported = true;
-      parents.pop();
-    });
-    parser.write(await entry.async('string')).close();
-    if (isStyles && fontParts.length > 0 && fontParts.slice().sort().join('|') !== ['sz:11', 'color:1', 'name:Calibri', 'family:2', 'scheme:minor'].sort().join('|')) unsupported = true;
-    if (unsupported) return true;
-  }
-  return false;
 }

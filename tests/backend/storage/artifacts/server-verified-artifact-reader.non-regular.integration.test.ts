@@ -18,7 +18,7 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       import { unlink } from "node:fs/promises";
       import { join } from "node:path";
       import { RuntimeAdmission } from ${JSON.stringify(new URL("admission/admission.ts", storageUrl).href)};
-      import { createContentAddressedArtifactWriter } from ${JSON.stringify(new URL("artifacts/content-addressed-artifact-writer.ts", storageUrl).href)};
+      import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from ${JSON.stringify(new URL("artifacts/content-addressed-artifact-writer.ts", storageUrl).href)};
       import {
         createServerVerifiedArtifactReader,
         VerifiedArtifactOperationalError,
@@ -30,6 +30,7 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       const writer = createContentAddressedArtifactWriter({ admission });
       const ref = await writer.put(Uint8Array.of(1), { mediaType: "application/octet-stream" });
       const path = join(artifactRoot, ref.sha256 + ".artifact");
+      const stage = await writer.stageDiagnostic(Uint8Array.of(1), { mediaType: ref.mediaType }, "ordinary");
       await unlink(path);
       execFileSync("mkfifo", ["-m", "600", path]);
       const reader = createServerVerifiedArtifactReader({ admission });
@@ -44,12 +45,17 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
           assert.equal(error.cause?.message, "verified artifact source is not a regular file");
           return true;
         });
+        const refusal = { message: "artifact " + ref.sha256 + " is not a regular file" };
+        await assert.rejects(writer.open(ref), refusal);
+        await assert.rejects(writer.put(Uint8Array.of(1), { mediaType: ref.mediaType }), refusal);
+        assert.throws(() => inspectArtifactDeletionFile(admission, ref), /artifact-deletion-file-not-regular/u);
+        assert.throws(() => stage.publish(), /diagnostic-stage-not-regular/u);
+        stage.dispose();
       } finally {
         clearTimeout(deadline);
         admission.release();
       }
     `;
-    // A blocked filesystem open must not keep Vitest's own process alive.
     try {
       await promisify(execFile)(
         process.execPath,

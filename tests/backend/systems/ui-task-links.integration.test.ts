@@ -13,6 +13,22 @@ import { explorerQueryDeps, readFixtureExplorer } from "../../support/fixtures/e
 
 
 describe("Explorer registered graph and service acceptance", () => {
+  it("attributes Smart HR setup to both prepare tasks and isolates Delete Selected", () => {
+    const links = buildUiTaskLinks();
+    for (const id of [
+      "ucpath.smart-hr.setup",
+      "ucpath.smart-hr.setup-ready",
+      "ucpath.smart-hr.template-input",
+      "ucpath.smart-hr.transaction-date-input",
+      "ucpath.smart-hr.create-transaction-button",
+    ]) {
+      assert.deepEqual(links.find(link => link.id === id)?.taskUses,
+        ["ucpath/stage-termination", "ucpath/stage-pending-termination-sweep"], id);
+    }
+    assert.deepEqual(links.find(link => link.id === "ucpath.smart-hr.delete-selected-button")?.taskUses,
+      ["ucpath/delete-pending-terminations"]);
+  });
+
   it("matches each runtime dependency, condition and dry-run boundary and resolves all printed sources", async () => {
 
       const query = explorerQueryDeps(manualClock(new Date("2026-09-13T10:00:00Z")), FingerprintSchema.parse("b".repeat(64)));

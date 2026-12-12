@@ -127,7 +127,6 @@ it.each(["not-attempted", "unknown"] as const)("shows the registered delegation 
   const original = FIXTURE_FAILURE_SECTIONS[FIXTURE_IDS.failedRun].failure;
   assert.ok(original.section === "failure" && original.payload.state === "available");
   const source = original.payload.value;
-  // Only an unwritten failure serves a retry; an unknown write drops it and the decision option that names it.
   const retryable = writeState === "not-attempted" ? source : { ...source, retry: undefined, decision: source.decision === undefined ? undefined
     : { ...source.decision, options: source.decision.options.filter(option => option.send.via !== "action" || option.send.actionKey !== source.retry?.key) } };
   const section = RunDetailSectionResponseSchema.parse({ section: "failure", payload: { state: "available", value: {
@@ -149,8 +148,8 @@ const FIXTURE_EMPLOYEE_ID = "10456712";
 const PEOPLESOFT_PREFIX = "/psc/ucphrprd/EMPLOYEE/HRMS/";
 const LISTED_SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 
-function storedSignInFailure(detail: string, observedUrl: string, system: "ucpath" | "crm" = "ucpath",
-  check?: "application-route", step: BrowserLoginError["step"] = "verify-landing") {
+function storedSignInFailure(detail: string, observedUrl: string,
+  { system = "ucpath", check, step = "verify-landing" }: Readonly<{ system?: "ucpath" | "crm"; check?: "application-route"; step?: BrowserLoginError["step"] }> = {}) {
   const login = new BrowserLoginError(system, step, detail, observedUrl, undefined, undefined, check);
   return buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
     failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId: TASK_ID,
@@ -167,8 +166,7 @@ describe("refused sign-in detail", () => {
     const failure = storedSignInFailure(
       "the login could not prove the authenticated application",
       `https://user:secret@ucphrprdpub.universityofcalifornia.edu${PEOPLESOFT_PREFIX}c/app?EMPLID=${FIXTURE_EMPLOYEE_ID}#frag-canary`,
-      "ucpath",
-      "application-route",
+      { system: "ucpath", check: "application-route" },
     );
     assert.equal(failure.code, "UCPATH_SIGN_IN_FAILED");
     assert.equal(projectFailureForOperator(failure).summary, "UCPath sign-in failed.");
@@ -198,7 +196,7 @@ describe("refused sign-in detail", () => {
       expected: "UCPath sign-in failed." },
   ] as const)("shows the $code $step refusal in Logs without exposing diagnostics", ({ system, code, step, origin, path, expected }) => {
     const failure = storedSignInFailure("the sign-in check refused", `${origin}${path}?EMPLID=${FIXTURE_EMPLOYEE_ID}`,
-      system, undefined, step);
+      { system, step });
     assert.equal(failure.code, code);
     assert.equal(failure.debug?.signInRefusal?.check, undefined);
     assert.deepEqual(failure.debug?.signInRefusal, {

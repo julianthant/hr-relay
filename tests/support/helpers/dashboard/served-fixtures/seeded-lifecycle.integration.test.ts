@@ -31,7 +31,6 @@ async function boot(options: { scriptedRuns?: boolean } = {}): Promise<SeededSer
   return server;
 }
 
-/** The day stream as a client reads it: every envelope received so far. */
 async function openStream(server: SeededServer): Promise<{ envelopes: DashboardStreamEnvelope[] }> {
   const abort = new AbortController();
   streams.push(abort);
@@ -65,7 +64,6 @@ async function rowOf(server: SeededServer, runId: string) {
   return row;
 }
 
-/** Every status the stream itself has delivered for one run's row, in order. */
 function streamedStatuses(envelopes: readonly DashboardStreamEnvelope[], runId: string): string[] {
   return envelopes.flatMap(envelope => {
     if (envelope.type === "snapshot") return envelope.payload.queueSurfaces.filter(surface => surface.runId === runId).map(surface => surface.status);
@@ -109,7 +107,7 @@ describe("seeded drive helpers", () => {
     const server = await boot({ scriptedRuns: true });
     const stream = await openStream(server);
 
-    const runId = await startScriptedRun(seededRequestOver(server.baseUrl), SEEDED_NOW, "10812345", server.scripted.reviewReference());
+    const runId = await startScriptedRun(seededRequestOver(server.baseUrl), SEEDED_NOW, "10812345", { reference: server.scripted.reviewReference() });
     const run = await server.scripted.drive(runId);
     await expect.poll(() => streamedStatuses(stream.envelopes, runId).at(-1), { message: "the stream delivers the running row" }).toBe("running");
 
@@ -134,7 +132,6 @@ describe("seeded drive helpers", () => {
     expect(run.position).toEqual({ at: "step", nodeId: "paypath-position" });
 
     const next = run.advance();
-    // Queued before the next hold queues its own turn, so close lands while that hold yields.
     await new Promise(resolve => setImmediate(resolve));
     await expect(server.scripted.close()).rejects.toThrow(`scripted run ${runId} was left held at a step`);
     expect(await next).toMatchObject({ at: "settled" });

@@ -25,7 +25,7 @@ export type FixedLayoutLease = InstallationLeaseIdentity & Readonly<{
 export type InstallationMutation = <T>(callback: (held: PrivateFileLock) => T) => T;
 
 export type AuthorityRestoreMethods = Readonly<{
-  captureProfileRestore(profileId: string, credentials: z.infer<typeof CanonicalCredentialRestoreSnapshotSchema>): ProfileRestoreContext;
+  captureProfileRestore(profileId: string, credentials: z.infer<typeof CanonicalCredentialRestoreSnapshotSchema>, loss?: ProfileRestoreContext["loss"]): ProfileRestoreContext;
   assertProfileRestoreHeld(input: AuthorityRestoreInput, restore: OfflineMaintenanceOperation): void;
   readAuthorityRestore(operationId: string): AuthorityRestoreInput;
   beginAuthorityRestore(input: AuthorityRestoreInput, restore: OfflineMaintenanceOperation): void;

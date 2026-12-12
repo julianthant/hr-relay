@@ -55,6 +55,19 @@ it("refuses an invalid collection operation before querying notification authori
   assert.equal(authorityRead.mock.calls.length, 0);
 });
 
+it.each(["operation=read&operation=unread", "operation=read&extra=true"])(
+  "refuses ambiguous collection query %s before querying notification authority", async query => {
+    const collection = vi.fn(() => { throw new Error("unexpected collection read"); });
+    const { app } = await harness({ notifications: () => ({ ...notificationReads, collection }) });
+    const response = await app.request(`${collectionPath}?${query}`);
+
+    assert.equal(response.status, 400);
+    const { state, code, retryable } = WireErrorSchema.parse(await response.json());
+    assert.deepEqual({ state, code, retryable }, { state: "error", code: "SCHEMA_INVALID", retryable: false });
+    assert.equal(collection.mock.calls.length, 0);
+  },
+);
+
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
 const projectionWorld = createRunQueueProjectionTestWorld(profiles.create);

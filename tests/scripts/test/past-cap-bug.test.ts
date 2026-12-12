@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports, retryDelaySeconds, type SendResult } from "../../../scripts/test/past-cap-bug.js";
 
@@ -33,6 +33,28 @@ describe("past-cap run Bug", () => {
     expect(bug.body).toContain("again");
     expect(bug.body).not.toContain("ok.integration");
   });
+
+  it("masks checkout and shard temp directories before truncating published diagnostics", () => {
+    const message = "\u001b[31mMissing\u001b[0m /work/src/a.ts in /dev/shm/relay-tmp.Ab1234/cache and /tmp/log " +
+      "x".repeat(910) + " /dev/shm/relay-tmp.Zy9876/trace";
+    const { bug } = pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/a.integration.test.ts", "failed", message])] });
+    expect(bug.body).toContain("tests/a.integration.test.ts ([shard 1](https://example.test/job/1))");
+    expect(bug.body).toContain("Missing <root>/src/a.ts in <tmp>/cache and <tmp>/log");
+    expect(bug.body).toContain("<tmp>/trace");
+    expect(bug.body).not.toMatch(/\/work|\/dev\/shm|relay-tmp|\/tmp\//u);
+  });
+
+  it.each(["/dev/shm/relay-tmp.Ab1234", posix.join("/home", "runner", "work", "_temp"), "/tmp"])(
+    "masks %s in file URLs and before punctuation without changing relative names", temp => {
+      const message = `at load (file://${temp}/module.mjs:1:2)
+Directories: ${temp}, ${temp}. See tests/tmp/a.ts and ./tmp/b.ts`;
+      const { bug } = pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/tmp/a.integration.test.ts", "failed", message])] });
+      expect(bug.body).toContain("tests/tmp/a.integration.test.ts ([shard 1](https://example.test/job/1))");
+      expect(bug.body).toContain("at load (file://<tmp>/module.mjs:1:2)");
+      expect(bug.body).toContain("Directories: <tmp>, <tmp>. See tests/tmp/a.ts and ./tmp/b.ts");
+      expect(bug.body).not.toContain(`file://${temp}`);
+    },
+  );
 
   it("names no file when every test passed", () => {
     expect(pastCapRunBug({ ...run, reports: [report("1", ["/work/tests/ok.integration.test.ts", "passed"])] }).files).toEqual([]);

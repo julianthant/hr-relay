@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,9 @@ const CONVENTIONAL_AREA = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert
 
 interface Request {
   all: boolean;
+  issue?: string;
+  draft?: string;
+  owned: string[];
   branch?: string;
   base?: string;
   title?: string;
@@ -55,7 +58,6 @@ function localBranchNames(): string[] {
 }
 
 function linkedWorktreePaths(): string[] {
-  // The first porcelain record is the main checkout.
   return gitLines(["worktree", "list", "--porcelain"])
     .filter((line) => line.startsWith("worktree "))
     .slice(1)
@@ -76,7 +78,6 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
-  // An origin task branch keeps an older lane segment. A new lane stays kebab-case.
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
   return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
@@ -119,7 +120,7 @@ function worktreeProblem(path: string): string | undefined {
 }
 
 function parse(argv: readonly string[]): Request {
-  const request: Request = { all: false, titleSet: false, closingLine: false, originBranches: [], originSet: false };
+  const request: Request = { owned: [], all: false, titleSet: false, closingLine: false, originBranches: [], originSet: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
     if (token === "--all") {
@@ -134,6 +135,15 @@ function parse(argv: readonly string[]): Request {
     if (value === undefined || value.startsWith("--")) reject(report(token, "names:check is missing a value"));
     index += 1;
     switch (token) {
+      case "--issue":
+        request.issue = value;
+        break;
+      case "--draft":
+        request.draft = value;
+        break;
+      case "--owned":
+        request.owned.push(value);
+        break;
       case "--branch":
         request.branch = value;
         break;
@@ -172,8 +182,34 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
-function main(): void {
+async function checkDeclarations(request: Request): Promise<void> {
+  if (request.issue === undefined && request.draft === undefined && !request.owned.length) return;
+  if (request.all || request.closingLine) reject("Use draft mode separately from --all and --closing-line");
+  if (request.issue === undefined && !request.owned.length) return;
+  const { draftProblems } = await import("./names-check-draft.ts");
+  const problems = draftProblems(request);
+  if (problems.length) reject(problems.map(problem => report("PR_BODY", problem)).join("\n"));
+}
+
+function checkDocsImpact(request: Request): void {
+  if (!request.closingLine && request.draft === undefined) return;
+  const body = readFileSync(request.draft ?? 0, "utf8");
+  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
+    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
+  }
+  if (request.draft === undefined && !(request.base === "development" && request.branch?.startsWith("task/"))) return;
+  const base = request.draft === undefined ? "HEAD^1" : request.base ?? "development";
+  const script = fileURLToPath(new URL("./docs-existence.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--draft", "-", base], {
+    input: body, stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(1);
+}
+
+async function main(): Promise<void> {
   const request = parse(process.argv.slice(2));
+  await checkDeclarations(request);
   if (request.all) {
     const lines = listOffPattern(request.originBranches);
     if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
@@ -198,9 +234,7 @@ function main(): void {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(readFileSync(0, "utf8"))) {
-    reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
-  }
+  checkDocsImpact(request);
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);
@@ -210,7 +244,7 @@ function main(): void {
 const entry = process.argv[1];
 if (entry !== undefined && fileURLToPath(import.meta.url) === resolve(entry)) {
   try {
-    main();
+    await main();
   } catch (error) {
     const message = error instanceof Error ? error.message : "names:check failed";
     reject(report("names:check", message.split("\n")[0] ?? "failed"));

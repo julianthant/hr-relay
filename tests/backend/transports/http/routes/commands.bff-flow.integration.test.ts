@@ -14,6 +14,37 @@ import { UUID_4 } from "../../../../support/fixtures/phase1c-contract-fixtures.j
 import { RUN_ID } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
+async function assertSettingsRefusal(commandId: string, request: object, code: string, message: string) {
+  let journalReads = 0;
+  const h = await harness({
+    commandJournal: (real) => ({
+      get(commandId) {
+        journalReads += 1;
+        return real.get(commandId);
+      },
+    }),
+  });
+  const before = settingsAuthoritySnapshot(h, commandId);
+  const beforeFault = faultAuthoritySnapshot(h);
+
+  const response = await h.app.request("/api/v1/commands", {
+    method: "POST",
+    headers: OPERATOR_JSON_HEADERS,
+    body: JSON.stringify({ commandId, ...request }),
+  });
+
+  assert.equal(response.status, 422);
+  assert.deepEqual(await json(response), {
+    state: "rejected",
+    commandId,
+    code,
+    message,
+  });
+  assert.equal(journalReads, 0);
+  assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
+  assertHttpFaultOnly(h, beforeFault, 1);
+}
+
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
   it("refuses a foreign-origin settings command before any authority effect", async () => {
@@ -82,8 +113,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       }],
     ] as const) {
       const beforeFault = faultAuthoritySnapshot(h);
-      // Pass this exact Request to Hono: spies wrap the real raw-body methods,
-      // and valid JSON makes early consumption observable even if refusal still wins.
       const request = new Request(`http://localhost${path}`, {
         method: "POST", headers, body: JSON.stringify(body),
       });
@@ -155,87 +184,34 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 
   it("returns not-editable for a protected key submitted through ordinary settings before authority access", async () => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
     const commandId = "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b69";
     const patch = { ucpathPassword: { set: "never-return-this-value" } };
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({
-        commandId,
-        family: "settings",
-        type: "apply-settings",
-        target: { expectedRevision: 1 },
-        payload: {
-          settingsSchemaHash: SETTINGS_SCHEMA_HASH,
-          patchFingerprint: rawSettingsPatchFingerprint(patch),
-          patch,
-        },
-      }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected",
-      commandId,
-      code: "not-editable",
-      message: "not-editable { key: ucpathPassword }",
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+    await assertSettingsRefusal(commandId, {
+      family: "settings",
+      type: "apply-settings",
+      target: { expectedRevision: 1 },
+      payload: {
+        settingsSchemaHash: SETTINGS_SCHEMA_HASH,
+        patchFingerprint: rawSettingsPatchFingerprint(patch),
+        patch,
+      },
+    }, "not-editable", "not-editable { key: ucpathPassword }");
   });
 
   it.each([
     ["unknown ordinary", { "unknown.setting": { clear: true } }, "unknown.setting", "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b6a"],
     ["deployment-owned ordinary", { "paths.stateRoot": { set: "/tmp/foreign-root" } }, "paths.stateRoot", "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b6b"],
   ] as const)("returns not-editable for %s before authority access", async (_label, patch, key, commandId) => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({
-        commandId,
-        family: "settings",
-        type: "apply-settings",
-        target: { expectedRevision: 1 },
-        payload: {
-          settingsSchemaHash: SETTINGS_SCHEMA_HASH,
-          patchFingerprint: rawSettingsPatchFingerprint(patch),
-          patch,
-        },
-      }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected", commandId, code: "not-editable", message: `not-editable { key: ${key} }`,
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+    await assertSettingsRefusal(commandId, {
+      family: "settings",
+      type: "apply-settings",
+      target: { expectedRevision: 1 },
+      payload: {
+        settingsSchemaHash: SETTINGS_SCHEMA_HASH,
+        patchFingerprint: rawSettingsPatchFingerprint(patch),
+        patch,
+      },
+    }, "not-editable", `not-editable { key: ${key} }`);
   });
 
   it.each([
@@ -351,88 +327,32 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 
   it("returns invalid-value for an ordinary settings leaf before authority access", async () => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
     const commandId = "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b66";
     const patch = { "browser.headless": { set: "not-a-boolean" } };
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({
-        commandId,
-        family: "settings",
-        type: "apply-settings",
-        target: { expectedRevision: 1 },
-        payload: {
-          settingsSchemaHash: SETTINGS_SCHEMA_HASH,
-          patchFingerprint: rawSettingsPatchFingerprint(patch),
-          patch,
-        },
-      }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected",
-      commandId,
-      code: "invalid-value",
-      message: "invalid-value { key: browser.headless }",
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+    await assertSettingsRefusal(commandId, {
+      family: "settings",
+      type: "apply-settings",
+      target: { expectedRevision: 1 },
+      payload: {
+        settingsSchemaHash: SETTINGS_SCHEMA_HASH,
+        patchFingerprint: rawSettingsPatchFingerprint(patch),
+        patch,
+      },
+    }, "invalid-value", "invalid-value { key: browser.headless }");
   });
 
   it("returns invalid-value for a protected settings leaf before authority access", async () => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
     const commandId = "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b68";
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({
-        commandId,
-        family: "settings",
-        type: "apply-protected-settings",
-        target: { expectedRevision: 1 },
-        payload: {
-          protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
-          writeId: "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b67",
-          entries: { sharepointOnboardingRosterUrl: { set: "protected-canary-not-a-url" } },
-        },
-      }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected",
-      commandId,
-      code: "invalid-value",
-      message: "invalid-value { key: sharepointOnboardingRosterUrl }",
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+    await assertSettingsRefusal(commandId, {
+      family: "settings",
+      type: "apply-protected-settings",
+      target: { expectedRevision: 1 },
+      payload: {
+        protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
+        writeId: "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b67",
+        entries: { sharepointOnboardingRosterUrl: { set: "protected-canary-not-a-url" } },
+      },
+    }, "invalid-value", "invalid-value { key: sharepointOnboardingRosterUrl }");
   });
 
   it.each([
@@ -449,8 +369,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
           patch: { "browser.headless": { set: "not-a-boolean" } },
         },
       },
-      "schema-mismatch",
-      "settings.json schema-mismatch",
+      { code: "schema-mismatch", message: "settings.json schema-mismatch" },
     ],
     [
       "ordinary patch fingerprint mismatch before an invalid leaf",
@@ -465,8 +384,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
           patch: { "browser.headless": { set: "not-a-boolean" } },
         },
       },
-      "patch-fingerprint-mismatch",
-      "patch-fingerprint-mismatch: settings patch fingerprint does not match its canonical value",
+      { code: "patch-fingerprint-mismatch", message: "patch-fingerprint-mismatch: settings patch fingerprint does not match its canonical value" },
     ],
     [
       "protected schema mismatch before an invalid leaf",
@@ -481,80 +399,24 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
           entries: { sharepointOnboardingRosterUrl: { set: "protected-canary-not-a-url" } },
         },
       },
-      "schema-mismatch",
-      "protected.json schema-mismatch",
+      { code: "schema-mismatch", message: "protected.json schema-mismatch" },
     ],
-  ] as const)("preserves %s at mixed-failure ingress", async (_label, commandId, request, code, message) => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({ commandId, ...request }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected",
-      commandId,
-      code,
-      message,
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+  ] as const)("preserves %s at mixed-failure ingress", async (_label, commandId, request, { code, message }) => {
+    await assertSettingsRefusal(commandId, request, code, message);
   });
 
   it("returns not-editable for an unknown protected settings key before authority access", async () => {
-    let journalReads = 0;
-    const h = await harness({
-      commandJournal: (real) => ({
-        get(commandId) {
-          journalReads += 1;
-          return real.get(commandId);
-        },
-      }),
-    });
     const commandId = "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b65";
-    const before = settingsAuthoritySnapshot(h, commandId);
-    const beforeFault = faultAuthoritySnapshot(h);
-
-    const response = await h.app.request("/api/v1/commands", {
-      method: "POST",
-      headers: OPERATOR_JSON_HEADERS,
-      body: JSON.stringify({
-        commandId,
-        family: "settings",
-        type: "apply-protected-settings",
-        target: { expectedRevision: 1 },
-        payload: {
-          protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
-          writeId: "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b64",
-          entries: { unknownProtectedName: { clear: true } },
-        },
-      }),
-    });
-
-    assert.equal(response.status, 422);
-    assert.deepEqual(await json(response), {
-      state: "rejected",
-      commandId,
-      code: "not-editable",
-      message: "not-editable { key: unknownProtectedName }",
-    });
-    assert.equal(journalReads, 0);
-    assert.deepEqual({ ...settingsAuthoritySnapshot(h, commandId), authorityGeneration: before.authorityGeneration }, before);
-    assertHttpFaultOnly(h, beforeFault, 1);
+    await assertSettingsRefusal(commandId, {
+      family: "settings",
+      type: "apply-protected-settings",
+      target: { expectedRevision: 1 },
+      payload: {
+        protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
+        writeId: "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b64",
+        entries: { unknownProtectedName: { clear: true } },
+      },
+    }, "not-editable", "not-editable { key: unknownProtectedName }");
   });
 
   it.each([[null], [[]], ["command"], [1]])("refuses a non-object command body (%j) without authority effects", async (body) => {

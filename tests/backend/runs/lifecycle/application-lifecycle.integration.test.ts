@@ -173,7 +173,8 @@ it("refuses Pause all when a scalar terminal state conceals a queued run", async
     peer.prepare("UPDATE runs SET state='terminal', outcome='cancelled' WHERE id=?").run(run.envelope.runId);
     assert.throws(() => kernel.execute({ commandId: "a1000000-0000-4000-8000-000000000003", family: "application", type: "pause-all",
       requestedBy: "local-operator", source: "dashboard", requestedAt: f.clock.now().toISOString(), target: { runtimeGeneration: runtime.generation },
-      payload: { targets: [] } }), /state.*whole-record JSON/u);
+      payload: { targets: [] } }), { message: "restore-run-fence-record-invalid" });
+    assert.throws(() => f.service.read(run.envelope.runId), /state.*whole-record JSON/u);
     assert.equal(f.database.authority.runs.admission().state, "open");
   } finally {
     peer.prepare("UPDATE runs SET state='queued', outcome=NULL WHERE id=?").run(run.envelope.runId);

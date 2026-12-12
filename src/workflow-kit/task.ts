@@ -29,7 +29,6 @@ export type SystemOnlyDriver<S extends BrowserSystemId> = Readonly<{ system: S }
 
 const driverType: unique symbol = Symbol("task-driver-type");
 
-/** Factory-owned declaration of the concrete system-driver API, without exposing a browser implementation to bundle-safe contracts; the private identity keeps a task bound to one driver API. */
 export interface DriverDeclaration<Driver extends BrowserDriver> {
   readonly system: Driver["system"];
   readonly status: "unwired" | "semantic-ready";
@@ -61,7 +60,6 @@ function createDriverDeclaration<Driver extends BrowserDriver>(
   return declaration;
 }
 
-/** Declares an empty/unwired driver surface for stores that do not have semantic operations yet. */
 export function declareDriver<const S extends BrowserSystemId>(
   system: S,
   status: DriverDeclaration<SystemOnlyDriver<S>>["status"],
@@ -69,7 +67,6 @@ export function declareDriver<const S extends BrowserSystemId>(
   return createDriverDeclaration<SystemOnlyDriver<S>>(system, status);
 }
 
-/** Declares the concrete typed driver surface owned by a browser store. */
 export function declareDriverFor<Driver extends BrowserDriver>(): (
   system: Driver["system"],
   status: DriverDeclaration<Driver>["status"],
@@ -97,7 +94,6 @@ export interface TaskCtxCommon<Codes extends readonly string[]> {
     message: string,
     options?: Readonly<{ subject?: string; transient?: boolean; cause?: unknown }>,
   ) => never;
-  /** Executor-owned, strict task-output provenance collection. */
   readonly recordData: (point: DataPoint | readonly DataPoint[]) => void;
 }
 
@@ -258,6 +254,55 @@ function namespaceOf(taskIdValue: string): string {
   return taskIdValue.slice(0, taskIdValue.lastIndexOf("/"));
 }
 
+function validateBrowserSession(contract: AnyTaskContract, system: BrowserSystemId, driver: RuntimeDriverDeclaration | undefined, sessions: readonly SessionNeed[]): void {
+  if (driver === undefined) throw new Error(`${contract.id} browser task requires a typed driver declaration`);
+  assertFactoryDeclaredDriver(driver);
+  if (driver.system !== system) {
+    throw new Error(`${contract.id} cannot bind ${driver.system} driver`);
+  }
+  if (sessions.length !== 1) throw new Error(`${contract.id} browser task requires exactly one session`);
+  const need = sessions[0];
+  if (need === undefined || need.system !== system) {
+    throw new Error(`${contract.id} session system must match store ${system}`);
+  }
+  const expectedAccess = contract.effect === "read" ? "read" : "transaction";
+  if (need.access !== expectedAccess) {
+    throw new Error(`${contract.id} ${contract.effect} task requires ${expectedAccess} session access`);
+  }
+  if (system === "onbase" && need.exclusive !== true) {
+    throw new Error(`${contract.id} OnBase task session must declare exclusive:true`);
+  }
+  if (system !== "onbase" && need.exclusive === true) {
+    throw new Error(`${contract.id} cannot declare exclusive:true outside OnBase`);
+  }
+  if (need.acceptDownloads === true
+    && (contract.effect !== "read" || contract.artifacts !== "content-addressed")) {
+    throw new Error(`${contract.id} download sessions require a content-addressed read contract`);
+  }
+}
+
+function validateHeadlessSession(contract: AnyTaskContract, driver: RuntimeDriverDeclaration | undefined, sessions: readonly SessionNeed[], knownNamespace: boolean): void {
+  if (driver !== undefined) throw new Error(`${contract.id} headless task cannot bind a browser driver`);
+  if (!knownNamespace) {
+    throw new Error(`${contract.id} has an unknown task-store namespace`);
+  }
+  if (contract.effect !== "read") throw new Error(`${contract.id} headless task must be read-only`);
+  if (sessions.length !== 0) throw new Error(`${contract.id} headless task must be sessionless`);
+}
+
+function taskOptions(contract: AnyTaskContract, implInput: object, browser: boolean) {
+  const screenshots: unknown = Reflect.get(implInput, "screenshots");
+  if (screenshots !== undefined && (screenshots !== "task" || !browser || contract.effect !== "read")) {
+    throw new Error(`${contract.id} task-owned screenshots require a browser read`);
+  }
+  const retryInput: unknown = Reflect.get(implInput, "retry");
+  const retry = retryInput === undefined ? undefined : Object.freeze(RetryPolicySchema.parse(retryInput));
+  if (contract.effect !== "read" && retry !== undefined) {
+    throw new Error(`${contract.id} ${contract.effect} task cannot declare generic retry`);
+  }
+  return { screenshots, retry };
+}
+
 function validateTaskBinding(
   contract: AnyTaskContract,
   implInput: unknown,
@@ -279,47 +324,11 @@ function validateTaskBinding(
   const browser = BrowserSystemIdSchema.safeParse(namespace);
   const service = ServiceSystemIdSchema.safeParse(namespace);
   if (browser.success) {
-    if (driver === undefined) throw new Error(`${contract.id} browser task requires a typed driver declaration`);
-    assertFactoryDeclaredDriver(driver);
-    if (driver.system !== browser.data) {
-      throw new Error(`${contract.id} cannot bind ${driver.system} driver`);
-    }
-    if (sessions.length !== 1) throw new Error(`${contract.id} browser task requires exactly one session`);
-    const need = sessions[0];
-    if (need === undefined || need.system !== browser.data) {
-      throw new Error(`${contract.id} session system must match store ${browser.data}`);
-    }
-    const expectedAccess = contract.effect === "read" ? "read" : "transaction";
-    if (need.access !== expectedAccess) {
-      throw new Error(`${contract.id} ${contract.effect} task requires ${expectedAccess} session access`);
-    }
-    if (browser.data === "onbase" && need.exclusive !== true) {
-      throw new Error(`${contract.id} OnBase task session must declare exclusive:true`);
-    }
-    if (browser.data !== "onbase" && need.exclusive === true) {
-      throw new Error(`${contract.id} cannot declare exclusive:true outside OnBase`);
-    }
-    if (need.acceptDownloads === true
-      && (contract.effect !== "read" || contract.artifacts !== "content-addressed")) {
-      throw new Error(`${contract.id} download sessions require a content-addressed read contract`);
-    }
+    validateBrowserSession(contract, browser.data, driver, sessions);
   } else {
-    if (driver !== undefined) throw new Error(`${contract.id} headless task cannot bind a browser driver`);
-    if (!service.success && !namespace.startsWith("workflow:")) {
-      throw new Error(`${contract.id} has an unknown task-store namespace`);
-    }
-    if (contract.effect !== "read") throw new Error(`${contract.id} headless task must be read-only`);
-    if (sessions.length !== 0) throw new Error(`${contract.id} headless task must be sessionless`);
+    validateHeadlessSession(contract, driver, sessions, service.success || namespace.startsWith("workflow:"));
   }
-  const screenshots: unknown = Reflect.get(implInput, "screenshots");
-  if (screenshots !== undefined && (screenshots !== "task" || !browser.success || contract.effect !== "read")) {
-    throw new Error(`${contract.id} task-owned screenshots require a browser read`);
-  }
-  const retryInput: unknown = Reflect.get(implInput, "retry");
-  const retry = retryInput === undefined ? undefined : Object.freeze(RetryPolicySchema.parse(retryInput));
-  if (contract.effect !== "read" && retry !== undefined) {
-    throw new Error(`${contract.id} ${contract.effect} task cannot declare generic retry`);
-  }
+  const { screenshots, retry } = taskOptions(contract, implInput, browser.success);
   return Object.freeze({
     sessions: Object.freeze(sessions),
     ...(retry === undefined ? {} : { retry }),

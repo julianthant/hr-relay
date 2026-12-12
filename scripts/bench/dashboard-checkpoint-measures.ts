@@ -44,11 +44,10 @@ function heapRows(at: string, readings: readonly (HeapBreakdown | null)[]): Chec
 const longest = (entries: readonly { ms: number }[]) => Math.max(0, ...entries.map(entry => entry.ms));
 
 export const SEEDED_BUNDLE_RSS_TARGETS = Object.freeze({ readyMiB: 700, addedMiB: 600 });
-type MeasureOptions = Readonly<{ skipped?: { screens: readonly string[]; note: string }; rssTargets?: typeof SEEDED_BUNDLE_RSS_TARGETS }>;
+type MeasureOptions = Readonly<{ rssTargets?: typeof SEEDED_BUNDLE_RSS_TARGETS }>;
 
 export function checkpointMeasures(launches: readonly CheckpointLaunch[], screens: readonly string[], options: MeasureOptions = {}): CheckpointMeasure[] {
-  const { skipped, rssTargets } = options;
-  const noted = (screen: string) => skipped?.screens.includes(screen) === true ? { note: skipped.note } : {};
+  const { rssTargets } = options;
   const rssTarget = (limit: number | undefined) => limit === undefined ? {} : { target: { p: "p95" as const, limit } };
   const each = (select: (launch: CheckpointLaunch) => number) => launches.map(select);
   const reads = (screen: string, read: ScreenRead["read"]) => launches.flatMap(launch =>
@@ -62,8 +61,8 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
     { name: "First day stream, request to response", unit: "ms",
       samples: streams.length === launches.length ? streams : [] },
     ...screens.flatMap<CheckpointMeasure>(screen => [
-      { name: `${screen} first read`, unit: "ms", samples: reads(screen, "first"), target: { p: "p95", limit: 1000 }, ...noted(screen) },
-      { name: `${screen} warm read`, unit: "ms", samples: reads(screen, "warm"), target: { p: "p95", limit: 150 }, ...noted(screen) },
+      { name: `${screen} first read`, unit: "ms", samples: reads(screen, "first"), target: { p: "p95", limit: 1000 } },
+      { name: `${screen} warm read`, unit: "ms", samples: reads(screen, "warm"), target: { p: "p95", limit: 150 } },
     ]),
     { name: "Backend stalls over 50 ms, ready to quit", unit: "count", samples: each(launch => launch.probe.stalls.length), target: { p: "max", limit: 0 } },
     { name: "Longest backend stall, ready to quit", unit: "ms", samples: each(launch => longest(launch.probe.stalls)), target: { p: "max", limit: 50 } },

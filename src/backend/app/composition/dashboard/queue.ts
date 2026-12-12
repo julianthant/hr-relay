@@ -24,17 +24,11 @@ import { composeQueueSummaries } from "./queue-summaries.js";
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
 export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
-function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
-  descriptors: ProjectionInput["descriptors"];
-  workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
-  samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
-  const { database, descriptors } = input;
-  const changeKey = database.changes.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
+function assistantRunLookup(database: AuthorityDatabase) {
   const commandsHint = database.changes.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.changes.trackAuthorityTables(["commands"]);
-  const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   let assistantRuns: { revision: number; ids: ReadonlySet<string>; validated: boolean } | undefined;
-  const assistantStarted = (runId: string, validate: boolean): boolean => {
+  return (runId: string, validate: boolean): boolean => {
     const revision = commandsHint();
     if (revision !== undefined && assistantRuns?.revision === revision && (assistantRuns.validated || !validate)) return assistantRuns.ids.has(runId);
     if (validate) validateCommands();
@@ -42,6 +36,15 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     if (revision !== undefined) assistantRuns = { revision, ids, validated: validate };
     return ids.has(runId);
   };
+}
+
+function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
+  descriptors: ProjectionInput["descriptors"]; workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
+  samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
+  const { database, descriptors } = input;
+  const changeKey = database.changes.trackAuthorityTables(["runs", "run_batches", "worker_pools"], "poll-hint");
+  const assistantStarted = assistantRunLookup(database);
+  const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   return {
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
@@ -72,8 +75,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
-    changeKey,
-    workerTablesKey,
+    changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),
     delegationWait: runId => database.authority.dependencies.waitState(runId),

@@ -1,8 +1,8 @@
+import { onProjectionChange, publicationFor, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
-import { ProjectionGenerationSchema } from "../../../../models/dashboard/primitives.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
-import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
+import { ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
 import type { NotificationInbox, NotificationPublication } from "../../../runs/notifications/inbox.js";
 import type { NotificationTarget } from "../../../../models/notifications/notification-target.js";
 import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
@@ -15,10 +15,7 @@ import {
   type ChangeEnvelope,
   type OutboxEntry,
   type ProjectionCursor,
-  type PublicationEnvelope,
   type RetainedEntry,
-  type UnstampedChange,
-  type UnstampedPublication,
 } from "./stream-outbox.js";
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
@@ -64,12 +61,6 @@ type ResumeDecision =
 
 type DaySubscription = Readonly<{ day: string; run?: RunId; lastEventId?: string; lastProjectionGeneration?: number; deferMonthCounts?: true }>;
 
-function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
-  const envelope = DashboardStreamEnvelopeSchema.parse({ ...publication, day });
-  if (envelope.type !== "notification-publication") throw new Error("dashboard stream publication parsed as another envelope");
-  return envelope;
-}
-
 export class DashboardStreamHub {
   readonly #projection: DashboardStreamProjection;
   readonly #replay: StreamReplay;
@@ -96,49 +87,21 @@ export class DashboardStreamHub {
       schedule: deps.schedule,
       readDiagnostics: deps.readDiagnostics,
       clock: deps.clock ?? systemClock,
-      change: position => this.#unstamped({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
+      change: position => unstampedChange({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
     };
     this.#runPanels = new StreamRunPanels(deps.runPanels, this.#projection, rows);
     this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
       readRows: (owners, inboxOwners) => ({ panelReads: this.#runPanels.readsFor(owners), ...this.#syncRows.readFor(owners, inboxOwners) }),
-      unstamped: input => this.#unstamped(input),
+      unstamped: unstampedChange,
       change: () => rows.change(),
     });
-    this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
+    const sources = { projection: this.#projection, subscribers: this.#subscribers, replay: this.#replay,
+      snapshots: this.#snapshots, runPanels: this.#runPanels };
+    this.#disposeProjection = deps.projection.onChange(change => onProjectionChange(sources, change));
     this.#disposeNotes = this.#runPanels.subscribeNotes();
-    const publications = deps.notificationPublications;
-    this.#disposePublications = publications?.subscribe(publication => {
-      if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
-      const { publication: wire, listed } = publications.project(publication);
-      if (wire.sourceId !== publication.sourceId || wire.actorId !== publication.notification.actorId
-        || wire.notification.notificationId !== publication.notification.notificationId) throw new Error("NOTIFICATION_PUBLICATION_IDENTITY_MISMATCH");
-      let target: NotificationTarget;
-      try {
-        target = publications.target(publication);
-      } catch {
-        target = { kind: "refused", reason: "target-unavailable" };
-      }
-      this.#publish({ wire, listed, target });
-      deps.notificationList?.notePublication?.(listed);
-    });
+    this.#disposePublications = subscribePublications(deps, sources);
     this.#syncRows.subscribe(deps);
-  }
-
-  #publish({ wire, listed, target }: Readonly<{ wire: NotificationPublicationWire; listed: NotificationWire; target: NotificationTarget }>): void {
-    const cursor = this.#projection.takeCursor();
-    const cursorValue = cursorNumber(cursor);
-    if (cursorValue === undefined) throw new Error(`projection produced a malformed cursor: ${cursor}`);
-    const unstamped: UnstampedPublication = Object.freeze({
-      type: "notification-publication", cursor, descriptorHash: FingerprintSchema.parse(this.#projection.descriptorSetHash()),
-      projectionGeneration: ProjectionGenerationSchema.parse(this.#projection.generation()), publication: wire, listed, target,
-    });
-    this.#snapshots.notePublication(cursorValue);
-    this.#replay.retain({ cursorNumber: cursorValue, kind: "publication", publication: unstamped });
-    for (const subscriber of this.#subscribers) {
-      if (subscriber.entries?.some(entry => entry.kind === "pending-snapshot" && entry.request.origin === "handoff")) continue;
-      subscriber.push({ kind: "ready", envelope: publicationFor(unstamped, subscriber.day) });
-    }
   }
 
   close(): void {
@@ -177,54 +140,6 @@ export class DashboardStreamHub {
 
   #health(state: "live" | "degraded"): OutboxEntry {
     return { kind: "ready", envelope: { type: "health", state } };
-  }
-
-  #unstamped(input: Omit<UnstampedChange, "type" | "topic">): UnstampedChange {
-    const envelope = DashboardStreamEnvelopeSchema.parse({ type: "change", topic: "dashboard-day", after: input.cursor, ...input, rows: [] });
-    if (envelope.type !== "change") throw new Error("dashboard stream change parsed as another envelope");
-    const { after: _after, rows: _rows, ...change } = envelope;
-    return Object.freeze(change);
-  }
-
-  #onProjectionChange(change: RunQueueProjectionChange): void {
-    if (change.kind === "generation") {
-      const reset = DashboardStreamEnvelopeSchema.parse({
-        type: "reset-required",
-        reason: "generation-changed",
-        cursor: change.cursor,
-      });
-      if (reset.type !== "reset-required") throw new Error("dashboard stream reset parsed as another envelope");
-      this.#replay.reset();
-      this.#snapshots.reset();
-      this.#runPanels.clearRetries();
-      for (const subscriber of this.#subscribers) subscriber.reset(reset);
-      return;
-    }
-    if (change.kind === "runs") {
-      this.#runPanels.publishRows(change.runIds, change.position);
-      return;
-    }
-    const cursor = cursorNumber(change.cursor);
-    if (cursor === undefined) throw new Error(`projection produced a malformed cursor: ${change.cursor}`);
-    if (change.kind === "snapshot") {
-      this.#replay.retain({ cursorNumber: cursor, kind: "snapshot" });
-      this.#snapshots.publish(change, cursor, this.#subscribers);
-      return;
-    }
-    const unstamped = this.#unstamped({ cursor: change.cursor, position: change.position, day: change.patch });
-    this.#replay.retain({ cursorNumber: cursor, kind: "change", day: change.day, change: unstamped });
-    const target = change.patch.target.runId;
-    const everyDay = change.patch.operation === "advance-queue-revision";
-    const servesDay = (day: string): boolean => everyDay || day === change.day;
-    const owed = [...this.#subscribers].filter(subscriber => servesDay(subscriber.day) || subscriber.run === target);
-    const readsFor = this.#runPanels.readsFor(owed.filter(subscriber => subscriber.run === target));
-    const rowsOnly = owed.some(subscriber => !servesDay(subscriber.day))
-      ? this.#unstamped({ cursor: change.cursor, position: change.position }) : undefined;
-    for (const subscriber of owed) {
-      const shared = servesDay(subscriber.day) ? unstamped : rowsOnly;
-      if (shared === undefined) throw new Error("dashboard stream rows-only change was not built for another day's subscriber");
-      subscriber.push({ kind: "change", change: shared, rows: [], sync: [], reads: readsFor(subscriber) });
-    }
   }
 
   #resumeDecision(input: Readonly<{ lastEventId?: string; lastProjectionGeneration?: number }>): ResumeDecision {
@@ -280,7 +195,7 @@ export class DashboardStreamHub {
         if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
         if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
       }
-      handoff.push({ kind: "change", change: this.#unstamped({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
+      handoff.push({ kind: "change", change: unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
         ...this.#syncRows.readFor([subscriber]), reads: this.#runPanels.readOne(subscriber) });
       subscriber.replay(resume.presentedCursor, handoff);
     }
@@ -288,7 +203,7 @@ export class DashboardStreamHub {
     subscriber.drainInitial(initial);
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
-      { projection: this.#projection, change: input => this.#unstamped(input), diagnostics: this.#diagnostics });
+      { projection: this.#projection, change: unstampedChange, diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
       next: read,

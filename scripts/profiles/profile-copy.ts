@@ -10,6 +10,7 @@ import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closu
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { BRANCH_READING_LAUNCHER, recordCheckoutBranch } from "../dev/checkout-profile.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -119,7 +120,12 @@ interface ProfileCopyOptions {
   readonly install?: (directory: string) => void;
 }
 
-const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
+function requireBranchLauncher(ref: string, sha: string, git: Git): void {
+  try { git(["cat-file", "-e", `${sha}:${BRANCH_READING_LAUNCHER}`]); }
+  catch {
+    throw new ProfileCopyRefusedError("branch-launcher-missing", `${ref} must contain the branch-reading launcher ${BRANCH_READING_LAUNCHER} before it can be used as an isolated copy.`);
+  }
+}
 
 export async function runProfileCopy(options: ProfileCopyOptions): Promise<string> {
   const { profile, sourceProfile } = options, ports = runtimeProfiles[profile];
@@ -137,11 +143,10 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
     const git = options.git ?? gitIn(options.repository);
     const ref = resolveSourceRef(profile, git);
     const sha = git(["rev-parse", "--verify", `${ref}^{commit}`]);
-    const { scripts } = PackageScriptsSchema.parse(JSON.parse(git(["show", `${sha}:package.json`])));
-    if (scripts[`dashboard:${profile}`] === undefined) {
-      throw new ProfileCopyRefusedError("profile-launcher-missing", `${ref} must contain the ${profile} dashboard launcher before it can be used as an isolated copy.`);
-    }
-    syncWorktree(options.copyPath, sha, git, options.gitFor ?? gitIn);
+    requireBranchLauncher(ref, sha, git);
+    const copyGit = options.gitFor ?? gitIn;
+    syncWorktree(options.copyPath, sha, git, copyGit);
+    recordCheckoutBranch(copyGit(options.copyPath), profile);
     const install = options.install ?? (directory => {
       if (process.platform === "win32") execSync("npm ci", { cwd: directory, stdio: "inherit" });
       else execFileSync("npm", ["ci"], { cwd: directory, stdio: "inherit" });
@@ -156,7 +161,7 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
       imported === undefined ? "workbooks: finish isolated Duo signup, stop the copy, then rerun with --source-person <production profile UUID>"
         : `workbooks: ${String(imported.created)} created, ${String(imported.refreshed)} refreshed, ${String(imported.unchanged)} unchanged, ${String(imported.keptLocal)} kept local (backup generation ${String(imported.sourceBackup.authorityGeneration)})`,
       ...(imported === undefined ? [] : [`history: ${String(imported.history.runs)} runs, ${String(imported.history.timeline_events)} timeline events, ${String(imported.history.notifications)} notifications`]),
-      `start: npm run dashboard:${profile}   (in ${options.copyPath})`,
+      `start: npm run dashboard   (in ${options.copyPath})`,
     ].join("\n");
   } catch (error) {
     retain = hasUnprovedSourceClosure(error);
@@ -169,7 +174,6 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { "source-person": { type: "string" } } });
   const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
   const sourceProfile = z.uuid().optional().parse(values["source-person"]);
-  // Runtime isolation and key custody bind the profile at module initialization.
   process.env[RUNTIME_PROFILE_ENV] = profile;
   const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   const copyPath = join(homedir(), "Projects", profile === "staging" ? "hr-relay-staging" : "hr-relay-dev");
