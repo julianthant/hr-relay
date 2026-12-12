@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import type { Page } from "playwright";
 import { ONBASE_DOCUMENT_NAME, ONBASE_DOCUMENT_TYPE } from "../../../../src/models/systems/onbase/import-document.js";
 
-export interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?: string }
+interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?: string }
 
 type OnbaseOptions = { eid?: string; noMatch?: boolean; stalled?: boolean; blankDepartment?: boolean;
   saved?: SavedOnbaseFixture[]; incomplete?: boolean; lostClick?: boolean; queue?: number; foreignRoute?: boolean;
