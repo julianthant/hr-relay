@@ -8,6 +8,7 @@ import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/h
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
 import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
+import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
 const helpers = "tests/architecture/tooling/helpers/";
@@ -117,7 +118,23 @@ describe("exception growth", () => {
 
   it("reads the checked-in catch register as structured data", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
-    assert.ok(auditGrowth(file, "", read(file), []).length > 0);
+    const source = read(file);
+    const data = "export const REVIEWED_CATCH_DEFAULTS = " + JSON.stringify(REVIEWED_CATCH_DEFAULTS) + " as const;";
+    assert.ok(auditGrowth(file, "", source, []).length > 0);
+    assert.deepEqual(auditGrowth(file, source, data, []), []);
+    assert.deepEqual(auditGrowth(file, data, source, []), []);
+  });
+
+  it("compares statement calls by fingerprint and count without evaluating source", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const source = (entry: string) =>
+      `export const REVIEWED_CATCH_DEFAULTS = [{ path: "a", reason: "ok", statements: [${entry}] }] as const satisfies readonly ReviewedCatchDefault[];`;
+    const one = source('statement("try", "a", 1)');
+    const two = source('statement("try", "a", 2)');
+    assert.equal(auditGrowth(file, one, two, []).length, 1);
+    assert.equal(auditGrowth(file, one, source('statement("try", "b", 1)'), []).length, 1);
+    assert.deepEqual(auditGrowth(file, two, one, []), []);
+    assert.throws(() => auditGrowth(file, one, source("unknown()"), []));
   });
 
   it("checks reviewed catch fingerprints and counts independently", () => {
