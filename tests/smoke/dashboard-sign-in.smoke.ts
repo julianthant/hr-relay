@@ -1,3 +1,5 @@
+import type { Page, TestInfo } from "@playwright/test";
+import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { FIXTURE_LOGIN, startSignedOut } from "../support/helpers/dashboard/served-fixtures/seeded-signed-out.js";
 
@@ -41,33 +43,7 @@ test("wrong password clears on Sign up and a successful login reveals the comple
     signIn.resolve();
     await expect(loader).toBeVisible();
     await expect(dashboard.sidebar).toBeHidden();
-    const frames = await page.evaluateHandle(queueRow => {
-      const frames: { loader: boolean; ready: boolean; skeleton: boolean }[] = [];
-      let readyFrames = 0;
-      const visible = (selector: string) => [...document.querySelectorAll(selector)].some(node =>
-        node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible");
-      const record = () => {
-        const ready = visible(queueRow);
-        if (ready) readyFrames += 1;
-        frames.push({ loader: visible("[data-startup-loading]"), ready,
-          skeleton: visible('[data-slot="skeleton"], [data-loading-layout]') });
-        if (readyFrames < 2) requestAnimationFrame(record);
-      };
-      record();
-      return frames;
-    }, row);
-    try {
-      boot.resolve();
-      await expect(dashboard.queue.locator(row)).toBeVisible();
-      await expect.poll(() => frames.evaluate(samples => samples.filter(sample => sample.ready).length)).toBeGreaterThanOrEqual(2);
-    } finally {
-      await testInfo.attach("sign-in startup frames", { body: JSON.stringify(await frames.jsonValue()), contentType: "application/json" });
-    }
-    const samples = await frames.jsonValue();
-    expect(samples[0]).toMatchObject({ loader: true, ready: false });
-    const revealed = samples.filter(frame => !frame.loader);
-    expect(revealed.length).toBeGreaterThanOrEqual(2);
-    expect(revealed.every(frame => frame.ready && !frame.skeleton), "every frame after the loader contains the finished queue").toBe(true);
+    await checkStartup(page, dashboard, testInfo, { boot, row });
     await dashboard.settleReads();
   } finally {
     signIn.resolve();
@@ -76,3 +52,33 @@ test("wrong password clears on Sign up and a successful login reveals the comple
     finally { await variant.close(); }
   }
 });
+
+async function checkStartup(page: Page, dashboard: DashboardPage, testInfo: TestInfo, { boot, row }: { boot: PromiseWithResolvers<void>; row: string }) {
+  const frames = await page.evaluateHandle(queueRow => {
+    const frames: { loader: boolean; ready: boolean; skeleton: boolean }[] = [];
+    let readyFrames = 0;
+    const visible = (selector: string) => [...document.querySelectorAll(selector)].some(node =>
+      node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible");
+    const record = () => {
+      const ready = visible(queueRow);
+      if (ready) readyFrames += 1;
+      frames.push({ loader: visible("[data-startup-loading]"), ready,
+        skeleton: visible('[data-slot="skeleton"], [data-loading-layout]') });
+      if (readyFrames < 2) requestAnimationFrame(record);
+    };
+    record();
+    return frames;
+  }, row);
+  try {
+    boot.resolve();
+    await expect(dashboard.queue.locator(row)).toBeVisible();
+    await expect.poll(() => frames.evaluate(samples => samples.filter(sample => sample.ready).length)).toBeGreaterThanOrEqual(2);
+  } finally {
+    await testInfo.attach("sign-in startup frames", { body: JSON.stringify(await frames.jsonValue()), contentType: "application/json" });
+  }
+  const samples = await frames.jsonValue();
+  expect(samples[0]).toMatchObject({ loader: true, ready: false });
+  const revealed = samples.filter(frame => !frame.loader);
+  expect(revealed.length).toBeGreaterThanOrEqual(2);
+  expect(revealed.every(frame => frame.ready && !frame.skeleton), "every frame after the loader contains the finished queue").toBe(true);
+}

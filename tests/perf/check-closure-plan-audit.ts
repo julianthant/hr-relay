@@ -80,11 +80,37 @@ function cell(text: string): string {
   return text.replace(/\s+/g, " ").trim().replaceAll("|", "\\|");
 }
 
-export interface PlanScan { readonly kinds: readonly string[]; readonly table: string; readonly growth: string; readonly plan: string; readonly sql: string }
+interface PlanScan { readonly kinds: readonly string[]; readonly table: string; readonly growth: string; readonly plan: string; readonly sql: string }
 export interface PlanAudit { readonly scans: readonly PlanScan[]; readonly routes: ReadonlyMap<string, AuthorityChangeRoute>; readonly timings: readonly string[] }
 type ScanTally = Map<string, { scan: Omit<PlanScan, "kinds">; kinds: string[] }>;
 
-function auditStore(path: string, kinds: readonly ChangeKind[], scans: ScanTally, routes: Map<string, AuthorityChangeRoute>, timings: string[], compareWholeStore: boolean): void {
+interface StoreAudit { scans: ScanTally; routes: Map<string, AuthorityChangeRoute>; timings: string[]; compareWholeStore: boolean }
+
+function auditCase(database: DatabaseSync, kind: ChangeKind, { scans, routes, timings, compareWholeStore }: StoreAudit): void {
+  const from = Object.entries(kind.from ?? {});
+  if (from.length > 0) {
+    const ready = z.object({ search_generation: z.number().int().nullable() }).parse(database.prepare("SELECT search_generation FROM database_states WHERE id=1").get());
+    database.prepare(`UPDATE database_states SET ${from.map(([field]) => `${field}=?`).join(",")} WHERE id=1`).run(...from.map(([, value]) => value));
+    if (kind.singleton?.search_state === "ready") database.prepare("UPDATE database_states SET search_generation=? WHERE id=1").run(ready.search_generation);
+  }
+  const cursor = logCursor(database), singleton = readSingletonImage(database);
+  if (!applyChange(database, kind)) { timings.push(`${kind.kind}: skipped (no ${kind.tables.join("/")} rows in the ${kind.store} store)`); return; }
+  const entries = readAuthorityChanges(database, cursor), singletonKeys = singletonChangeKeys(singleton, readSingletonImage(database));
+  const scopedStart = systemClock.monotonicMs();
+  const traced = traceSqliteStatements(() => validateAuthorityChanges(database, entries, singletonKeys));
+  const scopedMs = systemClock.monotonicMs() - scopedStart;
+  routes.set(kind.code, traced.value);
+  let comparison = "";
+  if (compareWholeStore) {
+    const wholeStart = systemClock.monotonicMs();
+    const whole = traceSqliteStatements(() => { validateAuthorityStore(database); });
+    comparison = `; whole-store ${String(whole.statements.length)} statements ${(systemClock.monotonicMs() - wholeStart).toFixed(1)} ms`;
+  }
+  timings.push(`${kind.kind} [${String(entries.length)} entries, ${traced.value}]: ${String(traced.statements.length)} statements ${scopedMs.toFixed(1)} ms${comparison}`);
+  tallyScans(database, kind.code, traced.statements, scans);
+}
+
+function auditStore(path: string, kinds: readonly ChangeKind[], audit: StoreAudit): void {
   const database = new DatabaseSync(path);
   try {
     database.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE");
@@ -92,27 +118,7 @@ function auditStore(path: string, kinds: readonly ChangeKind[], scans: ScanTally
     for (const kind of kinds) {
       database.exec("SAVEPOINT plan_case");
       try {
-        const from = Object.entries(kind.from ?? {});
-        if (from.length > 0) {
-          const ready = z.object({ search_generation: z.number().int().nullable() }).parse(database.prepare("SELECT search_generation FROM database_states WHERE id=1").get());
-          database.prepare(`UPDATE database_states SET ${from.map(([field]) => `${field}=?`).join(",")} WHERE id=1`).run(...from.map(([, value]) => value));
-          if (kind.singleton?.search_state === "ready") database.prepare("UPDATE database_states SET search_generation=? WHERE id=1").run(ready.search_generation);
-        }
-        const cursor = logCursor(database), singleton = readSingletonImage(database);
-        if (!applyChange(database, kind)) { timings.push(`${kind.kind}: skipped (no ${kind.tables.join("/")} rows in the ${kind.store} store)`); continue; }
-        const entries = readAuthorityChanges(database, cursor), singletonKeys = singletonChangeKeys(singleton, readSingletonImage(database));
-        const scopedStart = systemClock.monotonicMs();
-        const traced = traceSqliteStatements(() => validateAuthorityChanges(database, entries, singletonKeys));
-        const scopedMs = systemClock.monotonicMs() - scopedStart;
-        routes.set(kind.code, traced.value);
-        let comparison = "";
-        if (compareWholeStore) {
-          const wholeStart = systemClock.monotonicMs();
-          const whole = traceSqliteStatements(() => { validateAuthorityStore(database); });
-          comparison = `; whole-store ${String(whole.statements.length)} statements ${(systemClock.monotonicMs() - wholeStart).toFixed(1)} ms`;
-        }
-        timings.push(`${kind.kind} [${String(entries.length)} entries, ${traced.value}]: ${String(traced.statements.length)} statements ${scopedMs.toFixed(1)} ms${comparison}`);
-        tallyScans(database, kind.code, traced.statements, scans);
+        auditCase(database, kind, audit);
       } finally { database.exec("ROLLBACK TO plan_case; RELEASE plan_case"); }
     }
     database.exec("ROLLBACK");
@@ -174,8 +180,8 @@ export async function auditScopedPlans(compareWholeStore = false): Promise<PlanA
     closure.closeDatabase();
     const stats = new DatabaseSync(closure.databasePath);
     try { stats.exec("DELETE FROM sqlite_stat1"); } finally { stats.close(); }
-    auditStore(fixture.path, KINDS.filter(kind => kind.store === "runs"), scans, routes, timings, compareWholeStore);
-    auditStore(closure.databasePath, KINDS.filter(kind => kind.store === "closure"), scans, routes, timings, compareWholeStore);
+    auditStore(fixture.path, KINDS.filter(kind => kind.store === "runs"), { scans, routes, timings, compareWholeStore });
+    auditStore(closure.databasePath, KINDS.filter(kind => kind.store === "closure"), { scans, routes, timings, compareWholeStore });
     auditBuilding(fixture, scans, routes, timings);
   } finally {
     await closure.cleanup();
@@ -184,7 +190,7 @@ export async function auditScopedPlans(compareWholeStore = false): Promise<PlanA
   return { scans: [...scans.values()].map(({ scan, kinds }) => ({ ...scan, kinds: [...new Set(kinds)] })), routes, timings };
 }
 
-export async function runCheckClosurePlanAudit(): Promise<void> {
+async function runCheckClosurePlanAudit(): Promise<void> {
   const started = systemClock.monotonicMs();
   const audit = await auditScopedPlans(true);
   const order = (scan: PlanScan) => (scan.growth === "GROWING" ? 0 : 1);

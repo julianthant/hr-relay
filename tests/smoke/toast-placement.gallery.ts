@@ -1,4 +1,4 @@
-/** Toasts stay top centre and clear of the Sessions panel: expanded by the keyboard, entering and leaving. */
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { STATE_RULES } from "../support/helpers/dashboard/smoke/state-rules.js";
 import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
@@ -20,8 +20,30 @@ test("three toasts expanded by keyboard focus stay clear of the Sessions panel",
 test("toasts enter and leave upward and stay above their resting place with motion on", async ({ mount, page }) => {
   await mount("probe/motion/toast");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "on");
-  // When a toast starts to enter or leave, hold its transitions at points along the way and measure its bottom edge against where it rests.
-  const moves = await page.evaluateHandle(() => {
+  const moves = await recordMoves(page);
+  const toasts = page.locator('[data-slot="toast"]');
+  for (let count = 1; count <= 3; count += 1) {
+    await page.getByRole("button", { name: "Raise toast" }).click();
+    await expect(toasts).toHaveCount(count);
+    await settled(toasts);
+  }
+  for (const title of ["Result 3", "Result 2", "Result 1"]) {
+    const toast = toasts.filter({ hasText: title });
+    await toast.press("Enter");
+    await expect(toast).toHaveCount(0);
+    await settled(toasts);
+  }
+  const seen = await moves.jsonValue();
+  for (const phase of ["enter", "exit"]) {
+    const ran = seen.filter(move => move.phase === phase);
+    expect(ran.length, `${phase} transitions ran`).toBeGreaterThanOrEqual(3);
+    expect(ran.filter(move => !(move.above > 20)), `every ${phase} moves in from or out to above`).toEqual([]);
+  }
+  expect(seen.filter(move => !(move.below <= 1) || move.overPanel), "no toast passes below its resting place or over the Sessions panel").toEqual([]);
+});
+
+function recordMoves(page: Page) {
+  return page.evaluateHandle(() => {
     const recorded: { phase: string; below: number; above: number; overPanel: boolean }[] = [];
     const entered = new WeakSet<HTMLElement>();
     document.addEventListener("transitionrun", event => {
@@ -29,7 +51,6 @@ test("toasts enter and leave upward and stay above their resting place with moti
       const panel = document.querySelector('[aria-label="Session Panel"]');
       if (!(toast instanceof HTMLElement) || !toast.matches('[data-slot="toast"]') || panel === null || event.propertyName !== "transform") return;
       const leaving = toast.hasAttribute("data-ending-style");
-      // A toast that is neither new nor leaving is only making room for another.
       if (!leaving && entered.has(toast)) return;
       entered.add(toast);
       const held = toast.getAnimations().map(animation => ({ animation, time: animation.currentTime, duration: Number(animation.effect?.getComputedTiming().duration ?? 0) }));
@@ -44,25 +65,8 @@ test("toasts enter and leave upward and stay above their resting place with moti
     });
     return recorded;
   });
-  const toasts = page.locator('[data-slot="toast"]');
-  // A toast dismissed while it still enters reports its entry as an exit.
-  const settled = () => expect.poll(() => toasts.evaluateAll(shown => shown.filter(toast => toast.hasAttribute("data-starting-style") || toast.getAnimations().length > 0).length), { message: "the toasts never came to rest" }).toBe(0);
-  for (let count = 1; count <= 3; count += 1) {
-    await page.getByRole("button", { name: "Raise toast" }).click();
-    await expect(toasts).toHaveCount(count);
-    await settled();
-  }
-  for (const title of ["Result 3", "Result 2", "Result 1"]) {
-    const toast = toasts.filter({ hasText: title });
-    await toast.press("Enter");
-    await expect(toast).toHaveCount(0);
-    await settled();
-  }
-  const seen = await moves.jsonValue();
-  for (const phase of ["enter", "exit"]) {
-    const ran = seen.filter(move => move.phase === phase);
-    expect(ran.length, `${phase} transitions ran`).toBeGreaterThanOrEqual(3);
-    expect(ran.filter(move => !(move.above > 20)), `every ${phase} moves in from or out to above`).toEqual([]);
-  }
-  expect(seen.filter(move => !(move.below <= 1) || move.overPanel), "no toast passes below its resting place or over the Sessions panel").toEqual([]);
-});
+}
+
+function settled(toasts: Locator) {
+  return expect.poll(() => toasts.evaluateAll(shown => shown.filter(toast => toast.hasAttribute("data-starting-style") || toast.getAnimations().length > 0).length), { message: "the toasts never came to rest" }).toBe(0);
+}

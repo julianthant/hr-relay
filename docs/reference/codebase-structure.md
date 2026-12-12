@@ -478,8 +478,13 @@ shared contact expansion. Its fixture-backed selectors are pending live read-onl
 `tests/support/fixtures/dashboard/workflow-mocks/` holds the sample workflow runs, Queue, review and Records models.
 `tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts` assembles the ordered sample Logs catalog from fixture groups in the same folder.
 Fixture servers that serve built frontend files validate the regular dashboard bundle.
-The state gallery is under `tests/smoke/`.
-`tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
+The state gallery is under `tests/smoke/`. In that folder, `live-update-probes.ts` observes requests and stream events.
+`skeleton-measurements.ts` records browser frames and checks loading indicators and layout.
+`tests/perf/` holds performance checks. The dashboard fixture uses `dashboard-run-seed.ts` to enqueue and claim runs,
+`dashboard-run-outcomes.ts` to record their outcomes and `dashboard-population.ts` to seed the mix of runs and notes.
+`dashboard-measurements.ts` measures dashboard reads and updates with the timers and parse counters in `dashboard-sampling.ts`.
+`storage-benchmark-host.ts` identifies the machine and disk for storage read reports.
+`tests/types/` holds compile-time inputs and their checks.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.
 

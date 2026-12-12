@@ -1,7 +1,7 @@
 import "./fake-keychain-entry.js";
 import { execFileSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
-import { cpus, hostname, tmpdir, totalmem } from "node:os";
+import { machine, round } from "./storage-benchmark-host.js";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -16,8 +16,8 @@ import { IsoInstantSchema } from "../../src/rules/identity/ids.js";
 import { commitPeerHealthSample, seedStorageReadFixture, STORAGE_READ_NOTES_PER_RUN, type StorageReadFixture } from "./storage-read-fixture.js";
 import { assertStatementCounterObserves, traceSqliteStatements, type PreparedStatementTrace } from "./sqlite-statement-counter.js";
 
-export const STORAGE_READ_SIZES = Object.freeze([100, 1_000, 10_000] as const);
-export const STORAGE_READ_MIN_ITERATIONS = 20;
+const STORAGE_READ_SIZES = Object.freeze([100, 1_000, 10_000] as const);
+const STORAGE_READ_MIN_ITERATIONS = 20;
 
 export const STORAGE_READS = Object.freeze({
   "queue-list": {
@@ -73,7 +73,7 @@ export function storeCheck(statements: readonly PreparedStatementTrace[]): Check
   };
 }
 
-export interface Distribution { readonly medianMs: number; readonly p95Ms: number; readonly minMs: number; readonly maxMs: number }
+interface Distribution { readonly medianMs: number; readonly p95Ms: number; readonly minMs: number; readonly maxMs: number }
 
 function distribution(samples: readonly number[]): Distribution {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -81,11 +81,7 @@ function distribution(samples: readonly number[]): Distribution {
   return { medianMs: at(Math.floor((sorted.length - 1) / 2)), p95Ms: at(Math.ceil(0.95 * sorted.length) - 1), minMs: at(0), maxMs: at(sorted.length - 1) };
 }
 
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-export interface ReadMeasurement {
+interface ReadMeasurement {
   readonly read: StorageReadId;
   readonly runCount: number;
   readonly iterations: number;
@@ -98,21 +94,21 @@ export interface ReadMeasurement {
   readonly served: number;
 }
 
-export function measureStorageRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number, appendMs: number[],
-  commit?: (index: number) => () => void): ReadMeasurement {
+export function measureStorageRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number,
+  beforeRead: number[] | ((index: number) => () => void)): ReadMeasurement {
   const subject = STORAGE_READS[read];
   const total: number[] = [], check: number[] = [], query: number[] = [], prepareShare: number[] = [], checkPrepareShare: number[] = [];
   const checkStatements = new Set<number>();
   let served = 0;
   for (let index = 0; index < iterations; index += 1) {
-    if (commit === undefined) {
+    if (Array.isArray(beforeRead)) {
       const before = fixture.reader.changeKey().dataVersion;
       const appendStarted = systemClock.monotonicMs();
       commitPeerHealthSample(fixture);
-      appendMs.push(systemClock.monotonicMs() - appendStarted);
+      beforeRead.push(systemClock.monotonicMs() - appendStarted);
       if (fixture.reader.changeKey().dataVersion === before) throw new Error("the second connection did not commit its health sample");
     } else {
-      const timed = commit(index);
+      const timed = beforeRead(index);
       subject.read(fixture);
       timed();
     }
@@ -138,13 +134,13 @@ export function measureStorageRead(fixture: StorageReadFixture, read: StorageRea
   };
 }
 
-export interface IdleMeasurement {
+interface IdleMeasurement {
   readonly total: Distribution;
   readonly prepareShare: number;
   readonly statements: readonly number[];
 }
 
-export function measureIdleRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number): IdleMeasurement {
+function measureIdleRead(fixture: StorageReadFixture, read: StorageReadId, iterations: number): IdleMeasurement {
   const subject = STORAGE_READS[read], total: number[] = [], prepareShare: number[] = [];
   const statements = new Set<number>();
   subject.read(fixture);
@@ -163,9 +159,9 @@ export function measureIdleRead(fixture: StorageReadFixture, read: StorageReadId
     statements: [...statements].sort((a, b) => a - b) };
 }
 
-export const COMMIT_KINDS = Object.freeze(["heartbeat", "completion", "journal-heavy-heartbeat"] as const);
-export type CommitKind = typeof COMMIT_KINDS[number];
-export const JOURNAL_HEAVY_HEARTBEATS = 1_000;
+const COMMIT_KINDS = Object.freeze(["heartbeat", "completion", "journal-heavy-heartbeat"] as const);
+type CommitKind = typeof COMMIT_KINDS[number];
+const JOURNAL_HEAVY_HEARTBEATS = 1_000;
 
 let commitInstant = Date.parse("2026-08-15T09:00:00.000-07:00");
 function nextInstant(fixture: StorageReadFixture) {
@@ -176,7 +172,7 @@ function nextInstant(fixture: StorageReadFixture) {
 
 function runningRun(fixture: StorageReadFixture, label: string): RunRecord {
   const now = nextInstant(fixture);
-  return claimRunning(fixture.writerContext, personLookupDescriptor, fixtureWorker(fixture.writerContext, personLookupDescriptor, label), "active-status", now);
+  return claimRunning(fixture.writerContext, personLookupDescriptor, fixtureWorker(fixture.writerContext, personLookupDescriptor, label), { nodeId: "active-status", now });
 }
 
 function heartbeat(fixture: StorageReadFixture, run: RunRecord): void {
@@ -208,43 +204,17 @@ export function growth(points: readonly { runCount: number; medianMs: number }[]
   return { slope, verdict };
 }
 
-function probe(command: string, args: readonly string[]): string {
-  try {
-    return execFileSync(command, args, { encoding: "utf8" });
-  } catch (error) {
-    throw new Error(`the disk probe \`${command} ${args.join(" ")}\` failed; the baseline must name the disk it ran on`, { cause: error });
-  }
-}
-
-function field(output: string, name: string, source: string): string {
-  const value = new RegExp(`^\\s*${name}:\\s*(.+)$`, "mu").exec(output)?.[1]?.trim();
-  if (value === undefined || value === "") throw new Error(`\`${source}\` reported no ${name}`);
-  return value;
-}
-
-function disk(): string {
-  const volume = probe("df", ["-P", realpathSync(tmpdir())]).trim().split("\n").at(-1)?.split(/\s+/u)[0];
-  if (volume === undefined || !volume.startsWith("/dev/")) throw new Error(`\`df -P\` named no device for ${tmpdir()}`);
-  if (process.platform !== "darwin") return volume;
-  const info = probe("diskutil", ["info", volume]);
-  const store = field(info, "APFS Physical Store", `diskutil info ${volume}`).replace(/s\d+$/u, "");
-  const media = field(probe("diskutil", ["info", store]), "Device / Media Name", `diskutil info ${store}`);
-  return `${media} (${field(info, "File System Personality", `diskutil info ${volume}`)}, solid state ${field(info, "Solid State", `diskutil info ${volume}`)})`;
-}
-
-function machine() {
-  const cpu = cpus();
-  if (cpu[0] === undefined) throw new Error("os.cpus() reported no CPU");
-  return { host: hostname(), cpu: cpu[0].model, cores: cpu.length, memoryGb: round(totalmem() / 1024 ** 3),
-    node: process.version, platform: `${process.platform}-${process.arch}`, disk: disk() };
-}
-
-export async function runStorageReadBenchmark(): Promise<void> {
+async function runStorageReadBenchmark(): Promise<void> {
   const argv = process.argv.slice(2);
   const flag = (name: string) => { const index = argv.indexOf(name); return index === -1 ? undefined : argv[index + 1]; };
   const iterations = z.coerce.number().int().min(STORAGE_READ_MIN_ITERATIONS).parse(flag("--iterations") ?? STORAGE_READ_MIN_ITERATIONS);
   const jsonPath = flag("--json");
   const host = machine();
+  const report = await collectReport(iterations, host);
+  writeReport(report, jsonPath);
+}
+
+async function collectReport(iterations: number, host: ReturnType<typeof machine>) {
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const trackedTreeClean = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim() === "";
   const measurements: ReadMeasurement[] = [];
@@ -266,8 +236,8 @@ export async function runStorageReadBenchmark(): Promise<void> {
       appends.push({ runCount, append: distribution(appendMs) });
       for (const kind of COMMIT_KINDS) {
         const { commit, finish } = commitOf(fixture, kind);
-        measureStorageRead(fixture, "workflow-summaries", 1, [], commit);
-        commits.push({ kind, ...measureStorageRead(fixture, "workflow-summaries", iterations, [], commit) });
+        measureStorageRead(fixture, "workflow-summaries", 1, commit);
+        commits.push({ kind, ...measureStorageRead(fixture, "workflow-summaries", iterations, commit) });
         finish();
       }
     } finally {
@@ -278,7 +248,11 @@ export async function runStorageReadBenchmark(): Promise<void> {
     growth(measurements.filter(entry => entry.read === read).map(entry => ({ runCount: entry.runCount, medianMs: entry.total.medianMs })))]));
   const report = { measuredAt: systemClock.now().toISOString(), commit, trackedTreeClean, machine: host, iterations,
     fixture: { sizes: STORAGE_READ_SIZES, timelineEventsPerRun: 1 + STORAGE_READ_NOTES_PER_RUN, seeds }, measurements, idle, commits, appends, growth: growthByRead };
+  return report;
+}
 
+function writeReport(report: Awaited<ReturnType<typeof collectReport>>, jsonPath: string | undefined) {
+  const { commit, trackedTreeClean, iterations, measurements, idle, commits, appends, growth: growthByRead, fixture: { seeds } } = report;
   const cell = (value: Distribution) => `${value.medianMs.toFixed(2)} / ${value.p95Ms.toFixed(2)}`;
   const lines = [
     "", `## Storage read baseline — ${commit.slice(0, 8)}${trackedTreeClean ? "" : " + UNCOMMITTED CHANGES"}`, "",
