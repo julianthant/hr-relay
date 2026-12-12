@@ -35,8 +35,19 @@ const idleFrames = new Set(["(root)", "(program)", "(idle)"]);
 
 function validateSamples(profile: SampledProfile): void {
   if (profile.samples.length !== profile.timeDeltas.length) throw new Error("checkpoint-profile-delta-missing");
-  for (const id of profile.samples) {
-    if (!profile.nodes.has(id)) throw new Error(`checkpoint-profile-node-missing: ${String(id)}`);
+  const validated = new Set<number>();
+  for (const sample of profile.samples) {
+    if (validated.has(sample)) continue;
+    const path = new Set<number>();
+    let id: number | undefined = sample;
+    while (id !== undefined && !validated.has(id)) {
+      if (path.has(id)) throw new Error(`checkpoint-profile-cycle: ${String(id)}`);
+      const node = profile.nodes.get(id);
+      if (node === undefined) throw new Error(`checkpoint-profile-node-missing: ${String(id)}`);
+      path.add(id);
+      id = node.parent;
+    }
+    for (const ancestor of path) validated.add(ancestor);
   }
 }
 
