@@ -119,7 +119,8 @@ rebuilds and notification evidence checks read this store alongside lifecycle, c
 Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
-identity disclosure, and available actions. The focus toolbar sorts and filters the same row
+identity disclosure, and available actions. The row and its open button announce Needs Duo or
+Starting when the badge shows that state. The focus toolbar sorts and filters the same row
 population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
@@ -310,7 +311,8 @@ and current workflow. Served launches use the canonical planner and typed client
 activation, and refusal/recovery stays visible inside the launcher.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. Rerun shows source outcomes and retains lineage while creating a
+contains only reachable stages. The same live region announces Checking and the result.
+When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
 real `intake` session route.
@@ -675,7 +677,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
-and appear in its drilldown. Pending filter reads retain
+and appear in its drilldown. Screen readers announce each summary label once. The colored dots
+are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
@@ -686,6 +689,7 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Retrying the export clears the previous refusal.
 
 ## Explorer
 
