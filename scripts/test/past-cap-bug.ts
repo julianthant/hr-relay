@@ -15,7 +15,7 @@ const inputSchema = z.object({
 const retryableStatuses = [403, 429];
 const secondaryLimitSeconds = 60;
 const messageLimit = 1000;
-const shardTemp = /(?<![\w./-])\/(?:dev\/shm\/relay-tmp\.[\w-]+|home\/runner\/work\/_temp|tmp)(?=\/|$|[\s)\x22\x27:])/gu;
+const shardTemp = /(?:(?<=file:\/\/)|(?<![\w./-]))\/(?:dev\/shm\/relay-tmp\.[\w-]+|home\/runner\/work\/_temp|tmp)(?![\w-]|\.\w)/gu;
 const reportReserveMs = 30_000;
 const bugTitle = "ci / past-cap-red-files";
 const macFixesMilestone = 2;
