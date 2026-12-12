@@ -86,9 +86,9 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
     `First use after the ${mode.kind === "copy" ? "clone" : "seeding"} reached backend ready in ${result.firstUseReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     `A relaunch started once the last timed quit's finisher had exited and released the lifetime lock reached backend ready in ${result.relaunchReadyMs.toFixed(0)} ms (one sample, outside the table).`,
     "", checkpointTable(result.measures)].join("\n");
+  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens)}`;
   writePrivate(join(output, "report.json"), `${JSON.stringify({ commit, dataMode, runDetailReady: runDetailReady(mode), ...(mode.kind === "copy" ? { profile: mode.profile } : { seeded: mode.size }),
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
-  const summary = `${table}\n\n${attribution(result.profiled, output, unseeded(mode)?.screens)}`;
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
   process.stdout.write(`${summary}\n`);
   process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);

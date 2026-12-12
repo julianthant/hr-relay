@@ -63,17 +63,22 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
   ];
 }
 
+export function saveCheckpointTrace(path: string, events: readonly unknown[], completion: { dataLossOccurred: boolean }): void {
+  if (completion.dataLossOccurred !== false) throw new Error("checkpoint-trace-data-loss");
+  writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
+}
+
 async function traced(cdp: CDPSession, path: string, run: () => Promise<number>): Promise<number> {
   const events: unknown[] = [];
   const collect = (chunk: { value: unknown[] }) => { events.push(...chunk.value); };
   cdp.on("Tracing.dataCollected", collect);
   await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } });
   try { return await run(); } finally {
-    const complete = new Promise<void>(resolve => { cdp.once("Tracing.tracingComplete", () => { resolve(); }); });
+    const complete = new Promise<{ dataLossOccurred: boolean }>(resolve => { cdp.once("Tracing.tracingComplete", resolve); });
     await cdp.send("Tracing.end");
-    await complete;
+    const completion = await complete;
     cdp.off("Tracing.dataCollected", collect);
-    writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
+    saveCheckpointTrace(path, events, completion);
   }
 }
 
