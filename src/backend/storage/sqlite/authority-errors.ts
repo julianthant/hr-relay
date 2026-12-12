@@ -13,7 +13,6 @@ export class AuthoritySchemaVersionError extends Error {
 }
 bindErrorOrigin(AuthoritySchemaVersionError, error => error.schemaVersion > CURRENT_AUTHORITY_SCHEMA_VERSION ? "profile-newer" : "unknown-error");
 
-/** A registered person database this build must not read or repair: newer, or an unsupported format. */
 export class AuthorityFormatUnsupportedError extends Error {
   constructor(readonly code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
     super(ERROR_CATALOG[code].text, options);
@@ -30,7 +29,6 @@ export class AuthorityWriterBusyError extends Error {
   }
 }
 
-/** A copy's history and native connections kept showing different commits; a later read can pair them. */
 export class AuthoritySnapshotChangedError extends Error {
   readonly code = "STORAGE_SNAPSHOT_CHANGED";
   constructor() {
@@ -48,9 +46,8 @@ export function authorityIntegrityError(message: string): Error {
 }
 
 export type StartupFailureClassification = Readonly<{ kind: "damaged" }> | Readonly<{ kind: "missing-run-search-projection" }>
-  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" }>;
+  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" }>;
 
-/** SQLite's own verdict: SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), on the error or its direct cause. */
 export function isSqliteDamage(error: unknown): boolean {
   for (const value of [error, error instanceof Error ? error.cause : undefined]) {
     if (value instanceof Error && "errcode" in value && (value.errcode === 11 || value.errcode === 26)) return true;
@@ -58,12 +55,10 @@ export function isSqliteDamage(error: unknown): boolean {
   return false;
 }
 
-/** Combined failures can include a changed source or unproved closure, so cannot certify damage. */
 export function isAuthorityInspectionIntegrityFailure(error: unknown): boolean {
   return error instanceof Error && !(error instanceof AggregateError) && (integrityFailures.has(error) || isSqliteDamage(error));
 }
 
-// Imported readers use plain Errors for these stored-data contradictions.
 const importedIntegrityFailures = new Set([
   "run row is missing whole-record JSON",
   "run lifecycle JSON must contain exactly the non-envelope record",
@@ -130,7 +125,6 @@ function storedDataFailedValidation(error: unknown): boolean {
     if (failure instanceof AggregateError) return false;
     if ("errcode" in failure) return isSqliteDamage(failure);
     if ("code" in failure && typeof failure.code === "string") {
-      // Some validators wrap a failed SQL read as a record error. Check its cause before using the wrapper.
       if (/^(?:ERR_|E[A-Z0-9]+$)/u.test(failure.code)) return false;
       if (failure.code === "WORKBOOK_STORAGE_CORRUPT") confirmed = true;
     }
