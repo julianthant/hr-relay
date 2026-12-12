@@ -198,7 +198,7 @@ const privatePath = '"../workflows/combo/steps/step-one/read-input.js"';
 export const outsideNonTargets = [
   'void import("../workflows/combo/workflow.js");',
   'void import(flag ? "./public.js" : externalPath);',
-  'void import(target /* workflows/ */);',
+  'const directory = "workflows/"; void import(target);',
 ];
 
 export const outsideNonLiteralImports = [
@@ -238,11 +238,11 @@ export const outsideHelperImports: [string, string][] = [
   ["src/workflows/combo/workflow.ts", 'import "./steps/step-one/read-input.js";'],
   ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
   ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
+  ["src/backend/probe.js", `void import(${privatePath});`],
   ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
   ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
   ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
 ];
-
 
 export const localHelperImports = [
   'void import("./read-input.js");',

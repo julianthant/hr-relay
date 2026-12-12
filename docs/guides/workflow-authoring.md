@@ -68,6 +68,10 @@ Only files in the same step folder may import or re-export a helper. Other steps
 import the step through `step.ts`. Each helper follows the same browser-safe import rules and
 300-line Workflows limit as `step.ts`.
 
+Outside `src/workflows/`, use a bare quoted string for dynamic imports and inline import types
+that mention `workflows/` or a private helper name. The layout guard rejects those mentions in
+non-literal arguments even in a type annotation or an unreachable branch.
+
 For a new operator workflow:
 
 1. Create `src/workflows/<id>/workflow.ts` with one `defineWorkflow` call, workflow-owned `tasks/`
