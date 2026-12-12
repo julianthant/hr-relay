@@ -1,4 +1,3 @@
-
 import { systemClock } from "../../../rules/time/clock.js";
 import { resolveSystemLoginUrl } from "../../../models/config/instance.js";
 import { recordBrowserAction } from "../browser-shared/action-notes.js";
@@ -24,18 +23,14 @@ import {
 const SYSTEM = "new-kronos" as const;
 
 const NEW_KRONOS_APP_HOST = "ucsd-sso.prd.mykronos.com";
-/** The routes authenticated WFD pages sit under; Go To -> Timecard lands on /timekeeping#/timecard. */
 const NEW_KRONOS_APP_PATHS = ["/wfd", "/timekeeping"] as const;
-// The WFD application issues kronosAuthToken on its exact domain; a redirect URL alone is not proof.
 const NEW_KRONOS_SESSION_COOKIE = "kronosAuthToken";
 const NEW_KRONOS_COOKIE_DOMAIN = "ucsd-sso.prd.mykronos.com";
-// WFD can redirect and issue its application cookie while bootstrapping.
 const LANDING_POLL_MS = 250;
 const LANDING_TIMEOUT_MS = 20_000;
 
 const SSO_FORM_SELECTOR =
   'input#ssousername, input#ssopassword, button[name="_eventId_proceed"], form[name="loginForm"]';
-
 
 function isAuthenticatedNewKronosUrl(rawUrl: string): boolean {
   const url = URL.parse(rawUrl);
@@ -45,20 +40,13 @@ function isAuthenticatedNewKronosUrl(rawUrl: string): boolean {
     && NEW_KRONOS_APP_PATHS.some(root => path === root || path.startsWith(`${root}/`));
 }
 
-
-export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVerifier = async (
-  context, phase,
-): Promise<AuthenticationProbe> => {
-  const { page } = context;
-  const deadline = systemClock.monotonicMs() + LANDING_TIMEOUT_MS;
-  const stop = new AbortController();
-  const assertCurrent = (): void => {
-    context.assertCurrent();
-    if (stop.signal.aborted || systemClock.monotonicMs() >= deadline) {
-      throw new BrowserLoginError(SYSTEM, "verify-landing", "WFD landing proof exceeded its 20-second deadline", "");
-    }
-  };
-  const probe = () => verifyUcsdAuthenticatedApplication(SYSTEM, page, {
+function landingProbe(
+  { page }: Parameters<AuthenticatedApplicationVerifier>[0],
+  phase: Parameters<AuthenticatedApplicationVerifier>[1],
+  assertCurrent: () => void,
+  stop: AbortController,
+) {
+  return () => verifyUcsdAuthenticatedApplication(SYSTEM, page, {
     assertCurrent,
     signal: stop.signal,
     urlIsApplication: isAuthenticatedNewKronosUrl,
@@ -79,7 +67,6 @@ export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVe
         });
         assertCurrent();
         if (absent.holds && phase === "landing") {
-          // Locator waits settle pending main-frame navigation; the verifier rejects a changed document.
           await page.locator(":root").waitFor({ state: "attached", timeout: 0, signal: stop.signal });
           assertCurrent();
         }
@@ -87,6 +74,20 @@ export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVe
       },
     ],
   });
+}
+
+export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVerifier = async (
+  context, phase,
+): Promise<AuthenticationProbe> => {
+  const deadline = systemClock.monotonicMs() + LANDING_TIMEOUT_MS;
+  const stop = new AbortController();
+  const assertCurrent = (): void => {
+    context.assertCurrent();
+    if (stop.signal.aborted || systemClock.monotonicMs() >= deadline) {
+      throw new BrowserLoginError(SYSTEM, "verify-landing", "WFD landing proof exceeded its 20-second deadline", "");
+    }
+  };
+  const probe = landingProbe(context, phase, assertCurrent, stop);
   const timer = setTimeout(() => stop.abort(), LANDING_TIMEOUT_MS);
   try {
     let result = await probe();
@@ -97,7 +98,6 @@ export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVe
       if (deadline - systemClock.monotonicMs() <= LANDING_POLL_MS) break;
       await new Promise<void>(resolve => setTimeout(resolve, LANDING_POLL_MS));
       assertCurrent();
-      // A redirect invalidates the prior poll's cookie and form observations.
       result = await probe();
       assertCurrent();
     }
@@ -136,7 +136,6 @@ export const newKronosLoginRecipe = defineVerifiedLoginRecipe({
         { cause: error },
       );
     }
-
 
   },
   ceremony: async (context, token): Promise<void> => {

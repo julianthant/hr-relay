@@ -41,7 +41,7 @@ const clock = manualClock(new Date(NOW));
 
 describe("terminal gate evidence", () => {
   it("derives the approved output and retains a digest-bound gate reference", () => {
-    const built = buildRunResult(descriptor, run, [{ state: "gate-resolved", nodeId: "approval", gate }], clock).record;
+    const built = buildRunResult(descriptor, run, [{ state: "gate-resolved", nodeId: "approval", gate }], { clock }).record;
     assert.deepEqual(built.result.value, { approved: true });
     const dependency = built.dependencies[0]; assert.ok(dependency?.state === "gate-resolved");
     assert.deepEqual(dependency.gate, { runId: run.envelope.runId, gateId: "approval" });
@@ -53,7 +53,7 @@ describe("terminal gate evidence", () => {
   });
 
   it("refuses missing, foreign, renamed, altered-schema, altered-value and non-operator gate evidence", () => {
-    assert.throws(() => buildRunResult(descriptor, run, [], clock), /missing=approval/);
+    assert.throws(() => buildRunResult(descriptor, run, [], { clock }), /missing=approval/);
     const source = GateResultRecordSchema.parse({ runId: gate.runId, nodeId: gate.nodeId, gateId: gate.gateId,
       expectedVersion: gate.expectedVersion, resolvedAt: gate.resolvedAt, checkpointFingerprint: gate.checkpointFingerprint, result: gate.result,
       source: { kind: "workflow", sourceId: "foreign", eventId: "foreign", eventDigest: HASH_A, correlationKey: "foreign", correlationDigest: HASH_A, attempt: 1 } });
@@ -63,6 +63,6 @@ describe("terminal gate evidence", () => {
       { ...gate, result: { ...result, schemaHash: HASH_A } },
       { ...gate, result: { ...result, value: { approved: false } } },
       source,
-    ]) assert.throws(() => buildRunResult(descriptor, run, [{ state: "gate-resolved", nodeId: "approval", gate: invalid }], clock));
+    ]) assert.throws(() => buildRunResult(descriptor, run, [{ state: "gate-resolved", nodeId: "approval", gate: invalid }], { clock }));
   });
 });

@@ -452,6 +452,38 @@ and refusal arms, rather than sampling a few shapes.
 The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
+Before review, commit the task changes and check the draft from the worktree root.
+Supply the ticket number and the path to the main checkout’s draft.
+
+```sh
+npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
+```
+
+Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+A directory includes its descendants.
+Quote globs so Git receives the same pattern Fleet uses. The command compares
+`HEAD` with its merge base with `origin/development`. It lists every changed path outside those
+patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
+one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
+Leave a blank line before it after a list or quote and before any following horizontal rule.
+Put each declaration and reason on its own line in a top-level paragraph. Headings, lists,
+quotes and their continuations do not count. The check reads visible text, including decoded
+character references. It ignores code, HTML, reference definitions, link destinations,
+image attributes and titles.
+
+- For an existing JSON object in `tests/architecture/` or `docs/guard-inventory.json`,
+  list each added, removed or changed top-level key once, even in owned files.
+  Use `<path>#/<key>`, escaping `~` as `~0` and `/` as `~1` within the key.
+  For example, use `docs/guard-inventory.json#/guards` for a guard change and
+  `tests/architecture/tooling/helpers/source-size-ceilings.json#/files` for a file ceiling
+  reduction. A nested edit or array reorder counts as a change to its top-level key.
+- Give the filename alone for a root array, an added or removed JSON file, or any other
+  changed architecture file, including TypeScript helpers and fixtures. Reviewers check
+  individual rows and counts in the diff.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its key
+  declarations. For example, use `Reason: Update the import after moving the module.`
+  One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
+
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
 remain assigned to the finalizer; a resource refusal leaves a check unrun.
@@ -582,7 +614,23 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+The `docs-impact` check compares committed changes since the merge base with `origin/development`
+to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
+including references to deleted files and both names of a renamed file. Each reference resolves to
+one path. The check searches for paths under the section or row owner in both revisions before
+falling back to the repository root. A shortened path can identify a file or
+directory when its suffix is unique. Moving or removing the directory flags its reference.
+Editing a file inside the directory keeps the directory reference valid. Update each
+reported passage.
+If the page still describes the behavior, give a specific reason of at least three words on its own
+line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
+Start at column zero and write the explanation in prose. The check reports the line number for
+TODOs, template prompts and any use of `Docs unaffected` outside a declaration, including in
+lists, code examples and HTML comments.
+The PR metadata job checks the task body against the proposed merge and its first parent.
+
+With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
 half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
 and fails on:
 
