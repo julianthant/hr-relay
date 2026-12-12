@@ -1,4 +1,9 @@
 export type DelegationAuditRead = Readonly<{ owner: string; id: string; guards: readonly string[]; ordered?: readonly string[]; calls?: readonly string[]; bindings?: Readonly<Record<string, string>> }>;
+
+export function refusalPredicates(spec: DelegationAuditRead): readonly string[] {
+  return spec.ordered === undefined ? spec.guards : [...spec.guards, ...spec.ordered];
+}
+
 export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRead[]>> = {
   "src/backend/storage/sqlite/command-record-row.ts": [
     { owner: "withCanonicalRunCommandScope", id: "request.commandId", guards: [

@@ -103,9 +103,9 @@ function rosterPicks(repositories: AuthorityRepositories, { group, binding, refe
     });
   } catch (cause) {
     if (!expectedSourceChange(cause)) throw cause;
-    return undefined;
+    return { state: "unavailable" as const };
   }
-  return { picks, anchorVersion };
+  return { state: "current" as const, picks, anchorVersion };
 }
 
 function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined) {
@@ -123,7 +123,7 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
     return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
   }
   const available = rosterPicks(repositories, onboarding);
-  if (available === undefined) return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
+  if (available.state === "unavailable") return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
   const { picks, anchorVersion } = available;
   const candidates = picks.map(({ rowNumber: _rowNumber, ...candidate }) => candidate);
   if (candidates.length === 0 || anchorVersion === undefined) return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];

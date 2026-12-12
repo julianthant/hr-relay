@@ -1,32 +1,7 @@
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
-import { stepOmissionCascade, type StartRowKind, type StartRowLockReason, type StartRowMember, type StartRowOff, type StartRowTarget, type StepOmissionForm, type StepOmissionGraphView, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
-
-export interface StartStepProjection {
-  readonly key: string;
-  readonly label: string;
-  readonly includedByDefault: boolean;
-  readonly control:
-    | Readonly<{ state: "selectable"; inputField: string; selectedWhen: boolean }>
-    | Readonly<{ state: "omittable"; form: StepOmissionForm; forces: readonly string[]; stop?: string }>
-    | Readonly<{ state: "required"; reason: string }>;
-}
-
-export interface StartRowProjection {
-  readonly key: string;
-  readonly label: string;
-  readonly includedByDefault: boolean;
-  readonly kind: StartRowKind;
-  readonly off?: StartRowOff;
-  readonly stop?: string;
-  readonly requiresStep?: string;
-  readonly startWithValuesAlone?: true;
-  readonly lockReason?: StartRowLockReason;
-  readonly members: readonly StartRowMember[];
-  readonly target?: StartRowTarget;
-  readonly manual?: Readonly<{ form: StepOmissionForm; forces: readonly string[] }>;
-  readonly selection?: Readonly<{ inputField: string }>;
-}
+import { stepOmissionCascade, type StartRowKind, type StartRowLockReason, type StartRowMember, type StepOmissionGraphView, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
+import type { StartRowProjection, StartStepProjection } from "./step-selection.js";
 
 const REQUIRED_REASON = "This workflow requires every node in this step.";
 

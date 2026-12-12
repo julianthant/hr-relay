@@ -1,8 +1,35 @@
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { workbookStartChildInput } from "../workbooks.js";
 import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
-import { delegatedStepOmissions, planStepOmissions, stepOmissionFactsSchema, StepOmissionsSchema, type StepOmissionInput, type StepOmissions, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
-import { manualKind, delegatedStopStep, stepOmissionGraphView, projectStartSteps, type StartStepProjection } from "./step-projection.js";
+import { delegatedStepOmissions, planStepOmissions, stepOmissionFactsSchema, StepOmissionsSchema, type StartRowKind, type StartRowLockReason, type StartRowMember, type StartRowOff, type StartRowTarget, type StepOmissionForm,
+  type StepOmissionInput, type StepOmissions, type StepOmissionSpec } from "../../../models/workflow/step-omission.js";
+import { manualKind, delegatedStopStep, stepOmissionGraphView, projectStartSteps } from "./step-projection.js";
+
+export interface StartStepProjection {
+  readonly key: string;
+  readonly label: string;
+  readonly includedByDefault: boolean;
+  readonly control:
+    | Readonly<{ state: "selectable"; inputField: string; selectedWhen: boolean }>
+    | Readonly<{ state: "omittable"; form: StepOmissionForm; forces: readonly string[]; stop?: string }>
+    | Readonly<{ state: "required"; reason: string }>;
+}
+
+export interface StartRowProjection {
+  readonly key: string;
+  readonly label: string;
+  readonly includedByDefault: boolean;
+  readonly kind: StartRowKind;
+  readonly off?: StartRowOff;
+  readonly stop?: string;
+  readonly requiresStep?: string;
+  readonly startWithValuesAlone?: true;
+  readonly lockReason?: StartRowLockReason;
+  readonly members: readonly StartRowMember[];
+  readonly target?: StartRowTarget;
+  readonly manual?: Readonly<{ form: StepOmissionForm; forces: readonly string[] }>;
+  readonly selection?: Readonly<{ inputField: string }>;
+}
 
 export class StartStepOmissionRefusedError extends Error {
   readonly code:
@@ -268,5 +295,4 @@ export function applyStepOmissionInputs(descriptor: AnyWorkflowDescriptor, input
   return bound;
 }
 
-export { projectStartSteps, projectStartRows, stepOmissionGraphView, startStepWireControl, startRowWire,
-  type StartStepProjection, type StartRowProjection } from "./step-projection.js";
+export { projectStartSteps, projectStartRows, stepOmissionGraphView, startStepWireControl, startRowWire } from "./step-projection.js";

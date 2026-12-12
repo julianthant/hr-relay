@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { DELEGATION_AUDIT_READS, type DelegationAuditRead } from "../fixtures/command-audit-read-proofs.js";
+import { DELEGATION_AUDIT_READS, refusalPredicates, type DelegationAuditRead } from "../fixtures/command-audit-read-proofs.js";
 import { admitsCanonicalCommandScope, type readCommandScopeSources } from "./control-command-single-path-scope.js";
 import { compactSource, importsName, isProofExpression, nearestSourceNode, sourceNodes } from "./control-command-source-nodes.js";
 
@@ -83,7 +83,7 @@ function matchesProofs(owner: ts.Block, spec: DelegationAuditRead): boolean {
     }
     if (ts.isCallExpression(node)) calls.add(compactSource(node));
   }
-  return orderedWorkbookProof(owner, spec) && spec.guards.every(proof => guards.has(proof)) && (spec.calls?.every(proof => calls.has(proof)) ?? true)
+  return orderedWorkbookProof(owner, spec) && refusalPredicates(spec).every(proof => guards.has(proof)) && (spec.calls?.every(proof => calls.has(proof)) ?? true)
     && Object.entries(spec.bindings ?? {}).every(([name, value]) => bindings.get(name) === value);
 }
 

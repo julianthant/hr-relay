@@ -4,7 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { DELEGATION_AUDIT_READS, type DelegationAuditRead } from "./fixtures/command-audit-read-proofs.js";
+import { DELEGATION_AUDIT_READS, refusalPredicates, type DelegationAuditRead } from "./fixtures/command-audit-read-proofs.js";
 import { RECEIPT_QUERIES, withoutCommandAuditReads } from "./helpers/command-audit-read-rules.js";
 import { readCommandScopeSources } from "./helpers/control-command-single-path-scope.js";
 import { compactSource, isProofExpression, nearestSourceNode, sourceNodes } from "./helpers/control-command-source-nodes.js";
@@ -35,7 +35,7 @@ function proofInitializer(nodes: readonly ts.Node[], name: string): ts.Expressio
 
 function resumeProofMutants(proofNodes: readonly ts.Node[], spec: DelegationAuditRead, mutate: MutateSource): string[] {
   const mutants: string[] = [];
-  for (const guard of spec.guards) {
+  for (const guard of refusalPredicates(spec)) {
     const condition = proofNodes.find(node => compactSource(node) === guard); assert.ok(condition);
     const parts = sourceNodes(condition).filter(isProofExpression);
     for (const part of parts) mutants.push(mutate(part, "true"));
@@ -185,7 +185,7 @@ describe("finite native delegation audit read ownership", () => {
       mutants.push(mutate(call, "repositories.commandAudits.findByCommand"));
     }
     for (const spec of specs) {
-      for (const guard of [...spec.guards, ...(spec.ordered ?? [])]) {
+      for (const guard of refusalPredicates(spec)) {
         const proof = expressions.find(expression => isGuardOf(expression, spec.owner, guard));
         assert.ok(proof, `missing refusal guard ${guard}`);
         mutants.push(mutate(proof, "true"));
