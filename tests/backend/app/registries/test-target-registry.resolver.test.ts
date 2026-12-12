@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { SeparationsKualiFinalizationTestTargetResolutionSchema } from "../../../../src/backend/app/registries/test-target-resolution.js";
 import {
   FINALIZATION_PERSON_FACTS_DERIVED_REASON,
   resolveSeparationsKualiFinalizationTestTarget,
   resolveSeparationsTestTarget,
+  SeparationsKualiFinalizationTestTargetResolutionSchema,
   TEST_TARGET_REGISTRY,
 } from "../../../../src/backend/app/registries/test-target-registry.js";
 import { testDataInputSource } from "../../../support/helpers/test-data/test-data-source.js";
