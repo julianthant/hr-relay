@@ -210,39 +210,41 @@ function passagePaths(page: string, text: string, folder: string): string[] {
 }
 
 function passages(text: string) {
-  let folder = "";
-  const result: { text: string; line: number; folder: string }[] = [];
-  let pending = "";
+  let headings: string[] = [];
+  const result: { text: string; line: number; folder: string; key: string }[] = [];
+  let folder = "", pending = "";
   let start = 1;
   function flush(): void {
-    if (pending) result.push({ text: pending, line: start, folder });
+    if (pending) result.push({ text: pending, line: start, folder, key: JSON.stringify([headings, folder, pending]) });
     pending = "";
   }
   for (const [index, line] of text.split("\n").entries()) {
     const row = line.startsWith("|");
     if (row || /^(?:\s*$|#|[-*] |\d+\. )/u.test(line)) flush();
-    if (line.startsWith("#")) folder = "";
+    const marker = /^#+/u.exec(line)?.[0];
+    if (marker) {
+      folder = "";
+      headings = [...headings.filter((heading) => !heading.startsWith(marker)), line.trim().replace(/\s+/gu, " ")];
+    }
     folder = /relative to `([^`]+\/)`/u.exec(line)?.[1] ?? folder;
-    const parts = row ? [line] : line.split(/(?<=[.!?])\s+/u);
-    for (const part of parts) {
+    for (const part of row ? [line] : line.split(/(?<=[.!?])\s+/u)) {
       if (!pending) start = index + 1;
       pending = `${pending} ${part}`.trim().replace(/\s+/gu, " ");
       if (/[.!?]$/u.test(pending)) flush();
     }
-    if (row || line.startsWith("#")) flush();
+    if (row || marker) flush();
   }
   flush();
   return result;
 }
 
 function changedPassages(page: string, input: ReturnType<typeof passages>, tree: Tree, changed: ReadonlyMap<string, string>) {
-  return input.map(({ text, folder, line }) => {
+  return input.map(({ text, folder, line, key }) => {
     const row = page === MAP && text.startsWith("|") ? rowMentions(text, folder, tree) : [];
     const paths = [...row.flatMap((mention) => mention.resolved ?? []), ...passagePaths(page, text, folder)];
     const matches = paths.map((name) => tree.has(name) ? name : tree.unique(name))
       .flatMap((name) => name === undefined ? [] : changed.get(name.replace(/\/+$/u, "")) ?? []);
-    const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
-    return { key: JSON.stringify([folder, text]), text, line, path };
+    return { key, text, line, path: matches.find((name) => !name.endsWith("/")) ?? matches[0] };
   });
 }
 
@@ -264,8 +266,7 @@ function draftProblems(body: string, branch: string): string[] {
     if (!/^docs\/reference\/.+\.md$/u.test(page) || !headFiles.has(page) || exempt.has(page)) continue;
     const current = passages(git("show", `HEAD:${page}`));
     const original = changed.has(page) ? passages(git("show", `${base}:${page}`)) : current;
-    const previous = changedPassages(page, original, before, changed);
-    const retained = new Map(previous.map(({ key, path }) => [key, path]));
+    const retained = new Map(changedPassages(page, original, before, changed).map(({ key, path }) => [key, path]));
     for (const row of changedPassages(page, current, after, changed)) {
       const path = row.path ?? retained.get(row.key);
       if (!path || !retained.has(row.key)) continue;
