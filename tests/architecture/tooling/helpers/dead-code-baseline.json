@@ -22,7 +22,6 @@
     "src/backend/runs/exports/search-metadata-export.ts": 1,
     "src/backend/runs/provenance/evidence-receipt.ts": 1,
     "src/backend/runs/queries/storage.ts": 1,
-    "src/backend/runs/queries/stored-run-read.ts": 1,
     "src/backend/runtime/browser/browser-session-factory.ts": 1,
     "src/backend/runtime/browser/native-browser.ts": 1,
     "src/backend/runtime/gates/duo-ceremony-gate.ts": 1,

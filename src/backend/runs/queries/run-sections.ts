@@ -24,8 +24,7 @@ export async function readRunSection(
   deps: RunDetailQueryDeps,
   runId: string,
   sectionInput: string,
-  cursorInput?: string,
-  signal?: AbortSignal,
+  ...[cursorInput, signal]: [cursorInput?: string, signal?: AbortSignal]
 ): Promise<ServedRunProjection<RunDetailSectionResponse>> {
   RunIdSchema.parse(runId);
   const section = RunDetailSectionSchema.parse(sectionInput);
@@ -37,11 +36,10 @@ export function buildRunSection(
   deps: RunDetailQueryDeps,
   runId: string,
   sectionInput: string,
-  cursorInput?: string,
-  noteScanCache?: RunNoteScanCache,
+  ...[cursorInput, noteScanCache]: [cursorInput?: string, noteScanCache?: RunNoteScanCache]
 ): ServedRunProjection<RunDetailSectionResponse> {
   const section = RunDetailSectionSchema.parse(sectionInput);
-  return serveSection(deps, runId, projectSection(deps, runId, section, cursorInput, noteScanCache));
+  return serveSection(deps, runId, projectSection(deps, runId, section, { cursorInput, noteScanCache }));
 }
 
 function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDetailSectionResponse): ServedRunProjection<RunDetailSectionResponse> {
@@ -52,7 +50,7 @@ function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDe
 }
 
 function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDetailSectionResponse["section"],
-  cursorInput?: string, noteScanCache?: RunNoteScanCache): RunDetailSectionResponse {
+  { cursorInput, noteScanCache }: { cursorInput: string | undefined; noteScanCache: RunNoteScanCache | undefined }): RunDetailSectionResponse {
   switch (section) {
     case "workbook-writes": {
       const canonical = deps.canonical;

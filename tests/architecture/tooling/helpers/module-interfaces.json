@@ -1693,10 +1693,6 @@
           "target": "src/rules/separations/identity-approval.ts"
         },
         {
-          "importer": "src/backend/runs/queries/run-detail/gate-park.ts",
-          "target": "src/rules/separations/identity-evidence.ts"
-        },
-        {
           "importer": "tests/support/fixtures/receipt-run-fixtures.ts",
           "target": "src/rules/separations/identity-approval.ts"
         }

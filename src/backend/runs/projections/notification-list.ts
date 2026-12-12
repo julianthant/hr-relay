@@ -2,7 +2,7 @@ import { NotificationWireSchema, notificationSourceEventOf, notificationWireOf, 
 import { notificationStanding, type NotificationRecord, type NotificationStandingSources } from "../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema } from "../../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { readStoredNotificationSummary } from "../queries/stored-run-read.js";
+import { readStoredNotificationSummary } from "../queries/stored-notification.js";
 
 type NotificationProjectionDependencies = {
   display(record: NotificationRecord): NotificationDisplayContext;

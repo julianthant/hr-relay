@@ -1,44 +1,28 @@
-import { containsDryRunSample } from "../../../models/workflow/dry-run.js";
-import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
-import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
+import { LogIdentityRefusedError } from "../commands/refusals.js";
 import { timelineNoteLocation } from "../../storage/events/timeline-reader.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
-import {
-  LogPageCursorSchema,
-  ObservedLogRowWireSchema,
-  LogRowWireSchema,
-  NotePageSchema,
-  NoteWireSchema,
-  type RunDetailSectionResponse,
-} from "../../../models/dashboard/run-detail.js";
+import { LogPageCursorSchema, ObservedLogRowWireSchema, LogRowWireSchema, NotePageSchema, NoteWireSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import {
-  NoteWireSchema as NoteAtRestSchema,
-  type NoteWire as NoteAtRest,
-  type ObservedDataPointWire,
-  type SpanEventWire,
-} from "../../../models/events/types.js";
+import { NoteWireSchema as NoteAtRestSchema, type NoteWire as NoteAtRest, type SpanEventWire } from "../../../models/events/types.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
-import { deterministicUuid, nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
-import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { dryRunPreviewForLogs } from "./run-logs-dry-run.js";
-import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches,
-  type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
+import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches, type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
+
+import { logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
+import { logRowOf, observedFieldsForLogs, unreadReadFields } from "./run-log-rows.js";
+export { createRunNoteScanCache, type RunNoteScanCache } from "./run-log-snapshots.js";
+export { projectObservedOperatorFields } from "./run-log-rows.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
-const UI_LABELS = new Map(buildUiTaskLinks().map(entry => [entry.id, entry]));
-
-const LEVEL_MAP = { error: "error", warn: "warning", waiting: "warning", step: "info", success: "info", debug: "info" } as const;
-
 type RunAtRestNote = Readonly<{
   runId: string;
   attempt: number;
@@ -63,58 +47,6 @@ export type RunLogScanEntry =
 
 export type RunNoteScanEntry = RunLogScanEntry;
 
-interface RunLogSnapshot {
-  readonly id: string;
-  readonly entries: readonly RunLogScanEntry[];
-}
-
-export interface RunNoteScanCache {
-  start(runId: string, scan: () => readonly RunLogScanEntry[]): RunLogSnapshot;
-  resume(runId: string, snapshotId: string): RunLogSnapshot;
-}
-
-export function createRunNoteScanCache(): RunNoteScanCache {
-  const snapshots = new Map<string, Readonly<{ runId: string; snapshot: RunLogSnapshot }>>();
-  const hold = (runId: string, entries: readonly RunLogScanEntry[]): RunLogSnapshot => {
-    const id = sha256Hex(
-      `hrauto:run-log-snapshot:v1\0${runId}\0${entries.map((entry) => `${logIdOf(entry)}\0${entry.line.text}`).join("\n")}`,
-    );
-    const snapshot = Object.freeze({ id, entries: Object.freeze([...entries]) });
-    snapshots.delete(id);
-    snapshots.set(id, Object.freeze({ runId, snapshot }));
-    const oldest = snapshots.size > 128 ? snapshots.keys().next().value : undefined;
-    if (oldest !== undefined) snapshots.delete(oldest);
-    return snapshot;
-  };
-  return Object.freeze({
-    start(runId: string, scan: () => readonly RunLogScanEntry[]): RunLogSnapshot {
-      return hold(runId, scan());
-    },
-    resume(runId: string, snapshotId: string): RunLogSnapshot {
-      const held = snapshots.get(snapshotId);
-      if (held === undefined) {
-        throw new Error(`log snapshot ${snapshotId} for run ${runId} is unavailable or expired; restart from the first page`);
-      }
-      if (held.runId !== runId) {
-        throw new Error(`log snapshot ${snapshotId} belongs to run ${held.runId}, not requested run ${runId}`);
-      }
-      return held.snapshot;
-    },
-  });
-}
-
-const defaultLogSnapshots = new WeakMap<RunDetailQueryDeps, RunNoteScanCache>();
-
-function logSnapshotsFor(deps: RunDetailQueryDeps, provided?: RunNoteScanCache): RunNoteScanCache {
-  if (provided !== undefined) return provided;
-  const held = defaultLogSnapshots.get(deps);
-  if (held !== undefined) return held;
-  const created = createRunNoteScanCache();
-  defaultLogSnapshots.set(deps, created);
-  return created;
-}
-
-
 function assertScopedSpanWorkflow(
   event: Extract<SpanEventWire, { runId: string }>,
   line: TimelineLine,
@@ -131,9 +63,7 @@ function assertRunLogIdentity(
   source: "note" | "span",
   identity: Readonly<{ runId: string; workflow: string; traceId: string; attempt: number }>,
   line: TimelineLine,
-  runId: string,
-  _row: RunFoldRecord | undefined,
-  authority: RunRecord,
+  { runId, authority }: { runId: string; authority: RunRecord },
 ): void {
   const location = `${source}s line ${line.file.path}:${String(line.lineNumber)}`;
   if (identity.runId !== runId) {
@@ -196,7 +126,7 @@ function producerOf(
   };
 }
 
-function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefined, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
+function runNoteEntry(record: TimelineEventRecord, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
   if (record.payload.kind !== "note") return undefined;
   const line = timelineNoteLocation(record);
   const note = NoteAtRestSchema.parse(record.payload.note);
@@ -207,14 +137,14 @@ function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefine
     );
   }
   if (!("runId" in note) || note.runId !== runId) return undefined;
-  assertRunLogIdentity("note", note, line, runId, row, authority);
+  assertRunLogIdentity("note", note, line, { runId, authority });
   if (note.action?.kind === "screenshot" && note.action.targetId.endsWith(".browser-capture")) return undefined;
   return { kind: "note", line, note };
 }
 
 export function projectCommittedRunNotes(authority: RunRecord, workflow: StoredRunWorkflow, notes: readonly TimelineEventRecord[], getRun: (id: string) => RunRecord | undefined) {
   return readStoredCommittedNotes(notes, workflow).map(record => {
-    const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
+    const entry = runNoteEntry(record, authority, authority.envelope.runId);
     if (entry === undefined) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
     const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
     if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
@@ -224,36 +154,32 @@ export function projectCommittedRunNotes(authority: RunRecord, workflow: StoredR
 
 function logLinesForRun(
   deps: RunDetailQueryDeps,
-  row: RunFoldRecord | undefined,
   authority: RunRecord,
   runId: string,
 ): readonly RunLogScanEntry[] {
-  const scan = (): readonly RunLogScanEntry[] => {
-    const matches: RunLogScanEntry[] = [];
+  const matches: RunLogScanEntry[] = [];
 
-    for (const record of readStoredRunTimeline(deps, authority)) {
-      const entry = runNoteEntry(record, row, authority, runId);
-      if (entry !== undefined) matches.push(entry);
-    }
-    const workflow = readStoredRunWorkflow(deps, authority);
-    const descriptor = workflow.state === "registered" ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
-    const historical = hasRunDescriptorDrift(authority, descriptor);
-    for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
-      if (event.t === "data.observed") {
-        assertScopedSpanWorkflow(event, line);
-        assertRunLogIdentity("span", event, line, runId, row, authority);
-        const producer = producerOf(descriptor, event, line, historical);
-        const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
-        if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
-        continue;
-      }
+  for (const record of readStoredRunTimeline(deps, authority)) {
+    const entry = runNoteEntry(record, authority, runId);
+    if (entry !== undefined) matches.push(entry);
+  }
+  const workflow = readStoredRunWorkflow(deps, authority);
+  const descriptor = workflow.state === "registered" ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
+  const historical = hasRunDescriptorDrift(authority, descriptor);
+  for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
+    if (event.t === "data.observed") {
       assertScopedSpanWorkflow(event, line);
-      assertRunLogIdentity("span", event, line, runId, row, authority);
-      matches.push({ kind: "transaction-fenced", line, event, producer: producerOf(descriptor, event, line, historical) });
+      assertRunLogIdentity("span", event, line, { runId, authority });
+      const producer = producerOf(descriptor, event, line, historical);
+      const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
+      if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
+      continue;
     }
-    return matches.sort((left, right) => left.line.lineNumber - right.line.lineNumber);
-  };
-  return scan();
+    assertScopedSpanWorkflow(event, line);
+    assertRunLogIdentity("span", event, line, { runId, authority });
+    matches.push({ kind: "transaction-fenced", line, event, producer: producerOf(descriptor, event, line, historical) });
+  }
+  return matches.sort((left, right) => left.line.lineNumber - right.line.lineNumber);
 }
 
 function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>): Extract<SpanEventWire, { t: "data.observed" }> {
@@ -271,16 +197,15 @@ export function runDataObservationsForRun(
   if (workflow.state === "unavailable") return [];
   const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
   if (descriptor === undefined) return [];
-  const row = deps.projection.runFold(runId);
+  deps.projection.runFold(runId);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
   for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
     if (event.t !== "data.observed") continue;
     assertScopedSpanWorkflow(event, line);
-    assertRunLogIdentity("span", event, line, runId, row, authority);
+    assertRunLogIdentity("span", event, line, { runId, authority });
     observed.push({ kind: "observed", line, event: retainedObservation(event), producer: producerOf(descriptor, event, line, historical) });
   }
-  // Array.prototype.sort is stable (ECMA-262 since ES2019), so equal clocks keep SQLite ingestion order.
   observed.sort((left, right) => logInstantOf(left).localeCompare(logInstantOf(right)));
   return observed.map((entry, sequence) => ObservedLogRowWireSchema.parse(logRowOf(entry, sequence)));
 }
@@ -290,13 +215,6 @@ function logInstantOf(entry: RunLogScanEntry): string {
   return entry.kind === "observed" ? entry.event.observedAt : entry.event.ts;
 }
 
-function logIdOf(entry: RunLogScanEntry): string {
-  return logIdAt(entry.line);
-}
-
-const logIdAt = (line: { file: { path: string }; lineNumber: number }) =>
-  deterministicUuid(`log:${line.file.path}:${String(line.lineNumber)}`);
-
 export function searchRunStepNotes(authority: RunRecord, workflow: StoredRunWorkflow, query: string, source: StoredStepNoteSource) {
   const runId = authority.envelope.runId;
   const matches = readStoredStepNoteMatches(source, workflow, query, runId);
@@ -305,203 +223,28 @@ export function searchRunStepNotes(authority: RunRecord, workflow: StoredRunWork
       throw new LogIdentityRefusedError("log-search-step-note-invalid");
     }
     const line = timelineNoteLocation(record);
-    assertRunLogIdentity("note", record.payload.note, line, runId, undefined, authority);
+    assertRunLogIdentity("note", record.payload.note, line, { runId, authority });
     return logIdAt(line);
   });
   const indexedNoteIds = source.stepNoteKeys(runId).map(({ id, cursor }) => logIdAt({ file: { path: `timeline:${id}` }, lineNumber: cursor }));
   return { runId, matchedNoteIds, indexedNoteIds };
-}
-type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
-  { value: string }> & { point: ObservedDataPointWire };
-
-function historicalDisplayField(direction: "read" | "write", label: string, field: string): ObservedOperatorField {
-  const value = "Unavailable for this historical run";
-  return { direction, label, value, point: { direction, field, values: [{ key: field, value,
-    state: "allowed", classification: "safe-diagnostic", transform: "allow" }] } };
-}
-
-function observedFieldsForLogs(entry: Extract<RunLogScanEntry, { kind: "observed" }>) {
-  if (entry.producer.presentationUnavailable) {
-    return entry.event.points.slice(0, 1).map(point => historicalDisplayField(point.direction, "Historical observation", point.field));
-  }
-  return projectObservedOperatorFields(entry.event, entry.producer.operatorFields, entry.historical);
-}
-
-export function projectObservedOperatorFields(event: Extract<SpanEventWire, { t: "data.observed" }>,
-  operatorFields: RunDetailDataOriginView["operatorFields"], historical = false): ObservedOperatorField[] {
-  const atPath = (value: unknown, path: readonly string[], order: readonly number[] = [], address: readonly (string | number)[] = []): readonly Readonly<{ observed: unknown; order: readonly number[]; address: readonly (string | number)[] }>[] => {
-    if (Array.isArray(value)) return value.flatMap((member, index) => atPath(member, path, [...order, index], [...address, index]));
-    if (path.length === 0) return [{ observed: value, order, address }];
-    const [head, ...tail] = path;
-    return head !== undefined && value !== null && typeof value === "object" && Object.hasOwn(value, head)
-      ? atPath(Reflect.get(value, head), tail, order, [...address, head]) : [];
-  };
-  return event.points.flatMap(point => point.values.flatMap(value =>
-    (operatorFields ?? []).filter(field => field.kind === "output" &&
-      (field.fieldPath === value.key || field.fieldPath.startsWith(`${value.key}.`))).flatMap(field => {
-      const retained = value.state === "allowed" ? value.value : undefined;
-      const values = value.state === "allowed" ? atPath(retained, field.fieldPath === value.key ? [] : field.fieldPath.slice(value.key.length + 1).split("."))
-        : value.state === "redacted" && field.fieldPath === value.key ? [{ observed: "Redacted", order: [], address: [] }] : [];
-      return values.flatMap<{ order: readonly number[]; field: ObservedOperatorField }>(({ observed, order, address }) => {
-        if (typeof observed !== "string" && typeof observed !== "number" && typeof observed !== "boolean") return [];
-        if (value.state === "allowed" && field.display !== undefined && historical) {
-          return [{ order, field: historicalDisplayField(point.direction, field.label, field.fieldPath) }];
-        }
-        const mapped = value.state === "allowed" && field.display !== undefined ? field.display.cases.find(entry => entry.value === observed) : undefined;
-        if (value.state === "allowed" && field.display !== undefined && mapped === undefined) throw new LogDisplayRefusedError();
-        const text = mapped?.text ?? String(observed);
-        const pointAddress = [...(value.key === point.field ? [] : value.key.slice(point.field.length + 1).split(".")), ...address];
-        const origin = resolveObservationOrigin(event, point, pointAddress);
-        return text.trim().length === 0 ? [] : [{ order, field: { direction: point.direction, label: field.label, value: text,
-          ...(field.declaration === undefined ? {} : { causal: { declaration: field.declaration, origin } }),
-          point: { direction: point.direction, field: field.fieldPath, values: [value.state === "allowed"
-            ? { ...value, key: field.fieldPath, value: observed, rawValue: undefined }
-            : { ...value, key: field.fieldPath, rawValue: undefined }] } } }];
-      });
-    }).sort((left, right) => {
-      for (let index = 0; index < Math.max(left.order.length, right.order.length); index++) {
-        const difference = (left.order[index] ?? -1) - (right.order[index] ?? -1);
-        if (difference !== 0) return difference;
-      }
-      return 0;
-    }).map(({ field }) => field)));
-
-}
-
-function operatorActionOf(note: RunAtRestNote) {
-  const action = note.action;
-  if (action === undefined) return undefined;
-  const registered = UI_LABELS.get(action.targetId);
-  const occurrence = action.operation;
-  const kind = action.kind === "screenshot" ? "screenshot" as const
-    : ["typed", "selected", "set", "cleared"].includes(action.kind) ? "fill" as const
-      : ["read", "checked", "verified"].includes(action.kind) ? "read" as const
-        : ["clicked", "pressed", "opened"].includes(action.kind) ? "click" as const : "action" as const;
-  return { kind, label: kind === "screenshot" ? "Screenshot" : registered?.label ?? "Action label unavailable",
-    ...(kind === "screenshot" ? {} : { registryLabel: true as const }),
-    ...(action.physicalSessionId === undefined ? {} : { sessionId: action.physicalSessionId }),
-    ...(registered === undefined ? {} : { system: registered.system }),
-    ...(occurrence?.state === undefined ? {} : { state: occurrence.state }),
-    ...(occurrence?.reason === undefined ? {} : { reason: occurrence.reason }),
-  };
-}
-
-function logRowOf(
-  entry: RunLogScanEntry,
-  sequence: number,
-  authority?: RunRecord,
-  operatorOnly = false,
-  unreadLabels: readonly string[] = [],
-): unknown {
-  const logId = logIdOf(entry);
-  const identity = entry.kind === "note" ? entry.note : entry.event;
-  const nodeId = entry.kind !== "note" ? entry.producer.nodeId
-    : entry.note.action?.operation?.nodeId ?? entry.note.confirmedAction?.action.nodeId
-      ?? (entry.note.action === undefined ? undefined : nodeIdOfTaskSpanPath(entry.note.spanPath));
-  const native = { eventId: entry.line.file.path.replace(/^timeline:/u, ""), order: entry.line.lineNumber,
-    runId: identity.runId, attempt: identity.attempt, traceId: identity.traceId, spanPath: identity.spanPath,
-    ...(nodeId === undefined ? {} : { nodeId }) };
-  if (entry.kind === "note") {
-    const operatorAction = operatorActionOf(entry.note);
-    let screenshot;
-    if (entry.note.action?.kind === "screenshot" && entry.note.action.targetId.endsWith(".task-capture")) {
-      const association = z.templateLiteral([z.uuid(), ":", z.uuid()]).safeParse(entry.note.action.value);
-      if (!association.success || entry.note.action.physicalSessionId === undefined || native.nodeId === undefined) {
-        throw new LogIdentityRefusedError("RUN_LOG_SCREENSHOT_IDENTITY_MISMATCH");
-      }
-      const [bundleId, artifactId] = association.data.split(":");
-      screenshot = { bundleId, artifactId, sessionId: entry.note.action.physicalSessionId };
-    }
-    return {
-      kind: "note",
-      native,
-      logId,
-      sequence,
-      note: {
-        native,
-        noteId: logId,
-        runId: entry.note.runId,
-        sequence,
-        at: entry.note.ts,
-        level: LEVEL_MAP[entry.note.level],
-        message: operatorAction === undefined ? entry.note.message : operatorAction.kind === "screenshot"
-          ? "Screenshot" : `${{ fill: "Fill", click: "Click", read: "Read", action: "Action" }[operatorAction.kind]}: ${operatorAction.label}`,
-        ...(operatorAction === undefined ? {} : { operatorAction }),
-        ...(screenshot === undefined ? {} : { screenshot }),
-        ...(entry.note.fields === undefined ? {} : { fields: entry.note.fields }),
-      },
-    };
-  }
-  const { operatorFields: _operatorFields, presentationUnavailable: _presentationUnavailable, ...producer } = entry.producer;
-  if (entry.kind === "observed") {
-    const fields = operatorOnly ? observedFieldsForLogs(entry).map(field => authority?.envelope.dryRun && containsDryRunSample(field.value)
-      ? { ...field, label: `dry-run sample: ${field.label}` } : field) : undefined;
-    return {
-      kind: "observed",
-      native,
-      logId,
-      sequence,
-      at: entry.event.observedAt,
-      attempt: entry.event.attempt,
-      traceId: entry.event.traceId,
-      spanPath: entry.event.spanPath,
-      producer,
-      points: fields?.map(field => field.point) ?? entry.event.points,
-      ...(fields === undefined ? {} : { displayFields: [...fields.map(({ point: _point, ...field }) => field),
-        ...unreadLabels.map(label => ({ direction: "read" as const, label, unread: true as const }))] }),
-    };
-  }
-  return {
-    kind: "transaction-fenced",
-    native,
-    logId,
-    sequence,
-    at: entry.event.ts,
-    attempt: entry.event.attempt,
-    traceId: entry.event.traceId,
-    spanPath: entry.event.spanPath,
-    producer,
-  };
-}
-
-function unreadReadFields(deps: RunDetailQueryDeps, authority: RunRecord, entries: readonly RunLogScanEntry[]) {
-  const { lifecycle } = authority;
-  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return undefined;
-  const failure = deps.trust?.getFailure(lifecycle.failureId);
-  if (failure?.nodeId === undefined || failure.taskId === undefined) return undefined;
-  const origin = deps.descriptors.resolve(authority.envelope.workflow)?.dataOrigins
-    ?.find(entry => entry.nodeId === failure.nodeId && entry.taskId === failure.taskId);
-  if (origin?.dir !== "read") return undefined;
-  const observed = entries.filter((entry): entry is Extract<RunLogScanEntry, { kind: "observed" }> => entry.kind === "observed"
-    && entry.producer.nodeId === failure.nodeId && entry.producer.taskId === failure.taskId && entry.event.attempt === failure.attempt);
-  const last = observed.at(-1);
-  if (last === undefined) return undefined;
-  const keys = observed.flatMap(entry => entry.event.points.flatMap(point => point.values.map(({ key }) => key)));
-  const outputs = (last.producer.operatorFields ?? []).filter(field => field.kind === "output");
-  const seen = new Set(outputs.filter(field => keys.some(key => field.fieldPath === key || field.fieldPath.startsWith(`${key}.`)))
-    .map(({ label }) => label));
-  const labels = [...new Set(outputs.map(({ label }) => label))].filter(label => !seen.has(label));
-  return labels.length === 0 ? undefined : { logId: logIdOf(last), labels };
 }
 
 export function buildRunLogsSection(
   deps: RunDetailQueryDeps,
   runId: string,
   row: RunFoldRecord | undefined,
-  authority: RunRecord,
-  cursorInput?: string,
-
-  noteScanCache?: RunNoteScanCache,
+  ...[authority, cursorInput, noteScanCache]: [authority: RunRecord, cursorInput?: string, noteScanCache?: RunNoteScanCache]
 ): RunDetailSectionResponse {
   const snapshots = logSnapshotsFor(deps, noteScanCache);
   if (cursorInput === undefined) {
-    const snapshot = snapshots.start(runId, () => logLinesForRun(deps, row, authority, runId));
-    return logsPage(deps, runId, authority, row, snapshot, 0, LOGS_PAGE_SIZE);
+    const snapshot = snapshots.start(runId, () => logLinesForRun(deps, authority, runId));
+    return logsPage({ deps, runId, authority, row }, snapshot, 0, LOGS_PAGE_SIZE);
   }
   const cursor = LogPageCursorSchema.parse(cursorInput);
   const [, snapshotId, offsetText] = cursor.split(":");
   if (snapshotId === undefined || offsetText === undefined) throw new Error(`log cursor ${cursor} is incomplete`);
-  return logsPage(deps, runId, authority, row, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
+  return logsPage({ deps, runId, authority, row }, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
 }
 
 export function buildRunLogsWhole(
@@ -510,17 +253,14 @@ export function buildRunLogsWhole(
   row: RunFoldRecord | undefined,
   authority: RunRecord,
 ): { section: "logs"; payload: ServedRunProjection<RunLogsSection["payload"]> } {
-  const entries = logLinesForRun(deps, row, authority, runId);
-  const { payload } = logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  const entries = logLinesForRun(deps, authority, runId);
+  const { payload } = logsPage({ deps, runId, authority, row }, { id: "whole", entries }, 0, entries.length);
   return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };
 }
 
 function logsPage(
-  deps: RunDetailQueryDeps,
-  runId: string,
-  authority: RunRecord,
-  row: RunFoldRecord | undefined,
-  snapshot: RunLogSnapshot,
+  { deps, runId, authority, row }: { deps: RunDetailQueryDeps; runId: string; authority: RunRecord; row: RunFoldRecord | undefined },
+  snapshot: ReturnType<RunNoteScanCache["resume"]>,
   offset: number,
   size: number,
 ): RunLogsSection {
@@ -530,9 +270,7 @@ function logsPage(
   const rows = page.map((entry, index) => LogRowWireSchema.parse(logRowOf(
     entry,
     offset + index,
-    authority,
-    true,
-    unread?.logId === logIdOf(entry) ? unread.labels : [],
+    { authority, operatorOnly: true, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] },
   )));
   return {
     section: "logs",

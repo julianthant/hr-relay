@@ -1,7 +1,6 @@
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-/** One ordinary snapshot plus explicitly independent auxiliary authority reads. */
 import { SETTINGS_CATALOG } from "../../../models/config/catalog.js";
 import { hostConfigFacts } from "../../../models/config/host-display.js";
 import { resolveConfigWithProvenance, type ResolvedConfig } from "../../app/config/resolve.js";
@@ -58,24 +57,26 @@ export interface SettingsEditorQueryDeps {
   readonly protectedSettings: { read(): ProtectedSettingsEditorFacts };
   readonly environment: NodeJS.ProcessEnv;
   readonly clock: Clock;
-  /** Injected resolution stays Settings-local; tests supply deterministic synthetic path facts. */
   readonly resolve?: (settings: SettingsOverride) => ResolvedConfig;
-  /** The record's and the defaults' resolutions, when a read lane already resolved them; `resolve` is then not called. */
   readonly resolutions?: Readonly<{ record: ResolvedConfig; defaults: ResolvedConfig }>;
 }
 
-export function buildSettingsEditor(deps: SettingsEditorQueryDeps): EditableSettingsWire {
+function resolveEditorValues(deps: SettingsEditorQueryDeps, settings: SettingsOverride) {
+  const resolve = deps.resolve ?? ((settings: SettingsOverride) => resolveConfigWithProvenance(settings, hostConfigFacts(deps.environment), deps.clock));
+  const resolved = deps.resolutions?.record ?? resolve(settings);
+  const defaultResolution = deps.resolutions?.defaults ?? resolve({});
+  const defaults = { ...defaultResolution.config, preferences: defaultResolution.preferences };
+  return { resolved, defaults };
+}
+
+function editorSnapshot(deps: SettingsEditorQueryDeps) {
   const snapshot = deps.settings.read();
   const { record } = snapshot;
   const runtimeStatus = SettingsRuntimeStatusSchema.parse(snapshot.runtimeStatus);
-  const resolve = deps.resolve ?? ((settings: SettingsOverride) => resolveConfigWithProvenance(settings, hostConfigFacts(deps.environment), deps.clock));
-  const resolved = deps.resolutions?.record ?? resolve(record.settings);
-  const defaultResolution = deps.resolutions?.defaults ?? resolve({});
-  const defaults = { ...defaultResolution.config, preferences: defaultResolution.preferences };
+  const { resolved, defaults } = resolveEditorValues(deps, record.settings);
   const persisted = runtimeStatus.state === "current" ? runtimeStatus.identity : runtimeStatus.persisted;
   const active = runtimeStatus.state === "current" ? runtimeStatus.identity : runtimeStatus.active;
   if (record.settingsFingerprint !== derivePersistedSettingsFingerprint(record.settings) || resolved.fingerprint !== persisted.configFingerprint) throw new Error("settings-editor-snapshot-mismatch");
-  // A current snapshot already binds these exact values. A differing active identity requires its actual snapshot.
   const activeConfig = snapshot.activeConfig ?? (runtimeStatus.state === "current" ? resolved.config : undefined);
   if (activeConfig === undefined) throw new Error("settings-editor-active-snapshot-missing");
   const activePreferences = snapshot.activePreferences ?? (runtimeStatus.state === "current" ? resolved.preferences : undefined);
@@ -83,6 +84,11 @@ export function buildSettingsEditor(deps: SettingsEditorQueryDeps): EditableSett
   const effectiveValues = { ...resolved.config, preferences: resolved.preferences };
   const activeValues = { ...activeConfig, preferences: activePreferences };
   if (sha256Hex(canonicalJsonStringify(activeConfig)) !== active.configFingerprint || sha256Hex(canonicalJsonStringify(resolved.config)) !== resolved.fingerprint) throw new Error("settings-editor-config-mismatch");
+  return { record, runtimeStatus, active, activeConfig, effectiveValues, activeValues, defaults };
+}
+
+export function buildSettingsEditor(deps: SettingsEditorQueryDeps): EditableSettingsWire {
+  const { record, runtimeStatus, active, activeConfig, effectiveValues, activeValues, defaults } = editorSnapshot(deps);
   const ordinary = SETTINGS_CATALOG.filter(row => row.sourceClass === "ordinary-settings" && !isRetiredSettingsPath(row.key));
   const currentFiscalYear = deps.clock.fiscalYear();
   const currentFiscalYearKey = `FY${String(currentFiscalYear)}`;
@@ -115,7 +121,6 @@ export function buildSettingsEditor(deps: SettingsEditorQueryDeps): EditableSett
     protectedSettings = { state: "available", rows: protectedRows,
       protectedSchemaHash: read.protectedSchemaHash, readback: read.readback, entries: read.record.entries };
   } catch {
-    // Independent credential failure is an explicit unknown, never an empty store or leaked diagnostic.
     protectedSettings = { state: "unknown", rows: protectedRows, reason: "credential-store-unavailable" };
   }
   const deployment = Object.fromEntries(SETTINGS_CATALOG.filter(row => row.sourceClass === "runtime-isolation").map(row => {
