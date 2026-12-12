@@ -94,10 +94,11 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
-Use `tests/support/helpers/interleaving-harness.ts` when close can overlap an async open. Wrap the
-open's injected async dependencies and give each replay fresh state. The harness discovers the
-dependency calls on a successful open, holds each call's result in a separate replay, and starts
-close before letting the open finish. After both settle it checks for retained resources and names
+Add an interleaving case for every new or changed async open, close, or teardown path. Use
+`tests/support/helpers/interleaving-harness.ts` and wrap the injected async dependencies at the
+path under test. Give each replay fresh state. The harness discovers the dependency calls on a
+successful open, holds each call's result in a separate replay, and starts close before letting
+the open finish. After both settle it checks for retained resources and names
 the failing dependency and call position. If the contract requires a resource to be gone at the
 instant close resolves, capture that state in the close callback.
 
@@ -112,6 +113,9 @@ holds the backend memory budget: on the built backend bundle, backend RSS p95 ov
 700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
 taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
 figures.
+
+Dashboard read, storage doctor and timeline log writer workers use a 24 MiB V8 young-generation
+limit. Process RSS also includes the old generation and native allocations.
 
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
@@ -457,6 +461,10 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
+restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
+Read deadlines abort the underlying request.
+
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
@@ -514,6 +522,19 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 `pr.yml`, `staging.yml` and `production.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
+
+`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
+and fails on:
+
+- `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
+  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+- a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
+- a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
+  or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
+  "relative to" folder or beside an earlier path in the cell. In other cells a path with a folder resolves from the
+  row's folder or its parents, that section folder, the root or `src/`. A bare name, and every path in prose, matches
+  the end of any tracked path. `dist/`, `node_modules/`, `.work/` and `*.local.json` are not checked.
 
 Removal names where the invariant goes and updates its inventory entry and consumers in the same
 change. The manifest protects against accidental removal or glob orphaning. It cannot prevent a

@@ -1,7 +1,7 @@
 # Dashboard frontend
 
-The browser application starts at `app/main.tsx` and mounts `DashboardApp` from
-`app/dashboard-app.tsx`. The separate `kit.html` entry mounts `kit/main.tsx`.
+The browser application starts at `app/main.tsx`, which evaluates the module graph in stages, one task each,
+then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.tsx`. The separate `kit.html` entry mounts `kit/main.tsx`.
 
 ## Folder map
 

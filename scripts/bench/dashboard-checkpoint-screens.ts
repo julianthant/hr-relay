@@ -7,7 +7,13 @@ import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
 type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
-export type CheckpointTargets = { logs: { runId: string; day: string }; review: { runId: string; day: string } };
+export const SEEDED_SKIPPED_SCREENS: readonly CheckpointScreen[] = ["OCR review"];
+export const NOT_SEEDED_NOTE = "not seeded (#2712)";
+export const RUN_DETAIL_READY = Object.freeze({
+  copy: { selector: '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]', endpoint: "first labelled log entry" },
+  seeded: { selector: '[aria-label="Selected run logs"] [aria-label="Run logs"] time', endpoint: "first log row" },
+} as const);
+export type CheckpointTargets = { data: keyof typeof RUN_DETAIL_READY; logs: { runId: string; day: string }; review?: { runId: string; day: string } };
 type ScreenOpen = { open: { url: string } | { click: string }; ready: string; absent?: string; timeout: number };
 export type DayStreamTiming = { requestEpochMs: number; responseEpochMs: number };
 export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms: number; startEpochMs: number; endEpochMs: number };
@@ -43,15 +49,15 @@ export function timeScreenOpen({ open, ready, absent, timeout }: ScreenOpen): Pr
   });
 }
 
-export function checkpointSteps({ logs, review }: CheckpointTargets): readonly { screen: CheckpointScreen; step: Omit<ScreenOpen, "timeout"> }[] {
+export function checkpointSteps({ data, logs, review }: CheckpointTargets): readonly { screen: CheckpointScreen; step: Omit<ScreenOpen, "timeout"> }[] {
   const query = (values: Record<string, string>) => `/?${new URLSearchParams(values).toString()}`;
   return [
     { screen: "Run Detail with Logs", step: { open: { url: query({ day: logs.day, run: logs.runId }) },
-      ready: '[aria-label="Selected run logs"] [aria-label="Run logs"] [aria-label]' } },
+      ready: RUN_DETAIL_READY[data].selector } },
     { screen: "Assistant", step: { open: { click: "[data-assistant-launcher]" },
       ready: '[aria-label="Assistant conversation"]', absent: '[aria-label="Loading chat"]' } },
-    { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
-      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
+    ...review === undefined ? [] : [{ screen: "OCR review" as const, step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
+      ready: '[aria-label="OCR records"] [aria-label^="Record "]' } }],
     { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
     { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
   ];

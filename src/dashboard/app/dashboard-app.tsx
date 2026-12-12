@@ -70,13 +70,12 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
   const account = accountOwner?.port;
   useEffect(() => {
     if (profileTarget === undefined) return;
-    // Account reads expire with the showing loader's deadline: the one still open from before it showed, or a fresh one after an earlier loader's ended that adopts its pending reads.
     let deadline = startupDeadlineClient(profileClient);
     const startDeadline = () => (deadline = deadline.pending() ? deadline : startupDeadlineClient(profileClient, deadline));
     const port = createServedChatGptAccountPort(new Proxy({}, { get: (_, key): unknown => Reflect.get(deadline.client, key) }) as ChatGptAccountQueries);
     const ocr = createServedPreflightOcrPort(profileClient, port);
     setAccountOwner({ scope: accountScope, port, ocr, startDeadline, duoKeys: {
-      read: () => deadline.client.readProfileDuoKeys(profileTarget),
+      read: signal => deadline.client.readProfileDuoKeys(profileTarget, signal),
       change: change => profileClient.changeProfileDuoKey({ ...profileTarget, change }),
     } });
     const close = (event: PageTransitionEvent) => { if (!event.persisted) { ocr.dispose(); port.dispose(); } };
@@ -104,15 +103,12 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
   const setFilter = useCallback((next: readonly StatusBucket[]) => setRoute(current => ({ ...current, view: { ...current.view, queueFilter: [...next] } })), [setRoute]);
   const openWells = useMemo(() => new Set(route.view?.queueOpen ?? []), [route.view?.queueOpen]);
   const setOpenWells = useCallback((next: ReadonlySet<string>) => setRoute(current => ({ ...current, view: { ...current.view, queueOpen: [...next] } })), [setRoute]);
-  /** the toolbar's ordering control and its select mode — client UI state */
   const sort = route.view?.queueSort ?? "attention";
   const order = route.view?.queueOrder ?? "newest";
   const setSort = useCallback((next: QueueSortKey, nextOrder: QueueOrder) => setRoute(current => ({ ...current, view: { ...current.view, queueSort: next, queueOrder: nextOrder } })), [setRoute]);
 
   const boot = bootstrap.state === "loaded" ? bootstrap.value : undefined;
 
-  // Radix tooltips need their provider ABOVE every surface that draws one.
-  // the theme root sits OUTSIDE both providers so the toast viewport inherits its tokens.
   return (
     <PersonPreferencesContext.Provider value={preferences}><div
       data-app-root=""
@@ -154,7 +150,7 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
               : publicProfile.accountDeletion.state === "deleting" ? { state: "deleting" }
                 : { state: publicProfile.accountDeletion.state, message: operatorFailureSentence(publicProfile.accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : publicProfile.accountDeletion.code) }} />
             : undefined}
-          accountPage={session?.state === "active" && session.account !== undefined ? { values: session.account, duoKeys: accountOwner?.duoKeys, onDuoSetup: session.duoState === "ready" ? duoReenrol.begin : undefined, details: request => profileClient.changeProfileDetails(request), readAccount: async () => sameSessionAccount(await profileClient.readProfileSession(), session), login: { changePassword: request => profileClient.changeProfilePassword(request), changeUsername: request => profileClient.changeProfileUsername(request), readUsername: async () => sameSessionAccount(await profileClient.readProfileSession(), session)?.username } } : undefined}
+          accountPage={session?.state === "active" && session.account !== undefined ? { values: session.account, duoKeys: accountOwner?.duoKeys, onDuoSetup: session.duoState === "ready" ? duoReenrol.begin : undefined, details: request => profileClient.changeProfileDetails(request), readAccount: async signal => sameSessionAccount(await profileClient.readProfileSession(signal), session), login: { changePassword: request => profileClient.changeProfilePassword(request), changeUsername: request => profileClient.changeProfileUsername(request), readUsername: async signal => sameSessionAccount(await profileClient.readProfileSession(signal), session)?.username } } : undefined}
           workflowComposition={workflowComposition}
           route={route}
           setRoute={setRoute}
@@ -183,8 +179,6 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
 
 const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reload.";
 
-/** Boot is the one place a hard failure has nowhere else to go: without the boot
- * document the shell has no vocabulary to render. */
 function BootFailure({ code }: { code: string | undefined }) {
   return (
     <main

@@ -20,12 +20,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Waits for the hook's own read-back of an unknown save to finish (at most about 2.5 s). */
 async function unlocked(h: Awaited<ReturnType<typeof mountRecovery>>) {
   await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); assert.equal(h.controller().locked, false); }, { timeout: 5000, interval: 50 });
 }
 
-async function mountRecovery() {
+async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | undefined) {
   const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close);
   const sent: string[] = [];
   let loseReply = true;
@@ -55,7 +54,7 @@ async function mountRecovery() {
   function Harness() {
     binding = originalBindingHook();
     controller = useProtectedSettings({ actorId: "local-operator", readReady: true, editable: true, document: documentWire,
-      refresh: async () => authority.read(), readCurrent: async () => authority.read(),
+      refresh: async () => authority.read(), readCurrent: async (signal?: AbortSignal) => read?.(signal) ?? authority.read(),
       acceptReadback: value => { documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } });
     return createElement("div", null, controller.save.state);
   }
@@ -84,9 +83,7 @@ async function mountRecovery() {
     });
   };
   return { authority, sent, render, host, action, problems,
-    /** A new editor instance, as when Settings is closed and opened again. */
     remount: async () => { key += 1; await render(); },
-    /** Runs before the fixture store applies a POST; throwing drops the request before any effect. */
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
     controller: () => { assert.ok(controller); return controller; },
     binding: () => { assert.ok(binding); return binding; },
@@ -208,4 +205,23 @@ it("follows a save still in flight across a remount and unlocks the new editor w
   await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/after-remount"));
   await h.action(() => h.controller().submit());
   assert.equal(h.sent.length, 2, "the next save reaches Relay");
+});
+
+it("cancels the stalled credential read and recovers the lost save on the next read", async () => {
+  let reads = 0, aborts = 0;
+  const h = await mountRecovery(signal => {
+    if (++reads > 1) return undefined;
+    signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+    return new Promise(() => undefined);
+  });
+  await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/recovered"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await h.action(() => h.controller().submit());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+    assert.equal(aborts, 1);
+    assert.equal(h.controller().locked, false);
+    assert.equal(h.sent.length, 1);
+    assert.deepEqual(h.problems, []);
+  } finally { vi.useRealTimers(); }
 });

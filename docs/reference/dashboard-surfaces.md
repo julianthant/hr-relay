@@ -1,7 +1,7 @@
 # Dashboard surfaces
 
-The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` mounts
-`DashboardApp`; `app/dashboard-app.tsx` boots it and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-app.tsx` boots it and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
@@ -175,7 +175,10 @@ lookup child Retry remain separate.
 Lookup status filters admit a batch when one of its attempts matches and retain its canonical
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
-a missing terminal end stays duration unknown. Selection and well expansion use stable session keys.
+a missing terminal end stays duration unknown. A finished batch with done and cancelled members
+shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+with warnings still makes the finished batch count under "with warnings". Selection and well expansion
+use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
 Its single footer also uses `FooterActions` for the explicitly selected person's exact attempt and
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
@@ -433,14 +436,12 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
 with no workers, and ready workers are distinct states. The open panel holds one row of
-worker cards that scrolls sideways and is as tall as one card. Ended workers without a current
-run are collapsed under a single Show ended control and excluded from the header counts.
+worker cards that scrolls sideways and is as tall as one card. A card lives exactly as long as its worker's browser window: it appears when the served worker carries an open browser session and is removed when that session closes, whatever the reason (finished, stopped, failed, crashed). A worker with no open session has no card, so there are no ended or failed cards, no Show ended control, and the header counts only workers with an open window. Failures stay in the backend log and the run's timeline. A card's browser chips show the served health of its sessions; the worker's phase word and its controls come from the served worker card.
 Add workers is a dialog from the sidebar footer.
 The console docks under the queue and the log and is toggled by the sidebar footer's console icon. Opening it from the icon moves
 focus into the console, × returns focus to the icon, and the top border resizes it by drag or the arrow keys.
 
-Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed and stopped workers offer Restart,
-non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
+Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
 commands; Relay reads an unsettled result back itself and no card shows a check control. Removing a card returns focus to the strip toggle.
 
 A pending Add is one "Starting" card first in the strip and a pending Remove reads "Removing" on its card's status word, both
@@ -591,6 +592,9 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
+free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
+tooltip.
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses

@@ -33,6 +33,7 @@ import { type Clock, systemClock } from "../../../rules/time/clock.js";
 import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
+import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -129,8 +130,6 @@ export function verifiedBackupLogs({ backupPath, manifest }: VerifiedBackup) {
 }
 export const verifiedBackupFiles = (backup: VerifiedBackup) => [backup.backupPath, ...verifiedBackupLogs(backup).map(log => log.path)];
 
-const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
-
 export async function backupLogFileMatches(path: string, expected: Readonly<{ byteSize: number; sha256: string }>): Promise<boolean> {
   const metadata = fileStatus(path, true);
   if (metadata === undefined || !metadata.isFile() || BigInt(metadata.nlink) !== 1n
@@ -148,11 +147,6 @@ export async function verifyBackupLogFile(path: string, expected: Readonly<{ byt
   if (!await backupLogFileMatches(path, expected)) throw new Error("backup-log-file-unverified");
 }
 
-function expectedBackupLogs(manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">) {
-  if (manifest.logFiles === undefined && manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION) throw new Error("backup-log-files-required");
-  return manifest.logFiles;
-}
-
 export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">): Promise<void> {
   const logs = expectedBackupLogs(manifest);
   if (logs === undefined) return;
@@ -161,24 +155,8 @@ export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<Au
   }
 }
 
-function parseCurrentBackupManifest(value: unknown): AuthorityBackupManifest {
-  const manifest = StoppedAuthorityBackupManifestSchema.parse(value);
-  if (manifest.manifestVersion !== 4) throw new Error("backup-profile-binding-required");
-  expectedBackupLogs(manifest);
-  return manifest;
-}
-
 export function parseBackupManifestFile(manifestPath: string): AuthorityBackupManifest {
   return parseCurrentBackupManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
-}
-
-export function verifyBackupManifestAtPath(admissionInput: RuntimeAdmission, manifestPathInput: string): Promise<VerifiedBackup> {
-  return verifyManifest(admissionInput, manifestPathInput);
-}
-
-export function verifyBackupManifestOffThread(admissionInput: RuntimeAdmission, manifestPathInput: string,
-  options: Readonly<{ signal?: AbortSignal }>): Promise<VerifiedBackup> {
-  return verifyManifest(admissionInput, manifestPathInput, options);
 }
 
 export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmission, manifestPathInput: string,
@@ -211,54 +189,30 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
   } finally { copy.release(); }
 }
 
-async function verifyManifest(
+export async function verifyBackupManifestAtPath(
   admissionInput: RuntimeAdmission,
   manifestPathInput: string,
-  offThread?: Readonly<{ signal?: AbortSignal }>,
 ): Promise<VerifiedBackup> {
   const admission = requireRuntimeAdmission(admissionInput);
-  const prepare = () => {
-    const manifestPath = resolve(z.string().min(1).parse(manifestPathInput));
-    if (!existsSync(manifestPath)) throw new Error(`backup manifest ${manifestPath} does not exist`);
-    const expected = admission.upgrade.authorityBackupExpectedSource();
-    if (expected.kind !== "profile") throw new Error("profile-backup-binding-required");
-    const manifest = parseBackupManifestFile(manifestPath);
-    if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) {
-      throw new Error(`backup manifest ${basename(manifestPath)} belongs to a different authority database`);
-    }
-    assertExpectedBackupSource(expected, manifest);
-    return { manifestPath, expected, manifest, backupPath: join(dirname(manifestPath), manifest.backupFileName) };
-  };
-  const { manifestPath, expected, manifest, backupPath } = offThread === undefined
-    ? prepare() : await admission.machine.withDashboardReadProof(prepare);
+  const manifestPath = resolve(z.string().min(1).parse(manifestPathInput));
+  if (!existsSync(manifestPath)) throw new Error(`backup manifest ${manifestPath} does not exist`);
+  const expected = admission.upgrade.authorityBackupExpectedSource();
+  if (expected.kind !== "profile") throw new Error("profile-backup-binding-required");
+  const manifest = parseBackupManifestFile(manifestPath);
+  if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) {
+    throw new Error(`backup manifest ${basename(manifestPath)} belongs to a different authority database`);
+  }
+  assertExpectedBackupSource(expected, manifest);
+  const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
-  const copyAdmission = offThread === undefined ? admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256)
-    : await admission.copies.verifiedReadOnlyCopyAsync(backupPath, manifest.sha256);
+  const copyAdmission = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   let inspection: BackupCopyInspection;
-  try {
-    if (offThread === undefined) inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion);
-    else {
-      inspection = await admission.machine.withDashboardReadProof(() => inspectAuthorityBackupOffThread(copyAdmission, backupPath, manifest.schemaVersion, offThread));
-      await admission.machine.withDashboardReadProof(() => copyAdmission.assertLive());
-    }
-  }
+  try { inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion); }
   finally { copyAdmission.release(); }
   removeReadOnlyInspectionCompanions(backupPath);
   assertBackupInspection(manifest, inspection, expected);
   return Object.freeze({ manifestPath, backupPath, manifest });
-}
-
-function assertExpectedBackupSource(expected: AuthorityBackupExpectedSource,
-  observed: Pick<StoppedAuthorityBackupManifest, "schemaVersion" | "installationId" | "profileId" | "authorityContentFingerprint">): void {
-  if (expected.kind === "profile") {
-    if (observed.installationId !== expected.binding.installationId || observed.profileId !== expected.binding.profileId) {
-      throw new Error("backup-profile-binding-mismatch");
-    }
-  } else if (observed.schemaVersion !== expected.schemaVersion || observed.installationId !== undefined
-    || observed.profileId !== undefined || observed.authorityContentFingerprint !== expected.authorityContentFingerprint) {
-    throw new Error("backup-predecessor-source-mismatch");
-  }
 }
 
 function assertBackupInspection(manifest: StoppedAuthorityBackupManifest, inspection: BackupCopyInspection,

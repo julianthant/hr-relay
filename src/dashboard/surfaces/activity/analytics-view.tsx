@@ -12,25 +12,22 @@ const NUMBER = "!text-right tabular-nums";
 const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; status: DsStatus; color: string }[] = [
   { key: "done", label: "Done", status: "verifiedDone", color: "var(--ds-status-verified-done-mark)" },
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },
-  { key: "attention", label: "Needs attention", status: "waiting", color: "var(--ds-info-solid-bg)" },
+  { key: "attention", label: "Needs attention", status: "parked", color: "var(--ds-status-parked-mark)" },
 ];
 const share = (count: number, total: number) => total === 0 ? "—" : `${Math.round(count / total * 100)}%`;
 
-/** A small spinner after the period group while a read is in flight, after the skeleton wait; the slot keeps its room so nothing shifts. */
 function ReadingSpinner({ reading }: { reading: boolean }) {
   return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
 }
 
-/** The Analytics heading: the title, then one row that sets the period and the workflow for the whole page and holds Export. */
 export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton }: {
   range: ActivityDateRange; today: string;
-  /** The period of the report on screen, when it is still an earlier one than the chosen range. */
-  shown?: ActivityDateRange; /** A read for the chosen period is in flight. */ reading?: boolean; onRange: (range: ActivityDateRange) => void;
+  shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
   workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void; exportButton: ReactNode;
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
   return <>
-    <PageHeading title="Analytics" description="Run results and time saved over a period." />
+    <PageHeading title="Analytics" description="Run results and typical run time over a period." />
     <div className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
       <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
       {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
@@ -49,7 +46,6 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   </>;
 }
 
-/** One figure of the Runs card: a label, the number, and a quiet note beside it. A figure with a status doubles as the chart's legend. */
 function Figure({ label, status, value, note, onOpen }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
   return <div className="min-w-0">
@@ -61,11 +57,9 @@ function Figure({ label, status, value, note, onOpen }: { label: string; status?
   </div>;
 }
 
-/** The Analytics body: Runs with its key figures, Workflows with a finished run, and the assistant's use, on served data. */
 export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsLocked = false }: {
   data: AnalyticsData; range: ActivityDateRange; workflow: string;
   onOpenRuns?: (metric: "completed" | "failed" | "outstanding", workflowId?: string) => void;
-  /** Keeps the run links in place but inert, while the report on screen waits to be replaced. */
   openRunsLocked?: boolean;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -83,16 +77,15 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsL
   const toggle = (id: string) => setOpen(current => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
   const opens = (metric: "completed" | "failed" | "outstanding", id?: string) => onOpenRuns && !openRunsLocked ? () => onOpenRuns(metric, id) : undefined;
   const scope = workflow === "all" ? undefined : workflow;
-  /** Half-width charts have no room for "Sun 20" seven times; the weekday alone names the day. */
   const smallDays = days.length <= 7 ? days.map(day => ({ ...day, label: day.label.split(" ")[0] ?? day.label })) : days;
   return <div className="ds-body-stack mt-4">
     <section aria-label="Runs">
       <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
         header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">
-          <Figure label="Runs" value={String(total)} note={workflow === "all" && data.running > 0 ? `${data.running} open now` : undefined} />
+          <Figure label="Runs" value={String(total)} />
           <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
           <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)} onOpen={totals.failed ? opens("failed", scope) : undefined} />
-          <Figure label="Needs attention" status="waiting" value={String(totals.attention)} note={share(totals.attention, total)} onOpen={totals.attention ? opens("outstanding", scope) : undefined} />
+          <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)} onOpen={totals.attention ? opens("outstanding", scope) : undefined} />
           <Figure label="Typical time" value={analyticsClock(typical)} />
         </dl>} />
     </section>
