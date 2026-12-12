@@ -126,6 +126,65 @@ describe("I-9 typed outputs", () => {
   });
 });
 
+function assertTypedEvidence(f: Awaited<ReturnType<typeof runCase>>, entries: StepOmissions | undefined, useMatch: boolean) {
+  const detail = f.served();
+  for (const entry of entries ?? []) {
+    assert.deepEqual(f.queued.envelope.stepOmissions?.find(stored => stored.step === entry.step)?.facts, entry.facts);
+    const fields: readonly (readonly [string, string])[] = entry.step === "person-match"
+      ? [["status", "Found in UCPath"], ["eid", "Matched Employee ID"], ["name", "UCPath name"]]
+      : [["emplId", "UCPath Employee ID"], ["name", "UCPath name"], ["hireDate", "UCPath hire date"]];
+    assert.deepEqual(detail.timeline.steps?.find(step => step.key === entry.step)?.typedValues, {
+      title: "Operator-entered values", reading: "Not run, typed by hand",
+      fields: fields.map(([key, label]) => ({ key, label, value: entry.facts[key] === null ? "(empty)" : entry.facts[key], mark: "Typed by hand" })),
+    });
+    assertTypedCheckpoints(f, entry, useMatch);
+  }
+}
+
+function assertTypedCheckpoints(f: Awaited<ReturnType<typeof runCase>>, entry: StepOmissions[number], useMatch: boolean) {
+  const spec = descriptor.stepOmissions?.find(candidate => candidate.step === entry.step); assert.ok(spec);
+  for (const nodeId of Object.keys(spec.produces)) {
+    if (nodeId === "initial-candidates" && useMatch) {
+      assert.ok(!f.checkpoints.some(row => String(row.nodeId) === nodeId));
+      continue;
+    }
+    const checkpoint = f.checkpoints.find(row => String(row.nodeId) === nodeId); assert.ok(checkpoint);
+    assert.equal(checkpoint.assertion?.step, entry.step);
+    assert.ok(checkpoint.provenance.every(point => point.source === "operator"));
+    const node = descriptorRuntimeNodes(descriptor).find(row => String(row.id) === nodeId); assert.ok(node?.kind === "task");
+    assert.ok(node.uses.output.safeParse(checkpoint.output.value).success);
+  }
+  for (const field of spec.form.fields) {
+    assert.equal(f.queued.envelope.stepOmissions?.find(stored => stored.step === entry.step)?.labels?.[field.key], field.label);
+    if (entry.facts[field.key] === null) continue;
+    assert.ok(field.replaces);
+    const checkpoint = f.checkpoints.find(row => String(row.nodeId) === field.replaces?.nodeId); assert.ok(checkpoint);
+    assert.ok(checkpoint.provenance.some(point => point.source === "operator" && (field.replaces?.path === String(point.path) || field.replaces?.path.startsWith(`${String(point.path)}.`))), field.replaces.path);
+  }
+  for (const skipped of spec.skips ?? []) assert.ok(!f.checkpoints.some(row => String(row.nodeId) === skipped));
+}
+
+function assertDependencies(f: Awaited<ReturnType<typeof runCase>>, entries: StepOmissions | undefined, useMatch: boolean) {
+  const asserted = f.checkpoints.filter(row => row.assertion !== undefined).map(row => String(row.nodeId));
+  assert.ok(asserted.every(id => !["identifier-match", "initial-name-search", "name-search"].includes(id)));
+  const expectedAssertions: [string, string][] = [];
+  if (entries?.some(entry => entry.step === "person-match")) {
+    expectedAssertions.push(["match-outcome", "person-match"]);
+    if (!useMatch) expectedAssertions.push(["initial-candidates", "person-match"]);
+  }
+  if (entries?.some(entry => entry.step === "person-lookup")) expectedAssertions.push(["employment-candidates", "person-lookup"]);
+  assert.ok(f.terminal);
+  assert.deepEqual(f.terminal.dependencies.filter(dependency => dependency.state === "asserted").map(dependency => [dependency.nodeId, dependency.step]), expectedAssertions);
+  for (const [nodeId, step] of expectedAssertions) {
+    const dependency: NonNullable<typeof f.terminal>["dependencies"][number] | undefined = f.terminal.dependencies.find(candidate => String(candidate.nodeId) === nodeId);
+    const checkpoint = f.checkpoints.find(candidate => String(candidate.nodeId) === nodeId);
+    assert.ok(dependency?.state === "asserted");
+    assert.ok(checkpoint?.assertion);
+    assert.deepEqual(dependency, { state: "asserted", nodeId, step, assertedAt: checkpoint.assertion.assertedAt,
+      outputSchemaHash: checkpoint.output.schemaHash, outputDigest: deriveCheckpointOutputDigest(checkpoint.output) });
+  }
+}
+
 describe.each([false, true])("I-9 switch combinations, useMatch=%s", useMatch => {
   const cases: readonly Readonly<{ name: string; entries?: StepOmissions; eid: string; searches: number }>[] = [
     { name: "both on", entries: undefined, eid: "10000001", searches: 1 },
@@ -146,55 +205,8 @@ describe.each([false, true])("I-9 switch combinations, useMatch=%s", useMatch =>
     assert.equal(f.matches, useMatch && !entries?.some(entry => entry.step === "person-match") ? 1 : 0);
     if (eid === FOUND.eid) assert.deepEqual(f.output.identity, { status: "found", eid, name: FOUND.name });
     if (eid === CANDIDATE.emplId) assert.deepEqual(f.output.identity, { status: "found", eid, name: CANDIDATE.name });
-    const detail = f.served();
-    for (const entry of entries ?? []) {
-      assert.deepEqual(f.queued.envelope.stepOmissions?.find(stored => stored.step === entry.step)?.facts, entry.facts);
-      const fields: readonly (readonly [string, string])[] = entry.step === "person-match"
-        ? [["status", "Found in UCPath"], ["eid", "Matched Employee ID"], ["name", "UCPath name"]]
-        : [["emplId", "UCPath Employee ID"], ["name", "UCPath name"], ["hireDate", "UCPath hire date"]];
-      assert.deepEqual(detail.timeline.steps?.find(step => step.key === entry.step)?.typedValues, {
-        title: "Operator-entered values", reading: "Not run, typed by hand",
-        fields: fields.map(([key, label]) => ({ key, label, value: entry.facts[key] === null ? "(empty)" : entry.facts[key], mark: "Typed by hand" })),
-      });
-      const spec = descriptor.stepOmissions?.find(candidate => candidate.step === entry.step); assert.ok(spec);
-      for (const nodeId of Object.keys(spec.produces)) {
-        if (nodeId === "initial-candidates" && useMatch) {
-          assert.ok(!f.checkpoints.some(row => String(row.nodeId) === nodeId));
-          continue;
-        }
-        const checkpoint = f.checkpoints.find(row => String(row.nodeId) === nodeId); assert.ok(checkpoint);
-        assert.equal(checkpoint.assertion?.step, entry.step);
-        assert.ok(checkpoint.provenance.every(point => point.source === "operator"));
-        const node = descriptorRuntimeNodes(descriptor).find(row => String(row.id) === nodeId); assert.ok(node?.kind === "task");
-        assert.ok(node.uses.output.safeParse(checkpoint.output.value).success);
-      }
-      for (const field of spec.form.fields) {
-        assert.equal(f.queued.envelope.stepOmissions?.find(stored => stored.step === entry.step)?.labels?.[field.key], field.label);
-        if (entry.facts[field.key] === null) continue;
-        assert.ok(field.replaces);
-        const checkpoint = f.checkpoints.find(row => String(row.nodeId) === field.replaces?.nodeId); assert.ok(checkpoint);
-        assert.ok(checkpoint.provenance.some(point => point.source === "operator" && (field.replaces?.path === String(point.path) || field.replaces?.path.startsWith(`${String(point.path)}.`))), field.replaces.path);
-      }
-      for (const skipped of spec.skips ?? []) assert.ok(!f.checkpoints.some(row => String(row.nodeId) === skipped));
-    }
-    const asserted = f.checkpoints.filter(row => row.assertion !== undefined).map(row => String(row.nodeId));
-    assert.ok(asserted.every(id => !["identifier-match", "initial-name-search", "name-search"].includes(id)));
-    const expectedAssertions: [string, string][] = [];
-    if (entries?.some(entry => entry.step === "person-match")) {
-      expectedAssertions.push(["match-outcome", "person-match"]);
-      if (!useMatch) expectedAssertions.push(["initial-candidates", "person-match"]);
-    }
-    if (entries?.some(entry => entry.step === "person-lookup")) expectedAssertions.push(["employment-candidates", "person-lookup"]);
-    assert.ok(f.terminal);
-    assert.deepEqual(f.terminal.dependencies.filter(dependency => dependency.state === "asserted").map(dependency => [dependency.nodeId, dependency.step]), expectedAssertions);
-    for (const [nodeId, step] of expectedAssertions) {
-      const dependency: NonNullable<typeof f.terminal>["dependencies"][number] | undefined = f.terminal.dependencies.find(candidate => String(candidate.nodeId) === nodeId);
-      const checkpoint = f.checkpoints.find(candidate => String(candidate.nodeId) === nodeId);
-      assert.ok(dependency?.state === "asserted");
-      assert.ok(checkpoint?.assertion);
-      assert.deepEqual(dependency, { state: "asserted", nodeId, step, assertedAt: checkpoint.assertion.assertedAt,
-        outputSchemaHash: checkpoint.output.schemaHash, outputDigest: deriveCheckpointOutputDigest(checkpoint.output) });
-    }
+    assertTypedEvidence(f, entries, useMatch);
+    assertDependencies(f, entries, useMatch);
   });
 });
 

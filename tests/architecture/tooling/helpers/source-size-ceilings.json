@@ -308,7 +308,7 @@
     "tests/scripts/release/production-smoke.test.ts": 551,
     "tests/smoke/dashboard-live-updates.smoke.ts": 477,
     "tests/smoke/dashboard-skeletons.smoke.ts": 438,
-    "tests/smoke/dashboard-workflow-trace.smoke.ts": 638,
+    "tests/smoke/dashboard-workflow-trace.smoke.ts": 628,
     "tests/support/fixtures/dashboard/workflow-mocks/workflow-mock-model.ts": 408,
     "tests/support/fixtures/phase1c-contract-fixtures.ts": 343,
     "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 323,
@@ -330,22 +330,14 @@
     "tests/support/helpers/browser/fake-login-page.ts": 316,
     "tests/support/helpers/credential-source-retention.ts": 359,
     "tests/support/helpers/dashboard/profiles/fixture-queue-setup.ts": 413,
-    "tests/support/helpers/dashboard/profiles/seeded-bff-setup.ts": 339,
-    "tests/support/helpers/dashboard/profiles/seeded-services-setup.ts": 308,
-    "tests/support/helpers/dashboard/run-start-dialog-harness.ts": 522,
-    "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts": 524,
-    "tests/support/helpers/dashboard/served-fixtures/seeded-lifecycle.ts": 629,
-    "tests/support/helpers/dashboard/served-fixtures/seeded-scripted-executor.ts": 517,
     "tests/support/helpers/dashboard/smoke/state-rules.ts": 588,
-    "tests/support/helpers/dashboard/smoke/stories/rule-probe-stories.tsx": 332,
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 541,
     "tests/support/helpers/kuali-finalization-fixtures.ts": 712,
     "tests/support/helpers/phase1f-executor-harness.ts": 401,
     "tests/support/helpers/separations-composition-fixtures.ts": 479,
     "tests/types/flow-graph.typecheck.ts": 597,
     "tests/workflow-kit/workflow-definition.test.ts": 575,
-    "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412,
-    "tests/workflows/onboarding/workflow.integration.test.ts": 619
+    "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412
   },
   "functions": {
     "scripts/bench/read-lanes.ts#measureG4": 243,
@@ -435,7 +427,6 @@
     "src/backend/runtime/workers/worker-sessions.ts#WorkerSessionManager": 33,
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
     "src/backend/transports/http/subscriptions/stream-outbox.ts#StreamOutbox": 17,
-    "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24,
-    "tests/support/helpers/dashboard/smoke/dashboard-page.ts#DashboardPage": 18
+    "tests/support/helpers/browser/fake-onbase-page.ts#fakeOnbasePage.Locator": 24
   }
 }

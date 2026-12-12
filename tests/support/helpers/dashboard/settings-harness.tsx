@@ -47,11 +47,15 @@ export async function syntheticSettingsAuthority(profileFixture: () => Promise<B
   return { root: profile.workspace, database, credentials, clock, execute, read, apply, protectedApply,
     close: async () => { database.close(); await profile.close(); } };
 }
+function appliedSettings(request: unknown, result: unknown): boolean {
+  return typeof request === "object" && request !== null && "type" in request && request.type === "apply-settings"
+        && typeof result === "object" && result !== null && "state" in result && result.state === "applied";
+}
+
 export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof syntheticSettingsAuthority>>, section = "general", readDocument: (() => unknown) | undefined = undefined, withPersonPreferences = false) {
   const commands: unknown[] = [];
-  /** Every request the editor sent, as `METHOD /path`. */
+
   const requests: string[] = [];
-  // The stream's rows: an applied ordinary save delivers the document read after it, before its reply.
   const rows = createRowStore();
   const notices: SettingsSaveNotice[] = [];
   const problems: SettingsSaveProblem[] = [];
@@ -59,14 +63,13 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
     response: (): Response | undefined => undefined,
     read: (): unknown => readDocument?.() ?? authority.read(),
     execute: (request: unknown): unknown => authority.execute(request),
-    /** The settings row the hub sends after an ordinary commit: the document as read now, unavailable when the read throws. */
+
     deliver: (): void => {
       let value: unknown;
       try { value = { state: "available", value: ports.read() }; } catch { value = { state: "unavailable", error: { state: "error", code: "DASHBOARD_READ_FAILED", message: "Relay could not load this.", retryable: true } }; }
       rows.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value })]);
     },
   };
-  // The snapshot's settings row.
   ports.deliver();
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
     requests.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
@@ -78,8 +81,7 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
       const request: unknown = JSON.parse(init.body); commands.push(request);
       const refusal = ports.response(); if (refusal !== undefined) return refusal;
       const result = await ports.execute(request);
-      if (typeof request === "object" && request !== null && "type" in request && request.type === "apply-settings"
-        && typeof result === "object" && result !== null && "state" in result && result.state === "applied") {
+      if (appliedSettings(request, result)) {
         ports.deliver();
       }
       return new Response(JSON.stringify(result), { status: 200 });
@@ -100,7 +102,7 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
   let shown = section;
   const render = async (sectionId: string, show = true, requestKey = 0, stopped = false): Promise<void> => { shown = sectionId; await act(async () => { root.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", requestKey, rows, stopped, children: show ? createElement(Harness, { sectionId }) : null }) })); }); };
   await render(section);
-  /** Ends the stream the rows came from, as a subscription that has stopped. */
+
   const stop = (): Promise<void> => render(shown, true, 0, true);
   return { host, commands, requests, notices, problems, ports, client, rows, render, stop, controller: () => { if (editor === undefined) throw new Error("settings-not-mounted"); return editor; },
     close: () => { act(() => root.unmount()); host.remove(); } };
