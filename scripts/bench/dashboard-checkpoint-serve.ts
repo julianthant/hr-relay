@@ -43,13 +43,13 @@ export type CheckpointProbe = z.infer<typeof CheckpointProbeSchema>;
 export const CheckpointFinisherSchema = z.strictObject({ pid: z.int().positive(), endEpochMs: z.number().positive(), code: z.int() });
 type CheckpointFinisher = z.infer<typeof CheckpointFinisherSchema>;
 
-export function createStallSampler(intervalMs: number, thresholdMs: number) {
+export function createStallSampler(intervalMs: number, thresholdMs: number, readyMs: number) {
   const stalls: CheckpointProbe["stalls"] = [];
-  let last: number | undefined;
+  let last = readyMs;
   return {
     stalls,
     sample(monotonicMs: number, epochMs: number) {
-      const late = last === undefined ? 0 : monotonicMs - last - intervalMs;
+      const late = monotonicMs - last - intervalMs;
       last = monotonicMs;
       if (late > thresholdMs) stalls.push({ atEpochMs: epochMs, ms: late });
     },
@@ -168,16 +168,17 @@ function startCheckpointProbe(directory: string): void {
   const heap = createHeapProbe({ directory, profiled });
   const send = process.send?.bind(process);
   if (send === undefined) throw new Error("checkpoint-probe-channel-required");
-  const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS);
+  let sampler: ReturnType<typeof createStallSampler> | undefined;
   let ready: { epochMs: number; rss: number } | undefined;
   let peak = 0, samples = 0, quit: { at: number; epochMs: number; rss: number } | undefined, timer: NodeJS.Timeout | undefined;
   const markReady = () => {
     if (ready !== undefined) return;
+    sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS, systemClock.monotonicMs());
     ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
     peak = ready.rss;
     void heap.ready(ready.rss);
     timer = setInterval(() => {
-      sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
+      sampler?.sample(systemClock.monotonicMs(), systemClock.nowMs());
       if (++samples % rssEverySamples !== 0) return;
       const rss = process.memoryUsage.rss();
       peak = Math.max(peak, rss);
@@ -192,7 +193,7 @@ function startCheckpointProbe(directory: string): void {
     if (quit === undefined) {
       profile?.stopLanes();
       clearInterval(timer);
-      sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
+      sampler?.sample(systemClock.monotonicMs(), systemClock.nowMs());
       quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
       heap.quit();
     }
@@ -200,7 +201,7 @@ function startCheckpointProbe(directory: string): void {
   });
   process.on("exit", () => {
     profile?.write();
-    if (ready === undefined || quit === undefined) return;
+    if (ready === undefined || sampler === undefined || quit === undefined) return;
     writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify(CheckpointProbeSchema.parse({
       pid: process.pid, readyEpochMs: ready.epochMs, quitEpochMs: quit.epochMs, quitMs: systemClock.monotonicMs() - quit.at,
       rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls, ...heap.result(),
