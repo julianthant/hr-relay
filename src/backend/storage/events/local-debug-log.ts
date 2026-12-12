@@ -240,14 +240,20 @@ function captureLocalDebugLog(stateRoot: string) {
 
 export async function importLocalDebugLogViaWriter(stateRoot: string, append: (record: DebugTimelineAppend) => Promise<"inserted" | "existing">): Promise<number> {
   const { records, remove } = captureLocalDebugLog(stateRoot);
-  const receipts = await Promise.all(records.map(append));
-  if (receipts.some(receipt => receipt !== "inserted" && receipt !== "existing")) throw new Error("boot-log-import-verification-failed");
+  const receipts = await Promise.allSettled(records.map(async record => append(record)));
+  let refusal: PromiseRejectedResult | undefined;
+  for (const receipt of receipts) {
+    if (receipt.status === "rejected") {
+      if (!bootDiagnosticsRetained(receipt.reason)) throw receipt.reason;
+      refusal ??= receipt;
+    } else if (receipt.value !== "inserted" && receipt.value !== "existing") throw new Error("boot-log-import-verification-failed");
+  }
+  if (refusal !== undefined) throw refusal.reason;
   return remove();
 }
 
 function bootDiagnosticsRetained(error: unknown): boolean {
-  return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error
-    && (error.message === "boot-log-import-concurrent-write" || LogAppendRefusalSchema.safeParse(error.message).success));
+  return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error && LogAppendRefusalSchema.safeParse(error.message).success);
 }
 
 export async function importAvailableBootDiagnostics(stateRoot: string, append: Parameters<typeof importLocalDebugLogViaWriter>[1]): Promise<void> {
