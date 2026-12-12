@@ -18,7 +18,26 @@ it("rounds the remaining fraction up and keeps cancellation effective", () => {
   assert.deepEqual(fired, ["due"]);
 });
 
-it.each([2_147_483_648, Number.NaN, Infinity, -Infinity])("refuses an unsupported deadline of %s", deadline => {
+it("rechecks the original deadline after a long timer and cancels the replacement timer", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const clock = manualClock(new Date(0));
+  const scheduler = createTimeoutDeadlineScheduler(clock);
+  const fired: string[] = [];
+  scheduler.schedule(2_147_483_657, () => fired.push("due"));
+  const cancelled = scheduler.schedule(2_147_483_657, () => fired.push("cancelled"));
+  clock.advanceMonotonic(2_147_483_650);
+  vi.advanceTimersByTime(2_147_483_647);
+  cancelled.cancel();
+  clock.advanceMonotonic(6);
+  vi.advanceTimersByTime(6);
+  assert.deepEqual(fired, []);
+  clock.advanceMonotonic(1);
+  vi.advanceTimersByTime(1);
+  assert.deepEqual(fired, ["due"]);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+it.each([Number.NaN, Infinity, -Infinity])("refuses an unsupported deadline of %s", deadline => {
   const scheduler = createTimeoutDeadlineScheduler(manualClock(new Date(0)));
   assert.throws(() => scheduler.schedule(deadline, () => {}), RangeError);
 });

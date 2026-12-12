@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { createSharedBrowserHost, type BrowserTabLease } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { createSharedBrowserHost, withinDeadline, type BrowserTabLease } from "../../../../src/backend/runtime/browser/shared-browser-host.js";
+import { createTimeoutDeadlineScheduler } from "../../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
+import { BrowserSessionClosureUnprovedError } from "../../../../src/workflow-kit/session.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 type FakeTab = { isClosed(): boolean; close(): Promise<void>; authenticated: boolean };
@@ -291,5 +293,23 @@ it("ignores recovery from a released lease after another worker takes its tab", 
     next.assertCurrent();
     await next.release({ closeTab: false });
     assert.equal(processes[0]?.closed, false);
+  } finally { await host.close(); }
+});
+
+it("reports the live sibling blocking recovery when the combined budget exceeds one timer", async () => {
+  const { host, clock, request, processes } = browserSessionInterface();
+  try {
+    const lease = await host.acquire({ ...request, system: "onbase" });
+    const sibling = await host.acquire({ ...request, system: "crm", owner: "worker-two" });
+    const sessionAcquireMs = 2_147_480_000, closeProofMs = 15_000;
+    await assert.rejects(withinDeadline({ clock, scheduler: createTimeoutDeadlineScheduler(clock) }, {
+      work: lease.recover(),
+      deadlineMs: sessionAcquireMs + 4 * closeProofMs,
+      failure: () => new Error("Recovery timed out"),
+    }), error => error instanceof BrowserSessionClosureUnprovedError && /finish or stop the other workers/iu.test(error.message));
+    sibling.assertCurrent();
+    assert.equal(processes[0]?.closed, false);
+    await sibling.release({ closeTab: true });
+    await lease.recover();
   } finally { await host.close(); }
 });
