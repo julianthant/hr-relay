@@ -94,17 +94,18 @@ const readDuoLeases = (connection: Pick<ActivityReadConnection, "prepare" | "par
 
 function readApplicationActivity(
   connection: Pick<ActivityReadConnection, "assertOpen" | "readSnapshot" | "prepare" | "parseNativeRow" | "listPendingArtifacts">,
-  runScope: "all" | "non-terminal-runs" | "duo-leases" = "all",
-): ApplicationActivity | RunRecord[] | DuoCeremonyLeaseRecord[] {
+  runScope: "all" | "non-terminal-runs" | "duo-leases" | "write-intents" = "all",
+): ApplicationActivity | RunRecord[] | DuoCeremonyLeaseRecord[] | WriteIntentRecord[] {
   connection.assertOpen();
   return connection.readSnapshot(() => {
     if (runScope === "non-terminal-runs") return readActiveRuns(connection);
     if (runScope === "duo-leases") return readDuoLeases(connection);
-    const runs = connection.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow);
+    const writeIntents = connection.prepare("SELECT * FROM write_intents ORDER BY id").all()
+      .map(row => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema));
+    if (runScope === "write-intents") return writeIntents;
     return Object.freeze({
-      runs,
-      writeIntents: connection.prepare("SELECT * FROM write_intents ORDER BY id").all()
-        .map(row => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema)),
+      runs: connection.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow),
+      writeIntents,
       duoLeases: readDuoLeases(connection),
       pendingArtifacts: connection.listPendingArtifacts(),
     });
@@ -289,8 +290,9 @@ export function readActivityEvidence(
 export function bindApplicationActivity(connection: Parameters<typeof readApplicationActivity>[0]) {
   function read(runScope: "non-terminal-runs"): RunRecord[];
   function read(runScope: "duo-leases"): DuoCeremonyLeaseRecord[];
+  function read(runScope: "write-intents"): WriteIntentRecord[];
   function read(runScope?: "all"): ApplicationActivity;
-  function read(runScope: "all" | "non-terminal-runs" | "duo-leases" = "all") {
+  function read(runScope: "all" | "non-terminal-runs" | "duo-leases" | "write-intents" = "all") {
     return readApplicationActivity(connection, runScope);
   }
   return read;

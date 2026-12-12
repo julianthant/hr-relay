@@ -311,7 +311,7 @@ it("refreshes a keyless lease change from the lease table alone", async () => {
   const f = await fixture("read-model-lease-refresh");
   let cold = true;
   const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: (scope?: string) => {
-    if (cold && scope === "write-intents") return f.database.dashboard.readApplicationActivity().writeIntents;
+    if (cold && scope === "write-intents") return f.database.dashboard.readApplicationActivity(scope);
     if (scope !== "duo-leases") throw new Error("fixture-broad-activity-read");
     return f.database.dashboard.readApplicationActivity(scope);
   } } });

@@ -1,4 +1,6 @@
 import { OperatorXlsxExportRequestSchema } from "../../../../models/dashboard/xlsx-export.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { wireError } from "./failure-status.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { registerShellEventRoute, registerShellReadRoutes } from "./shell-reads.js";
@@ -9,7 +11,12 @@ import type { ShellRouteDeps } from "./shell-types.js";
 export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): void {
   app.get("/api/v1/application-lifecycle", async c => {
     if (deps.applicationLifecycle === undefined) throw new SectionUnavailableError("Application lifecycle is unavailable");
-    return c.json(await deps.applicationLifecycle.snapshot(c.req.raw.signal));
+    try { return c.json(await deps.applicationLifecycle.snapshot(c.req.raw.signal)); }
+    catch (error) {
+      if (!(error instanceof Error) || error.name !== "DashboardReadModelError"
+        || !("code" in error) || error.code !== "DASHBOARD_READ_MODEL_UNAVAILABLE") throw error;
+      return c.json(wireError(error.code, ERROR_CATALOG[error.code].text, true), 500);
+    }
   });
   registerShellReadRoutes(app, deps);
 
