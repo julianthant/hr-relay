@@ -1,3 +1,4 @@
+import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { notificationReadsOnModel } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -5,7 +6,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { afterAll, afterEach, it, vi } from "vitest";
 import { z } from "zod";
-import { composeNotificationRoutes, createHistoryNotificationTarget } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
+import { composeModelPublications, composeNotificationRoutes, createHistoryNotificationTarget } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createNotificationInbox } from "../../../../../src/backend/runs/notifications/inbox.js";
@@ -17,7 +18,7 @@ import { NotificationTargetSchema } from "../../../../../src/models/notification
 import { NotificationCollectionTargetSchema } from "../../../../../src/models/notifications/notifications.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet, findProfileFixtureAdmission } from "../../../../support/helpers/admission-fixture.js";
-import { uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { DAY, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { createRunQueueProjectionTestWorld } from "../../../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
@@ -175,4 +176,58 @@ it.each([
   assert.equal(response.status, 200);
   assert.equal(await response.text(), body);
   assert.deepEqual(open.mock.calls.map(([view]) => view), [key]);
+});
+
+it("holds live publications for the model and replays folded occurrences in commit order without main-thread projection", async () => {
+  const { stateRoot, database, clock, projection } = await projectionWorld.world();
+  const admission = findProfileFixtureAdmission(stateRoot);
+  assert.ok(admission);
+  const lanes = createComposedDashboardReadHost({ admission, database, clock, lanes: ["navigation", "model"] });
+  const model = lanes.model;
+  assert.ok(model);
+  const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const open = vi.fn<typeof model.open>(async (key, signal) => {
+    held.resolve();
+    await release.promise;
+    return model.open(key, signal);
+  });
+  const inbox = createNotificationInbox({ authority: database, clock, ids: { uuid: () => uuidOf(110) }, actorId: "local-operator" });
+  const publications = composeModelPublications({ notificationInbox: inbox, clock, readLanes: { model: { ...model, open } } });
+  const hub = createDashboardStreamHub({ projection, notificationPublications: publications,
+    backfillGaps: { detected: () => Promise.reject(new Error("unexpected gap")) } });
+  try {
+    const connection = await hub.connect({ day: DAY });
+    const cursor = projection.cursor();
+    const list = vi.spyOn(database.authority.notifications, "listByActor");
+    const sources: string[] = [];
+    const unsubscribe = inbox.onPublication(event => sources.push(event.sourceId));
+    const event = { kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) };
+    await inbox.publish(event);
+    await held.promise;
+    await inbox.publish(event, { identity: "b".repeat(64), occurredAt: clock.now().toISOString() });
+    unsubscribe();
+    assert.equal(connection.pending, 0);
+    assert.equal(projection.cursor(), cursor);
+    const get = vi.spyOn(database.authority.notifications, "get");
+    release.resolve();
+    const arrivals = [await connection.next(), await connection.next()];
+    for (const [index, arrival] of arrivals.entries()) {
+      assert.ok(arrival?.type === "notification-publication");
+      assert.equal(arrival.publication.sourceId, sources[index]);
+      assert.equal(arrival.publication.notification.count, index + 1);
+      assert.equal(arrival.listed.count, 2);
+      assert.deepEqual(arrival.target, { kind: "storage" });
+    }
+    assert.equal(list.mock.calls.length, 0);
+    assert.equal(get.mock.calls.length, 0);
+    connection.close();
+    const resume = await hub.connect({ day: DAY, lastEventId: cursor, lastProjectionGeneration: projection.generation() });
+    assert.deepEqual(resume.initial.filter(row => row.type === "notification-publication"), arrivals);
+    resume.close();
+  } finally {
+    release.resolve();
+    hub.close();
+    vi.restoreAllMocks();
+    await lanes.close();
+  }
 });
