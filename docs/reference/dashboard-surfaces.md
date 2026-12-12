@@ -1,8 +1,8 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-app.tsx` boots it and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks the startup, sign-in or workspace screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
@@ -15,7 +15,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-app.tsx` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` uses `useStartupGate` | `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
