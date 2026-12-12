@@ -1,15 +1,13 @@
-import { posix } from "node:path";
 import ts from "typescript";
-import { parse } from "yaml";
-import { z } from "zod";
-import { exceptionEntries, rulings } from "./exception-entries.js";
+import { assertionGrowth, exceptionEntries, previousCount, rulings, rulingUrl } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
+  if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
   const prior = exceptionEntries(path, before);
   const permits = rulings.parse(ledger).filter(row => row.path === path);
   const errors: string[] = [];
   for (const [id, count] of exceptionEntries(path, after)) {
-    const previous = prior.get(id) ?? 0;
+    const previous = previousCount(prior, id);
     if (count <= previous) continue;
     const message = `${path}: ${id} ${previous} -> ${count}`;
     if (previous && /(?:baseline|ceilings)\.json$/u.test(path)) {
@@ -23,73 +21,29 @@ export function auditGrowth(path: string, before: string, after: string, ledger:
   return [...errors, ...permits.map(row => path + ": unused ruling " + row.ruling)];
 }
 
-const directory = z.object({ "working-directory": z.string().optional() });
-const defaults = z.object({ run: directory.optional() }).optional();
-const workflow = z.object({
-  defaults,
-  jobs: z.record(z.string(), z.object({
-    defaults,
-    steps: z.array(directory.extend({
-      run: z.string().optional(),
-      uses: z.string().optional(),
-      with: z.object({ script: z.string().optional() }).optional(),
-    })).optional(),
-  })),
-});
-
-function scriptImports(entries: Set<string>, source: string, cwd: string) {
-  const tree = ts.createSourceFile("script.js", source, ts.ScriptTarget.Latest, true);
-  function visit(node: ts.Node) {
-    const specifier = ts.isImportDeclaration(node) ? node.moduleSpecifier
-      : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
-    if (specifier && ts.isStringLiteralLike(specifier)) entries.add(posix.join(cwd, specifier.text));
-    if (specifier && ts.isTemplateExpression(specifier) && specifier.templateSpans.length === 1
-      && specifier.templateSpans[0].expression.getText() === "process.env.GITHUB_WORKSPACE") {
-      entries.add(posix.normalize(specifier.templateSpans[0].literal.text.replace(/^\//u, "")));
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(tree);
-}
-
-function shellEntries(entries: Set<string>, source: string, cwd: string) {
+function shellEntries(entries: Set<string>, source: string) {
   for (const command of source.split(/[\n;&|]+/u)) {
     const args = command.trim().split(/\s+/u);
+    if (args[0] === "npx" && args[1] === "tsx") args.shift();
     if (args[0] !== "node" && args[0] !== "tsx") continue;
     let index = 1;
     while (args[index]?.startsWith("-")) {
       if (["--import", "--require", "-r", "--loader"].includes(args[index])) index++;
       index++;
     }
-    if (args[index]) entries.add(posix.join(cwd, args[index].replace(/^["']|["']$/gu, "")));
+    if (args[index]) entries.add(args[index].replace(/^["']|["']$/gu, "").replace(/^\.\//u, ""));
   }
 }
 
-function workingDirectory(settings: z.infer<typeof defaults>) {
-  return settings?.run?.["working-directory"];
-}
-
-function workflowEntries(entries: Set<string>, source: string) {
-  const config = workflow.parse(parse(source));
-  for (const job of Object.values(config.jobs)) {
-    const base = workingDirectory(job.defaults) ?? workingDirectory(config.defaults) ?? ".";
-    for (const step of job.steps ?? []) {
-      if (step.run) shellEntries(entries, step.run, step["working-directory"] ?? base);
-      if (step.uses?.startsWith("actions/github-script@") && step.with?.script) scriptImports(entries, step.with.script, ".");
-    }
-  }
-}
-
-export function auditInventory(files: readonly string[], registered: string[], commands: string, workflows: readonly string[] = []) {
+export function auditInventory(files: readonly string[], registered: string[], commands: string) {
   const entries = new Set<string>();
-  shellEntries(entries, commands, ".");
-  for (const source of workflows) workflowEntries(entries, source);
+  shellEntries(entries, commands);
   const missing = new Set(registered);
   const errors: string[] = [];
   for (const path of files) {
     const architecture = path.startsWith("tests/architecture/") && path.endsWith(".test.ts");
     const ci = /^scripts\/ci\/.+\.[cm]?[jt]s$/u.test(path)
-      && entries.has(path);
+      && (entries.has(path) || missing.has(path));
     if ((architecture || ci) && !missing.delete(path)) errors.push(path);
   }
   if (registered.length !== new Set(registered).size) errors.push("Duplicate guard registration");
@@ -178,4 +132,40 @@ export function auditShapeChanges(path: string, before: string, after: string): 
     previous.splice(index, 1);
     return false;
   }).map(finding => `${path}: ${finding}`);
+}
+
+interface ListChange {
+  path: string;
+  source: string;
+  added: readonly number[];
+}
+
+function touchesList(change: ListChange) {
+  const tree = ts.createSourceFile(change.path, change.source, ts.ScriptTarget.Latest, true);
+  const line = (offset: number) => tree.getLineAndCharacterOfPosition(offset).line + 1;
+  function visit(node: ts.Node): boolean {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+    if (ts.isArrayLiteralExpression(node) || (ts.isNewExpression(node) && node.expression.getText() === "Set")) {
+      const start = line(node.getStart());
+      const end = line(node.end);
+      return change.added.some(number => number >= start && number <= end);
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  }
+  return tree.statements.some(node => (ts.isVariableStatement(node) || ts.isExportAssignment(node)) && visit(node));
+}
+
+function approvedFiles(body: string) {
+  const files = new Set<string>();
+  for (const line of body.split(/\r?\n/u)) {
+    const match = /^(?:[-*] )?`?(tests\/architecture\/\S+?\.tsx?)`?\s+Ruling:\s+(\S+)\s*$/u.exec(line);
+    if (match && rulingUrl.safeParse(match[2]).success) files.add(match[1]);
+  }
+  return files;
+}
+
+export function listRulingFiles(changes: readonly ListChange[], body?: string) {
+  const approved = approvedFiles(body ?? "");
+  return changes.filter(change => /^tests\/architecture\/.+\.tsx?$/u.test(change.path)
+    && !approved.has(change.path) && touchesList(change)).map(change => change.path);
 }

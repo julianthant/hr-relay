@@ -459,14 +459,23 @@ files with recursive discovery of `tests/architecture/`. Missing or duplicate re
 entries for missing files fail the check.
 
 Register each CI entry point in `scripts/ci/` with a `ciFile` on its guard or repository check.
+The inventory and package scripts identify entry points. Workflow text is outside this check.
 The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
-changed pins by identity against the development merge base. Reductions need no ruling.
+JSON pins and the reviewed catch register against the development merge base. It checks SQL
+counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
+and compares caller access per private target. Reductions need no ruling.
 Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
 copy the reported identity array into `key` in
 [`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
 Include the repository-relative `path`, exact new `count` and a `ruling` link to the operator's
 issue comment in this repository. Reviewers verify the decision behind the link.
-Remove spent rows. The guard also rejects new fixture re-exports, joined statements and
+Remove spent rows.
+
+For additions to top-level or exported arrays and sets under `tests/architecture/`, put the
+file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
+The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
+the check prints the files needing a ruling. Reviewers verify the linked decisions.
+The guard also rejects new fixture re-exports, joined statements and
 lines over 200 columns excluding literal content.
 
 A new guard accompanies a real recurring mistake. Its production target, violating fixture,

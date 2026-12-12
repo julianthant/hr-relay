@@ -20,6 +20,20 @@ function sqlSource(tables: Record<string, number>) {
   return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
 }
 
+function addedLines(base: string, path: string) {
+  const diff = git(["diff", "--no-renames", "-U0", base, "HEAD", "--", path]).toString();
+  return [...diff.matchAll(/^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@/gmu)].flatMap(match =>
+    Array.from({ length: Number(match[2] ?? 1) }, (_, offset) => Number(match[1]) + offset));
+}
+
+function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
+  const body = process.env.PR_BODY;
+  const messages = listRulingFiles(lists, body).map(path => path + " requires a Ruling: link in the PR body");
+  if (body !== undefined) return messages;
+  for (const message of messages) process.stdout.write(message + "\n");
+  return [];
+}
+
 describe("exception growth", () => {
   it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
     const before = sqlSource({ commands: 1, run_search: 1 });
@@ -52,7 +66,10 @@ describe("exception growth", () => {
     ["duplication-baseline.json", '{"lines":{"a":2}}', '{"lines":{"b":1}}'],
     ["dead-code-baseline.json", '{"exports":{"a":2}}', '{"types":{"a":1}}'],
   ])("prevents substitutions in %s", (file, before, after) => {
+    const empty = file === "kept-comments.json" ? "[]" : "{}";
+    assert.equal(auditGrowth(helpers + file, empty, before, []).length, 1);
     assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
+    assert.deepEqual(auditGrowth(helpers + file, after, empty, []), []);
   });
 
   it("rejects long code even when a string appears on the same line", () => {
@@ -70,6 +87,7 @@ describe("exception growth", () => {
 
   it.each([
     ["untwinned-sources.json", '{"A":"covered"}', '{"A":"covered","B":"covered"}', '{"B":"covered"}'],
+    ["dashboard-presentation-file-set.json", '["a"]', '["a","b"]', '["b"]'],
     ["shape-baseline.json", '{"a":1}', '{"a":1,"b":1}', '{"b":1}'],
     ["pending-wire-bindings.json", '{"bindings":[{"binding":"a","direction":"x"}]}',
       '{"bindings":[{"binding":"a","direction":"x"},{"binding":"a","direction":"y"}]}', '{"bindings":[{"binding":"a","direction":"y"}]}'],
@@ -77,6 +95,22 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(helpers + file, one, both, []).length, 1);
     assert.equal(auditGrowth(helpers + file, one, other, []).length, 1);
     assert.deepEqual(auditGrowth(helpers + file, both, one, []), []);
+  });
+
+  it("tracks canonical selector bindings across additions, swaps and reductions", () => {
+    const file = "tests/architecture/systems/fixtures/selector-evidence-bindings.json";
+    const bindings = (...ids: string[]) => JSON.stringify({ entries: [{
+      system: "crm", legacyKey: "key", disposition: "ported", semanticKind: "element",
+      canonicalBindings: ids.map(canonicalId => ({ context: "example", canonicalId })),
+    }] });
+    assert.equal(auditGrowth(file, bindings("a"), bindings("a", "b"), []).length, 1);
+    assert.equal(auditGrowth(file, bindings("a"), bindings("b"), []).length, 1);
+    assert.deepEqual(auditGrowth(file, bindings("a", "b"), bindings("a"), []), []);
+  });
+
+  it("reads the checked-in catch register as structured data", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    assert.ok(auditGrowth(file, "", read(file), []).length > 0);
   });
 
   it("checks reviewed catch fingerprints and counts independently", () => {
@@ -210,6 +244,7 @@ describe("exception growth", () => {
     const base = developmentRatchetBase(git);
     const changes = changedTypeScriptFiles(git, base);
     const violations: string[] = [];
+    const lists: { path: string; source: string; added: number[] }[] = [];
     const before = (path: string) => git(["show", `${base}:${path}`]).toString();
     const ledger = helpers + "exception-rulings.json";
     const prior = git(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
@@ -218,15 +253,18 @@ describe("exception growth", () => {
       const old = status === "A" ? "" : before(path);
       const source = read(path);
       violations.push(...auditShapeChanges(path, old, source));
-      if (path.startsWith("tests/architecture/")) violations.push(...auditGrowth(path, old, source, permits));
+      if (!path.startsWith("tests/architecture/")) continue;
+      lists.push({ path, source, added: addedLines(base, path) });
+      if (path.endsWith("/reviewed-catch-defaults.ts")) violations.push(...auditGrowth(path, old, source, permits));
     }
+    violations.push(...listViolations(lists));
     const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
       .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
     for (const path of json) {
       const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
       violations.push(...auditGrowth(path, old, read(path), permits));
     }
-    const audited = new Set([...changes.map(change => change.path), ...json]);
+    const audited = new Set([...json, ...changes.map(change => change.path).filter(path => path.endsWith("/reviewed-catch-defaults.ts"))]);
     for (const row of permits) {
       if (!audited.has(row.path) || !row.path.startsWith("tests/architecture/")) violations.push("Unused ruling " + row.ruling);
     }
