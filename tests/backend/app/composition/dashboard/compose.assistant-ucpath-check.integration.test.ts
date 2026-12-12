@@ -41,8 +41,9 @@ const personSearch = { results: [person], selection: { status: 'resolved', selec
 const persistedContacts = { ...UcpathReadContactsWithOtherPhones.example.contacts, emplId: person.emplId,
   displayedName: person.name, rows: [{ kind: 'contact', rowIndex: 0, effect: contact }] };
 
+const fixtureEidBase = 10_990_000;
+
 function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number | 'conflict') {
-    const fixtureEidBase = 10_990_000;
     const repository = context.database.authority.workbooks;
     const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository, clock });
     const fields = ['eid', 'fullName', 'separationDate'], headers = ['Employee ID', 'Full Name', 'Separation Date'];
@@ -86,7 +87,7 @@ it('checks only the operator-selected workbook and conflicting tracker row', asy
     const selected = library.catalog().find(entry => entry.name === 'Separations tracker');
     assert.ok(selected);
     const other = { ...selected, libraryId: randomUUID(), name: 'Other tracker' };
-    const eid = '10990000', base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
+    const eid = String(fixtureEidBase), base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
     const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'ucpath-check' },
       input: { ...base.input, parsed: { ...base.input.parsed, value: { emplId: eid, checkKind: 'job-row' } } } });
     const ports: CrossCheckPorts = { clock, workbooks: () => ({ catalog: () => [other, selected],
