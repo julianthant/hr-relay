@@ -113,7 +113,7 @@ function databaseOwner() {
     try { database.close(); closure = { state: "closed" }; }
     catch (error) { closure = { state: "failed", error }; throw error; }
   };
-  return { get database() { return database; }, closeDatabase, attach(db: AuthorityDatabase) { database = db; } };
+  return { get database() { return database; }, closeDatabase, attach: (db: AuthorityDatabase) => { database = db; } };
 }
 
 function attemptOwner(state: RestoreState, attempt: Attempt) {

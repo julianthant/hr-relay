@@ -17,8 +17,8 @@ import { admitFixtureSlot } from "../../fixtures/run-lifecycle-fixtures.js";
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 
 type WorkerPorts = {
-  open(root: string, clock: TestClock): AuthorityDatabase;
-  spawnWorker(repoRoot: string, index: number, clock: TestClock, port: number): ChildProcess;
+  open: (root: string, clock: TestClock) => AuthorityDatabase;
+  spawnWorker: (repoRoot: string, index: number, clock: TestClock, port: number) => ChildProcess;
 };
 
 function workerGroup() {

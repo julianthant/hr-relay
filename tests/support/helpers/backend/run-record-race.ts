@@ -77,7 +77,7 @@ async function closeWorker({ worker, events, closed }: RaceWorker) {
 
 export async function connectRaceWorker(worker: ChildProcess, data: Serializable, lifetime: RuntimeLifetimeLock) {
   const session = startRaceWorker(worker);
-  const { worker, events, closed } = session;
+  const { events, closed } = session;
   const connection = raceCommands(session);
   try {
     await lifetime.share(worker);
