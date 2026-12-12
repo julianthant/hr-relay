@@ -1,0 +1,50 @@
+import { useMemo, useRef } from "react";
+import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
+import type { DashboardClient } from "../client/index.js";
+import { queueScopeWorkflow, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import { useSelectedWorkflow } from "../surfaces/shell/shell-model.js";
+import type { AppRouteState } from "./navigation/url-state.js";
+import { storedRunWorkflowSource, workflowSource } from "./workflow-sources.js";
+import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
+import type { WorkspaceDay } from "./workspace-day-model.js";
+
+const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
+
+type WorkspaceRowsInput = Readonly<{ client: DashboardClient; epoch: object; actorId: string; route: AppRouteState; catalog: WorkspaceCatalog; dayView: WorkspaceDay }>;
+export type WorkspaceRows = ReturnType<typeof useWorkspaceRows>;
+
+function useShownRows({ shown }: WorkspaceDay, { dataSources }: WorkspaceCatalog) {
+  const runRows = useMemo(() => shown?.queueSurfaces.map(row =>
+    row.workflowUnavailable !== true && storedRunWorkflowSource(row, dataSources) === "unavailable"
+      ? { ...row, workflowUnavailable: true as const, actions: [] } : row), [shown, dataSources]);
+  const workflowRows = useMemo(() => runRows?.filter(row => storedRunWorkflowSource(row, dataSources) !== "hidden"), [runRows, dataSources]);
+  const unavailableScopes = useMemo(() => new Set<string>(workflowRows?.filter(row => row.workflowUnavailable === true && isQueueTopLevel(row)).map(row => row.workflowId)), [workflowRows]);
+  return { runRows, unavailableScopes, shownQueueRows: workflowRows ?? NO_QUEUE_ROWS };
+}
+
+function useLogRow({ client, epoch, actorId, route, dayView }: WorkspaceRowsInput, runRows: readonly QueueSurfaceWire[] | undefined) {
+  const { day, loading } = dayView, stream = dayView.state.stream ?? dayView.state.request;
+  const identity = useMemo(() => ({ client, epoch, actorId, day, runId: route.run, stream }), [client, epoch, actorId, day, route.run, stream]);
+  const routed = runRows?.find(row => row.runId === route.run);
+  const selected = dayView.served === undefined ? undefined : routed;
+  const retained = useRef<{ identity: object; row: QueueSurfaceWire } | undefined>(undefined);
+  if (selected !== undefined) retained.current = { identity, row: selected };
+  else if (!loading || retained.current?.identity !== identity) retained.current = undefined;
+  const held = selected === undefined && loading ? retained.current?.row ?? routed : undefined;
+  const heldView = useMemo(() => held === undefined ? undefined : { ...held, actions: [] }, [held]);
+  return { selectedRow: selected, logRow: selected ?? heldView };
+}
+
+export function useWorkspaceRows(input: WorkspaceRowsInput) {
+  const { route, catalog, dayView } = input, { workflows } = catalog;
+  const served = workflows.filter(flow => workflowSource(flow.id, catalog.composition.sources) === "served");
+  const { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(served.length > 0 ? served : catalog.workflowCatalog);
+  const { runRows, unavailableScopes, shownQueueRows } = useShownRows(dayView, catalog);
+  const { selectedRow, logRow } = useLogRow(input, runRows);
+  const requested = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, runRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
+  const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
+  const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
+    || unavailableScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
+  return { runRows, unavailableScopes, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
+    selectedRow, logRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
+}

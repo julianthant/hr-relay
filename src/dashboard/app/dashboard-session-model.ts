@@ -1,0 +1,123 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PROFILE_ONBOARDING_STATE, type PublicProfileState } from "../../models/profiles/public-profile.js";
+import type { DashboardClient } from "../client/index.js";
+import type { ChatGptAccountQueries } from "../client/queries/chatgpt-account-queries.js";
+import { createPersonPreferences, type PersonPreferencesOwner } from "../state/person-preferences-model.js";
+import { useBootstrap } from "../state/use-bootstrap.js";
+import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
+import { sameSessionAccount } from "../surfaces/settings/account/account-session.js";
+import { createServedChatGptAccountPort } from "../surfaces/settings/general/chatgpt-account-model.js";
+import { createServedPreflightOcrPort } from "../surfaces/settings/preflight/preflight-ocr-model.js";
+import { useDuoReenrol, usePublicProfileSession, type OnboardingStep } from "../surfaces/shell/onboarding-model.js";
+import { useRoute, type PopstateRouteHandler } from "./navigation/route-history-model.js";
+import type { AppRouteState } from "./navigation/url-state.js";
+import type { RouteSetter } from "./navigation/view-route-model.js";
+import { startupDeadlineClient, type StartupDeadline } from "./startup/first-screen.js";
+import { useStartupGate } from "./startup/startup-gate.js";
+import type { WorkspaceNavigationInput } from "./workspace-input.js";
+
+type ActiveProfile = Extract<PublicProfileState, { state: "active" }>;
+type ProfileScope = Readonly<{ client: DashboardClient; profileId: ActiveProfile["profileId"] | undefined; epoch: ActiveProfile["epoch"] | undefined }>;
+interface AccountOwner {
+  readonly scope: ProfileScope;
+  readonly port: ReturnType<typeof createServedChatGptAccountPort>;
+  readonly ocr: ReturnType<typeof createServedPreflightOcrPort>;
+  readonly startDeadline: () => StartupDeadline;
+  readonly duoKeys: NonNullable<AccountPage["duoKeys"]>;
+}
+export type DashboardSession = ReturnType<typeof useDashboardSession>;
+type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "sign-in" | "onboarding" | "boot-failure" | "workspace";
+
+function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefined) {
+  const profileId = active?.profileId, epoch = active?.epoch;
+  const target = useMemo(() => profileId === undefined || epoch === undefined ? undefined : { profileId, epoch }, [profileId, epoch]);
+  const scope = useMemo<ProfileScope>(() => ({ client, profileId, epoch }), [client, profileId, epoch]);
+  const [stored, setStored] = useState<AccountOwner>();
+  useEffect(() => {
+    if (target === undefined) return;
+    let deadline = startupDeadlineClient(client);
+    const startDeadline = () => (deadline = deadline.pending() ? deadline : startupDeadlineClient(client, deadline));
+    const port = createServedChatGptAccountPort(new Proxy({}, { get: (_, key): unknown => Reflect.get(deadline.client, key) }) as ChatGptAccountQueries);
+    const ocr = createServedPreflightOcrPort(client, port);
+    setStored({ scope, port, ocr, startDeadline, duoKeys: {
+      read: signal => deadline.client.readProfileDuoKeys(target, signal),
+      change: change => client.changeProfileDuoKey({ ...target, change }),
+    } });
+    const close = (event: PageTransitionEvent) => { if (!event.persisted) { ocr.dispose(); port.dispose(); } };
+    window.addEventListener("pagehide", close);
+    return () => { window.removeEventListener("pagehide", close); ocr.dispose(); port.dispose(); };
+  }, [scope, client, target]);
+  return { target, owner: stored?.scope === scope ? stored : undefined };
+}
+
+export function useDashboardSession(client: DashboardClient) {
+  const publicProfile = usePublicProfileSession(client, true);
+  const profile = publicProfile.state;
+  const active = profile?.state === "active" ? profile : undefined;
+  const duoReenrol = useDuoReenrol(client, active !== undefined);
+  const startup = useStartupGate(profile, publicProfile.failure, publicProfile.port);
+  const [signUpChosen, setSignUpChosen] = useState(false);
+  if (active !== undefined && signUpChosen) setSignUpChosen(false);
+  const bootstrap = useBootstrap(profile, active !== undefined);
+  const { target, owner } = useAccountOwner(client, active);
+  return { client, publicProfile, profile, active, duoReenrol, startup, signUpChosen, setSignUpChosen, bootstrap, target, owner,
+    boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
+}
+
+function useOnboardingExit(profile: PublicProfileState | undefined, onboardingRoute: AppRouteState["onboarding"], setRoute: RouteSetter): void {
+  const onboarded = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (profile?.state === PROFILE_ONBOARDING_STATE) onboarded.current = profile.profileId;
+    else if (profile?.state === "active" && profile.duoState === "ready" && (onboarded.current === profile.profileId || onboardingRoute !== undefined)) {
+      onboarded.current = undefined; setRoute({ start: false });
+    } else if (profile?.state === "signed-out") onboarded.current = undefined;
+  }, [profile, setRoute, onboardingRoute]);
+}
+
+export function useDashboardRouting({ profile }: DashboardSession): WorkspaceNavigationInput {
+  const onPopstateRef = useRef<PopstateRouteHandler | undefined>(undefined);
+  const [route, setRoute, nativeHistory] = useRoute(onPopstateRef);
+  useOnboardingExit(profile, route.onboarding, setRoute);
+  return { route, setRoute, onPopstateRef, nativeHistory };
+}
+
+export function useSessionPreferences({ client, active }: DashboardSession, preview: PersonPreferencesOwner | undefined): PersonPreferencesOwner {
+  const profileId = active?.profileId, epoch = active?.epoch, mode = active?.duoState === "ready" ? "person" : "signed-out";
+  const request = useMemo(() => ({ client, profileId, epoch, mode } as const), [client, profileId, epoch, mode]);
+  const preferences = useMemo(() => preview ?? createPersonPreferences(request.mode), [request, preview]);
+  const previous = useRef(preferences);
+  if (previous.current !== preferences) { previous.current.clear(); previous.current = preferences; }
+  return preferences;
+}
+
+export function onboardingStep({ profile, signUpChosen }: DashboardSession, route: AppRouteState): OnboardingStep {
+  if (profile?.state === PROFILE_ONBOARDING_STATE || profile?.state === "active") return "duo";
+  const signedOut = profile?.state === "signed-out" ? profile : undefined;
+  if (signedOut?.resumable) return "login";
+  return route.onboarding === "signup" && signUpChosen || route.onboarding !== "login" && signedOut?.signUpRequired ? "signup" : "login";
+}
+
+function needsSignIn({ publicProfile, profile, active }: DashboardSession): boolean {
+  return publicProfile.failure || profile !== undefined && active?.duoState !== "ready";
+}
+
+export function dashboardScreen(session: DashboardSession, route: AppRouteState): DashboardScreenName {
+  const { profile, active, bootstrap } = session;
+  if (route.viewInvalid) return "invalid-link";
+  if (session.duoReenrol.port !== undefined) return "duo-reenrol";
+  if (route.onboardingSetup !== undefined && profile?.state === PROFILE_ONBOARDING_STATE) return "duo-setup";
+  if (session.startup.loading) return "startup";
+  if (needsSignIn(session)) return "sign-in";
+  if (route.onboarding !== undefined) return "onboarding";
+  if (active !== undefined && session.owner === undefined || bootstrap.state === "loading") return "startup";
+  return bootstrap.state === "failed" ? "boot-failure" : "workspace";
+}
+
+export function accountPageOf({ client, active, owner, duoReenrol }: DashboardSession): AccountPage | undefined {
+  if (active?.account === undefined) return undefined;
+  const readAccount = async (signal?: AbortSignal) => sameSessionAccount(await client.readProfileSession(signal), active);
+  return { values: active.account, duoKeys: owner?.duoKeys, onDuoSetup: active.duoState === "ready" ? duoReenrol.begin : undefined,
+    details: request => client.changeProfileDetails(request), readAccount,
+    login: { changePassword: request => client.changeProfilePassword(request), changeUsername: request => client.changeProfileUsername(request),
+      readUsername: async signal => (await readAccount(signal))?.username } };
+}

@@ -1,12 +1,10 @@
-// Consistency rules: one failure notice, three dialog widths. A TypeScript scan of every dashboard TSX file.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import ts from "typescript";
 import { dashboardFiles, readRepoFile, DASHBOARD_ROOTS } from "./helpers/design-rules.js";
 
 const DIALOG_SIZES = new Set(["sm", "md", "lg"]);
-/** Picks warning and info tones from a worker's state; a failure never reaches it. */
-const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/loaded-app.tsx"]);
+const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/workspace-main.tsx"]);
 
 export function consistencyViolations(path: string, text: string): readonly string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

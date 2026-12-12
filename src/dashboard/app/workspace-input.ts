@@ -1,0 +1,37 @@
+import type { ReactNode } from "react";
+import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
+import type { DemoTheme, useToasts } from "../ds/ui.js";
+import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
+import type { RunStartWorkflow } from "../surfaces/run-start/run-start.js";
+import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
+import type { DashboardAuthority } from "./dashboard-app-model.js";
+import type { NativeRouteHistory, PopstateRouteHandler } from "./navigation/route-history-model.js";
+import type { AppRouteState } from "./navigation/url-state.js";
+import type { RouteSetter } from "./navigation/view-route-model.js";
+import type { QueueView } from "./queue-view-model.js";
+import type { WorkflowComposition } from "./workflow-sources.js";
+
+export type ShowToast = ReturnType<typeof useToasts>["toast"];
+export type ComposeWorkflows = (workflows: readonly RunStartWorkflow[]) => WorkflowComposition;
+
+export interface WorkspaceNavigationInput {
+  readonly route: AppRouteState;
+  readonly setRoute: RouteSetter;
+  readonly onPopstateRef: { current: PopstateRouteHandler | undefined };
+  readonly nativeHistory: NativeRouteHistory;
+}
+
+export interface WorkspaceInput {
+  readonly profile: Readonly<{
+    target?: DashboardAuthority["profileTarget"];
+    onLogout?: () => Promise<void>;
+    deleteAccount?: ReactNode;
+    accountPage?: AccountPage;
+  }>;
+  readonly preferences: PersonPreferencesOwner;
+  readonly workflowComposition: ComposeWorkflows;
+  readonly boot: FrontendBootstrapWire;
+  readonly navigation: WorkspaceNavigationInput;
+  readonly appearance: Readonly<{ theme: DemoTheme; onToggleTheme: () => void }>;
+  readonly queueView: QueueView;
+}

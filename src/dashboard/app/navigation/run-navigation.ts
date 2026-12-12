@@ -15,7 +15,7 @@ type NavigationClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "ru
 
 const refuse = (): RunNavigation => ({ state: "refused", message: notificationTargetUnavailable() });
 
-function detailMatches(detail: RunDetailWire, row: QueueSurfaceWire): boolean {
+export function runDetailMatches(detail: RunDetailWire, row: QueueSurfaceWire): boolean {
   return detail.runId === row.runId && detail.header.runId === row.runId && detail.header.workflowId === row.workflowId
     && detail.header.traceId === row.traceId && detail.header.attempt === row.attempt && detail.rowRevision === row.rowRevision && detail.panelKind === row.panelKind;
 }
@@ -44,7 +44,7 @@ export async function resolveRunNavigation(client: NavigationClient,
     const row = day.queueSurfaces.find(item => item.runId === target.runId);
     if (day.day !== target.day || row === undefined || !canSelectWorkflow(row.workflowId, row)) return refuse();
     const detail = await client.runDetail(target.runId);
-    if (!detailMatches(detail, row)) return refuse();
+    if (!runDetailMatches(detail, row)) return refuse();
     if (target.kind === "failure" && !await failureMatches(client, target, detail, row)) return refuse();
     return readyRoute(target, route, row.workflowId);
   } catch {

@@ -12,7 +12,6 @@
   "src/backend/systems/new-kronos/driver/ui-registry.ts": "Covered through the Kronos interpreter in tests/backend/systems/new-kronos/driver/interpreter.test.ts.",
   "src/backend/systems/ucpath/driver/person-org-ui-registry.ts": "Covered through the composed registry in tests/backend/systems/ucpath/driver/ui-registry.rows.test.ts.",
   "src/backend/systems/ucpath/driver/smart-hr-fake.ts": "Test double exercised by tests/backend/systems/ucpath/tasks/stage-termination.test.ts.",
-  "src/dashboard/app/loaded-app.tsx": "Rendered through the dashboard app in tests/dashboard/app/dashboard-app.pause.test.ts.",
   "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the worker card in tests/dashboard/surfaces/sessions/worker-card.pause-state.test.ts.",
   "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",

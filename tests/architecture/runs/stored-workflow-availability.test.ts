@@ -26,7 +26,7 @@ const queueLogs = "src/backend/runs/projections/run-queue-projection/projection-
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
-    "src/dashboard/app/loaded-app.tsx",
+    "src/dashboard/app/workspace-rows-model.ts",
     "src/dashboard/surfaces/workflows/workflow-catalog-model.ts",
   ]],
   ["requireWorkflowDescriptor", [commandContext]],
@@ -51,13 +51,12 @@ const strictOwners = new Map<string, readonly string[]>([
     "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/trust.ts",
     "src/backend/app/composition/dashboard/write-safety.ts",
-    "src/backend/app/composition/explain-compose.ts", // The CLI diagnostic requires an exact registered graph before deriving a receipt.
+    "src/backend/app/composition/explain-compose.ts",
   ]],
   ["resolveDashboardRunReceipt", ["src/backend/app/composition/dashboard/trust.ts", "src/backend/app/composition/dashboard/write-safety.ts"]],
   ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
 ]);
 
-// Dashboard wiring hands the authority gate port to the stored-run boundary; it serves nothing itself.
 const runDetailComposition = "src/backend/app/composition/dashboard/run-detail.ts";
 const runDetailLaneReader = "src/backend/runs/queries/run-detail/read-lane.ts";
 const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
@@ -68,27 +67,23 @@ const gatePortWiring = [
   "src/backend/app/composition/dashboard/run-detail.ts",
 ];
 const payloadOwners = new Map<string, readonly string[]>([
-  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueLogs]], // Compatibility and the Queue Logs fold native timeline identity.
+  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueLogs]],
   ["runLogSnapshot", [storedRunReader, queueProjection]],
   ["searchStepNotes", [storedRunReader]],
   ["projectNoteForOperator", []],
   ["listGateResults", [storedRunReader, timelineCompatibility, "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
-  // Wiring passes the repository through or prunes it; point reads fetch one deterministic event by ID.
   ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
   ["parkedWriteChecks", [storedRunReader]],
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
-  // The run-read lane pages notes through its admitted log reader; composition hands that reader on.
   ["timeline()", [runDetailLaneReader, runDetailComposition, activityComposition, writeSafetyComposition]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
-// A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.
 const compositionReaders = new Map<string, readonly string[]>([
-  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts", // Retention prunes the log; it serves nothing.
-    // Wiring overlays the evidence repository with the log files' pages: the Queue fold and main-thread run detail.
+  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/app/composition/dashboard/dashboard-wiring.ts"]],
 ]);
 const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].map(name => name.replace("()", "")).join("|")})\\b`, "u");
@@ -100,7 +95,6 @@ function typePosition(node: ts.Node): boolean {
   return false;
 }
 
-/** The expression a port name denotes: its property or bracket access, and for `timeline()` the call. */
 function portExpression(node: ts.Identifier | ts.StringLiteralLike): ts.Node {
   const access = node.parent;
   const named = (ts.isPropertyAccessExpression(access) && access.name === node) || (ts.isElementAccessExpression(access) && access.argumentExpression === node);
@@ -113,7 +107,6 @@ function handedOn(node: ts.Node): boolean {
   return ts.isPropertyAssignment(parent) && parent.initializer === node || ts.isCallExpression(parent) && parent.arguments.some(argument => argument === node);
 }
 
-/** Wiring names a port, hands it (or a `??` fallback to it) on as a member or argument, or hands on an arrow whose whole body is one method call on it. */
 function wiringPosition(node: ts.Identifier | ts.StringLiteralLike): boolean {
   const parent = node.parent;
   if ((ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) && parent.name === node) return true;
@@ -126,7 +119,6 @@ function wiringPosition(node: ts.Identifier | ts.StringLiteralLike): boolean {
   return ts.isCallExpression(call) && call.expression === method && ts.isArrowFunction(call.parent) && call.parent.body === call && handedOn(call.parent);
 }
 
-/** `timeline()` is the call, or the method taken into a variable or destructured before it is called. */
 function portName(node: ts.Identifier | ts.StringLiteralLike): string {
   if (node.text !== "timeline") return node.text;
   const access = node.parent;

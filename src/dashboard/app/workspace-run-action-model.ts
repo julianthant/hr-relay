@@ -1,0 +1,125 @@
+import { useCallback, useRef, useState } from "react";
+import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
+import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
+import { WorkflowBatchCommandRequestSchema } from "../../rules/commands/commands.js";
+import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
+import { queueRenameDraft, type QueueBatch, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import type { PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
+import type { ActionTarget, PendingCommand } from "../surfaces/shared/actions/actions.js";
+import type { CommandAction } from "./commands/command-dispatch.js";
+import type { CommandExecutionScope } from "./commands/command-executor.js";
+import { attemptUnresolved } from "./commands/command-outcome.js";
+import { currentCommandConfirmation } from "./dashboard-app-model.js";
+import type { WorkspaceScope } from "./workspace-command-scope-model.js";
+import type { WorkspaceDay } from "./workspace-day-model.js";
+import type { ShowToast } from "./workspace-input.js";
+import type { WorkspaceLaunch, WorkspaceNavigation } from "./workspace-navigation-model.js";
+import type { WorkspaceRows } from "./workspace-rows-model.js";
+import { STILL_UNCONFIRMED, commandRefusedToast, unresolvedRunCommand, type WorkspaceCommands } from "./workspace-shell-command-model.js";
+import type { WorkspaceWorkflow } from "./workspace-workflow-model.js";
+
+type RunActionInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; dayView: WorkspaceDay; rows: WorkspaceRows; workflow: WorkspaceWorkflow;
+  navigation: WorkspaceNavigation; launch: WorkspaceLaunch; toast: ShowToast }>;
+type CommandSource = "queue" | "run-detail";
+type ScopedCommand = PendingCommand & { readonly scope: CommandExecutionScope; readonly onConfirmed?: () => void };
+type ScopedRename = PendingRename & { readonly scope: CommandExecutionScope };
+type NavigationAction = Extract<ActionDescriptorWire, { kind: "navigation" }>;
+
+const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it." } as const);
+
+const rowOf = (served: WorkspaceDay["served"], runId: string): QueueSurfaceWire | undefined => served?.queueSurfaces.find(row => String(row.runId) === runId);
+
+export function useCommandConfirmation({ commandScope: { scope, currentScope }, commands: { dispatch } }: Pick<RunActionInput, "commandScope" | "commands">) {
+  const [command, setCommand] = useState<ScopedCommand | null>(null);
+  const [rename, setRename] = useState<ScopedRename | null>(null);
+  const pending = useRef({ command, rename });
+  pending.current = { command, rename };
+  const confirmDecision = useCallback<RunWiringConfirm>((decision, onConfirmed) => setCommand({ ...decision, scope, onConfirmed }), [scope]);
+  const confirmCommand = (confirmed: PendingCommand): void => {
+    const current = pending.current.command;
+    if (!currentCommandConfirmation(currentScope.current, current, confirmed)) return;
+    setCommand(null);
+    if (current?.onConfirmed !== undefined) { current.onConfirmed(); return; }
+    const { action, target, source, commandId, requestedAt } = confirmed;
+    void dispatch(action, target, { source, commandId, requestedAt });
+  };
+  const confirmRename = (confirmed: PendingRename, renameAnswer: string): void => {
+    if (!currentCommandConfirmation(currentScope.current, pending.current.rename, confirmed)) return;
+    setRename(null);
+    const { action, target, source, commandId, requestedAt } = confirmed;
+    void dispatch(action, target, { renameAnswer, source, commandId, requestedAt });
+  };
+  return { command, rename, setCommand, setRename, confirmDecision, confirmCommand, confirmRename };
+}
+
+function useNavigationAction({ dayView: { served }, navigation: { selectRun }, launch: { controller: { openRerun, rerunInOneClick } }, toast }: RunActionInput) {
+  return useCallback(({ navigate }: NavigationAction, target: ActionTarget): void => {
+    if (navigate.kind !== "rerun") {
+      if (navigate.runId !== undefined) selectRun(navigate.runId);
+      return;
+    }
+    if (rerunInOneClick) { toast({ tone: "info", title: "Still queuing the last rerun" }); return; }
+    const row = rowOf(served, target.runId);
+    openRerun({ ...RerunValuesRequestSchema.parse({ runId: target.runId, expectedVersion: navigate.expectedVersion }),
+      ...(row === undefined ? {} : { label: row.title, traceId: String(row.traceId) }) }, undefined, row?.status === "done");
+  }, [served, selectRun, openRerun, rerunInOneClick, toast]);
+}
+
+function useConfirmRequest({ commandScope, dayView: { served, clock }, rows, workflow, toast }: RunActionInput, { setCommand, setRename }: ReturnType<typeof useCommandConfirmation>) {
+  const { executor, scope } = commandScope, { labelOf } = workflow, { activeWorkflowId } = rows;
+  return useCallback((action: CommandAction, target: ActionTarget, source: CommandSource): void => {
+    const surface = rowOf(served, target.runId);
+    if (action.command === "rename" && surface === undefined) { toast(RUN_NOT_SHOWN); return; }
+    if (unresolvedRunCommand(executor.retainedAttempts(), scope.actorId, target.runId, action.command) !== undefined) { toast(STILL_UNCONFIRMED); return; }
+    const requestedAt = clock.now();
+    const request = { scope, action, target, source, commandId: crypto.randomUUID(), requestedAt,
+      triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null };
+    if (action.command === "rename" && surface !== undefined) { setRename({ ...request, surface, nowIso: requestedAt }); return; }
+    setCommand({ ...request, subject: surface?.title ?? `run ${target.runId}`, traceId: surface?.traceId ?? target.runId,
+      workflowLabel: labelOf(String(surface?.workflowId ?? activeWorkflowId)) });
+  }, [executor, scope, served, clock, labelOf, activeWorkflowId, toast, setCommand, setRename]);
+}
+
+function useBatchGrouping({ commandScope: { executor, scope: { actorId } }, commands: { execute }, dayView: { clock }, toast }: RunActionInput) {
+  return useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
+    const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === actorId && attemptUnresolved(attempt)
+      && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
+    if (retained !== undefined) { toast(STILL_UNCONFIRMED); return; }
+    const request = WorkflowBatchCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: clock.now(),
+      requestedBy: actorId, source: "dashboard", family: "workflow-batch", type: "set-batch-grouping",
+      target: { batchId: batch.id, expectedVersion: batch.version }, payload: { groupInQueue } });
+    await execute(request, "Queue grouping");
+  }, [actorId, clock, execute, executor, toast]);
+}
+
+function useTitleRename({ dayView: { served }, commands: { dispatch }, toast }: RunActionInput) {
+  return useCallback((runId: string, name: string): void => {
+    const surface = rowOf(served, runId);
+    if (surface === undefined) { toast(RUN_NOT_SHOWN); return; }
+    const renameAnswer = queueRenameDraft(surface, name);
+    if (renameAnswer === undefined) return;
+    const action = surface.actions.find((entry): entry is CommandAction => entry.kind === "command" && entry.command === "rename");
+    if (action === undefined) { toast(commandRefusedToast("COMMAND_REFUSED")); return; }
+    void dispatch(action, { runId: surface.runId, expectedVersion: action.expectedVersion }, { renameAnswer, source: "queue" });
+  }, [served, dispatch, toast]);
+}
+
+export function useRunActions(input: RunActionInput, confirmation: ReturnType<typeof useCommandConfirmation>) {
+  const { dispatch } = input.commands, { selectedRow } = input.rows;
+  const navigate = useNavigationAction(input);
+  const requestConfirmation = useConfirmRequest(input, confirmation);
+  const setBatchGrouping = useBatchGrouping(input);
+  const renameTitle = useTitleRename(input);
+  const run = useCallback((action: ActionDescriptorWire, target: ActionTarget, source: CommandSource): Promise<void | boolean> | void => {
+    if (action.kind === "navigation") return navigate(action, target);
+    if (action.command === "rename" || action.confirm !== undefined) return requestConfirmation(action, target, source);
+    return dispatch(action, target, { source });
+  }, [navigate, requestConfirmation, dispatch]);
+  const runQueueAction = useCallback((action: ActionDescriptorWire, target: ActionTarget) => run(action, target, "queue"), [run]);
+  const freshRunId = selectedRow?.runId;
+  const runLogAction = useCallback((action: ActionDescriptorWire, target: ActionTarget) => {
+    if (action.kind === "command" && (freshRunId === undefined || String(freshRunId) !== target.runId)) return;
+    return run(action, target, "run-detail");
+  }, [run, freshRunId]);
+  return { runQueueAction, logAction: selectedRow === undefined ? undefined : runLogAction, setBatchGrouping, renameTitle };
+}
