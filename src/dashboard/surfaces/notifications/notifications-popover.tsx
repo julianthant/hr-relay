@@ -1,5 +1,5 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip, dsFocus, dsIcon } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
@@ -61,6 +61,50 @@ function NoticeGroup({ label, items, handlers }: { label: string; items: readonl
 export type NotificationsShow = "all" | "unread";
 const SHOW_OPTIONS = [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }] as const;
 
+function noticeGroups(items: readonly NotificationItem[]) {
+  const needsYou = items.filter(item => item.standing === true || (item.priority && !item.read));
+  const history = items.filter(item => item.readOnlyHistory === true && !needsYou.includes(item));
+  const rest = items.filter(item => !needsYou.includes(item) && !history.includes(item));
+  return { needsYou, history, rest };
+}
+
+function NoticeList({ state, all, items, show, handlers }: Readonly<{ state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers }>) {
+  if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
+  if (state.state === "unavailable") return <p role="alert" className="notice-message">Notifications unavailable. {state.reason}</p>;
+  const filtered = show === "unread" && all.length > 0;
+  if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"}
+    description={filtered ? undefined : "Failed runs and runs waiting for you show up here."} />;
+  const { needsYou, history, rest } = noticeGroups(items);
+  return <>
+    {needsYou.length > 0 && <NoticeGroup label="Needs you" items={needsYou} handlers={handlers} />}
+    {rest.length > 0 && <NoticeGroup label="Earlier" items={rest} handlers={handlers} />}
+    {history.length > 0 && <NoticeGroup label="History" items={history} handlers={handlers} />}
+  </>;
+}
+
+function BellIcon({ unread }: Readonly<{ unread: number }>) {
+  return <><Bell aria-hidden className="size-4" />
+    {unread > 0 && <span aria-hidden className="notice-bell-status"><span className="notice-bell-dot" /><span className="notice-bell-count">{unread > 99 ? "99+" : unread}</span></span>}</>;
+}
+
+type FocusMove = { cleared: readonly string[]; after?: readonly (string | undefined)[] };
+
+function noticeRows(scroll: HTMLDivElement | null): HTMLElement[] {
+  return [...(scroll?.querySelectorAll<HTMLElement>("li.notice-row") ?? [])];
+}
+
+function useClearFocus(items: readonly NotificationItem[], headRef: RefObject<HTMLElement | null>, scrollRef: RefObject<HTMLDivElement | null>) {
+  const [moveFocus, setMoveFocus] = useState<FocusMove>();
+  useEffect(() => {
+    if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
+    const rows = noticeRows(scrollRef.current).filter(row => row.querySelector("button.notice-main:not(:disabled)") !== null);
+    const next = moveFocus.after === undefined ? rows[0] : moveFocus.after.map(id => rows.find(row => row.dataset.id === id)).find(row => row !== undefined);
+    (next?.querySelector<HTMLElement>("button.notice-main") ?? headRef.current)?.focus();
+    setMoveFocus(undefined);
+  }, [moveFocus, items, headRef, scrollRef]);
+  return setMoveFocus;
+}
+
 export function NotificationsPopover({ state, open, onOpenChange, show, onShow, onReadAll, onClearAll, notice = "", onClear, ...handlers }: RowHandlers & {
   state: NotificationsState; open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void; onReadAll: () => void;
   onClearAll: () => void;
@@ -69,22 +113,11 @@ export function NotificationsPopover({ state, open, onOpenChange, show, onShow, 
   const all = state.state === "ready" ? state.items : [];
   const unread = all.filter(item => !item.read).length;
   const items = show === "unread" ? all.filter(item => !item.read) : all;
-  const needsYou = items.filter(item => item.standing === true || (item.priority && !item.read));
-  const history = items.filter(item => item.readOnlyHistory === true && !needsYou.includes(item));
-  const rest = items.filter(item => !needsYou.includes(item) && !history.includes(item));
   const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
-  const [moveFocus, setMoveFocus] = useState<{ cleared: readonly string[]; after?: readonly (string | undefined)[] }>();
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
-  const focusableRows = () => [...(scrollRef.current?.querySelectorAll<HTMLElement>("li.notice-row") ?? [])].filter(row => row.querySelector("button.notice-main:not(:disabled)") !== null);
-  useEffect(() => {
-    if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
-    const rows = focusableRows();
-    const next = moveFocus.after === undefined ? rows[0] : moveFocus.after.map(id => rows.find(row => row.dataset.id === id)).find(row => row !== undefined);
-    (next?.querySelector<HTMLElement>("button.notice-main") ?? headRef.current)?.focus();
-    setMoveFocus(undefined);
-  }, [moveFocus, items]);
+  const setMoveFocus = useClearFocus(items, headRef, scrollRef);
   const clearRow = (id: string) => {
-    const rows = [...(scrollRef.current?.querySelectorAll<HTMLElement>("li.notice-row") ?? [])], index = rows.findIndex(row => row.dataset.id === id);
+    const rows = noticeRows(scrollRef.current), index = rows.findIndex(row => row.dataset.id === id);
     setMoveFocus({ cleared: [id], after: [...rows.slice(index + 1), ...rows.slice(0, Math.max(index, 0)).reverse()].map(row => row.dataset.id) });
     onClear(id);
   };
@@ -92,9 +125,7 @@ export function NotificationsPopover({ state, open, onOpenChange, show, onShow, 
   const label = state.state === "loading" ? "Notifications loading" : state.state === "unavailable" ? "Notifications unavailable" : `Notifications, ${unread} unread`;
   return <Popover modal open={open} onOpenChange={onOpenChange}>
     <Tooltip side="bottom" content="Notifications" {...(open ? { open: false as const } : {})}><PopoverTrigger asChild>
-      <IconButton variant="ghost" size="sm" className="notice-bell" label={label} title=""
-        icon={<><Bell aria-hidden className="size-4" />
-          {unread > 0 && <span aria-hidden className="notice-bell-status"><span className="notice-bell-dot" /><span className="notice-bell-count">{unread > 99 ? "99+" : unread}</span></span>}</>} />
+      <IconButton variant="ghost" size="sm" className="notice-bell" label={label} title="" icon={<BellIcon unread={unread} />} />
     </PopoverTrigger></Tooltip>
     <PopoverContent title="Notifications" hideTitle side="bottom" align="start" sideOffset={8} className="notice-popover font-ui outline-none"
       onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
@@ -107,15 +138,7 @@ export function NotificationsPopover({ state, open, onOpenChange, show, onShow, 
         </span>
       </header>
       <div ref={scrollRef} className="notice-popover-scroll">
-        {state.state === "loading" ? <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>
-          : state.state === "unavailable" ? <p role="alert" className="notice-message">Notifications unavailable. {state.reason}</p>
-          : items.length === 0 ? <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={show === "unread" && all.length > 0 ? "No unread notifications" : "No notifications"}
-            description={show === "unread" && all.length > 0 ? undefined : "Failed runs and runs waiting for you show up here."} />
-          : <>
-            {needsYou.length > 0 && <NoticeGroup label="Needs you" items={needsYou} handlers={rowHandlers} />}
-            {rest.length > 0 && <NoticeGroup label="Earlier" items={rest} handlers={rowHandlers} />}
-            {history.length > 0 && <NoticeGroup label="History" items={history} handlers={rowHandlers} />}
-          </>}
+        <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
     </PopoverContent>

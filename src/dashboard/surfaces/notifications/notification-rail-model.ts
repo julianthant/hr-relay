@@ -7,12 +7,9 @@ import type { PersonPreferences } from "../../../models/config/person-preference
 
 type NotificationRailInput = Readonly<{
   served: InboxWiring;
-  /** Whether the list is open: publications that arrive meanwhile are in front of the operator and raise no alert. */
   open?: boolean;
   setOpen: (open: boolean) => void;
-  /** Delivers one gated alert per served publication; `sound` is false when Notification sound is off. */
   onAlert?: (item: NotificationItem, sound: boolean) => void;
-  /** An item whose destination could not be opened, and why. */
   onRefused: (item: NotificationItem, message: string) => void;
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
 }>;
@@ -21,7 +18,6 @@ export type NotificationRailModel = Readonly<{
   state: NotificationsState;
   unread: number | undefined;
   changeOpen: (next: boolean) => void;
-  /** Whether the control was accepted. */
   onControl: (id: string, control: NotificationControl) => Promise<boolean>;
   canAct: (id: string) => boolean;
   canClear: (id: string) => boolean;
@@ -30,8 +26,6 @@ export type NotificationRailModel = Readonly<{
   onClearAll: (show: "all" | "unread") => void;
   onOpenItem: (item: NotificationItem) => void;
 }>;
-
-/** Which Settings > General > Notifications switch governs an arriving item, by its tone. */
 export function alertSwitch(item: NotificationItem, preferences: PersonPreferences["notifications"]): boolean {
   if (item.read || item.quiet === true) return false;
   if (item.tone === "positive") return preferences.runFinished !== "never";
@@ -59,13 +53,10 @@ export function useNotificationRailModel({ open = false, setOpen, onAlert, onRef
     onReadAll: () => { void served.readAll(); },
     onClear: id => { void served.clear(id); },
     onClearAll: show => { void served.clearAll(show); },
-    // Opening an item closes the list; one that cannot open says so in a toast.
     onOpenItem: item => served.open(item, onOpenNotification, () => setOpen(false), message => onRefused(item, message)),
   };
 }
-
-/** A short two-note chime from the browser's own audio; a runtime without audio plays nothing. */
-export function playNotificationSound(): void {
+function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;
   if (Context === undefined) return;
   const audio = new Context();
@@ -80,8 +71,6 @@ export function playNotificationSound(): void {
   oscillator.start();
   oscillator.stop(audio.currentTime + 0.3);
 }
-
-/** Delivers a gated alert as a short toast (never a panel): success for a finished run, the item's own tone otherwise. */
 export function useNotificationAlert(play: () => void = playNotificationSound) {
   const { toast } = useToasts();
   return useCallback((item: NotificationItem, sound: boolean) => {
