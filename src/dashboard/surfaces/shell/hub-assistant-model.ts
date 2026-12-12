@@ -7,7 +7,9 @@ import type { ComposerDraft } from './composer-model.js';
 import { readAssistantAttachment, type AssistantConversation, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import type { AssistantHistory } from '../assistant/assistant-history-model.js';
 
-export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], onTitle?: (title: string) => void, initialTitle?: string, retainedDraft?: { read(): string; retain(text: string): void }) {
+type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain(text: string): void } }>;
+
+export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
   let renamedTitle: string | undefined;
   let draft: ComposerDraft = { text: retainedDraft?.read() ?? '', files: [] };
@@ -51,7 +53,7 @@ export function useHubAssistant(onTitle: (id: string, title: string) => void, hi
   const client = useDashboardClient();
   const { adapter } = useSpreadsheetWiringAdapter(false, null);
   const sessions = useMemo(() => ({ adapter, history, values: new Map<string, ReturnType<typeof createHubAssistantSession>>() }), [adapter, history]);
-  const session = (id: string, initialTitle?: string) => { let value = sessions.values.get(id); if (!value) { value = createHubAssistantSession(id, sessions.adapter, title => titleChanged.current(id, title), initialTitle, history?.draft(id)); sessions.values.set(id, value); } return value; };
+  const session = (id: string, initialTitle?: string) => { let value = sessions.values.get(id); if (!value) { value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft: history?.draft(id) }); sessions.values.set(id, value); } return value; };
   return { client, session, forgetSession: (id: string) => { sessions.values.delete(id); },
     ports(id: string): AssistantPorts {
       const current = session(id);

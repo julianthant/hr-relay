@@ -62,8 +62,8 @@ it('keeps drafts on refused or failed sends, clears successful sends and forgets
 
 it('synchronizes explicit renames and rejects stale retained titles', () => {
   const client = createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } });
-  const titles: string[] = [], session = createHubAssistantSession('chat', createSpreadsheetWiringAdapter(client), title => titles.push(title));
-  const seeded = createHubAssistantSession('seeded', createSpreadsheetWiringAdapter(client), undefined, 'Existing chat title');
+  const titles: string[] = [], session = createHubAssistantSession('chat', createSpreadsheetWiringAdapter(client), { onTitle: title => titles.push(title) });
+  const seeded = createHubAssistantSession('seeded', createSpreadsheetWiringAdapter(client), { initialTitle: 'Existing chat title' });
   assert.equal(seeded.conversationPort.initial().title, 'Existing chat title');
   const beforeRename = session.conversationPort.initial();
   session.rename('  Operator title  ');
@@ -74,7 +74,7 @@ it('synchronizes explicit renames and rejects stale retained titles', () => {
   session.conversationPort.retain(next);
   assert.equal(session.conversationPort.initial().title, 'Newer operator title');
   assert.equal(titles.length, 0);
-  const fresh = createHubAssistantSession('fresh', createSpreadsheetWiringAdapter(client), title => titles.push(title));
+  const fresh = createHubAssistantSession('fresh', createSpreadsheetWiringAdapter(client), { onTitle: title => titles.push(title) });
   const old = fresh.conversationPort.initial();
   fresh.autoTitle('First request'); fresh.conversationPort.retain(old); fresh.autoTitle('Later request');
   assert.equal(fresh.conversationPort.initial().title, 'First request'); assert.deepEqual(titles, ['First request']);
