@@ -69,7 +69,6 @@ function newKronosTaskUses(screen: string): TaskId[] {
   return screen === NEW_KRONOS_SEARCH_SCREEN_ID ? [NEW_KRONOS_SEARCH_TASK] : [NEW_KRONOS_TIMECARD_TASK];
 }
 
-
 const UCPATH_STAGE_TERMINATION_TASK = TaskIdSchema.parse("ucpath/stage-termination");
 const UCPATH_CREATE_TERMINATION_TASK = TaskIdSchema.parse("ucpath/create-termination");
 const UCPATH_STAGE_SWEEP_TASK = TaskIdSchema.parse("ucpath/stage-pending-termination-sweep");
@@ -79,7 +78,6 @@ const UCPATH_MATCH_PENDING_TASK = TaskIdSchema.parse("ucpath/match-pending-termi
 const UCPATH_VERIFY_TERMINATION_TASK = TaskIdSchema.parse("ucpath/verify-termination");
 const UCPATH_VERIFY_SWEEP_TASK = TaskIdSchema.parse("ucpath/verify-pending-terminations-cleared");
 
-/** Every task that reads the SS Smart HR transaction surface. */
 const UCPATH_SS_SMART_HR_READERS = [
   UCPATH_MATCH_EXISTING_TASK,
   UCPATH_MATCH_PENDING_TASK,
@@ -91,8 +89,6 @@ function ucpathTaskUses(id: string, screen: string | undefined): TaskId[] {
   if (id === "ucpath.smart-hr.save-and-submit-button") return [UCPATH_CREATE_TERMINATION_TASK];
   if (id === "ucpath.smart-hr.delete-selected-button") return [UCPATH_DELETE_PENDING_TASK];
   if (id === "ucpath.smart-hr.setup" || screen === "ucpath.smart-hr.setup") {
-    // The setup page carries BOTH the wizard's entry and the in-progress grid
-    // the sweep selects from, so both prepares reach it.
     return [UCPATH_STAGE_TERMINATION_TASK, UCPATH_STAGE_SWEEP_TASK];
   }
   if (id.startsWith("ucpath.smart-hr.") || screen?.startsWith("ucpath.smart-hr.") === true) {
@@ -104,160 +100,47 @@ function ucpathTaskUses(id: string, screen: string | undefined): TaskId[] {
   return [];
 }
 
-function verifiedAt(verification: { readonly verifiedAt: string }): { readonly verifiedAt: string } {
-  return { verifiedAt: verification.verifiedAt };
+type RegistryRow = Pick<UiTaskLink, "id" | "label" | "system" | "verification">;
+type TaskUses = (id: string, screen: string, kind: UiTaskLink["kind"]) => readonly TaskId[];
+
+function registryLinks(
+  registry: {
+    screens: readonly RegistryRow[];
+    elements: readonly (RegistryRow & { screen: string })[];
+    states: readonly (RegistryRow & { screen: string })[];
+    observations: readonly (RegistryRow & { screen: string })[];
+  },
+  sourceLink: string,
+  tasks: TaskUses,
+): UiTaskLink[] {
+  function link(kind: UiTaskLink["kind"], row: RegistryRow, screen: string): UiTaskLink {
+    return {
+      kind, id: row.id, system: row.system, label: row.label,
+      verification: { verifiedAt: row.verification.verifiedAt },
+      taskUses: tasks(row.id, screen, kind),
+      sourceLink,
+    };
+  }
+  return [
+    ...registry.screens.map(row => link("screen", row, row.id)),
+    ...registry.elements.map(row => link("element", row, row.screen)),
+    ...registry.states.map(row => link("page-state", row, row.screen)),
+    ...registry.observations.map(row => link("observation", row, row.screen)),
+  ];
 }
 
+const crmTaskUses: TaskUses = (id, _screen, kind) => {
+  if (kind === "screen" && id === "crm.onboarding.history") return [CRM_RECORD_TASK, CRM_DATES_TASK];
+  if (kind === "element" && id === "crm.onboarding.history-rows") return [CRM_DATES_TASK];
+  if (kind === "page-state" && id === "crm.onboarding.history-ready") return [CRM_DATES_TASK];
+  return [CRM_RECORD_TASK, CRM_DATES_TASK, CRM_RESULTS_TASK];
+};
+
 export function buildUiTaskLinks(): readonly UiTaskLink[] {
-  const entries: UiTaskLink[] = [
-    ...UCPATH_UI_REGISTRY.screens.map((screen) => ({
-      kind: "screen" as const,
-      id: screen.id,
-      system: screen.system,
-      label: screen.label,
-      verification: verifiedAt(screen.verification),
-      taskUses: ucpathTaskUses(screen.id, screen.id),
-      sourceLink: UCPATH_SOURCE_LINK,
-    })),
-    ...UCPATH_UI_REGISTRY.elements.map((element) => ({
-      kind: "element" as const,
-      id: element.id,
-      system: element.system,
-      label: element.label,
-      verification: verifiedAt(element.verification),
-      taskUses: ucpathTaskUses(element.id, element.screen),
-      sourceLink: UCPATH_SOURCE_LINK,
-    })),
-    ...UCPATH_UI_REGISTRY.states.map((state) => ({
-      kind: "page-state" as const,
-      id: state.id,
-      system: state.system,
-      label: state.label,
-      verification: verifiedAt(state.verification),
-      taskUses: ucpathTaskUses(state.id, state.screen),
-      sourceLink: UCPATH_SOURCE_LINK,
-    })),
-    ...UCPATH_UI_REGISTRY.observations.map((observation) => ({
-      kind: "observation" as const,
-      id: observation.id,
-      system: observation.system,
-      label: observation.label,
-      verification: verifiedAt(observation.verification),
-      taskUses: ucpathTaskUses(observation.id, observation.screen),
-      sourceLink: UCPATH_SOURCE_LINK,
-    })),
-    ...CRM_UI_REGISTRY.screens.map((screen) => ({
-      kind: "screen" as const,
-      id: screen.id,
-      system: screen.system,
-      label: screen.label,
-      verification: verifiedAt(screen.verification),
-      taskUses: screen.id === "crm.onboarding.history" ? [CRM_RECORD_TASK, CRM_DATES_TASK] : [CRM_RECORD_TASK, CRM_DATES_TASK, CRM_RESULTS_TASK],
-      sourceLink: CRM_SOURCE_LINK,
-    })),
-    ...CRM_UI_REGISTRY.elements.map((element) => ({
-      kind: "element" as const,
-      id: element.id,
-      system: element.system,
-      label: element.label,
-      verification: verifiedAt(element.verification),
-      taskUses: element.id === "crm.onboarding.history-rows"
-        ? [CRM_DATES_TASK]
-        : [CRM_RECORD_TASK, CRM_DATES_TASK, CRM_RESULTS_TASK],
-      sourceLink: CRM_SOURCE_LINK,
-    })),
-    ...CRM_UI_REGISTRY.states.map((state) => ({
-      kind: "page-state" as const,
-      id: state.id,
-      system: state.system,
-      label: state.label,
-      verification: verifiedAt(state.verification),
-      taskUses: state.id === "crm.onboarding.history-ready"
-        ? [CRM_DATES_TASK]
-        : [CRM_RECORD_TASK, CRM_DATES_TASK, CRM_RESULTS_TASK],
-      sourceLink: CRM_SOURCE_LINK,
-    })),
-    ...CRM_UI_REGISTRY.observations.map((observation) => ({
-      kind: "observation" as const,
-      id: observation.id,
-      system: observation.system,
-      label: observation.label,
-      verification: verifiedAt(observation.verification),
-      taskUses: [CRM_RECORD_TASK, CRM_DATES_TASK, CRM_RESULTS_TASK],
-      sourceLink: CRM_SOURCE_LINK,
-    })),
-    ...KUALI_UI_REGISTRY.screens.map((screen) => ({
-      kind: "screen" as const,
-      id: screen.id,
-      system: screen.system,
-      label: screen.label,
-      verification: verifiedAt(screen.verification),
-      taskUses: kualiTaskUses(screen.id),
-      sourceLink: KUALI_SOURCE_LINK,
-    })),
-    ...KUALI_UI_REGISTRY.elements.map((element) => ({
-      kind: "element" as const,
-      id: element.id,
-      system: element.system,
-      label: element.label,
-      verification: verifiedAt(element.verification),
-      taskUses: kualiTaskUses(element.id),
-      sourceLink: KUALI_SOURCE_LINK,
-    })),
-    ...KUALI_UI_REGISTRY.states.map((state) => ({
-      kind: "page-state" as const,
-      id: state.id,
-      system: state.system,
-      label: state.label,
-      verification: verifiedAt(state.verification),
-      taskUses: kualiTaskUses(state.id),
-      sourceLink: KUALI_SOURCE_LINK,
-    })),
-    ...KUALI_UI_REGISTRY.observations.map((observation) => ({
-      kind: "observation" as const,
-      id: observation.id,
-      system: observation.system,
-      label: observation.label,
-      verification: verifiedAt(observation.verification),
-      taskUses: kualiTaskUses(observation.id),
-      sourceLink: KUALI_SOURCE_LINK,
-    })),
-    ...NEW_KRONOS_UI_REGISTRY.screens.map((screen) => ({
-      kind: "screen" as const,
-      id: screen.id,
-      system: screen.system,
-      label: screen.label,
-      verification: verifiedAt(screen.verification),
-      taskUses: newKronosTaskUses(screen.id),
-      sourceLink: NEW_KRONOS_SOURCE_LINK,
-    })),
-    ...NEW_KRONOS_UI_REGISTRY.elements.map((element) => ({
-      kind: "element" as const,
-      id: element.id,
-      system: element.system,
-      label: element.label,
-      verification: verifiedAt(element.verification),
-      taskUses: newKronosTaskUses(element.screen),
-      sourceLink: NEW_KRONOS_SOURCE_LINK,
-    })),
-    ...NEW_KRONOS_UI_REGISTRY.states.map((state) => ({
-      kind: "page-state" as const,
-      id: state.id,
-      system: state.system,
-      label: state.label,
-      verification: verifiedAt(state.verification),
-      taskUses: newKronosTaskUses(state.screen),
-      sourceLink: NEW_KRONOS_SOURCE_LINK,
-    })),
-    ...NEW_KRONOS_UI_REGISTRY.observations.map((observation) => ({
-      kind: "observation" as const,
-      id: observation.id,
-      system: observation.system,
-      label: observation.label,
-      verification: verifiedAt(observation.verification),
-      taskUses: newKronosTaskUses(observation.screen),
-      sourceLink: NEW_KRONOS_SOURCE_LINK,
-    })),
+  return [
+    ...registryLinks(UCPATH_UI_REGISTRY, UCPATH_SOURCE_LINK, ucpathTaskUses),
+    ...registryLinks(CRM_UI_REGISTRY, CRM_SOURCE_LINK, crmTaskUses),
+    ...registryLinks(KUALI_UI_REGISTRY, KUALI_SOURCE_LINK, kualiTaskUses),
+    ...registryLinks(NEW_KRONOS_UI_REGISTRY, NEW_KRONOS_SOURCE_LINK, (_, screen) => newKronosTaskUses(screen)),
   ];
-  return entries;
 }

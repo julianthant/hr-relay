@@ -19,7 +19,7 @@ type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
 };
-type TestCase = ProofCase & { syntax: string };
+type TestCase = ProofCase & { syntax: string; args: readonly ts.Expression[] };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
 type Git = (...args: string[]) => string;
 
@@ -77,7 +77,7 @@ function caseTitle(title: ts.Expression, source: ts.SourceFile): string {
   return ts.isTemplateExpression(title) ? text.slice(1, -1) : text;
 }
 
-function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cases: TestCase[] } {
+function readCases(file: string, text: string) {
   const source = readSource(file, text);
   const cases: TestCase[] = [];
   function visit(node: ts.Node): void {
@@ -88,12 +88,33 @@ function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cas
         start: node.getStart(source),
         end: title.getStart(source),
         syntax: JSON.stringify(caseSyntax(node, source)),
+        args: node.arguments.slice(1),
       });
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return { file, lines: source.getLineStarts(), cases };
+  return { source, cases };
+}
+
+function observeHandlers(source: ts.SourceFile, cases: TestCase[]): ProofFile {
+  const inserts = cases.flatMap(test => test.args.filter(arg => !ts.isSpreadElement(arg)).flatMap(arg => [
+    { at: arg.getStart(source), text: 'globalThis[Symbol.for("relay.proof.handler")](' },
+    { at: arg.end, text: ")" },
+  ])).sort((a, b) => a.at - b.at);
+  let text = "";
+  let offset = 0;
+  for (const insert of inserts) {
+    text += source.text.slice(offset, insert.at) + insert.text;
+    offset = insert.at;
+  }
+  text += source.text.slice(offset);
+  const adjusted = readSource(source.fileName, text);
+  const position = (at: number) => inserts.reduce((n, edit) => n + (edit.at <= at ? edit.text.length : 0), at);
+  return {
+    file: source.fileName, text, lines: adjusted.getLineStarts(),
+    cases: cases.map(({ title, start, end }) => ({ title, start: position(start), end: position(end) })),
+  };
 }
 
 function changedCases(before: TestCase[], after: TestCase[]): TestCase[] {
@@ -140,7 +161,7 @@ function proofPlan(git: Git, before: string, after: string) {
     const current = readCases(file, git("show", `${after}:${file}`));
     const cases = changedCases(prior, current.cases);
     if (cases.length === 0) continue;
-    if (reason === undefined) run.push({ ...current, cases });
+    if (reason === undefined) run.push(observeHandlers(current.source, cases));
     else excluded.push({ file, reason });
   }
   return { run, excluded, changed };

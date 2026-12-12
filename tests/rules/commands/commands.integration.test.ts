@@ -142,11 +142,11 @@ afterEach(async () => { for (const db of opened.splice(0)) db.close(); for (cons
     const raw = new DatabaseSync(f.path);
     try {
       const statement = raw.prepare("INSERT INTO commands(id,family,actor_id,request_json,created_at,parent_id,request_digest,state,updated_at) VALUES (?,?,'local-operator',?,?,?,?,'admitted',?)");
-      const insert = { run: (id: string, family: string, json: string, at: string, parentId: string) =>
-        statement.run(id, family, json, at, parentId, sha256Hex(json), at) };
-      assert.throws(() => insert.run(child.commandId, "run", JSON.stringify(child), now, child.commandId), /commands-parent-kind/u);
-      assert.throws(() => insert.run(child.commandId, "run", JSON.stringify(child), now, randomUUID()), /commands-parent-kind/u);
-      assert.throws(() => insert.run(randomUUID(), "bulk-parent", JSON.stringify(parent), now, parent.bulkCommandId), /commands-parent-kind/u);
+      const insert = (id: string, family: string, json: string, parentId: string) =>
+        statement.run(id, family, json, now, parentId, sha256Hex(json), now);
+      assert.throws(() => insert(child.commandId, "run", JSON.stringify(child), child.commandId), /commands-parent-kind/u);
+      assert.throws(() => insert(child.commandId, "run", JSON.stringify(child), randomUUID()), /commands-parent-kind/u);
+      assert.throws(() => insert(randomUUID(), "bulk-parent", JSON.stringify(parent), parent.bulkCommandId), /commands-parent-kind/u);
       assert.throws(() => raw.prepare("DELETE FROM commands WHERE id=?").run(parent.bulkCommandId), /commands-bulk-retained/u);
       assert.throws(() => raw.prepare("UPDATE commands SET created_at=? WHERE id=?").run("2026-09-09T00:00:00.000Z", parent.bulkCommandId), /immutable/);
       assert.throws(() => raw.prepare("INSERT INTO command_audits(id,command_id,payload_json,created_at) VALUES (?,?,?,?)").run(randomUUID(), parent.bulkCommandId, "{}", now), /command-audits-no-bulk-parent/u);

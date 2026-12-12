@@ -237,3 +237,25 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
     assert.throws(() => proof.assertPreservedBy(predecessor), /restore-would-weaken-write-evidence:run_evidence/u);
   } finally { await profile.close(); }
 });
+
+it("preserves the exact digest and a late parked write across text and numeric keyset pages", () => {
+  using db = authority();
+  const run = db.prepare("INSERT INTO runs VALUES (?,?,?)"), event = db.prepare("INSERT INTO timeline_events VALUES (?,NULL,?)");
+  for (let i = 0; i < 550; i++) {
+    run.run(String(i), "queued", JSON.stringify({ lifecycle: { state: "queued" } }));
+    event.run(i, "{}");
+  }
+  const writeIntentId = WRITE_ATTEMPT.writeIntentId;
+  run.run("z", "parked-write", JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId } }));
+  event.run(1000, JSON.stringify({ t: "transaction.fenced" }));
+  using proof = captureRestoreWriteFenceProof(read => read({
+    prepare(sql) {
+      if (/ FROM (?:runs|timeline_events)\b/u.test(sql)) assert.match(sql, / LIMIT (?:0|256)$/u);
+      return db.prepare(sql);
+    },
+  }));
+  assert.deepEqual(readUnresolvedRestoreWrites(db), [writeIntentId]);
+  assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  db.exec("DELETE FROM timeline_events WHERE cursor=1000");
+  assert.throws(() => proof.assertPreservedBy(db), /restore-would-weaken-write-evidence/u);
+});

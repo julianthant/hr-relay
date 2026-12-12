@@ -1,6 +1,19 @@
 {
   "modules": [
     {
+      "folder": "src/backend/app/registries",
+      "interfaces": ["src/backend/app/registries/test-target-registry.ts"],
+      "private": [
+        "src/backend/app/registries/test-target-schema.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "privateImporters": [
+        "src/backend/app/registries/test-target-registry.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/app/composition/dashboard",
       "interfaces": ["src/backend/app/composition/dashboard/compose.ts"],
       "private": ["src/backend/app/composition/dashboard/profile-account-routes.ts"],
@@ -498,6 +511,7 @@
       "private": ["src/backend/runs/projections/run-queue-projection/**"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
@@ -623,7 +637,10 @@
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
       ],
-      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -851,7 +868,8 @@
         "tests/backend/storage/sqlite/dashboard-read-host.admission.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.ordering.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.worker-protocol.integration.test.ts",
-        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts"
+        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts"
       ],
       "frozenImports": []
     },
@@ -863,6 +881,8 @@
         "src/backend/storage/sqlite/dashboard-read-host.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-warm.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "src/backend/storage/sqlite/dashboard-read-checkpoint-host.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts",
         "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
       ],
       "frozenImports": []
@@ -1600,7 +1620,11 @@
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
-      "private": ["src/backend/profiles/profile-runtime-logout.ts"],
+      "private": [
+        "src/backend/profiles/profile-runtime-drain.ts",
+        "src/backend/profiles/profile-runtime-logout.ts",
+        "src/backend/profiles/profile-runtime-storage.ts"
+      ],
       "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
       "frozenImports": []
     },
@@ -1679,9 +1703,14 @@
       "private": [
         "src/rules/separations/department-option.ts",
         "src/rules/separations/employment-selection.ts",
+        "src/rules/separations/employment-staging.ts",
         "src/rules/separations/identity-approval.ts",
+        "src/rules/separations/identity-comparisons.ts",
         "src/rules/separations/identity-evidence.ts",
         "src/rules/separations/job-summary-classification.ts",
+        "src/rules/separations/separation-comments.ts",
+        "src/rules/separations/separation-plan.ts",
+        "src/rules/separations/separation-reconciliation.ts",
         "src/rules/separations/separation-subject.ts",
         "src/rules/separations/termination-receipt.ts",
         "src/rules/separations/termination-type.ts",
@@ -1705,7 +1734,11 @@
     {
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
-      "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "private": [
+        "src/rules/spreadsheets/workbook-color.ts",
+        "src/rules/spreadsheets/workbook-input.ts",
+        "src/rules/spreadsheets/workbook-metadata.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1756,9 +1789,17 @@
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
+        "src/workflow-kit/workflow-authoring.ts",
+        "src/workflow-kit/workflow-compiler.ts",
         "src/workflow-kit/workflow-delegation.ts",
+        "src/workflow-kit/workflow-inputs.ts",
+        "src/workflow-kit/workflow-omissions.ts",
         "src/workflow-kit/workflow-projections.ts",
-        "src/workflow-kit/workflow-terminal.ts"
+        "src/workflow-kit/workflow-results.ts",
+        "src/workflow-kit/workflow-sources.ts",
+        "src/workflow-kit/workflow-start-rows.ts",
+        "src/workflow-kit/workflow-terminal.ts",
+        "src/workflow-kit/workflow-validation.ts"
       ],
       "frozenImports": []
     },

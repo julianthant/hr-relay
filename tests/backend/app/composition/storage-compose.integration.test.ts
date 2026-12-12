@@ -111,7 +111,7 @@ afterEach(_afterEachFixture0);
     assert.equal(renewed.execute(request, restored).state, "already-applied");
     assert.deepEqual(readFileSync(credentialPath), credentialBytes);
     assert.equal(requireSecret("sharepointOnboardingRosterUrl", createCredentialSecretSource(renewed.store)), "https://roster.example.test/synthetic-private-value");
-    const doctor = await composeStorageCommand_m0(rebuildRuntimeIsolation, ["doctor", "--json"], f.clock, f.repoRoot, renewed.admission, renewed.store);
+    const doctor = await composeStorageCommand_m0(rebuildRuntimeIsolation, ["doctor", "--json"], f.clock, { admission: renewed.admission, credentials: renewed.store });
     assert.equal(doctor.exitCode, 0, doctor.output);
     for (const marker of ["synthetic-private-value", "divergent-after-restore"]) {
       assert.equal(doctor.output.includes(marker), false); assert.equal(restore.output.includes(marker), false);
@@ -134,7 +134,7 @@ function openAuthority(input: z.input<typeof AuthorityDatabaseOptionsSchema>, cl
 }
 function composeStorageCommand(isolation: Parameters<typeof composeStorageCommand_m0>[0], args: readonly string[], clock = CLOCK, repoRoot: string) {
   const admission = admissions.get(repoRoot);
-  return admission === undefined ? syntheticComposeStorageCommand_m1(isolation, args, clock, repoRoot) : composeStorageCommand_m0(isolation, args, clock, repoRoot, admission, boundProfileCredentials(admission));
+  return admission === undefined ? syntheticComposeStorageCommand_m1(isolation, args, clock, repoRoot) : composeStorageCommand_m0(isolation, args, clock, { admission, credentials: boundProfileCredentials(admission) });
 }
 
 function backupFixture(p: Paths, clock = CLOCK) {
@@ -255,7 +255,7 @@ afterEach(_afterEachFixture0);
     const commit = { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } };
     const initial = openAuthority({ path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "retained-restore-owner" }, CLOCK);
     try {
-      seedAtomicWriteOwner(initial, commit, p.authorityPath, undefined, snapshot);
+      seedAtomicWriteOwner(initial, commit, p.authorityPath, { snapshot });
       const run = initial.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);
       if (run === undefined) throw new Error("missing owner");
       createTimelineEmitter({ repository: initial.authority.timelineEvents, clock: CLOCK }).emit(

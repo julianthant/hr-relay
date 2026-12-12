@@ -53,6 +53,12 @@ it.each([
     await act(async () => button().click()); assert.equal(button().disabled, true);
     await act(async () => download.reject(refusal));
     assert.equal(button().disabled, false); assert(host.textContent?.includes(expectedMessage)); assert.equal(click.mock.calls.length, 1);
+    download = Promise.withResolvers();
+    await act(async () => button().click());
+    assert.equal(host.textContent?.includes(expectedMessage), false);
+    await act(async () => download.resolve({ filename: "retry.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) }));
+    assert.deepEqual(downloads, ["canonical.csv", "retry.csv"]);
+    assert.equal(host.textContent?.includes(expectedMessage), false);
   } finally {
     await act(async () => root.unmount()); host.remove(); click.mockRestore(); vi.unstubAllGlobals(); vi.clearAllTimers(); vi.useRealTimers();
     if (createDescriptor) Object.defineProperty(URL, "createObjectURL", createDescriptor); else Reflect.deleteProperty(URL, "createObjectURL");

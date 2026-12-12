@@ -1,6 +1,4 @@
-import { mkdtempSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { benchDirectory } from "./profile-launch.js";
 import { parseArgs } from "node:util";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { CHECKPOINT_OPTIONS, checkpointCounts, checkpointMode } from "./dashboard-checkpoint-options.js";
@@ -24,7 +22,7 @@ if (values.help === true) process.stdout.write(`${usage}\n`);
 else {
   const mode = checkpointMode(positionals, values), { runs, warmReads } = checkpointCounts(values);
   const shape = values.tsx === true ? "tsx" : "bundle";
-  const output = values.output ?? mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-report-"));
+  const output = values.output ?? benchDirectory("relay-checkpoint-report-");
   process.env[RUNTIME_PROFILE_ENV] = mode.kind === "copy" ? mode.profile : "development";
   if (mode.kind !== "copy") delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
   const stop = new AbortController();

@@ -1,14 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Reporter, SerializedError, TestCase, TestModule, TestSuite } from "vitest/node";
+import { readReport, writeVitestReport, type ReportRow } from "./vitest-api.js";
 import { z } from "zod";
 import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
 
 const projects = ["unit", "integration", "architecture"];
 const vitest = "node_modules/vitest/vitest.mjs";
@@ -26,16 +26,6 @@ export const pcResultSchema = z.strictObject({
   ])),
 });
 type PcResult = z.infer<typeof pcResultSchema>;
-
-const reportSchema = z.strictObject({
-  testResults: z.array(z.discriminatedUnion("status", [
-    z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
-    z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
-  ])),
-  runErrors: z.array(z.string().min(1)),
-});
-const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
-type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
 export type PcHost = {
   readonly root: string;
@@ -60,7 +50,8 @@ function parsePcArgs(argv: readonly string[], manifest: string | undefined) {
 }
 
 export function selectPcFiles(listed: readonly string[], named?: readonly string[]): string[] {
-  const suite = [...new Set(listed)].filter(file => !hostFiles.has(file)).sort();
+  if (new Set(listed).size !== listed.length) throw new Error("Duplicate Vitest listing");
+  const suite = listed.filter(file => !hostFiles.has(file)).sort();
   if (!named) return suite;
   const unknown = named.filter(file => !suite.includes(file));
   if (unknown.length) throw new Error(`Not in the full suite: ${unknown.join(", ")}`);
@@ -79,104 +70,14 @@ export function pcFingerprint(error: string): string {
 
 function fileResult(path: string, row: ReportRow, temp: string, root: string): PcResult["files"][number] {
   if (row.status === "passed") return { path, status: "pass", error: null, fingerprint: null };
-  const error = stripVTControlCharacters(row.error).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
+  const error = maskTestDiagnostic(row.error, temp, root);
   return { path, status: "fail", error, fingerprint: pcFingerprint(error) };
 }
 
 function readResult(report: string, files: readonly string[], context: { sha: string; root: string; temp: string }): PcResult {
-  const { testResults, runErrors } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
-  if (runErrors.length) throw new Error(`Vitest ended with ${runErrors.length} error(s) outside any test file:\n${runErrors.join("\n")}`);
-  const selected = new Set(files);
-  const rows = new Map<string, ReportRow>();
-  for (const row of testResults) {
-    const path = relative(context.root, resolve(context.root, row.name.replaceAll("\\", "/"))).replaceAll("\\", "/");
-    if (!selected.has(path)) throw new Error(`Vitest reported an unselected file: ${path}`);
-    if (rows.has(path)) throw new Error(`Vitest reported a duplicate file: ${path}`);
-    rows.set(path, row);
-  }
-  const results = files.map(path => {
-    const row = rows.get(path);
-    if (!row) throw new Error(`Vitest reported no result for ${path}`);
-    return fileResult(path, row, context.temp, context.root);
-  });
+  const results = readReport(report, files, context.root).map((row, index) => fileResult(files[index], row, context.temp, context.root));
   const failed = results.filter(file => file.status === "fail").length;
   return pcResultSchema.parse({ sha: context.sha, counts: { files: results.length, passed: results.length - failed, failed }, files: results });
-}
-
-function firstError(errors: readonly SerializedError[]): string | undefined {
-  const error = errors.find(candidate => candidate.stack || candidate.message);
-  return error?.stack || error?.message;
-}
-
-function taskError(task: TestModule | TestSuite | TestCase): string | undefined {
-  if (task.type === "test") {
-    const result = task.result();
-    return result.state === "failed" ? firstError(result.errors) : undefined;
-  }
-  const ownError = firstError(task.errors());
-  if (ownError) return ownError;
-  for (const child of task.children) {
-    const error = taskError(child);
-    if (error) return error;
-  }
-  return undefined;
-}
-
-function reportRow(testModule: TestModule): ReportRow {
-  const name = testModule.moduleId;
-  if (testModule.state() !== "failed") return { name, status: "passed", error: null };
-  const error = taskError(testModule);
-  if (!error) throw new Error(`Vitest reported ${name} failed without an error`);
-  return { name, status: "failed", error };
-}
-
-function causeChain(error: SerializedError): SerializedError[] {
-  return error.cause ? [error, ...causeChain(error.cause)] : [error];
-}
-
-function erroredFiles(error: SerializedError): string[] {
-  const path = error["VITEST_TEST_PATH"];
-  if (typeof path === "string") return [path];
-  const crash = causeChain(error).map(link => crashedFiles.exec(link.message)?.[1]).find(files => files !== undefined);
-  return crash?.split(", ") ?? [];
-}
-
-function unhandledText(error: SerializedError): string {
-  return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
-}
-
-function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[]) {
-  const rows = new Map<string, ReportRow>();
-  const unfinished = new Map<string, string>();
-  for (const testModule of testModules) {
-    const state = testModule.state();
-    if (state === "passed" || state === "skipped" || state === "failed") rows.set(testModule.moduleId, reportRow(testModule));
-    else unfinished.set(testModule.moduleId, state);
-  }
-  const runErrors: string[] = [];
-  for (const error of unhandledErrors) {
-    const files = erroredFiles(error);
-    if (!files.length) runErrors.push(unhandledText(error));
-    for (const name of files) {
-      unfinished.delete(name);
-      if (rows.get(name)?.status !== "failed") rows.set(name, { name, status: "failed", error: unhandledText(error) });
-    }
-  }
-  for (const [name, state] of unfinished) runErrors.push(`Vitest did not finish ${name}: ${state}`);
-  return { testResults: [...rows.values()], runErrors };
-}
-
-async function writeVitestReport(args: readonly string[]) {
-  const [report, ...files] = args;
-  if (!report || files.length === 0) throw new Error("Vitest needs a report path and selected files");
-  const reporter: Reporter = {
-    onTestRunEnd(testModules, unhandledErrors, reason) {
-      if (reason === "interrupted") return;
-      writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors)));
-    },
-  };
-  const { startVitest } = await import("vitest/node");
-  await startVitest(files, { run: true, project: projects, maxWorkers: 3, passWithNoTests: false, reporters: ["verbose", reporter] });
 }
 
 function suiteEnvironment(host: PcHost, temp: string): NodeJS.ProcessEnv {
@@ -240,7 +141,7 @@ if (isDirectExecution(import.meta.url)) {
   const args = process.argv.slice(2);
   const resultFile = process.env.FLEET_RESULT_FILE;
   if (args[0] === "--vitest-report" && resultFile === undefined) {
-    await writeVitestReport(args.slice(1));
+    await writeVitestReport(args.slice(1), projects);
   } else {
     const root = resolve(fileURLToPath(import.meta.url), "../../..");
     process.exitCode = await runPc(args, {

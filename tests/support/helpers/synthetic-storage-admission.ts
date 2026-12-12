@@ -62,9 +62,11 @@ export class AuthorityBackupService extends RealAuthorityBackupService {
 export class OfflineAuthorityRestoreService extends RealOfflineAuthorityRestoreService {
   constructor(browserClosure: ProfileBrowserClosure, input: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[2],
     rebuild: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[3],
-    clock?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[4],
-    files?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[5],
-    credentials?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[6]) {
+    { clock, files, credentials }: {
+      clock?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[4];
+      files?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[5];
+      credentials?: ConstructorParameters<typeof RealOfflineAuthorityRestoreService>[6];
+    } = {}) {
     super(browserClosure, RuntimeAdmission.issue.syntheticFixture((input as { authorityPath: string }).authorityPath), input, rebuild, clock, files, credentials);
   }
 }
@@ -74,7 +76,7 @@ export async function verifyBackupManifestAtPath(path: string) {
 }
 
 export async function backupStoppedAuthority(browserClosure: ProfileBrowserClosure, stateRoot: string, clock: Parameters<typeof realBackupStoppedAuthority>[3],
-  processLockRoot: string, heldRestore?: Parameters<typeof realBackupStoppedAuthority>[5]) {
+  { processLockRoot, heldRestore }: { processLockRoot: string; heldRestore?: Parameters<typeof realBackupStoppedAuthority>[5] }) {
   const admission = syntheticStateRoot(stateRoot);
   return heldRestore === undefined
     ? withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot).then(closure => realBackupStoppedAuthority(closure, admission, stateRoot, clock, processLockRoot, operation, "schema-migration")))
@@ -107,7 +109,7 @@ export async function composeStorageCommand(isolation: Parameters<typeof realCom
   repoRoot: string = process.cwd()) {
   const { composeStorageCommand: realComposeStorageCommand } = await import("../../../src/backend/transports/cli/storage-command.js");
   const profile = findProfileFixtureInWorkspace(repoRoot);
-  return realComposeStorageCommand(isolation,args,clock,repoRoot,profile ?? syntheticStateRoot(resolve(repoRoot,isolation.stateRoot)));
+  return realComposeStorageCommand(isolation, args, clock, { admission: profile ?? syntheticStateRoot(resolve(repoRoot, isolation.stateRoot)) });
 }
 
 export function createCredentialStore(options: Omit<Parameters<typeof realCreateCredentialStore>[0],"admission">) {
