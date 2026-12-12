@@ -1690,9 +1690,14 @@
       "private": [
         "src/rules/separations/department-option.ts",
         "src/rules/separations/employment-selection.ts",
+        "src/rules/separations/employment-staging.ts",
         "src/rules/separations/identity-approval.ts",
+        "src/rules/separations/identity-comparisons.ts",
         "src/rules/separations/identity-evidence.ts",
         "src/rules/separations/job-summary-classification.ts",
+        "src/rules/separations/separation-comments.ts",
+        "src/rules/separations/separation-plan.ts",
+        "src/rules/separations/separation-reconciliation.ts",
         "src/rules/separations/separation-subject.ts",
         "src/rules/separations/termination-receipt.ts",
         "src/rules/separations/termination-type.ts",
@@ -1716,7 +1721,11 @@
     {
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
-      "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "private": [
+        "src/rules/spreadsheets/workbook-color.ts",
+        "src/rules/spreadsheets/workbook-input.ts",
+        "src/rules/spreadsheets/workbook-metadata.ts"
+      ],
       "frozenImports": []
     },
     {

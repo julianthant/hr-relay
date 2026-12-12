@@ -1,5 +1,5 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
-import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type WriteIntentRecord } from "./write-safety.js";
+import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
 import { CommandAuditRecordSchema } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
@@ -14,19 +14,23 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
     || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")
     || attempt.outcome.state !== "parked") throw new Error("parked-write-recheck-authentication-missing");
   const request = intent.recheck;
-  if (canonicalJsonStringify(audit.writeResolution) !== canonicalJsonStringify(intent)
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-    || command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || request.commandId !== command.commandId || request.auditId !== audit.auditId
-    || request.requestedAt !== audit.completedAt || intent.updatedAt !== request.requestedAt
-    || request.expectedRunVersion !== command.target.expectedVersion
-    || request.transactionId !== (command.type === "recheck-write" ? command.payload.transactionId : undefined)
-    || command.target.runId !== intent.runId || command.target.writeIntentId !== intent.writeIntentId
-    || command.target.intentGeneration !== intent.generation || command.target.writeAttemptId !== intent.currentAttemptId
-    || command.target.bindingProofDigest !== intent.bindingProofDigest || command.payload.occurrenceKeyDigest !== intent.idempotencyKeyDigest
-    || attempt.writeAttemptId !== intent.currentAttemptId || attempt.writeIntentId !== intent.writeIntentId
-    || attempt.generation !== intent.generation || attempt.runId !== intent.runId || attempt.runAttempt !== intent.runAttempt
-    || attempt.bindingProofDigest !== intent.bindingProofDigest || attempt.fencedAt !== intent.fencedAt
-    || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof)) throw new Error("parked-write-recheck-binding-mismatch");
+  const auditMismatch = () =>
+    canonicalJsonStringify(audit.writeResolution) !== canonicalJsonStringify(intent)
+      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+      || command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || request.commandId !== command.commandId || request.auditId !== audit.auditId
+      || request.requestedAt !== audit.completedAt || intent.updatedAt !== request.requestedAt
+      || request.expectedRunVersion !== command.target.expectedVersion
+      || request.transactionId !== (command.type === "recheck-write" ? command.payload.transactionId : undefined);
+  const targetMismatch = () =>
+    command.target.runId !== intent.runId || command.target.writeIntentId !== intent.writeIntentId
+      || command.target.intentGeneration !== intent.generation || command.target.writeAttemptId !== intent.currentAttemptId
+      || command.target.bindingProofDigest !== intent.bindingProofDigest || command.payload.occurrenceKeyDigest !== intent.idempotencyKeyDigest;
+  const attemptMismatch = () =>
+    attempt.writeAttemptId !== intent.currentAttemptId || attempt.writeIntentId !== intent.writeIntentId
+      || attempt.generation !== intent.generation || attempt.runId !== intent.runId || attempt.runAttempt !== intent.runAttempt
+      || attempt.bindingProofDigest !== intent.bindingProofDigest || attempt.fencedAt !== intent.fencedAt
+      || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof);
+  if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new Error("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
 }
@@ -57,45 +61,61 @@ export function authenticateParkedWriteResolution(intentInput: unknown, attemptI
     || attempt.outcome.state !== "parked" || command.family !== "run"
     || (command.type !== "recheck-write" && command.type !== "resolve-write-absent")) throw new Error("parked-write-resolution-authentication-missing");
   const binding = intent.resolution;
-  if (audit.writeResolution?.status === "parked") {
-    const requested = authenticateParkedWriteRecheck(audit.writeResolution, attempt, command, audit).intent;
-    if (requested.recheck === undefined) throw new Error("parked-write-recheck-authentication-missing");
-    if (binding.commandId !== requested.recheck.commandId
-      || binding.auditId !== requested.recheck.auditId || binding.expectedRunVersion !== requested.recheck.expectedRunVersion
-      || Date.parse(binding.resolvedAt) < Date.parse(requested.recheck.requestedAt)) throw new Error("parked-write-recheck-settlement-mismatch");
-    const { parkedCode: _code, message: _message, authorityReason: _reason, recheck: _recheck, ...base } = requested;
-    if (intent.status === "retryable" && (command.type !== "resolve-write-absent"
-      || intent.settlement.state !== "operator-confirmed-absent" || intent.settlement.operator !== command.requestedBy
-      || intent.settlement.writeIntentId !== intent.writeIntentId || intent.settlement.generation !== intent.generation
-      || intent.settlement.confirmedAt !== binding.resolvedAt || intent.settlement.evidence === undefined
-      || !isFreshParkedWriteAbsence(requested, intent.settlement.evidence, binding.resolvedAt))) {
-      throw new Error("parked-write-resolution-absence-proof-mismatch");
-    }
-    const expected = { ...base, version: requested.version + 1, updatedAt: binding.resolvedAt, resolution: binding,
-      ...(intent.status === "committed"
-        ? { status: "committed", completionProof: intent.completionProof, confirmedAt: binding.resolvedAt }
-        : { status: "retryable", settlement: intent.settlement, resolvedAt: binding.resolvedAt }) };
-    if (canonicalJsonStringify(intent) !== canonicalJsonStringify(expected)) throw new Error("parked-write-recheck-settlement-mismatch");
-  } else {
+  const verifyAcknowledgement = () => {
     if (command.type !== "resolve-write-absent" || canonicalJsonStringify(audit.writeResolution) !== canonicalJsonStringify(intent)) throw new Error("parked-write-resolution-audit-acknowledgement-mismatch");
-    if (binding.commandId !== command.commandId || binding.auditId !== audit.auditId
-      || command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || audit.completedAt !== binding.resolvedAt
-      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
-      || command.target.runId !== binding.runId || command.target.expectedVersion !== binding.expectedRunVersion
-      || command.target.writeIntentId !== binding.writeIntentId || command.target.intentGeneration !== binding.generation
-      || command.target.writeAttemptId !== binding.writeAttemptId || command.target.bindingProofDigest !== binding.bindingProofDigest
-      || command.payload.occurrenceKeyDigest !== binding.idempotencyKeyDigest
-      || attempt.writeAttemptId !== binding.writeAttemptId || attempt.writeIntentId !== binding.writeIntentId
-      || attempt.generation !== binding.generation || attempt.bindingProofDigest !== binding.bindingProofDigest
-      || attempt.runId !== binding.runId || attempt.runAttempt !== binding.runAttempt
-      || attempt.fencedAt !== intent.fencedAt || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof)
-      || intent.updatedAt !== binding.resolvedAt) throw new Error("parked-write-resolution-binding-mismatch");
+    const auditMismatch = () =>
+      binding.commandId !== command.commandId || binding.auditId !== audit.auditId
+        || command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || audit.completedAt !== binding.resolvedAt
+        || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+        || command.target.runId !== binding.runId || command.target.expectedVersion !== binding.expectedRunVersion
+        || command.target.writeIntentId !== binding.writeIntentId || command.target.intentGeneration !== binding.generation
+        || command.target.writeAttemptId !== binding.writeAttemptId || command.target.bindingProofDigest !== binding.bindingProofDigest
+        || command.payload.occurrenceKeyDigest !== binding.idempotencyKeyDigest;
+    const attemptMismatch = () =>
+      attempt.writeAttemptId !== binding.writeAttemptId || attempt.writeIntentId !== binding.writeIntentId
+        || attempt.generation !== binding.generation || attempt.bindingProofDigest !== binding.bindingProofDigest
+        || attempt.runId !== binding.runId || attempt.runAttempt !== binding.runAttempt
+        || attempt.fencedAt !== intent.fencedAt || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof)
+        || intent.updatedAt !== binding.resolvedAt;
+    if (auditMismatch() || attemptMismatch()) throw new Error("parked-write-resolution-binding-mismatch");
     authenticateResult(audit, binding.runId, binding.commandId, binding.expectedRunVersion);
     if (intent.status !== "retryable" || binding.decision !== "absent" || intent.settlement.state !== "operator-confirmed-absent"
       || intent.resolvedAt !== binding.resolvedAt || intent.settlement.operator !== command.requestedBy
       || intent.settlement.confirmedAt !== binding.resolvedAt) throw new Error("parked-write-resolution-absence-proof-mismatch");
+  };
+  if (audit.writeResolution?.status === "parked") {
+    verifyRecheck({ intent, binding, command }, authenticateParkedWriteRecheck(audit.writeResolution, attempt, command, audit).intent);
+  } else {
+    verifyAcknowledgement();
   }
   return { intent, attempt, command, audit };
+}
+
+function verifyRecheck(
+  { intent, binding, command }: Pick<ReturnType<typeof authenticateParkedWriteResolution>, "intent" | "command"> & {
+    binding: ParkedWriteResolutionBinding;
+  },
+  requested: Extract<WriteIntentRecord, { status: "parked" }>,
+): void {
+  if (requested.recheck === undefined) throw new Error("parked-write-recheck-authentication-missing");
+  if (binding.commandId !== requested.recheck.commandId
+    || binding.auditId !== requested.recheck.auditId || binding.expectedRunVersion !== requested.recheck.expectedRunVersion
+    || Date.parse(binding.resolvedAt) < Date.parse(requested.recheck.requestedAt)) throw new Error("parked-write-recheck-settlement-mismatch");
+  const { parkedCode: _code, message: _message, authorityReason: _reason, recheck: _recheck, ...base } = requested;
+  const absenceMismatch = () =>
+    intent.status === "retryable" && (command.type !== "resolve-write-absent"
+    || intent.settlement.state !== "operator-confirmed-absent" || intent.settlement.operator !== command.requestedBy
+    || intent.settlement.writeIntentId !== intent.writeIntentId || intent.settlement.generation !== intent.generation
+    || intent.settlement.confirmedAt !== binding.resolvedAt || intent.settlement.evidence === undefined
+    || !isFreshParkedWriteAbsence(requested, intent.settlement.evidence, binding.resolvedAt));
+  if (absenceMismatch()) {
+    throw new Error("parked-write-resolution-absence-proof-mismatch");
+  }
+  const expected = { ...base, version: requested.version + 1, updatedAt: binding.resolvedAt, resolution: binding,
+    ...(intent.status === "committed"
+      ? { status: "committed", completionProof: intent.completionProof, confirmedAt: binding.resolvedAt }
+      : { status: "retryable", settlement: intent.settlement, resolvedAt: binding.resolvedAt }) };
+  if (canonicalJsonStringify(intent) !== canonicalJsonStringify(expected)) throw new Error("parked-write-recheck-settlement-mismatch");
 }
 
 export function authenticateAuditedParkedWriteResolution(attempt: unknown, command: unknown, auditInput: unknown) {
