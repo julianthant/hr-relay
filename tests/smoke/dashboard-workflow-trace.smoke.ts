@@ -46,7 +46,7 @@ test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Fo
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
 
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -144,7 +144,7 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { script: PERSON_LOOKUP_SCRIPT });
   failures.allow(new RegExp(String.raw`^(?:http 500: GET |console: Failed to load resource: the server responded with a status of 500 \(Internal Server Error\) )http://127\.0\.0\.1:\d+/api/v1/runs/${runId}/logs$`, "u"),
     "The seeded Person Lookup run's logs cannot resolve a data origin for its UCPath search, so the panel's Logs read fails; Rerun does not need it.");
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
@@ -233,7 +233,7 @@ test("Work-Study: Cancel on a run parked at its gate ends it as Cancelled and wr
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);

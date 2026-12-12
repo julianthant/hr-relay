@@ -15,7 +15,7 @@ export async function lookupPerson({ dashboard, seeded, page, failures }: TraceF
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Person Lookup");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", undefined, PERSON_LOOKUP_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { script: PERSON_LOOKUP_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   const run = await seeded.scripted.drive(runId);
@@ -42,7 +42,7 @@ export async function downloadDocuments({ dashboard, seeded, page, failures }: T
   const status = async (runId: string) => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status;
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000001"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -61,7 +61,7 @@ export async function failDownload({ dashboard, seeded, page, failures }: TraceF
   const request = seededRequestOver(seeded.baseUrl);
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const roster = seeded.scripted.rosterReference([[crmDocEmail("10000002"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", roster, CRM_DOC_DOWNLOAD_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
   await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
   await dashboard.expectRunOpen(runId);
   const run = await seeded.scripted.drive(runId);
@@ -76,7 +76,7 @@ async function startEmergencyContact(seeded: SeededServer, failures: TraceFixtur
   const request = seededRequestOver(seeded.baseUrl);
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   const submission = await seeded.scripted.submission(EMERGENCY_CONTACT_SCRIPT, people);
-  const runId = await startScriptedRun(request, SEEDED_NOW, people, seeded.scripted.ocrRosterReference(), EMERGENCY_CONTACT_SCRIPT, submission);
+  const runId = await startScriptedRun(request, SEEDED_NOW, people, { reference: seeded.scripted.ocrRosterReference(), script: EMERGENCY_CONTACT_SCRIPT, submission });
   return { request, runId };
 }
 
@@ -152,7 +152,7 @@ export async function parkContactSave({ dashboard, seeded, page, failures }: Tra
 
 async function startI9ToReview(seeded: SeededServer, request: ReturnType<typeof seededRequestOver>, subject = "10000001,10000002"): Promise<string> {
   const submission = await seeded.scripted.submission(I9_CHECK_START_SCRIPT, subject);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "", seeded.scripted.i9Reference(), I9_CHECK_START_SCRIPT, submission);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "", { reference: seeded.scripted.i9Reference(), script: I9_CHECK_START_SCRIPT, submission });
   for (const _review of subject.split(",")) {
     const parked = await seeded.scripted.drive(runId);
     expect(parked.position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });

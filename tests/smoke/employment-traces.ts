@@ -21,7 +21,7 @@ export async function completeSeparation({ dashboard, seeded, page, failures }: 
   failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
   await dashboard.open();
   await dashboard.openWorkflow("Separations");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "4501", undefined, SEPARATIONS_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, "4501", { script: SEPARATIONS_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   await dashboard.openRun(runId);
@@ -52,13 +52,13 @@ const onboardingStarted = async ({ dashboard, seeded, page, failures }: TraceFix
   await dashboard.open();
   await dashboard.openWorkflow("Onboarding");
   const roster = seeded.scripted.onboardingRosterReference([[ONBOARDING_EMAIL, "Fixture Hire"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, ONBOARDING_EMAIL, roster, ONBOARDING_SCRIPT);
+  const runId = await startScriptedRun(request, SEEDED_NOW, ONBOARDING_EMAIL, { reference: roster, script: ONBOARDING_SCRIPT });
   const row = page.locator(`[data-demo-row-id="${runId}"]`);
   await expect(row).toBeVisible();
   return { request, runId, row };
 };
 const approveHire = (request: ReturnType<typeof seededRequestOver>, runId: string) =>
-  answerScriptedGate(request, SEEDED_NOW, runId, ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema, { decision: "new-hire", ruledOut: [] });
+  answerScriptedGate(request, SEEDED_NOW, runId, { gateId: ONBOARDING_WRITE_REVIEW_GATE, schema: OnboardingWriteApprovalSchema, value: { decision: "new-hire", ruledOut: [] } });
 
 export async function submitHire({ dashboard, seeded, page, failures }: TraceFixtures) {
   const { request, runId, row } = await onboardingStarted({ dashboard, seeded, page, failures });
@@ -98,7 +98,7 @@ export function failSeparation(step: string, writesBefore: number) {
     failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
     await dashboard.open();
     await dashboard.openWorkflow("Separations");
-    const runId = await startScriptedRun(request, SEEDED_NOW, "4502", undefined, SEPARATIONS_SCRIPT);
+    const runId = await startScriptedRun(request, SEEDED_NOW, "4502", { script: SEPARATIONS_SCRIPT });
     const row = page.locator(`[data-demo-row-id="${runId}"]`);
     await expect(row).toBeVisible();
     const run = await seeded.scripted.drive(runId);
