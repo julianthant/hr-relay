@@ -36,7 +36,9 @@ const crmDates = ReadOnboardingDatesOutputSchema.parse({ emplId: candidate.emplI
 const crm = createDeterministicCrmOnboardingDriver({ record: crmRecord, dates: crmDates, discovery: [{ recordId: "ONB-40213", recordUrl: "https://example.invalid/record", emplId: candidate.emplId, name: candidate.name, department: candidate.department, firstDayOfService: "07/15/2026", dateSigned: "06/25/2026" }] });
 const commonCtx = { captureScreenshot: async () => {}, signal: new AbortController().signal, log: { debug: () => undefined, info: () => undefined, warn: () => undefined }, fail: (_code: string, message: string): never => { throw new Error(message); } };
 
-function collector(nodeId: string, taskId: string, checkpoints: readonly RunCheckpointRecord[], skippedTasks: readonly string[] = [], runId = RUN_ID) {
+function collector(nodeId: string, taskId: string, checkpoints: readonly RunCheckpointRecord[],
+  { skippedTasks = [], runId = RUN_ID }: { skippedTasks?: readonly string[]; runId?: string } = {},
+) {
   return createTaskProvenanceCollector({ descriptor: personLookupDescriptor, canonicalInput: input,
     observationSpanPath: `pl-180000-aaaa/${nodeId}#2.3`,
     execution: { runId, traceId: "pl-180000-aaaa", attempt: 1, workflowId: personLookupDescriptor.id, nodeId, taskId },
@@ -54,20 +56,20 @@ async function readChain() {
   const searched = await searchPersonOrgTask.impl.run({ input: { kind: "by-eid", emplId: candidate.emplId }, ctx: { ...commonCtx, recordData: searchCollector.recordData, driver: createDeterministicUcpathPersonOrgDriver(person) } });
   const searchEvidence = searchCollector.finalizeRead(searched);
   const searchCheckpoint = checkpoint("searching", SearchPersonOrg.output, searched, searchEvidence);
-  const initialCollector = collector("search-identity", ReadResolvedIdentity.id, [searchCheckpoint], ["matching"]);
+  const initialCollector = collector("search-identity", ReadResolvedIdentity.id, [searchCheckpoint], { skippedTasks: ["matching"] });
   const initial = await readResolvedIdentityTask.impl.run({ input: { input, person: SearchPersonOrg.output.parse(searched) }, ctx: { ...commonCtx, recordData: initialCollector.recordData } });
   const initialCheckpoint = checkpoint("search-identity", ReadResolvedIdentity.output, initial, initialCollector.finalizeRead(initial));
-  const discoveryCollector = collector("cross-verify", CrmSearchOnboardingRecords.id, [initialCheckpoint, searchCheckpoint], ["matching"]);
+  const discoveryCollector = collector("cross-verify", CrmSearchOnboardingRecords.id, [initialCheckpoint, searchCheckpoint], { skippedTasks: ["matching"] });
   const discovery = await searchOnboardingRecordsTask.impl.run({ input: { eid: candidate.emplId, name: candidate.name }, ctx: { ...commonCtx, recordData: discoveryCollector.recordData, driver: crm } });
   const discoveryCheckpoint = checkpoint("cross-verify", CrmSearchOnboardingRecords.output, discovery, discoveryCollector.finalizeRead(discovery));
-  const identityCollector = collector("crm-identity", ReadResolvedIdentity.id, [initialCheckpoint, discoveryCheckpoint, searchCheckpoint], ["matching"]);
+  const identityCollector = collector("crm-identity", ReadResolvedIdentity.id, [initialCheckpoint, discoveryCheckpoint, searchCheckpoint], { skippedTasks: ["matching"] });
   const identity = await readResolvedIdentityTask.impl.run({ input: { input, person: SearchPersonOrg.output.parse(searched), crm: CrmSearchOnboardingRecords.output.parse(discovery) }, ctx: { ...commonCtx, recordData: identityCollector.recordData } });
   const identityCheckpoint = checkpoint("crm-identity", ReadResolvedIdentity.output, identity, identityCollector.finalizeRead(identity));
   const recordCollector = collector("crm-selected-record", CrmVerifyOnboardingRecord.id, [identityCheckpoint]);
   const record = await verifyOnboardingRecordTask.impl.run({ input: CrmVerifyOnboardingRecord.input.parse(identity.crmRecord), ctx: { ...commonCtx, recordData: recordCollector.recordData, driver: crm } });
   const recordEvidence = recordCollector.finalizeRead(record);
   const recordCheckpoint = checkpoint("crm-selected-record", CrmVerifyOnboardingRecord.output, record, recordEvidence);
-  const activeCollector = collector("active-status", ReadActiveStatus.id, [initialCheckpoint, identityCheckpoint, recordCheckpoint], ["crm-only-recovery", "crm-results"]);
+  const activeCollector = collector("active-status", ReadActiveStatus.id, [initialCheckpoint, identityCheckpoint, recordCheckpoint], { skippedTasks: ["crm-only-recovery", "crm-results"] });
   const active = await readActiveStatusTask.impl.run({ input: { input, identity: ReadResolvedIdentity.output.parse(identity) }, ctx: { ...commonCtx, recordData: activeCollector.recordData } });
   const activeEvidence = activeCollector.finalizeRead(active);
   const activeCheckpoint = checkpoint("active-status", ReadActiveStatus.output, active, activeEvidence);
@@ -106,7 +108,7 @@ describe("Person Lookup task implementations", () => {
 
 it("refuses forged skipped task evidence before deriving facts", () => {
   for (const skippedTasks of [["searching", "matching"], ["matching", "matching"], ["unknown"], []]) {
-    assert.throws(() => collector("search-identity", ReadResolvedIdentity.id, [], skippedTasks));
+    assert.throws(() => collector("search-identity", ReadResolvedIdentity.id, [], { skippedTasks }));
   }
   assert.throws(() => createTaskProvenanceCollector({ descriptor: personLookupDescriptor, canonicalInput: input,
     execution: { runId: RUN_ID, traceId: "pl-180000-aaaa", attempt: 1, workflowId: personLookupDescriptor.id, nodeId: "search-identity", taskId: ReadResolvedIdentity.id },
@@ -145,7 +147,7 @@ it.each([true,false])("preserves retained original-run replay origins and refuse
   search.recordData([{direction:"read",field:"results",value:person.results},{direction:"read",field:"selection",value:person.selection,aliases:[{path:["selected"],source:{kind:"local",field:"results",path:[0]}}]}]);
   const cp=checkpoint("searching",SearchPersonOrg.output,person,search.finalizeRead(person));
   const replay=RunCheckpointRecordSchema.parse({...cp,runId:"bbbbbbbb-0001-4000-8000-000100000000",observationOrigins:retained?cp.observationOrigins:undefined});
-  const c=collector("search-identity",ReadResolvedIdentity.id,[replay],["matching"],String(replay.runId));
+  const c=collector("search-identity",ReadResolvedIdentity.id,[replay], { skippedTasks: ["matching"], runId: String(replay.runId) });
   if (!retained) {
     await assert.rejects(readResolvedIdentityTask.impl.run({input:{input,person},ctx:{...commonCtx,recordData:c.recordData}}),/observation alias source checkpoint searching origin unavailable/u);
     return;
