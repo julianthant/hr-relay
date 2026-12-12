@@ -1,0 +1,187 @@
+import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
+import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
+import { debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
+import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, markDashboardErrorReported } from "./errors.js";
+import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
+import type { BinaryResponse, DashboardTransportInput, FetchLike, JsonResponse } from "./transport.js";
+
+export interface TransportContext {
+  readonly input: DashboardTransportInput;
+  readonly baseUrl: string;
+  readonly baseOrigin: string;
+  readonly fetchImpl: FetchLike;
+}
+
+type BoundedRead = Readonly<{ method: string; code: ErrorCatalogCode; deadline: number; attempts: number }>;
+type FailureReport = Readonly<{ path: string; body: unknown; status?: number; method?: string | undefined; reason?: string }>;
+
+const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
+  "POST /api/v1/preflight/rerun": Object.freeze([429]),
+});
+
+const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
+  : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
+
+function profileWait(body: unknown): boolean {
+  const state = PublicProfileStateSchema.safeParse(body).data;
+  return state?.state === "refused" && PROFILE_WAIT_CODES.has(state.code);
+}
+
+export function observeProfileSession(path: string, status: number, body: unknown, notify: (() => void) | undefined): void {
+  if (status !== 401 || /^\/api\/v1\/profile\//u.test(path) || path === "/api/v1/debug/errors") return;
+  const parsed = PublicProfileStateSchema.safeParse(body);
+  if (parsed.success && parsed.data.state === "refused" && parsed.data.code === "PROFILE_SESSION_STALE") notify?.();
+}
+
+const isMutation = (init?: RequestInit): boolean =>
+  init?.method !== undefined && init.method.toUpperCase() !== "GET" && init.method.toUpperCase() !== "HEAD";
+
+const isTypedCommandResultStatus = (path: string, status: number): boolean =>
+  (path === "/api/v1/commands" && (status === 409 || status === 422))
+  || (path === "/api/v1/commands/bulk" && status === 422);
+
+function requestInit(context: TransportContext, accept: string, init: RequestInit | undefined): RequestInit {
+  return {
+    ...init,
+    headers: {
+      accept,
+      ...(init?.body === undefined ? {} : { "content-type": "application/json" }),
+      ...(isMutation(init) ? { origin: context.baseOrigin } : {}),
+      ...init?.headers,
+    },
+  };
+}
+
+async function sendUnbounded(context: TransportContext, path: string, init?: RequestInit): Promise<JsonResponse> {
+  const notify = context.input.captureProfileSessionStale?.();
+  let response: Response;
+  try {
+    response = await context.fetchImpl(`${context.baseUrl}${path}`, requestInit(context, "application/json", init));
+  } catch (error) {
+    throw networkError(`${init?.method ?? "GET"} ${path}`, error);
+  }
+  const body: unknown = await response.json().catch((error: unknown) => {
+    throw error instanceof SyntaxError ? httpError(response.status, { unparseable: String(error) }) : networkError(`${init?.method ?? "GET"} ${path}`, error);
+  });
+  observeProfileSession(path, response.status, body, notify);
+  return Object.freeze({ headers: response.headers, status: response.status, ok: response.ok, body });
+}
+
+function readCode(route: string, account: boolean, retry: boolean): ErrorCatalogCode | undefined {
+  if (account) return "CHATGPT_AUTH_UNAVAILABLE";
+  if (route === "/api/v1/preflight") return "PREFLIGHT_READ_UNAVAILABLE";
+  if (route === "/api/v1/settings/editable") return "SETTINGS_INITIAL_READ_UNAVAILABLE";
+  return route.startsWith("/api/v1/workbooks") || route === "/api/v1/explorer" || route.startsWith("/api/v1/reports/activity") || retry
+    ? "DASHBOARD_READ_FAILED" : undefined;
+}
+
+function readDeadline(accountStatus: boolean, accountCompletion: boolean): number {
+  if (accountCompletion) return CHATGPT_COMPLETION_READ_DEADLINE_MS;
+  return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
+}
+
+function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
+  const method = init?.method?.toUpperCase() ?? "GET";
+  if (method !== "GET") return undefined;
+  const route = path.split("?")[0] ?? "";
+  const accountStatus = route === "/api/v1/settings/chatgpt-account";
+  const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);
+  const code = readCode(route, accountStatus || accountCompletion, retry);
+  if (code === undefined || accountCompletion && init?.signal !== undefined) return undefined;
+  const retried = retry || route === "/api/v1/preflight" || route.startsWith("/api/v1/workbooks");
+  return { method, code, deadline: readDeadline(accountStatus, accountCompletion), attempts: retried ? BOUNDED_READ_ATTEMPTS : 1 };
+}
+
+function finalResponse(response: JsonResponse, last: boolean): boolean {
+  return last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
+}
+
+function finalFailure(error: unknown, last: boolean): boolean {
+  return last || !(error instanceof DashboardClientError && error.kind === "network");
+}
+
+async function readBounded(context: TransportContext, path: string, init: RequestInit | undefined, read: BoundedRead): Promise<JsonResponse> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await readWithDeadline(signal => sendUnbounded(context, path, { ...init, signal }), read.code, read.deadline, init?.signal ?? undefined);
+      if (finalResponse(response, attempt === read.attempts)) return response;
+    } catch (error) {
+      if (init?.signal?.aborted) throw networkError(`${read.method} ${path}`, init.signal.reason);
+      if (finalFailure(error, attempt === read.attempts)) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, BOUNDED_READ_RETRY_MS));
+  }
+}
+
+function sendWithDeadline(context: TransportContext, path: string, init: RequestInit | undefined, retry: boolean): Promise<JsonResponse> {
+  const read = boundedRead(path, init, retry);
+  return read === undefined ? sendUnbounded(context, path, init) : readBounded(context, path, init, read);
+}
+
+function superseded(status: number, body: unknown): boolean {
+  if (status !== 409) return false;
+  const parsed = WIRE_ERROR_BODY.safeParse(body);
+  return parsed.success && parsed.data.code === "READ_SUPERSEDED";
+}
+
+function reportFailure(context: TransportContext, { path, body, status = 200, method = "GET", reason }: FailureReport): void {
+  if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
+  if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
+  if (profileWait(body)) return;
+  const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
+  for (const failure of debugFailureOutcomes(body, status, readRoute)) context.input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
+}
+
+export async function send(context: TransportContext, path: string, init?: RequestInit, retry = false): Promise<JsonResponse> {
+  try {
+    const response = await sendWithDeadline(context, path, init, retry);
+    reportFailure(context, { path, body: response.body, status: response.ok ? response.status : Math.max(400, response.status), method: init?.method });
+    return response;
+  } catch (error) {
+    if (!init?.signal?.aborted) {
+      reportFailure(context, { path, body: { state: "error" }, status: 200, method: init?.method, reason: unansweredReason(error) });
+      markDashboardErrorReported(error);
+    }
+    throw error;
+  }
+}
+
+export async function requestJson(context: TransportContext, path: string, init?: RequestInit, options?: Readonly<{ retry?: boolean }>): Promise<unknown> {
+  const response = await send(context, path, init, options?.retry);
+  if (!response.ok && !isTypedCommandResultStatus(path, response.status)) {
+    const error = httpError(response.status, response.body);
+    markDashboardErrorReported(error);
+    throw error;
+  }
+  return response.body;
+}
+
+async function fetchBinary(context: TransportContext, path: string, init: RequestInit | undefined, notify: (() => void) | undefined): Promise<BinaryResponse> {
+  let response: Response;
+  try {
+    response = await context.fetchImpl(`${context.baseUrl}${path}`, requestInit(context, XLSX_ACCEPT, init));
+  } catch (error) {
+    throw networkError(`${init?.method ?? "GET"} ${path}`, error);
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch((error: unknown) => {
+      throw httpError(response.status, { unparseable: String(error) });
+    });
+    observeProfileSession(path, response.status, body, notify);
+    throw httpError(response.status, body);
+  }
+  return Object.freeze({ headers: response.headers, bytes: await response.arrayBuffer() });
+}
+
+export async function requestBinary(context: TransportContext, path: string, init?: RequestInit): Promise<BinaryResponse> {
+  const notify = context.input.captureProfileSessionStale?.();
+  try {
+    return await fetchBinary(context, path, init, notify);
+  } catch (error) {
+    const failure = error instanceof DashboardClientError ? error : networkError(`${init?.method ?? "GET"} ${path}`, error);
+    if (!init?.signal?.aborted) { reportFailure(context, { path, body: { state: "error", code: failure.code } }); markDashboardErrorReported(failure); }
+    throw failure;
+  }
+}
