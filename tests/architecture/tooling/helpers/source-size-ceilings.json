@@ -382,7 +382,6 @@
     "tests/support/helpers/kuali-finalization-fixtures.ts": 712,
     "tests/support/helpers/phase1f-executor-harness.ts": 401,
     "tests/support/helpers/separations-composition-fixtures.ts": 479,
-    "tests/support/processes/startup-upgrade-retention-cases.ts": 316,
     "tests/types/flow-graph.typecheck.ts": 597,
     "tests/workflow-kit/workflow-definition.test.ts": 575,
     "tests/workflow-kit/workflow.terminal-dependency-kinds.test.ts": 412,

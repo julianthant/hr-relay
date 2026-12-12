@@ -72,22 +72,22 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' }, onRetryLogs: () => undefined }));
+    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /These logs don&#x27;t match this run\./);
     assert.doesNotMatch(markup, /Couldn&#x27;t load logs/);
     assert.doesNotMatch(markup, /Retry/);
   });
 
-  it('keeps Retry for a failed read', () => {
+  it('leaves a retryable streamed read to the server', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: true, error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' }, onRetryLogs: () => undefined }));
+    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /Couldn&#x27;t load logs\./);
-    assert.match(markup, /Retry/);
+    assert.doesNotMatch(markup, /Retry/);
   });
 
-  it.each([true, false])('renders the served child retry in the log header with current availability (%s)', available => {
+  it.each([true, false])('renders the served child retry in the log body with current availability (%s)', available => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed lookup' }, availableSections: ['logs'], childRetry: { label: 'Retry' } },
@@ -95,8 +95,12 @@ describe('compact run headers', () => {
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'));
-    assert.match(header, /aria-label="Retry"/);
-    assert.equal(/disabled=""/.test(header), !available);
+    assert.doesNotMatch(header, /aria-label="Retry"/);
+    const body = document.createElement('div');
+    body.innerHTML = markup;
+    const retry = body.querySelector<HTMLButtonElement>('[aria-label="Run actions"] button[aria-label="Retry"]');
+    assert.ok(retry);
+    assert.equal(retry.disabled, !available);
   });
 
   it.each([true, false])('clicks the served child Retry only when it is enabled (%s)', available => {
@@ -142,7 +146,7 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
-  it.each([true, false])('renders one root batch Retry in its own header and uses its separate callback (%s)', available => {
+  it.each([true, false])('renders one root batch Retry in its own log body and uses its separate callback (%s)', available => {
     const run: MockRun = { id: 'batch-header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), status: 'failed', parent: null,
       session: { state: 'present', itemScope: 'session', sessionId: '00000000-0000-4000-8000-000000000902', origin: { kind: 'start-plan', startPlanId: '00000000-0000-4000-8000-000000000903', actorId: 'local-operator' },
@@ -155,7 +159,8 @@ describe('compact run headers', () => {
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
-      const buttons = host.querySelectorAll<HTMLButtonElement>('header button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
+      const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
+      assert.ok(buttons[0].closest('header') === null);
       assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
       assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }
