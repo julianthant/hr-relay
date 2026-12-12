@@ -104,7 +104,7 @@ function retain(session: Session, errors: readonly unknown[]): never {
 async function closeNative(session: Session, closeDeadline: number, nativeErrors: unknown[]) {
   const { clock, scheduler } = session.manager.options;
   if (session.context !== undefined && session.lifecycle !== undefined) {
-    try { await closeContextWithProof({ clock, scheduler, closeProofMs: Math.max(0, closeDeadline - clock.monotonicMs()) }, session.context, session.lifecycle, 'sharepoint', 'poisoned'); }
+    try { await closeContextWithProof({ clock, scheduler, closeProofMs: Math.max(0, closeDeadline - clock.monotonicMs()) }, session.context, session.lifecycle, { system: 'sharepoint', reason: 'poisoned' }); }
     catch (error) { nativeErrors.push(error); }
   } else if (session.nativeLaunch.state === 'launching' || session.nativeLaunch.state === 'rejected-uncertain' || session.nativeLaunch.state === 'opened')
     nativeErrors.push(new Error('command-native-launch-unproved'));
@@ -142,7 +142,7 @@ async function launchBrowser(session: Session) {
   const { manager: { admission, profileId, roots, launcher, options: { clock, scheduler } }, input, assertCurrent, directory, deadline, rootInput } = session;
   const { config } = input;
   assertFastDuoReady(config, input.duo); assertCurrent();
-  const fingerprint = browserSignInFingerprint(config, input.protectedSecrets, 'sharepoint', 'prod', input.duo);
+  const fingerprint = browserSignInFingerprint(config, input.protectedSecrets, { system: 'sharepoint', instance: 'prod', duo: input.duo });
   const known = roots.inventory().roots.find(row => join(admission.browserRegistry.captureBrowserRegistryContext().machineRoot, row.directory) === directory && row.profileId === profileId);
   if (known !== undefined) {
     assertCurrent();

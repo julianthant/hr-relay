@@ -239,7 +239,8 @@ export function observeContextLifecycle(context: BrowserContext): ContextLifecyc
 
 export async function closeContextWithProof(
   options: Readonly<{ clock: Clock; scheduler: BrowserDeadlineScheduler; closeProofMs: number }>,
-  context: BrowserContext, lifecycle: ContextLifecycle, ...[system, reason]: [system: string, reason: BrowserSessionCloseReason]
+  context: BrowserContext, lifecycle: ContextLifecycle,
+  { system, reason }: Readonly<{ system: string; reason: BrowserSessionCloseReason }>
 ): Promise<void> {
   const { clock, scheduler, closeProofMs } = options;
   const deadline = clock.monotonicMs() + closeProofMs;
@@ -313,7 +314,7 @@ export async function runNativeContextProbe(input: NativeBrowserProbeInput, reta
       if (!process.exited() || context && (!lifecycle?.closed() || context.pages().some(page => !page.isClosed()))) throw new Error("native-browser-stop-unproved");
     } else {
       if (!context || !lifecycle) throw new Error("native-browser-owner-unavailable");
-      await closeContextWithProof(input, context, lifecycle, "native profile probe", "profile-reset");
+      await closeContextWithProof(input, context, lifecycle, { system: "native profile probe", reason: "profile-reset" });
     }
     assertCurrent();
   };

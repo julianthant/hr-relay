@@ -232,7 +232,7 @@ export class SessionCustody {
     timer?.cancel();
     try {
       await closeContextWithProof({ clock: this.#options.clock, scheduler: this.#options.scheduler,
-        closeProofMs: Math.max(0, deadline - this.#options.clock.monotonicMs()) }, context, lifecycle, system, reason);
+        closeProofMs: Math.max(0, deadline - this.#options.clock.monotonicMs()) }, context, lifecycle, { system, reason });
     } catch (error) { errors.push(error); }
     if (errors.length > 0) {
       const failure = retainAuthoritySourceClosure(errors, { directory: { context, owned, launch } });

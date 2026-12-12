@@ -40,7 +40,8 @@ export interface DelegationAuthority {
 }
 
 export function resolveExecutableChildOutput(evidence: DelegationTerminalEvidence, schema: z.ZodType,
-  failures: Pick<AuthorityRepositories["failures"], "get">, ...[parentEdgeId, schemaReader]: [parentEdgeId: string | undefined, schemaReader?: EvidenceSchemaReader]) {
+  failures: Pick<AuthorityRepositories["failures"], "get">,
+  { parentEdgeId, schemaReader }: Readonly<{ parentEdgeId: string | undefined; schemaReader?: EvidenceSchemaReader }>) {
   const firstFailure = () => {
     for (const { run } of evidence.children) {
       if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed") continue;
@@ -237,7 +238,7 @@ function resolveBatch(authority: DelegationAuthority, batch: ChildRunBatchContex
     const member = admitted.entries[index];
     if (member?.state === "reused") {
       values[node.id] = resolveExecutableChildOutput(member.evidence, node.target.result, authority.authority.failures,
-        parent.envelope.parent?.edgeId, authority.runLifecycle?.evidenceSchemaHash).output;
+        { parentEdgeId: parent.envelope.parent?.edgeId, schemaReader: authority.runLifecycle?.evidenceSchemaHash }).output;
       continue;
     }
     if (member === undefined) throw new Error("delegation-admission-member-missing");
@@ -254,7 +255,7 @@ function resolveBatch(authority: DelegationAuthority, batch: ChildRunBatchContex
       parentRunId: parent.envelope.runId, edgeId: manifest.edgeId, invocationCommandId: authenticated.invocation.commandId,
       manifest, children: settled });
     values[node.id] = resolveExecutableChildOutput(evidence, node.target.result, authority.authority.failures,
-      parent.envelope.parent?.edgeId, authority.runLifecycle?.evidenceSchemaHash).output;
+      { parentEdgeId: parent.envelope.parent?.edgeId, schemaReader: authority.runLifecycle?.evidenceSchemaHash }).output;
   }
   if (admitted.state === "released") return pendingRelease(authority, batch, planned, { parent, admitted });
   return values;

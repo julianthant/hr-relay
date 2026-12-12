@@ -24,7 +24,7 @@ it("closes every sibling page and the context after one page refuses to close, t
   const lifecycle = observeContextLifecycle(context);
   await assert.rejects(
     closeContextWithProof({ clock: manualClock(new Date(0)), scheduler: { schedule: () => ({ cancel: () => undefined }) }, closeProofMs: 1_000 },
-      context, lifecycle, "fixture", "profile-reset"),
+      context, lifecycle, { system: "fixture", reason: "profile-reset" }),
     (error: unknown) => error === refusal,
   );
   assert.deepEqual(closed, ["second", "context"]);
@@ -46,7 +46,7 @@ it("attempts context close within the deadline when a sibling page stalls, and k
   let expire: (() => void) | undefined;
   const closing = closeContextWithProof({ clock: manualClock(new Date(0)),
     scheduler: { schedule: (_at: number, fire: () => void) => { expire = fire; return { cancel: () => undefined }; } }, closeProofMs: 1_000 },
-  context, observeContextLifecycle(context), "fixture", "profile-reset");
+  context, observeContextLifecycle(context), { system: "fixture", reason: "profile-reset" });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(contextCloseAttempted, true);
   expire?.();

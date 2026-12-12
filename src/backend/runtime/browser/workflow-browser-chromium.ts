@@ -52,7 +52,7 @@ class WorkflowChromium {
   }
 
   signIn(config: Config): string {
-    return browserSignInFingerprint(config, this.#options.secrets, "ucpath", "prod", this.#options.duo);
+    return browserSignInFingerprint(config, this.#options.secrets, { system: "ucpath", instance: "prod", duo: this.#options.duo });
   }
 
   async launch(mode: BrowserPresentationMode, config: Config, profile: BrowserHostProfile) {
@@ -182,7 +182,6 @@ function hostBrowser(options: Options, state: LaunchState, opened: OpenedChromiu
     async openTab(capture: (page: Page) => void) {
       const page = await context.newPage();
       capture(page);
-      // Chromium can leave Playwright waiting for a main-world context until the first committed navigation.
       await page.goto("about:blank", { timeout: config.timeouts.navigationMs });
       if (mode === "headed") await fitNativeWindow(page);
       else await page.setViewportSize({ width: config.display.screenWidth, height: config.display.screenHeight });
@@ -203,7 +202,7 @@ function chromiumCloser(options: Options, { custody, profileDirectory }: LaunchS
   const proveClosed = async (graceful?: true) => {
     if (!process.exited()) await process.stop(closeProofMs, graceful);
     if (context !== undefined && lifecycle?.closed() === false) {
-      await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, "workflow-host", "worker-stop");
+      await closeContextWithProof({ clock, scheduler, closeProofMs }, context, lifecycle, { system: "workflow-host", reason: "worker-stop" });
     }
     if (!process.exited() || context?.pages().some(page => !page.isClosed()) === true) throw new Error("Shared Chromium closure is unproved");
   };

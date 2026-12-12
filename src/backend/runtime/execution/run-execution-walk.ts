@@ -727,7 +727,7 @@ export async function walkRunPlan(
           let raw: unknown;
           if (sourceEvidence !== undefined) {
             const resolution = deps.authority.withAuthorityTransaction?.(repositories => resolveExecutableChildOutput(sourceEvidence, node.target.result,
-              repositories.failures, envelope.parent?.edgeId, deps.authority.runLifecycle?.evidenceSchemaHash));
+              repositories.failures, { parentEdgeId: envelope.parent?.edgeId, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
             if (resolution === undefined) throw new Error("delegation-outcome-authority-unavailable");
             raw = resolution.output;
           }

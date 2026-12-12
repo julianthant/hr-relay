@@ -148,7 +148,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       profileRoot: config.paths.browserProfileRoot,
       slotOrdinal: this.#options.slotOrdinal(workerId, system), system,
     }) : join(config.paths.browserProfileRoot, WORKFLOW_BROWSER_DIRECTORY);
-    const signInFingerprint = browserSignInFingerprint(config, this.#options.protectedSecrets, system, instance, this.#options.duo);
+    const signInFingerprint = browserSignInFingerprint(config, this.#options.protectedSecrets, { system, instance, duo: this.#options.duo });
     const profileIdentity = { workerId, system, instance, configFingerprint, signInFingerprint, browserMode, profileDirectory };
     const { profileRevision, resetRequired, ...admittedIdentity } = host === undefined
       ? BrowserProfileAdmissionSchema.parse(await this.#options.admitProfile(profileIdentity))
@@ -212,7 +212,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       system: input.system,
     });
     const instance = RuntimeInstanceSchema.parse(input.instance);
-    const identity = { ...input, instance, browserMode, profileDirectory, signInFingerprint: browserSignInFingerprint(config, this.#options.protectedSecrets, input.system, instance, this.#options.duo) };
+    const identity = { ...input, instance, browserMode, profileDirectory, signInFingerprint: browserSignInFingerprint(config, this.#options.protectedSecrets, { system: input.system, instance, duo: this.#options.duo }) };
     const { profileRevision: _revision, resetRequired: _reset, ...admitted } = BrowserProfileAdmissionSchema.parse(await this.#options.admitProfile(identity, "cleanup"));
     this.#options.assertCurrent(input.workerId);
     if (canonicalJsonStringify(admitted) !== canonicalJsonStringify(identity)) throw new ProfileCustodyUnavailableError();
@@ -281,7 +281,8 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
   }
 }
 
-export function browserSignInFingerprint(config: Config, secrets: ProtectedSecretSource, system: BrowserSystemId, ...[instance, duo]: [instance: RuntimeInstance, duo?: DuoSigningSource]): Fingerprint {
+export function browserSignInFingerprint(config: Config, secrets: ProtectedSecretSource,
+  { system, instance, duo }: Readonly<{ system: BrowserSystemId; instance: RuntimeInstance; duo?: DuoSigningSource }>): Fingerprint {
   const { entries } = readProtectedCredentials(secrets);
   const urls = system === "new-kronos" ? config.urls.newKronos : system === "old-kronos" ? config.urls.oldKronos : config.urls[system];
   return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ system, instance, urls,
