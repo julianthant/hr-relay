@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "path": "tests/backend/storage/maintenance/isolated-history-import.integration.test.ts",
+    "title": "loads every imported dashboard day with delegated runs and failed Lookup start evidence from a schema-%s archive",
+    "line": "history.authority.runs.listChildren(importedRoot.envelope.runId), source.resolve))).toBeDefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/2946#issuecomment-7651086037"
+  }
+]

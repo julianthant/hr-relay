@@ -202,7 +202,7 @@ it.each([
       for (const entry of identity) if (entry.state === 'resolved') runCheckpoints.insert(entry.checkpoint);
       runCheckpoints.insert(checkpoint);
       const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
-        { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
+        { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], { clock });
       const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
       const result = database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
         contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
