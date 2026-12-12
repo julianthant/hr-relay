@@ -193,12 +193,12 @@ it("rejects per-page failure and receipt prepares and accepts connection reuse a
     }
     auditStartupReads(fixture.profile.path, ids.length);
     const pages = [[], ids.slice(0, 1), ids.slice(1), []];
-    const repeated = reopenForAudit(fixture, true);
+    const repeated = reopenForAudit(fixture);
     try {
-      assert.throws(() => auditBatchReads(repeated, pages), /expected one prepare per connection, got failures=2 receipts=2/u);
+      assert.throws(() => auditBatchReads(repeated, pages, true), /expected one prepare per connection, got failures=2 receipts=2/u);
     } finally { repeated.close(); }
     auditBatchReads(fixture.database, pages);
-    const reopened = reopenForAudit(fixture, false);
+    const reopened = reopenForAudit(fixture);
     try { auditBatchReads(reopened, pages); }
     finally { reopened.close(); }
   } finally { await fixture.dispose(); }

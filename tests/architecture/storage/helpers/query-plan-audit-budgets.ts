@@ -2,24 +2,18 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import * as bindings from "../../../../src/backend/storage/sqlite/authority-database/repository-binding.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import * as records from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
-export function reopenForAudit(fixture: Awaited<ReturnType<typeof trustWorld>>, repeat: boolean) {
+export function reopenForAudit(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   const { admission, path } = fixture.profile;
-  const bind = bindings.bindAuthorityConnection;
-  const binding = vi.spyOn(bindings, "bindAuthorityConnection");
-  if (repeat) binding.mockImplementation((database, access) => bind(database, { ...access, reused: { prepare: sql => access.prepare(sql) } }));
-  try {
-    return AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "query-budget" },
-      fixture.world.clock, undefined, undefined, undefined, boundProfileCredentials(admission));
-  } finally { binding.mockRestore(); }
+  return AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "query-budget" },
+    fixture.world.clock, undefined, undefined, undefined, boundProfileCredentials(admission));
 }
 
-function observeReads(select: (sql: string) => string | undefined) {
+function observeReads(select: (sql: string) => string | undefined, repeat = false) {
   const reads: { name: string; executions: () => number; restore: () => void }[] = [];
   const decode = vi.spyOn(records, "nativeOrdinaryRecordFromRow");
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
@@ -28,10 +22,16 @@ function observeReads(select: (sql: string) => string | undefined) {
     const statement = prepare.call(this, sql);
     const name = select(sql);
     if (name !== undefined) {
-      const all = vi.spyOn(statement, "all");
+      const execute = statement.all.bind(statement);
+      let executions = 0;
+      const all = vi.spyOn(statement, "all").mockImplementation((...parameters) => {
+        if (repeat && executions > 0) return this.prepare(sql).all(...parameters);
+        executions++;
+        return execute(...parameters);
+      });
       const get = vi.spyOn(statement, "get");
       const iterate = vi.spyOn(statement, "iterate");
-      reads.push({ name, executions: () => all.mock.calls.length + get.mock.calls.length + iterate.mock.calls.length,
+      reads.push({ name, executions: () => executions + get.mock.calls.length + iterate.mock.calls.length,
         restore: () => { all.mockRestore(); get.mockRestore(); iterate.mockRestore(); } });
     }
     return statement;
@@ -69,13 +69,13 @@ function batchRead(sql: string) {
   return /\bFROM (run_failures|run_receipts)\b/iu.exec(sql)?.[1];
 }
 
-export function auditBatchReads(database: AuthorityDatabase, pages: readonly string[][]) {
+export function auditBatchReads(database: AuthorityDatabase, pages: readonly string[][], repeat = false) {
   const { failures, evidenceReceipts } = database.authority;
   const expected = pages.map(ids => ({
     failures: new Map(ids.map(id => [id, failures.listByRun(id)])),
     receipts: new Map(ids.map(id => [id, evidenceReceipts.findByRun(id)])),
   }));
-  const observed = observeReads(batchRead);
+  const observed = observeReads(batchRead, repeat);
   let queries = 0, decoded = 0;
   try {
     for (const [index, ids] of pages.entries()) {
