@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { z } from "zod";
 import { sanitizeDebugText } from "../../src/rules/redaction/redaction.js";
-import { systemClock } from "../../src/rules/time/clock.js";
+import { instrumentModelLaunch, notificationProbeChannel } from "./read-lanes-notification-probe.js";
 import { bindG4LogPush, createG4LogProbe } from "./read-lanes-log-push.js";
 import { withG4WorkerDiagnostics } from "./read-lanes-worker-diagnostics.js";
 import { serveCloneDashboard } from "./clone-dashboard.js";
@@ -37,31 +37,22 @@ function withG4Routes(lanes: readonly string[], logPush: boolean, target: string
     const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
     if (source.split(route).length !== 2) throw new Error("read-lanes-bench-route-seam-changed");
     const routed = lanes.length === 1 ? source : source.replace(route, `input.lanes ?? ${JSON.stringify(lanes)}`);
-    const notify = "else lane.held.push(request);";
-    const key = /key:\s*canonicalJsonStringify\(\{\s*lane:\s*lane\.name,\s*read:\s*registered\.id,\s*args:\s*parsed\s*\}\)/u;
-    if (routed.split(notify).length !== 2 || routed.split(key).length !== 2) {
-      throw new Error("read-lanes-g4-probe-seam-changed");
-    }
-    return { ...loaded, source: routed
-      .replace(notify, `${notify}\nif (registered.name === "notification-source-scan") ${probe}?.observe(request.settle.promise);`)
-      .replace(key, found => `${found} + (registered.name === "notification-source-scan" ? ${probe}?.scanKey() ?? "" : "")`) };
+    return { ...loaded, source: instrumentModelLaunch(routed) };
   } });
 }
 
 export async function serveG4(lanes: readonly string[], workspace: string, logPush: boolean, readHostUrl: string) {
   if (process.send === undefined) throw new Error("read-lanes-g4-ipc-required");
   const histogram = monitorEventLoopDelay({ resolution: 1 });
-  let scans: G4Probe["scans"] = [], scanFailures = 0, measuring = false, scanNumber = 0;
+  let scans: G4Probe["scans"] = [], scanFailures = 0, measuring = false;
   const { emit, result, ...logProbe } = createG4LogProbe(() => measuring && logPush);
-  Object.defineProperty(globalThis, g4Probe, { configurable: true, value: {
-    ...logProbe,
-    scanKey: () => measuring ? `:g4:${String(++scanNumber)}` : "",
-    observe(reply: Promise<{ cached: boolean }>) {
-      if (!measuring) return;
-      const start = systemClock.nowMs();
-      void reply.then(({ cached }) => scans.push({ start, end: systemClock.nowMs(), cached }), () => { scanFailures++; });
-    },
-  } });
+  Object.defineProperty(globalThis, g4Probe, { configurable: true, value: logProbe });
+  const events = notificationProbeChannel();
+  events.onmessage = ({ data }) => {
+    if (!measuring) return;
+    if (data === "failed") scanFailures++;
+    else scans.push(G4ProbeSchema.shape.scans.element.parse(data));
+  };
   const hook = withG4Routes(lanes, logPush, readHostUrl);
   process.on("message", (message: unknown) => {
     if (message === "g4-start") {
@@ -85,6 +76,7 @@ export async function serveG4(lanes: readonly string[], workspace: string, logPu
     throw error;
   } finally {
     histogram.disable();
+    events.close();
     hook.deregister();
     Reflect.deleteProperty(globalThis, g4Probe);
     if (process.connected) process.disconnect?.();

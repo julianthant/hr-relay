@@ -8,8 +8,6 @@ const navigation = new Map<string, () => Promise<unknown>>([
 ]);
 const activityModule = import.meta.resolve("./activity.js");
 navigation.set(activityModule, () => import("./activity.js"));
-navigation.set(import.meta.resolve("./notification-sources.js"), () => import("./notification-sources.js"));
-navigation.set(import.meta.resolve("./notification-wiring.js"), () => import("./notification-wiring.js"));
 navigation.set(import.meta.resolve("./queue.js"), () => import("./queue.js"));
 navigation.set(import.meta.resolve("./run-detail.js"), () => import("./run-detail.js"));
 navigation.set(import.meta.resolve("./settings.js"), () => import("./settings.js"));

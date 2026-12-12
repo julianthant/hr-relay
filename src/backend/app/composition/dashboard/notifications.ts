@@ -1,7 +1,8 @@
 import { GATE_PARK_WATCH_MS } from "./timeline.js";
 import { startStartupObservation } from "./startup-observation.js";
 import { createNotificationObserver } from "../../../runs/notifications/observation.js";
-import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources } from "./notification-sources.js";
+import { createModelNotificationSourceReader, readNotificationSources } from "./notification-sources.js";
+import { NOTIFICATION_SOURCE_TABLES } from "../../../runs/projections/read-model/notification-view.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { createNotificationHealthObserver, readNotificationHealth } from "./notification-health.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -42,14 +43,16 @@ export function readGateParks(database: AuthorityDatabase, reader: TrustRunReade
 }
 
 export function createTrustNotifications(input: { admission?: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; ids: IdFactory;
-  reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "read">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] }) {
+  reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "model">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] }) {
   const { database, clock, ids, stateRoot, sampleLogWriterState } = input;
   const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: input.reader, actorId: LOCAL_OPERATOR_ACTOR_ID });
   const stopping = new AbortController(), signal = stopping.signal;
   const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
     read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
-  const read = input.readLanes === undefined ? () => readNotificationSources(database) : createLaneNotificationSourceReader(input.readLanes, signal);
+  const model = input.readLanes?.model;
+  if (input.readLanes !== undefined && model === undefined) throw new Error("notification-model-missing");
+  const read = model === undefined ? () => readNotificationSources(database) : createModelNotificationSourceReader(model, signal);
   const observation = createNotificationObserver({ inbox, read,
     health: async () => {
       if (observeHealth === undefined) return;

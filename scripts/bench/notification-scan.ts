@@ -15,10 +15,7 @@ import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-proj
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
-const SCAN_LIMIT_MS = 100;
-const BARRIER_TIMEOUT_MS = 10_000;
-const SCAN_STATE = 0;
-const SCAN_PAUSE_US = 1;
+const SCAN_LIMIT_MS = 10;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 const entry = process.argv[1];
 const cli = isMainThread && entry !== undefined && pathToFileURL(entry).href === import.meta.url
@@ -27,7 +24,7 @@ const profile = cli === undefined ? undefined
   : cli.values.seeded === true ? seededProfile(cli.positionals, cli.values) : z.tuple([CopyProfileSchema]).parse(cli.positionals)[0];
 if (profile !== undefined) process.env[RUNTIME_PROFILE_ENV] = profile;
 
-const [{ notificationSourceScan }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
+const [{ openNotifications }, { listCanonicalRuns }, { createTrustRunReader }, { createDashboardReadHost, defineLaneRead }, { runReadLaneWorker }] = await Promise.all([
   import("../../src/backend/app/composition/dashboard/notification-sources.js"),
   import("../../src/backend/runs/queries/canonical-runs.js"),
   import("../../src/backend/runs/trust/canonical-reader.js"),
@@ -41,42 +38,6 @@ export const notificationScanClick = defineLaneRead(import.meta.url, "notificati
     return createTrustRunReader(native).read(runId).state;
   },
 });
-
-export const heldNotificationSourceScan = defineLaneRead(import.meta.url, "held-notification-source-scan", {
-  ...notificationSourceScan,
-  processFacts: true,
-  *chunks(context, args) {
-    const barrier = z.instanceof(SharedArrayBuffer).parse(context.processFacts);
-    const gate = new Int32Array(barrier);
-    const started = systemClock.monotonicMs();
-    if (Atomics.compareExchange(gate, SCAN_STATE, 0, 1) === 0) {
-      Atomics.notify(gate, SCAN_STATE);
-      if (Atomics.wait(gate, SCAN_STATE, 1, BARRIER_TIMEOUT_MS) === "timed-out") {
-        throw new Error("notification-scan-bench-barrier-not-released");
-      }
-      Atomics.store(gate, SCAN_PAUSE_US, Math.floor((systemClock.monotonicMs() - started) * 1000));
-      yield;
-    }
-    return yield* notificationSourceScan.chunks(context, args);
-  },
-});
-
-export function notificationScanBarrier() {
-  const gate = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
-  return {
-    options: { processFacts: { revision: 0, facts: gate.buffer } },
-    async waitForStart() {
-      const wait = Atomics.waitAsync(gate, SCAN_STATE, 0, BARRIER_TIMEOUT_MS);
-      if (wait.async) await wait.value;
-      if (Atomics.load(gate, SCAN_STATE) !== 1) throw new Error("notification-scan-bench-barrier-not-started");
-    },
-    release() {
-      Atomics.store(gate, SCAN_STATE, 2);
-      Atomics.notify(gate, SCAN_STATE);
-    },
-    pausedMs: () => Atomics.load(gate, SCAN_PAUSE_US) / 1000,
-  };
-}
 
 export const NOTIFICATION_SCAN_BENCH_ENTRY = new URL(import.meta.url);
 runReadLaneWorker(new Map<string, () => Promise<unknown>>([
@@ -107,34 +68,30 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
   if (target === undefined) throw new Error("notification-scan-bench-native-runs-required");
   const samples = [];
   for (let sample = 0; sample < runs; sample++) {
-    const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
-    const barrier = notificationScanBarrier();
+    const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation", "model"], entry: NOTIFICATION_SCAN_BENCH_ENTRY });
     try {
       await lanes.ready;
+      const model = lanes.model;
+      if (model === undefined) throw new Error("notification-scan-bench-model-required");
       const startupMs = await readDashboardStartup(lanes);
-      const order: string[] = [];
+      await model.whenAt(database.changes.capturedChangeKey().changeLogSeq, AbortSignal.timeout(120_000));
+      const first = model.body("notifications");
+      if (first === undefined) throw new Error("notification-scan-bench-model-not-ready");
       const started = systemClock.monotonicMs();
-      const scan = lanes.read(heldNotificationSourceScan, {}, barrier.options).then(reply => {
-        order.push("scan");
-        if (reply.cached) throw new Error("notification-scan-bench-cached-first-scan");
-        return { scanMs: systemClock.monotonicMs() - started - barrier.pausedMs(), body: reply.body };
-      });
-      await Promise.race([barrier.waitForStart(), scan]);
+      const scan = openNotifications(model).then(view => ({ scanMs: systemClock.monotonicMs() - started, view }));
       const clickStarted = systemClock.monotonicMs();
       const click = lanes.read(notificationScanClick, { runId: target.envelope.runId }).then(reply => {
-        order.push("click");
         if (JSON.parse(reply.body) !== "present") throw new Error("notification-scan-bench-click-run-missing");
         return systemClock.monotonicMs() - clickStarted;
       });
-      barrier.release();
-      const [{ scanMs, body }, clickMs] = await Promise.all([scan, click]);
-      const rerun = await lanes.read(heldNotificationSourceScan, {}, barrier.options);
-      order.push("rerun");
-      if (!rerun.cached) throw new Error("notification-scan-bench-store-moved");
-      if (rerun.body !== body) throw new Error("notification-scan-bench-cache-body-mismatch");
+      const [{ scanMs, view }, clickMs] = await Promise.all([scan, click]);
+      const rerun = await openNotifications(model);
+      if (view !== rerun || first.body !== model.body("notifications")?.body) throw new Error("notification-scan-bench-store-moved");
       if (lanes.status().checkpoints.length !== 0) throw new Error("notification-scan-bench-checkpoint-overlap");
-      samples.push({ startupMs, scanMs, clickMs, order });
-    } finally { barrier.release(); await lanes.close(); }
+      const { observations, diagnostics } = view.sources;
+      if (seeded !== undefined && !observations.some(row => row.event.kind === "gate-opened")) throw new Error("notification-scan-bench-empty-seed");
+      samples.push({ startupMs, scanMs, clickMs, observations: observations.length, diagnostics: diagnostics.length, listed: view.list.length });
+    } finally { await lanes.close(); }
   }
   const counts = database.withAuthorityReadSnapshot(() => {
     const retained = listCanonicalRuns(reader, "live");
@@ -145,7 +102,7 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
     }
     return { runs: retained.length, failures, receipts, publications: database.authority.notificationPublications.list().length };
   });
-  const passed = samples.every(sample => sample.scanMs <= SCAN_LIMIT_MS && sample.order.join(",") === "click,scan,rerun");
+  const passed = samples.every(sample => sample.scanMs < SCAN_LIMIT_MS);
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
