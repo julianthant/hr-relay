@@ -54,7 +54,7 @@ interface OperatorXlsxExportMainDependencies {
 }
 
 type ActivitySelection = Extract<ReturnType<typeof OperatorXlsxExportRequestSchema.parse>["selection"], { kind: "activity" }>;
-/** The Activity arm: the selected report read here, or the whole document collected on a read lane. */
+
 type ActivityDocumentDependencies = {
   readonly activityReport: (from: string, to: string, token: string) => ActivityReportSelection | Promise<ActivityReportSelection>;
 } | {
@@ -120,6 +120,16 @@ export function collectSearchDocument(
   });
 }
 
+function assertContinuationPage(first: ReturnType<typeof assertSnapshot>, page: ReturnType<typeof assertSnapshot>) {
+  if (canonicalJsonStringify(page.coverage)!==canonicalJsonStringify(first.coverage)||page.generatedAt!==first.generatedAt||page.snapshot.token!==first.snapshot.token)throw new Error("operator-export-page-identity-mismatch");
+  if (page.totalMatches !== first.totalMatches) {
+    throw new Error(
+      `operator XLSX search total moved from ${String(first.totalMatches)} to ${String(page.totalMatches)} `
+      + "inside one authority selection",
+    );
+  }
+}
+
 export function* collectSearchDocumentChunks(
   deps: Pick<SearchDocumentDependencies, "search" | "sourceIdentity">,
   selection: SearchSelection,
@@ -142,16 +152,7 @@ export function* collectSearchDocumentChunks(
   let page = first;
   const check = dashboardReadSlice();
   for (;;) {
-    for (const result of page.results) {
-      if (seen.has(result.runId)) throw new Error(`search workbook repeats run ${result.runId}`);
-      const previous = results.at(-1);
-      if (previous !== undefined && compareCrossDateSearchResults(previous, result) > 0) {
-        throw new Error(`search workbook rows are not ordered by ${CROSS_DATE_SEARCH_ORDER}`);
-      }
-      seen.add(result.runId);
-      results.push(result);
-      yield* check();
-    }
+    yield* appendPage(page, results, seen, check);
     if (results.length > first.totalMatches) throw new Error("operator XLSX search pages exceed the selected snapshot total");
     if (page.nextCursor.state !== "present") break;
     yield;
@@ -163,13 +164,7 @@ export function* collectSearchDocumentChunks(
       deps.search.search({ ...query, cursor: page.nextCursor.value }),
       selection.snapshot,
     );
-    if (canonicalJsonStringify(page.coverage)!==canonicalJsonStringify(first.coverage)||page.generatedAt!==first.generatedAt||page.snapshot.token!==first.snapshot.token)throw new Error("operator-export-page-identity-mismatch");
-    if (page.totalMatches !== first.totalMatches) {
-      throw new Error(
-        `operator XLSX search total moved from ${String(first.totalMatches)} to ${String(page.totalMatches)} `
-        + "inside one authority selection",
-      );
-    }
+    assertContinuationPage(first, page);
   }
   if (results.length !== first.totalMatches) {
     throw new Error(
@@ -177,13 +172,18 @@ export function* collectSearchDocumentChunks(
       + String(first.totalMatches),
     );
   }
+  return searchDocument(first, query, results, deps.sourceIdentity);
+}
+
+function searchDocument(first: ReturnType<typeof assertSnapshot>, query: SearchSelection["query"], results: CrossDateSearchResult[],
+  sourceIdentity: SearchDocumentDependencies["sourceIdentity"]) {
   return {
     selection: OperatorXlsxSearchSelectionSchema.parse({
       kind: "search",
       query,
       snapshot: {
         generatedAt: first.generatedAt,
-        sourceIdentity: FingerprintSchema.parse(deps.sourceIdentity),
+        sourceIdentity: FingerprintSchema.parse(sourceIdentity),
         authorityGeneration: first.snapshot.authorityGeneration,
         order: first.snapshot.order,
         totalMatches: first.totalMatches,
@@ -194,7 +194,19 @@ export function* collectSearchDocumentChunks(
   };
 }
 
-/** The Activity XLSX document for a selected report; pure, so a read lane collects it inside its snapshot. */
+function* appendPage(page: ReturnType<typeof assertSnapshot>, results: CrossDateSearchResult[], seen: Set<string>, check: ReturnType<typeof dashboardReadSlice>) {
+  for (const result of page.results) {
+    if (seen.has(result.runId)) throw new Error(`search workbook repeats run ${result.runId}`);
+    const previous = results.at(-1);
+    if (previous !== undefined && compareCrossDateSearchResults(previous, result) > 0) {
+      throw new Error(`search workbook rows are not ordered by ${CROSS_DATE_SEARCH_ORDER}`);
+    }
+    seen.add(result.runId);
+    results.push(result);
+    yield* check();
+  }
+}
+
 export function activityDocumentOf(sourceIdentity: string, selected: unknown, selection: ActivitySelection) {
   const selectedReport = ActivityReportSelectionSchema.parse(selected);
   if(selectedReport.snapshot.token!==selection.snapshotToken)throw new Error("activity-export-selection-identity-mismatch");
@@ -236,6 +248,69 @@ function verifyDownload(evidence: OperatorXlsxExportEvidence, bytes: Buffer): vo
   }
 }
 
+interface ExportContent {
+  exportId: ReturnType<typeof OperatorXlsxExportIdSchema.parse>;
+  requestedBy: ActorId;
+  document: OperatorXlsxWorkbookDocument;
+  workbook: Awaited<ReturnType<typeof composeOperatorXlsxWorkbook>>;
+}
+
+async function storeExport(deps: OperatorXlsxExportServiceDependencies, content: ExportContent,
+  registration: ReturnType<OperatorXlsxExportRepository["register"]>): Promise<OperatorXlsxDownload> {
+  const { exportId, requestedBy, document, workbook } = content;
+  const artifact = await deps.artifacts.put(workbook.bytes, { mediaType: workbook.mediaType });
+  const storedBytes = await materialize(await deps.artifacts.open(artifact), artifact.bytes);
+  if (!storedBytes.equals(workbook.bytes)) {
+    throw new Error(`content-addressed artifact ${artifact.id} does not contain the composed operator XLSX bytes`);
+  }
+  const filename = filenameOf(document);
+  const contentDisposition = `attachment; filename="${filename}"`;
+  const evidence = OperatorXlsxExportEvidenceSchema.parse({
+    exportId,
+    workbookVersion: 3,
+    requestedBy,
+    createdAt: registration.createdAt,
+    selection: document.selection,
+    workbook: {
+      sheetNames: workbook.sheetNames,
+      rowCount: "results" in document
+        ? document.results.length
+        : document.report.totalRuns,
+    },
+    artifact,
+    download: {
+      filename,
+      mediaType: workbook.mediaType,
+      contentDisposition,
+      byteLength: storedBytes.byteLength,
+      sha256: createHash("sha256").update(storedBytes).digest("hex"),
+    },
+  });
+  verifyDownload(evidence, storedBytes);
+  const persisted = deps.authority.insert(evidence).record;
+  if (canonicalJsonStringify(persisted) !== canonicalJsonStringify(evidence)
+    || canonicalJsonStringify(deps.authority.get(exportId)) !== canonicalJsonStringify(evidence)) {
+    throw new Error("generated-export-settlement-readback-conflict");
+  }
+  verifyDownload(persisted, storedBytes);
+  return Object.freeze({
+    evidence: persisted,
+    filename: persisted.download.filename,
+    mediaType: persisted.download.mediaType,
+    contentDisposition: persisted.download.contentDisposition,
+    bytes: storedBytes,
+  });
+}
+
+function registerExport(deps: OperatorXlsxExportServiceDependencies, content: ExportContent,
+  request: ReturnType<typeof OperatorXlsxExportRequestSchema.parse>, previous: ReturnType<OperatorXlsxExportRepository["getFile"]>) {
+  const { exportId, requestedBy, workbook } = content;
+  return deps.authority.register({ exportId, request, requestedBy,
+    requestedAt: previous?.registration?.requestedAt ?? deps.clock.now().toISOString(),
+    contentSha256: createHash("sha256").update(workbook.bytes).digest("hex"),
+  });
+}
+
 export function createOperatorXlsxExportService(
   deps: OperatorXlsxExportServiceDependencies,
 ): OperatorXlsxExportService {
@@ -244,7 +319,7 @@ export function createOperatorXlsxExportService(
     async export(requestedByInput: ActorId, input: unknown): Promise<OperatorXlsxDownload> {
       const requestedBy = ActorIdSchema.parse(requestedByInput);
       const request = OperatorXlsxExportRequestSchema.parse(input);
-      // Capture the entire admitted selection before registration advances authority generation.
+
       const document = request.selection.kind === "search"
         ? "readSearchDocument" in deps
           ? await deps.readSearchDocument(request.selection)
@@ -272,53 +347,10 @@ export function createOperatorXlsxExportService(
             mediaType: completed.download.mediaType, contentDisposition: completed.download.contentDisposition, bytes });
         }
       }
-      const registration = deps.authority.register({ exportId, request, requestedBy,
-        requestedAt: previous?.registration?.requestedAt ?? deps.clock.now().toISOString(),
-        contentSha256: createHash("sha256").update(workbook.bytes).digest("hex"),
-      });
+      const content = { exportId, requestedBy, document, workbook };
+      const registration = registerExport(deps, content, request, previous);
       try {
-        const artifact = await deps.artifacts.put(workbook.bytes, { mediaType: workbook.mediaType });
-        const storedBytes = await materialize(await deps.artifacts.open(artifact), artifact.bytes);
-        if (!storedBytes.equals(workbook.bytes)) {
-          throw new Error(`content-addressed artifact ${artifact.id} does not contain the composed operator XLSX bytes`);
-        }
-        const filename = filenameOf(document);
-        const contentDisposition = `attachment; filename="${filename}"`;
-        const evidence = OperatorXlsxExportEvidenceSchema.parse({
-          exportId,
-          workbookVersion: 3,
-          requestedBy,
-          createdAt: registration.createdAt,
-          selection: document.selection,
-          workbook: {
-            sheetNames: workbook.sheetNames,
-            rowCount: "results" in document
-              ? document.results.length
-              : document.report.totalRuns,
-          },
-          artifact,
-          download: {
-            filename,
-            mediaType: workbook.mediaType,
-            contentDisposition,
-            byteLength: storedBytes.byteLength,
-            sha256: createHash("sha256").update(storedBytes).digest("hex"),
-          },
-        });
-        verifyDownload(evidence, storedBytes);
-        const persisted = deps.authority.insert(evidence).record;
-        if (canonicalJsonStringify(persisted) !== canonicalJsonStringify(evidence)
-          || canonicalJsonStringify(deps.authority.get(exportId)) !== canonicalJsonStringify(evidence)) {
-          throw new Error("generated-export-settlement-readback-conflict");
-        }
-        verifyDownload(persisted, storedBytes);
-        return Object.freeze({
-          evidence: persisted,
-          filename: persisted.download.filename,
-          mediaType: persisted.download.mediaType,
-          contentDisposition: persisted.download.contentDisposition,
-          bytes: storedBytes,
-        });
+        return await storeExport(deps, content, registration);
       } catch (error) {
         const current = deps.authority.getFile(exportId);
         if (current !== undefined && current.exportEvidenceJson === null) deps.authority.fail(exportId, registration.version);

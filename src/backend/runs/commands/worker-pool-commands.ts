@@ -92,7 +92,8 @@ function workerPauseHeldRuns(repositories: AuthorityRepositories, workerId: stri
 }
 
 function auditWorkerCommand(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: WorkerBrowserCommand,
-  application: CommandApplication, parkedWriteCheck?: ParkedWriteCheckAcknowledgement): CommandResult {
+  application: CommandApplication & { parkedWriteCheck?: ParkedWriteCheckAcknowledgement }): CommandResult {
+  const { parkedWriteCheck } = application;
   repositories.commands.insert(request);
   repositories.commandAudits.insert({ auditId: dependencies.ids.uuid(), request, result: application.result,
     completedAt: dependencies.clock.now().toISOString(), versionChanges: application.versionChanges, affectedDependencyIds: application.affectedDependencyIds,
@@ -119,6 +120,32 @@ async function plannedWorkerStartRefusal(pool: WorkerPoolRuntimeSeam, request: W
   }
 }
 
+
+type WorkerContext = {
+  dependencies: CommandKernelDependencies;
+  pool: WorkerPoolRuntimeSeam;
+  transact: <T>(work: (repositories: AuthorityRepositories) => T) => T;
+  now: ReturnType<typeof IsoInstantSchema.parse>;
+  settle: (effect: () => Promise<void>, application: (repositories: AuthorityRepositories) => CommandApplication) => Promise<CommandResult>;
+};
+
+function checkPoolAdmission(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: WorkerBrowserCommand, planOnly: boolean) {
+  const settingsRequired = request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
+    || request.type === "stop-worker" || request.type === "resume-worker";
+  if (settingsRequired) repositories.runtimeConfig.requireSettingsCurrent();
+  if (settingsRequired || request.type === "pause-worker") resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+  return checkSlotAdmission(repositories, request, planOnly);
+}
+
+function checkSlotAdmission(repositories: AuthorityRepositories, request: WorkerBrowserCommand, planOnly: boolean) {
+  if (request.type === "plan-worker-count" || request.type === "spawn-worker") {
+    checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
+    if (request.type === "spawn-worker") requireActiveSlot(repositories, request, request.payload.workerId, request.target.workflowId);
+  } else requireActiveSlot(repositories, request, request.target.workerId, "workflowId" in request.target ? request.target.workflowId : undefined);
+  return !planOnly && request.type === "plan-worker-count"
+    && request.payload.desiredWorkers > (repositories.workerPools.get(request.target.workflowId)?.desiredWorkers ?? 0);
+}
+
 export async function executeWorkerPoolCommand(
   dependencies: CommandKernelDependencies,
   pool: WorkerPoolRuntimeSeam,
@@ -131,20 +158,7 @@ export async function executeWorkerPoolCommand(
     return repositories.commandAudits.findByCommand(request.commandId) === undefined ? undefined : replay(dependencies, repositories, request, now);
   });
   if (prior !== undefined) return prior;
-  const addingWorkers = transact(repositories => {
-    if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
-      || request.type === "stop-worker" || request.type === "resume-worker") repositories.runtimeConfig.requireSettingsCurrent();
-    if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
-      || request.type === "pause-worker" || request.type === "resume-worker" || request.type === "stop-worker") {
-      resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
-    }
-    if (request.type === "plan-worker-count" || request.type === "spawn-worker") {
-      checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
-      if (request.type === "spawn-worker") requireActiveSlot(repositories, request, request.payload.workerId, request.target.workflowId);
-    } else requireActiveSlot(repositories, request, request.target.workerId, "workflowId" in request.target ? request.target.workflowId : undefined);
-    return !planOnly && request.type === "plan-worker-count"
-      && request.payload.desiredWorkers > (repositories.workerPools.get(request.target.workflowId)?.desiredWorkers ?? 0);
-  });
+  const addingWorkers = transact(repositories => checkPoolAdmission(dependencies, repositories, request, planOnly));
   const preflight = request.type === "spawn-worker" || request.type === "retry-worker" || request.type === "stop-worker";
   try { await pool.admit(request.commandId, addingWorkers ? { preflight: true, retryLaunchTimeout: true } : { preflight }); }
   catch (error) {
@@ -161,61 +175,13 @@ export async function executeWorkerPoolCommand(
     }
     return transact(repositories => auditWorkerCommand(dependencies, repositories, request, application(repositories)));
   };
+  return dispatchWorkerCommand({ dependencies, pool, transact, now, settle }, request, addingWorkers, planOnly);
+}
 
+function dispatchWorkerCommand(context: WorkerContext, request: WorkerBrowserCommand, addingWorkers: boolean, planOnly: boolean) {
+  const { dependencies, pool, transact, now } = context;
   switch (request.type) {
-    case "plan-worker-count": {
-      const desired = request.payload.desiredWorkers;
-      const excess = transact(repositories => {
-        repositories.runtimeConfig.requireSettingsCurrent();
-        resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
-        checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
-        return repositories.workerSlots.active(request.target.workflowId).filter(slot => slot.poolIndex > desired).map(workerPoolMember);
-      });
-      let members: readonly WorkerPoolMember[] = [];
-      const result = await settle(async () => { for (const member of excess) await pool.remove(member); }, repositories => {
-        repositories.runtimeConfig.requireSettingsCurrent();
-        try {
-          const plan = applyWorkerPoolPlan(repositories, request, now, request.target.expectedVersion);
-          members = plan.members.map(workerPoolMember);
-          return plan.application;
-        } catch (error) {
-          if (error instanceof WorkerPoolPlanVersionConflict) conflict(request, error.currentVersion,
-            "The excess workers ALREADY stopped before the pool changed; re-read the pool before planning again");
-          throw error;
-        }
-      });
-      if (planOnly) return result;
-      if (addingWorkers || await plannedWorkerStartRefusal(pool, request) === undefined) await Promise.allSettled(members.map(member => pool.ensure(member)));
-      return result;
-    }
-    case "spawn-worker": {
-      const member = transact(repositories => {
-        repositories.runtimeConfig.requireSettingsCurrent();
-        resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
-        checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
-        return requireActiveSlot(repositories, request, request.payload.workerId, request.target.workflowId);
-      });
-      return await settle(() => pool.start(member), () => applied(request, [workerTarget(member.workerId)], []));
-    }
-    case "retry-worker": {
-      const member = transact(repositories => {
-        repositories.runtimeConfig.requireSettingsCurrent();
-        resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
-        return requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId);
-      });
-      const state = requireMemberFence(pool, request);
-      if (state !== "absent" && state !== "exited") reject(request, "invalid-state", "WORKER_ALREADY_RUNNING");
-      return await settle(() => pool.start(member), () => applied(request, [workerTarget(member.workerId)], []));
-    }
-    case "remove-worker": {
-      const member = transact(repositories => requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId));
-      requireMemberFence(pool, request);
-      return await settle(() => pool.remove(member), repositories => {
-        const retiredPool = repositories.workerPools.retireMember({ workerId: member.workerId, requestedBy: request.requestedBy, now });
-        const target = { family: "worker-pool" as const, workflowId: member.workflowId };
-        return applied(request, [target, workerTarget(member.workerId)], [{ target, before: retiredPool.version - 1, after: retiredPool.version }]);
-      });
-    }
+    case "plan-worker-count": return planWorkers(context, request, { addingWorkers, planOnly });
     case "stop-worker": {
       const journaledResetCancel = (repositories: AuthorityRepositories, run: RunRecord, held: boolean): CommandApplication => {
         const cancel = RunCommandRequestSchema.parse({ commandId: held
@@ -251,41 +217,72 @@ export async function executeWorkerPoolCommand(
         if (!slot.paused) repositories.workerSlots.setPaused({ workerId: member.workerId, paused: true, now });
         return { member, result: auditWorkerCommand(dependencies, repositories, request, reset), releaseClaimHold: !slot.paused };
       });
-      try { await pool.stop(member.workerId, "reset"); }
-      catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; return result; }
-      if (releaseClaimHold) transact(repositories => repositories.workerSlots.setPaused({
-        workerId: member.workerId, paused: false, now: dependencies.clock.now().toISOString(),
-      }));
-      try { await pool.start(member); }
-      catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; }
-      return result;
+      return restartMember(context, request, { member, result, releaseClaimHold });
     }
     case "pause-worker":
-    case "resume-worker": {
-      const paused = request.type === "pause-worker";
-      const result = transact(repositories => {
-        if (!paused) repositories.runtimeConfig.requireSettingsCurrent();
-        const member = requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId);
-        const state = requireMemberFence(pool, request);
-        if (!paused && state === "stopping") reject(request, "invalid-state", "WORKER_EXIT_UNOBSERVED");
-        if (!paused && workerPauseHeldRuns(repositories, member.workerId, "requested").length !== 0) reject(request, "WORKER_PAUSE_SETTLING", ERROR_CATALOG.WORKER_PAUSE_SETTLING.text);
-        const slot = repositories.workerSlots.setPaused({ workerId: member.workerId, paused, now });
-        const held = paused
-          ? claimedRunsOf(repositories, member.workerId).filter(run => run.pause === undefined && run.cancelRequested !== true)
-          : workerPauseHeldRuns(repositories, member.workerId, "paused");
-        const versionChanges: VersionChange[] = held.map(run => {
-          requireStoredRunWorkflow(dependencies, request, run);
-          const runId = run.envelope.runId;
-          const outcome = paused
-            ? dependencies.lifecycle.pause({ commandId: workerPauseCommandId(member.workerId, run), runId, expectedVersion: run.version })
-            : dependencies.lifecycle.resumePaused({ commandId: lifecycleCommandId("worker-resume", { commandId: request.commandId, runId }), runId, expectedVersion: run.version });
-          return { target: runTarget(runId), before: run.version, after: lifecycleRun(request, outcome).version };
-        });
-        return auditWorkerCommand(dependencies, repositories, request,
-          applied(request, [workerTarget(slot.workerId), ...versionChanges.map(change => change.target)], versionChanges));
+    case "resume-worker": return directWorker(context, request);
+    case "check-parked-write": return checkParkedWrite(context, request);
+    default: return applyMemberCommand(context, request);
+  }
+}
+
+async function planWorkers({ dependencies, pool, transact, now, settle }: WorkerContext,
+  request: Extract<WorkerBrowserCommand, { type: "plan-worker-count" }>, { addingWorkers, planOnly }: { addingWorkers: boolean; planOnly: boolean }) {
+  const desired = request.payload.desiredWorkers;
+  const excess = transact(repositories => {
+    repositories.runtimeConfig.requireSettingsCurrent();
+    resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+    checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
+    return repositories.workerSlots.active(request.target.workflowId).filter(slot => slot.poolIndex > desired).map(workerPoolMember);
+  });
+  let members: readonly WorkerPoolMember[] = [];
+  const result = await settle(async () => { for (const member of excess) await pool.remove(member); }, repositories => {
+    repositories.runtimeConfig.requireSettingsCurrent();
+    try {
+      const plan = applyWorkerPoolPlan(repositories, request, now, request.target.expectedVersion);
+      members = plan.members.map(workerPoolMember);
+      return plan.application;
+    } catch (error) {
+      if (error instanceof WorkerPoolPlanVersionConflict) conflict(request, error.currentVersion,
+        "The excess workers ALREADY stopped before the pool changed; re-read the pool before planning again");
+      throw error;
+    }
+  });
+  if (planOnly) return result;
+  if (addingWorkers || await plannedWorkerStartRefusal(pool, request) === undefined) await Promise.allSettled(members.map(member => pool.ensure(member)));
+  return result;
+}
+
+async function applyMemberCommand({ dependencies, pool, transact, now, settle }: WorkerContext,
+  request: Exclude<WorkerBrowserCommand, { type: "plan-worker-count" | "stop-worker" | "pause-worker" | "resume-worker" | "check-parked-write" }>): Promise<CommandResult> {
+  switch (request.type) {
+    case "spawn-worker": {
+      const member = transact(repositories => {
+        repositories.runtimeConfig.requireSettingsCurrent();
+        resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+        checkWorkerPoolVersion(repositories, request, request.target.workflowId, request.target.expectedVersion);
+        return requireActiveSlot(repositories, request, request.payload.workerId, request.target.workflowId);
       });
-      await pool.direct(request.target.workerId, paused ? "pause" : "run");
-      return result;
+      return await settle(() => pool.start(member), () => applied(request, [workerTarget(member.workerId)], []));
+    }
+    case "retry-worker": {
+      const member = transact(repositories => {
+        repositories.runtimeConfig.requireSettingsCurrent();
+        resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+        return requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId);
+      });
+      const state = requireMemberFence(pool, request);
+      if (state !== "absent" && state !== "exited") reject(request, "invalid-state", "WORKER_ALREADY_RUNNING");
+      return await settle(() => pool.start(member), () => applied(request, [workerTarget(member.workerId)], []));
+    }
+    case "remove-worker": {
+      const member = transact(repositories => requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId));
+      requireMemberFence(pool, request);
+      return await settle(() => pool.remove(member), repositories => {
+        const retiredPool = repositories.workerPools.retireMember({ workerId: member.workerId, requestedBy: request.requestedBy, now });
+        const target = { family: "worker-pool" as const, workflowId: member.workflowId };
+        return applied(request, [target, workerTarget(member.workerId)], [{ target, before: retiredPool.version - 1, after: retiredPool.version }]);
+      });
     }
     case "refresh-browser":
     case "reopen-browser": {
@@ -296,32 +293,72 @@ export async function executeWorkerPoolCommand(
       requireMemberFence(pool, request);
       return await settle(() => pool.browser(request.target, request.type), () => applied(request, [workerTarget(request.target.workerId)], []));
     }
-    case "check-parked-write": {
-      const target = request.target;
-      transact(repositories => {
-        if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
-          || dependencies.authorityProfileId !== target.profileId || dependencies.authorityInstallationId !== target.installationId
-          || dependencies.workflowSources?.[target.workflowId] !== "served") reject(request, "capability-unavailable", "PARKED_CHECK_UNAVAILABLE");
-        requireActiveSlot(repositories, request, target.workerId, target.workflowId);
-        if (claimedRunsOf(repositories, target.workerId).length !== 0) reject(request, "invalid-state", "parked-check-worker-unavailable");
-        try { requireParkedWriteCheckTarget(repositories, target, dependencies.descriptors.resolve(target.workflowId)); }
-        catch (error) { if (error instanceof WorkerControlRefusal) reject(request, "invalid-state", error.message); throw error; }
-      });
-      if (requireMemberFence(pool, request) !== "running") reject(request, "invalid-state", "parked-check-worker-unavailable");
-      let acknowledgement: ParkedWriteCheckAcknowledgement | undefined;
-      try { acknowledgement = ParkedWriteCheckAcknowledgementSchema.parse(await pool.checkParkedWrite(target, request)); }
-      catch (error) {
-        const refusal = workerEffectRefusal(request, error);
-        if (refusal === undefined) throw error;
-        return transact(repositories => auditWorkerCommand(dependencies, repositories, request, refusal));
-      }
-      const checked = acknowledgement;
-      if (checked.result.commandId !== request.commandId || checked.result.requestedBy !== request.requestedBy
-        || canonicalJsonStringify(checked.result.target) !== canonicalJsonStringify(target)) throw new Error("parked-check-result-identity-mismatch");
-      return transact(repositories => auditWorkerCommand(dependencies, repositories, request,
-        applied(request, [workerTarget(target.workerId), runTarget(target.runId)], []), checked));
-    }
   }
+}
+
+async function restartMember({ dependencies, pool, transact }: WorkerContext, request: WorkerBrowserCommand,
+  { member, result, releaseClaimHold }: { member: WorkerPoolMember; result: CommandResult; releaseClaimHold: boolean }) {
+  try { await pool.stop(member.workerId, "reset"); }
+  catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; return result; }
+  if (releaseClaimHold) transact(repositories => repositories.workerSlots.setPaused({
+    workerId: member.workerId, paused: false, now: dependencies.clock.now().toISOString(),
+  }));
+  try { await pool.start(member); }
+  catch (error) { if (workerEffectRefusal(request, error) === undefined) throw error; }
+  return result;
+}
+
+async function directWorker({ dependencies, pool, transact, now }: WorkerContext, request: Extract<WorkerBrowserCommand, { type: "pause-worker" | "resume-worker" }>) {
+  const paused = request.type === "pause-worker";
+  const result = transact(repositories => {
+    if (!paused) repositories.runtimeConfig.requireSettingsCurrent();
+    const member = requireActiveSlot(repositories, request, request.target.workerId, request.target.workflowId);
+    const state = requireMemberFence(pool, request);
+    if (!paused && state === "stopping") reject(request, "invalid-state", "WORKER_EXIT_UNOBSERVED");
+    if (!paused && workerPauseHeldRuns(repositories, member.workerId, "requested").length !== 0) reject(request, "WORKER_PAUSE_SETTLING", ERROR_CATALOG.WORKER_PAUSE_SETTLING.text);
+    const slot = repositories.workerSlots.setPaused({ workerId: member.workerId, paused, now });
+    const held = paused
+      ? claimedRunsOf(repositories, member.workerId).filter(run => run.pause === undefined && run.cancelRequested !== true)
+      : workerPauseHeldRuns(repositories, member.workerId, "paused");
+    const versionChanges: VersionChange[] = held.map(run => {
+      requireStoredRunWorkflow(dependencies, request, run);
+      const runId = run.envelope.runId;
+      const outcome = paused
+        ? dependencies.lifecycle.pause({ commandId: workerPauseCommandId(member.workerId, run), runId, expectedVersion: run.version })
+        : dependencies.lifecycle.resumePaused({ commandId: lifecycleCommandId("worker-resume", { commandId: request.commandId, runId }), runId, expectedVersion: run.version });
+      return { target: runTarget(runId), before: run.version, after: lifecycleRun(request, outcome).version };
+    });
+    return auditWorkerCommand(dependencies, repositories, request,
+      applied(request, [workerTarget(slot.workerId), ...versionChanges.map(change => change.target)], versionChanges));
+  });
+  await pool.direct(request.target.workerId, paused ? "pause" : "run");
+  return result;
+}
+
+async function checkParkedWrite({ dependencies, pool, transact }: WorkerContext, request: Extract<WorkerBrowserCommand, { type: "check-parked-write" }>) {
+  const target = request.target;
+  transact(repositories => {
+    if (request.requestedBy !== "local-operator" || request.source !== "run-detail"
+      || dependencies.authorityProfileId !== target.profileId || dependencies.authorityInstallationId !== target.installationId
+      || dependencies.workflowSources?.[target.workflowId] !== "served") reject(request, "capability-unavailable", "PARKED_CHECK_UNAVAILABLE");
+    requireActiveSlot(repositories, request, target.workerId, target.workflowId);
+    if (claimedRunsOf(repositories, target.workerId).length !== 0) reject(request, "invalid-state", "parked-check-worker-unavailable");
+    try { requireParkedWriteCheckTarget(repositories, target, dependencies.descriptors.resolve(target.workflowId)); }
+    catch (error) { if (error instanceof WorkerControlRefusal) reject(request, "invalid-state", error.message); throw error; }
+  });
+  if (requireMemberFence(pool, request) !== "running") reject(request, "invalid-state", "parked-check-worker-unavailable");
+  let acknowledgement: ParkedWriteCheckAcknowledgement | undefined;
+  try { acknowledgement = ParkedWriteCheckAcknowledgementSchema.parse(await pool.checkParkedWrite(target, request)); }
+  catch (error) {
+    const refusal = workerEffectRefusal(request, error);
+    if (refusal === undefined) throw error;
+    return transact(repositories => auditWorkerCommand(dependencies, repositories, request, refusal));
+  }
+  const checked = acknowledgement;
+  if (checked.result.commandId !== request.commandId || checked.result.requestedBy !== request.requestedBy
+    || canonicalJsonStringify(checked.result.target) !== canonicalJsonStringify(target)) throw new Error("parked-check-result-identity-mismatch");
+  return transact(repositories => auditWorkerCommand(dependencies, repositories, request,
+    { ...applied(request, [workerTarget(target.workerId), runTarget(target.runId)], []), parkedWriteCheck: checked }));
 }
 
 export function workerPoolSerializationKey(request: WorkerBrowserCommand): string {

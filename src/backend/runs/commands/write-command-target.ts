@@ -26,13 +26,17 @@ export function publicWriteCommand(request: CommandRequest): CommandRequest {
   return request;
 }
 
+function occurrenceTarget(request: CommandRequest) {
+  return request.family === "worker-browser" && request.type === "check-parked-write" ? request.target
+    : request.family === "run" && (request.type === "recheck-write" || request.type === "resolve-write-absent" || request.type === "fail-read-back")
+      ? { ...request.target, ...request.payload } : undefined;
+}
+
 export function resolveWriteCommandTarget(request: CommandRequest, repositories: Readonly<{
   commands: Pick<AuthorityRepositories["commands"], "get">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "get">;
 }>): CommandRequest {
-  const target = request.family === "worker-browser" && request.type === "check-parked-write" ? request.target
-    : request.family === "run" && (request.type === "recheck-write" || request.type === "resolve-write-absent" || request.type === "fail-read-back")
-      ? { ...request.target, ...request.payload } : undefined;
+  const target = occurrenceTarget(request);
   if (target === undefined) return request;
   const retained = repositories.commands.get(request.commandId);
   if (retained !== undefined) {

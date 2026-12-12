@@ -1,6 +1,5 @@
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { PublicTransactionKeyDigestSchema, publicTransactionKeyDigest, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
-
 import { z } from "zod";
 import { TimelineEventRecordSchema, timelineCheckpointReference, type TimelineCheckpointReferenceSchema } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -10,18 +9,12 @@ import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { serveRunProjection } from "../projections/served-run-projection.js";
 import { projectReceiptForOperator } from "../../../models/trust/evidence.js";
-import {
-  projectFailureForOperator,
-  failureCauseNames,
-  SignInRefusalSchema,
-  type FailureRecord,
-} from "../../../models/trust/failure.js";
+import { projectFailureForOperator, failureCauseNames, SignInRefusalSchema, type FailureRecord } from "../../../models/trust/failure.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RemediationActionSchema } from "../../../models/trust/failure.js";
-
 
 const AbsenceSchema = z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) });
 
@@ -112,7 +105,6 @@ export const ExplainRunViewSchema = z.strictObject({
 });
 export type ExplainRunView = z.infer<typeof ExplainRunViewSchema>;
 
-
 export interface ExplainRunEvidence {
   readonly run: RunRecord;
   readonly checkpoints: readonly RunCheckpointRecord[];
@@ -136,6 +128,26 @@ export function debugRecordForOperator<T extends { readonly payload: { readonly 
   return { ...record, payload: { ...record.payload, event: message !== undefined && /^[A-Za-z_$][\w$]*$/u.test(message) ? { ...event, message } : event } };
 }
 
+function terminalAction(outcome: Extract<RunRecord["lifecycle"], { state: "terminal" }>["outcome"], failure: readonly Remediation[]) {
+  switch (outcome) {
+    case "done":
+      return "Nothing. This run is settled; its receipt is the record.";
+    case "failed":
+      return failure.length === 0
+        ? "The failure record names no remediation; investigate at the source before re-running."
+        : failure.map((entry) => `[${entry.kind}] ${entry.message}`).join("\n              ");
+    case "interrupted":
+      return "Nothing by hand. Ref write-safety recovery will requeue or settle this run; a manual "
+        + "transition here would race it.";
+    case "cancelled":
+    case "discarded":
+    case "superseded":
+      return `This run ended ${outcome}. Start a new run if the work still needs doing.`;
+    default:
+      throw new Error(`explain-unhandled-terminal-outcome: ${String(outcome satisfies never)}`);
+  }
+}
+
 function nextSafeAction(
   run: RunRecord,
   writes: readonly WriteIntentRecord[],
@@ -149,26 +161,7 @@ function nextSafeAction(
       : `Paused for ${run.pause?.origin === "shutdown" ? "shutdown" : "sign-out"}. Relay resumes eligible work at the next start, after recovery.`;
   }
   switch (lifecycle.state) {
-    case "terminal": {
-      const { outcome } = lifecycle;
-      switch (outcome) {
-        case "done":
-          return "Nothing. This run is settled; its receipt is the record.";
-        case "failed":
-          return failure.length === 0
-            ? "The failure record names no remediation; investigate at the source before re-running."
-            : failure.map((entry) => `[${entry.kind}] ${entry.message}`).join("\n              ");
-        case "interrupted":
-          return "Nothing by hand. Ref write-safety recovery will requeue or settle this run; a manual "
-            + "transition here would race it.";
-        case "cancelled":
-        case "discarded":
-        case "superseded":
-          return `This run ended ${outcome}. Start a new run if the work still needs doing.`;
-        default:
-          throw new Error(`explain-unhandled-terminal-outcome: ${String(outcome satisfies never)}`);
-      }
-    }
+    case "terminal": return terminalAction(lifecycle.outcome, failure);
     case "parked-write": {
       const intent = writes.find((candidate) => candidate.writeIntentId === lifecycle.writeIntentId);
       if (intent === undefined) {
@@ -191,15 +184,9 @@ function nextSafeAction(
   }
 }
 
-export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: string) => RunRecord | undefined): ExplainRunView {
+function explainTimeline(evidence: ExplainRunEvidence) {
   const { run } = evidence;
-  const { envelope, lifecycle } = run;
-  const debugEvents = evidence.debugEvents === undefined ? undefined
-    : { ...evidence.debugEvents, records: evidence.debugEvents.records.map(debugRecordForOperator) };
-  for (const record of debugEvents?.records ?? []) {
-    if (record.payload.kind !== "debug" || record.scope.kind !== "run" || record.scope.runId !== envelope.runId
-      || record.workflow !== envelope.workflow) throw new Error("explain-debug-scope-mismatch");
-  }
+  const { envelope } = run;
   const notRun = new Map(evidence.dependencies
     .filter((entry) => entry.state !== "resolved")
     .map((entry) => [entry.nodeId, entry.state]));
@@ -209,7 +196,7 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
       || replayedCheckpoints.has(canonicalJsonStringify(timelineCheckpointReference(record))))
     .map((record) => [String(record.nodeId), record]));
 
-  const timeline = evidence.nodeIds.map((nodeId) => {
+  return evidence.nodeIds.map((nodeId) => {
     const record = byNode.get(nodeId);
     if (record === undefined) {
       const reason = notRun.get(nodeId);
@@ -239,7 +226,9 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
         : `observed at ${record.writtenAt}`,
     };
   });
+}
 
+function explainOutcomes(evidence: ExplainRunEvidence) {
   const receiptProjection = evidence.receipt === undefined
     ? undefined
     : projectReceiptForOperator(evidence.receipt);
@@ -255,35 +244,13 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
     .filter((action) => action.writeState !== "unknown" && action.writeState !== "attempting")
     .sort((left, right) => left.occurredAt.localeCompare(right.occurredAt))
     .at(-1);
+  return { receipt, causes, failure, lastSuccessful };
+}
 
-  return serveRunProjection(ExplainRunViewSchema, {
-    runId: envelope.runId,
-    traceId: envelope.traceId,
-    workflowId: envelope.workflow,
-    attempt: envelope.attempt,
-    state: lifecycle.state,
-    ...(run.pause === undefined ? {} : { pause: run.pause.state }),
-    outcome: lifecycle.state === "terminal"
-      ? { state: "present", value: lifecycle.outcome }
-      : { state: "absent", reason: "this run has not settled" },
-    dryRun: envelope.dryRun,
-    ...(evidence.writeSafetyCounts === undefined ? {} : { writeSafetyCounts: evidence.writeSafetyCounts }),
-    resolvedInstance: envelope.resolvedInstance,
-    omittedSteps: [...new Set((envelope.stepOmissions ?? []).map((entry) => String(entry.step)))].sort(),
-    timeline,
-    ...(debugEvents === undefined ? {} : { debugEvents }),
-    reuse: (receipt?.reuse ?? []).map((entry) => ({
+type Outcomes = ReturnType<typeof explainOutcomes>;
 
-      nodeId: receipt?.verification
-        .find((row) => `observation:${row.id}` === entry.source)
-        ?.obligation.replace(/^node\./, "") ?? "unknown",
-      kind: entry.kind,
-      ageMs: entry.ageMs,
-      freshnessLimitMs: entry.freshnessLimitMs,
-    })),
-    subjectBindings: (receipt?.decisions ?? [])
-      .filter((decision) => decision.kind === "identity")
-      .map((decision) => ({ source: "receipt", verdict: decision.outcome, reason: decision.reason })),
+function explainFailure(evidence: ExplainRunEvidence, { failure, causes }: Outcomes) {
+  return {
     failure: failure === undefined
       ? { state: "absent", reason: "this run holds no structured failure record" }
       : {
@@ -302,6 +269,11 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
             : { signInRefusal: evidence.failure.debug.signInRefusal }),
         },
       },
+  };
+}
+
+function explainReceipt({ receipt, lastSuccessful }: Outcomes, lifecycle: RunRecord["lifecycle"]) {
+  return {
     lastSuccessfulAction: lastSuccessful === undefined
       ? {
         state: "absent",
@@ -313,6 +285,33 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
         state: "present",
         value: `${lastSuccessful.kind} ${lastSuccessful.taskId} (${lastSuccessful.writeState}) at ${lastSuccessful.occurredAt}`,
       },
+    receipt: receipt === undefined
+      ? {
+        state: "absent",
+        reason: lifecycle.state === "terminal"
+          ? "this run is terminal but no receipt could be derived"
+          : "a receipt states a settled verdict and this run has not settled",
+      }
+      : {
+        state: "present",
+        value: {
+          receiptId: receipt.receiptId,
+          result: receipt.result,
+          confidence: receipt.confidence,
+          verification: receipt.verification.map((row) => ({
+            obligation: row.obligation,
+            mandatory: row.mandatory,
+            verdict: row.verdict,
+          })),
+          warnings: receipt.warnings.map((warning) => `${warning.code}: ${warning.summary}`),
+        },
+      },
+  };
+}
+
+function explainBlockers(evidence: ExplainRunEvidence, lifecycle: RunRecord["lifecycle"]) {
+  const { run } = evidence;
+  return {
     openGate: lifecycle.state === "parked-gate"
       ? { state: "present", value: `${lifecycle.gateId} since ${lifecycle.parkedAt}; resumes at ${lifecycle.resumeAt}` }
       : { state: "absent", reason: "this run is not parked on a gate" },
@@ -346,98 +345,54 @@ export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: 
           ? `no fresh binding proof — the permanent key was already satisfied, observed ${intent.observedAt}`
           : `binding proof ${intent.bindingProof.proofId}; NO completion proof (status ${intent.status})`,
     })),
-    receipt: receipt === undefined
-      ? {
-        state: "absent",
-        reason: lifecycle.state === "terminal"
-          ? "this run is terminal but no receipt could be derived"
-          : "a receipt states a settled verdict and this run has not settled",
-      }
-      : {
-        state: "present",
-        value: {
-          receiptId: receipt.receiptId,
-          result: receipt.result,
-          confidence: receipt.confidence,
-          verification: receipt.verification.map((row) => ({
-            obligation: row.obligation,
-            mandatory: row.mandatory,
-            verdict: row.verdict,
-          })),
-          warnings: receipt.warnings.map((warning) => `${warning.code}: ${warning.summary}`),
-        },
-      },
+  };
+}
+
+export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: string) => RunRecord | undefined): ExplainRunView {
+  const { run } = evidence;
+  const { envelope, lifecycle } = run;
+  const debugEvents = evidence.debugEvents === undefined ? undefined
+    : { ...evidence.debugEvents, records: evidence.debugEvents.records.map(debugRecordForOperator) };
+  for (const record of debugEvents?.records ?? []) {
+    if (record.payload.kind !== "debug" || record.scope.kind !== "run" || record.scope.runId !== envelope.runId
+      || record.workflow !== envelope.workflow) throw new Error("explain-debug-scope-mismatch");
+  }
+  const timeline = explainTimeline(evidence);
+  const outcomes = explainOutcomes(evidence);
+  const { receipt, failure } = outcomes;
+  return serveRunProjection(ExplainRunViewSchema, {
+    runId: envelope.runId,
+    traceId: envelope.traceId,
+    workflowId: envelope.workflow,
+    attempt: envelope.attempt,
+    state: lifecycle.state,
+    ...(run.pause === undefined ? {} : { pause: run.pause.state }),
+    outcome: lifecycle.state === "terminal"
+      ? { state: "present", value: lifecycle.outcome }
+      : { state: "absent", reason: "this run has not settled" },
+    dryRun: envelope.dryRun,
+    ...(evidence.writeSafetyCounts === undefined ? {} : { writeSafetyCounts: evidence.writeSafetyCounts }),
+    resolvedInstance: envelope.resolvedInstance,
+    omittedSteps: [...new Set((envelope.stepOmissions ?? []).map((entry) => String(entry.step)))].sort(),
+    timeline,
+    ...(debugEvents === undefined ? {} : { debugEvents }),
+    reuse: (receipt?.reuse ?? []).map((entry) => ({
+
+      nodeId: receipt?.verification
+        .find((row) => `observation:${row.id}` === entry.source)
+        ?.obligation.replace(/^node\./, "") ?? "unknown",
+      kind: entry.kind,
+      ageMs: entry.ageMs,
+      freshnessLimitMs: entry.freshnessLimitMs,
+    })),
+    subjectBindings: (receipt?.decisions ?? [])
+      .filter((decision) => decision.kind === "identity")
+      .map((decision) => ({ source: "receipt", verdict: decision.outcome, reason: decision.reason })),
+    ...explainFailure(evidence, outcomes),
+    ...explainReceipt(outcomes, lifecycle),
+    ...explainBlockers(evidence, lifecycle),
     nextSafeAction: nextSafeAction(run, evidence.writes, failure?.remediation ?? []),
   }, run, getRun);
 }
 
-
-function section(title: string, lines: readonly string[]): readonly string[] {
-  return [`  ${title}`, ...(lines.length === 0 ? ["    (none)"] : lines.map((line) => `    ${line}`)), ""];
-}
-
-function shown<Value>(
-  resource: Readonly<{ state: "absent"; reason: string }> | Readonly<{ state: "present"; value: Value }>,
-  render: (value: Value) => string,
-): string {
-  return resource.state === "present" ? render(resource.value) : `— ${resource.reason}`;
-}
-
-function signInRefusalLines(refusal: z.infer<typeof SignInRefusalSchema>): string {
-  const check = refusal.check === undefined
-    ? `sign-in step ${refusal.step}`
-    : `sign-in check ${refusal.step}: ${refusal.check}`;
-  const page = refusal.pageOrigin === "not-read" ? "page not read"
-    : refusal.pageOrigin === "unreadable" ? "page unreadable"
-    : refusal.pageOrigin === "unlisted" ? "page not listed"
-    : refusal.pagePath === undefined ? `page ${refusal.pageOrigin} (path not listed)`
-    : `page ${refusal.pageOrigin}${refusal.pagePath}`;
-  return `\n    ${check}\n    ${page}`;
-}
-
-export function renderExplainRun(view: ExplainRunView): string {
-  const instances = Object.entries(view.resolvedInstance)
-    .map(([system, instance]) => `${system}=${instance}`)
-    .join(" ");
-  return [
-    `run ${view.runId}  trace ${view.traceId}  workflow ${view.workflowId}  attempt ${String(view.attempt)}`,
-    "",
-    ...section("state", [
-      `${view.state}${view.pause === undefined ? "" : ` (${view.pause === "paused" ? "paused" : "pause requested"})`}${shown(view.outcome, (outcome) => ` → ${outcome}`)}`,
-      `dryRun=${String(view.dryRun)}  instances: ${instances === "" ? "(none resolved)" : instances}`,
-    ]),
-    ...section("omitted steps", view.omittedSteps.map((step) =>
-      `${step} — omitted at start; its nodes are operator-asserted or did not run`)),
-    ...section("node timeline", view.timeline.map((entry) =>
-      `${entry.nodeId.padEnd(22)} ${entry.disposition.padEnd(26)} ${entry.detail}`)),
-    ...section("run-scoped debug events", view.debugEvents === undefined ? ["unavailable: timeline reader was not supplied"]
-      : [...view.debugEvents.records.map(record => `${String(record.cursor)} ${record.occurredAt} ${JSON.stringify(record.payload)}`),
-        `nextCursor=${String(view.debugEvents.nextCursor)} through=${String(view.debugEvents.through)} hasMore=${String(view.debugEvents.hasMore)}`]),
-    ...section("checkpoint reuse", view.reuse.map((entry) =>
-      `${entry.nodeId.padEnd(22)} ${entry.kind.padEnd(12)} age ${String(entry.ageMs)}ms of ${String(entry.freshnessLimitMs)}ms`)),
-    ...section("subject bindings", view.subjectBindings.map((entry) => `${entry.verdict}: ${entry.reason}`)),
-    ...section("failure", [shown(view.failure, (failure) =>
-      `${failure.code} (${failure.writeState}) fingerprint ${failure.fingerprint}\n`
-      + `    seen ${String(failure.sameFingerprintSeen)}× · ${failure.summary}\n`
-      + `    causes: ${[...failure.causeCodes, ...failure.causeClasses].join(", ") || "(none)"}`
-      + (failure.signInRefusal === undefined ? "" : signInRefusalLines(failure.signInRefusal)))]),
-    ...section("last successful action", [shown(view.lastSuccessfulAction, (value) => value)]),
-    ...section("open gate", [shown(view.openGate, (value) => value)]),
-    ...section("open dependency", [shown(view.openDependency, (value) => value)]),
-    ...section("command history", view.commandHistory.state === "present"
-      ? view.commandHistory.entries
-      : [`— ${view.commandHistory.reason}`]),
-    ...section("notifications", [`— ${view.notifications.reason}`]),
-    ...section("write intent / proof", view.writes.map((entry) =>
-      `${entry.system} ${entry.status.padEnd(18)} ${entry.writeIntentId}\n`
-      + `    ${idempotencyKeyDigestReference(entry.idempotencyKeyDigest)}\n`
-      + `    ${entry.proof}`)),
-    ...section("evidence receipt", [shown(view.receipt, (receipt) => [
-      `${receipt.result} (confidence ${receipt.confidence}) · ${receipt.receiptId}`,
-      ...receipt.verification.map((row) =>
-        `    ${row.mandatory ? "[mandatory]" : "[optional] "} ${row.obligation.padEnd(40)} ${row.verdict}`),
-      ...receipt.warnings.map((warning) => `    ! ${warning}`),
-    ].join("\n"))]),
-    ...section("next safe action", [view.nextSafeAction]),
-  ].join("\n");
-}
+export { renderExplainRun } from "./explain-run-text.js";

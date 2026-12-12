@@ -26,6 +26,18 @@ export interface ApplicationUpdateHost {
   install(): Promise<void>;
 }
 
+function lifecycleFacts(database: AuthorityDatabase, cached: CachedFacts | undefined): CachedFacts {
+  const key = database.changeKey();
+  if (cached !== undefined) {
+    if (sameKey(cached.key, key)) return cached;
+    if (onlyHealthWritten(database, cached)) {
+      return { key, position: database.changes.capturedChangeKey(), facts: cached.facts };
+    }
+  }
+  const facts = readApplicationLifecycleFacts(database);
+  return { key, position: database.changes.capturedChangeKey(), facts };
+}
+
 export function createApplicationLifecycle(input: Readonly<{
   database: AuthorityDatabase;
   workflowRegistered?: (workflowId: string) => boolean;
@@ -36,21 +48,9 @@ export function createApplicationLifecycle(input: Readonly<{
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   let cached: CachedFacts | undefined;
-  const factsAt = (reuse: boolean) => {
-    const key = input.database.changeKey();
-    if (reuse && cached !== undefined) {
-      if (sameKey(cached.key, key)) return cached.facts;
-      if (onlyHealthWritten(input.database, cached)) {
-        cached = { key, position: input.database.changes.capturedChangeKey(), facts: cached.facts };
-        return cached.facts;
-      }
-    }
-    const facts = readApplicationLifecycleFacts(input.database);
-    cached = { key, position: input.database.changes.capturedChangeKey(), facts };
-    return facts;
-  };
   const snapshotOf = (reuse: boolean) => input.database.withAuthorityReadSnapshot(() => {
-    const facts = factsAt(reuse);
+    cached = lifecycleFacts(input.database, reuse ? cached : undefined);
+    const { facts } = cached;
     const registered = (workflow: string) => input.workflowRegistered?.(workflow) !== false;
     return ApplicationLifecycleSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
       state: applicationStateOf({ quitting, admission: facts.admission }), pause: facts.pause,

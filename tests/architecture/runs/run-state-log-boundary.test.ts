@@ -79,6 +79,11 @@ const decisionReaders = [
   "backend/runs/start/rerun-source.ts",
   "backend/runs/start/rerun-values.ts",
   "backend/runs/lifecycle/delegation-admission.ts",
+  "backend/runs/lifecycle/delegation-children.ts",
+  "backend/runs/lifecycle/delegation-invocation.ts",
+  "backend/runs/lifecycle/delegation-observations.ts",
+  "backend/runs/lifecycle/delegation-reuse.ts",
+  "backend/runs/lifecycle/delegation-scope.ts",
   "backend/runs/workbooks.ts",
   "backend/runs/recovery/span-root-repair.ts",
 ];
