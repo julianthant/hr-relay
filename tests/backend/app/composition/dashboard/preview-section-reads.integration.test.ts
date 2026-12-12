@@ -52,9 +52,9 @@ function previewExit(child: ChildProcess): Promise<number> {
 
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
-function launchPreview(directory: string, entry = previewEntry) {
+function launchPreview(directory: string, entry = previewEntry, reserve = reservePreviewFolders) {
   validatePreviewStoreDirectory(directory);
-  const release = reservePreviewFolders({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
+  const release = reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
   try {
     const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
@@ -93,8 +93,8 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
   }
 }
 
-async function startPreview(directory: string, entry?: string) {
-  const { ready, stop } = launchPreview(directory, entry);
+async function startPreview(directory: string, entry?: string, reserve?: typeof reservePreviewFolders) {
+  const { ready, stop } = launchPreview(directory, entry, reserve);
   const deadline = Date.now() + 30_000;
   try {
     const ports = await ready;
@@ -166,31 +166,50 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   return stream;
 }
 
-it("retains invalid readiness and the child exit status after IPC shutdown", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
-  try {
-    const entry = `
-      const send = process.send.bind(process);
-      process.send = message => send({ ...message, lockPort: 0 });
-      process.once("message", message => {
-        if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
+it.each(["exit", "stalled child", "exit and release failure"] as const)(
+  "retains invalid readiness and the child exit status after IPC shutdown with %s", async scenario => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
+    try {
+      const entry = `
+        const send = process.send.bind(process);
+        process.send = message => send({ ...message, lockPort: 0 });
+        process.once("message", message => {
+          if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
+        });
+        ${previewEntry}
+        ${scenario === "stalled child" ? 'process.removeAllListeners("message"); setTimeout(() => process.exit(18), 15_000);' : ""}
+      `;
+      const releaseError = new Error("preview folder release denied");
+      const reserve: typeof reservePreviewFolders = (preview, nonce) => {
+        const release = reservePreviewFolders(preview, nonce);
+        return () => {
+          release();
+          if (scenario === "exit and release failure") throw releaseError;
+        };
+      };
+      await assert.rejects(startPreview(directory, entry, reserve), (error: unknown) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.errors.length, 2);
+        const readiness: unknown = error.errors[0];
+        assert.ok(readiness instanceof z.ZodError);
+        assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
+        assert.equal(error.cause, error.errors[1]);
+        const cleanup: unknown = error.errors[1];
+        if (scenario === "exit and release failure") {
+          assert.ok(cleanup instanceof AggregateError);
+          assert.equal(cleanup.errors.length, 2);
+          assert.ok(cleanup.errors[0] instanceof Error && cleanup.errors[0].message.includes("code 17"));
+          assert.equal(cleanup.errors[1], releaseError);
+        } else {
+          assert.ok(cleanup instanceof Error);
+          assert.match(cleanup.message, scenario === "stalled child" ? /SIGKILL/u : /code 17/u);
+        }
+        return true;
       });
-      ${previewEntry}
-    `;
-    await assert.rejects(startPreview(directory, entry), (error: unknown) => {
-      assert.ok(error instanceof AggregateError);
-      assert.equal(error.errors.length, 2);
-      const readiness: unknown = error.errors[0];
-      assert.ok(readiness instanceof z.ZodError);
-      assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
-      assert.equal(error.cause, error.errors[1]);
-      assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
-      return true;
-    });
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
