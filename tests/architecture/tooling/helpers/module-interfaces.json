@@ -10,8 +10,28 @@
     {
       "folder": "src/backend/accounts",
       "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
-      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
-      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": [
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-responses-decoder.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
+      "privateImporters": [
+        "src/backend/accounts/chatgpt-account-service.ts",
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1600,8 +1620,8 @@
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
-      "private": ["src/backend/profiles/profile-runtime-logout.ts"],
-      "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
+      "private": ["src/backend/profiles/profile-runtime-logout.ts", "src/backend/profiles/logout-activity.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts"],
       "frozenImports": []
     },
     {

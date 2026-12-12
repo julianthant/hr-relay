@@ -139,7 +139,7 @@ export function assessCredentialInventory(input: {
   const loginDataUcSdRows = input.loginDataPaths === undefined ? "absent" : countProfileCredentialLoginRows(input.loginDataPaths);
   const loginClean = loginDataUcSdRows === "absent" || loginDataUcSdRows === 0;
   const protectedClean = protectedClass === "absent" || protectedClass === "clean";
-  const clean = protectedClean && !stages.stagePlaintext && backups.backupPlaintext.length === 0 && backups.unknownFormats.length === 0;
+  const clean = protectedClean && !stages.stagePlaintext && cleanBackups(backups);
   return {
     entriesAbsent: input.entriesAbsent,
     protectedPlaintext: protectedClass === "holds" || protectedClass === "plaintext",
@@ -150,4 +150,8 @@ export function assessCredentialInventory(input: {
     loginDataUcSdRows,
     logoutComplete: !inventoryMissing && input.entriesAbsent && clean && loginClean && !byteHit,
   };
+}
+
+function cleanBackups(backups: ReturnType<typeof scanBackups>): boolean {
+  return backups.backupPlaintext.length === 0 && backups.unknownFormats.length === 0;
 }

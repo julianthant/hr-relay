@@ -1,0 +1,142 @@
+import type { SessionContext } from "./session-context.js";
+import { requireSession, writeOperation, retainOnboardingBrowserFailure, deleteOperation } from "./session-authority.js";
+import { ProfileSessionRefusedError } from "./profile-errors.js";
+import { duoStore, abandonDuoReenrol, prepareDuoReenrolCommit, reconcileDuoReenrolCommit } from "./session-duo-commit.js";
+import type { DuoKeyChange } from "../../models/config/duo-credential-store.js";
+import type { DuoKeyChangeResult, DuoReenrolState, ProfileOnboardingMethod } from "../../models/profiles/public-profile.js";
+import { withProfileLock } from "./registry.js";
+import { reenrolmentFor, reenrolState, requireReenrol, registeredReenrol } from "./session-drafts.js";
+import { DuoCredentialError } from "../storage/configuration/duo-credential-store.js";
+import { DuoReenrolOperationSchema } from "../../models/profiles/profile.js";
+import { randomUUID } from "node:crypto";
+import { IsoInstantSchema } from "../../rules/identity/ids.js";
+import { systemClock } from "../../rules/time/clock.js";
+import type { ActiveProfileSession } from "./profile-session.js";
+
+export function readDuoKeys(ctx: SessionContext, token: string) {
+  const session = requireSession(ctx, token);
+  if ("state" in session) throw new ProfileSessionRefusedError(session.code);
+  return duoStore(ctx, session.profileId).readSettings();
+}
+
+export function changeDuoKey(ctx: SessionContext, token: string, change: DuoKeyChange): DuoKeyChangeResult {
+  ctx.admission.assertWritable();
+  ctx.admission.lifetime.assertRuntimeAvailable();
+  return withProfileLock(ctx.machineRoot, () => {
+    const session = requireSession(ctx, token);
+    if ("state" in session) return { state: "refused", code: session.code };
+    if (reenrolmentFor(ctx, session.profileId) !== undefined) return { state: "refused", code: "PROFILE_DUO_REENROL_OPEN" };
+    const store = duoStore(ctx, session.profileId);
+    let outcome: ReturnType<typeof store.changeKey>;
+    try {
+      outcome = store.changeKey(change);
+    } catch (error) {
+      if (error instanceof DuoCredentialError && (error.code === "DUO_CREDENTIAL_CONFLICT" || error.code === "DUO_CREDENTIAL_BUSY")) {
+        return { state: "refused", code: error.code };
+      }
+      throw error;
+    }
+    return outcome === "name-in-use" ? { state: "name-in-use" } : { state: "changed", snapshot: store.readSettings() };
+  });
+}
+
+export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolState {
+  ctx.admission.assertWritable();
+  ctx.admission.lifetime.assertRuntimeAvailable();
+  return withProfileLock(ctx.machineRoot, () => {
+    const session = requireSession(ctx, token);
+    if ("state" in session) throw new ProfileSessionRefusedError(session.code);
+    if (ctx.registry.read().profiles.find(row => row.profileId === session.profileId)?.duoState !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    const open = reenrolmentFor(ctx, session.profileId);
+    if (open !== undefined) return reenrolState(ctx, open);
+    const operation = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId: session.profileId,
+      createdAt: IsoInstantSchema.parse((ctx.input.clock ?? systemClock).now().toISOString()), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
+    writeOperation(ctx, operation);
+    return reenrolState(ctx, operation);
+  });
+}
+
+export function readDuoReenrol(ctx: SessionContext, token: string, operationId: string): DuoReenrolState {
+  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, true).operation));
+}
+
+export async function showDuoReenrolBrowser(ctx: SessionContext, token: string, operationId: string): Promise<DuoReenrolState> {
+  requireReenrol(ctx, token, operationId);
+  await ctx.onboarding.showBrowser(operationId).catch(retainOnboardingBrowserFailure);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export async function reopenDuoReenrolBrowser(ctx: SessionContext, token: string, operationId: string, generation: number): Promise<DuoReenrolState> {
+  requireReenrol(ctx, token, operationId);
+  await ctx.onboarding.reopenBrowser(operationId, generation);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export async function openDuoReenrolPortal(ctx: SessionContext, token: string, operationId: string): Promise<DuoReenrolState> {
+  requireReenrol(ctx, token, operationId);
+  await ctx.onboarding.openPortal(operationId).catch(retainOnboardingBrowserFailure);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export async function startDuoReenrol(ctx: SessionContext, token: string, operationId: string, method: ProfileOnboardingMethod): Promise<DuoReenrolState> {
+  withProfileLock(ctx.machineRoot, () => requireReenrol(ctx, token, operationId));
+  await ctx.onboarding.start(operationId, method).catch(retainOnboardingBrowserFailure);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export function confirmDuoReenrol(ctx: SessionContext, ...[token, operationId, method, attemptId]: [token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string]): DuoReenrolState {
+  withProfileLock(ctx.machineRoot, () => requireReenrol(ctx, token, operationId));
+  ctx.onboarding.confirm(operationId, method, attemptId);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export async function cancelDuoReenrolAttempt(ctx: SessionContext, ...[token, operationId, method, attemptId]: [token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string]): Promise<DuoReenrolState> {
+  withProfileLock(ctx.machineRoot, () => requireReenrol(ctx, token, operationId));
+  await ctx.onboarding.cancelAttempt(operationId, method, attemptId).catch(retainOnboardingBrowserFailure);
+  return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
+}
+
+export async function cancelDuoReenrol(ctx: SessionContext, token: string, operationId: string): Promise<ActiveProfileSession> {
+  const { session } = requireReenrol(ctx, token, operationId, true);
+  await abandonDuoReenrol(ctx, operationId, () => requireReenrol(ctx, token, operationId, true).operation);
+  return { state: "active", token, epoch: session.epoch, profileId: session.profileId };
+}
+
+export async function closeDuoReenrol(ctx: SessionContext, profileId: string): Promise<void> {
+  const operation = withProfileLock(ctx.machineRoot, () => {
+    if (!ctx.registry.read().profiles.some(row => row.profileId === profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    return reenrolmentFor(ctx, profileId);
+  });
+  if (operation === undefined) return;
+  const authorize = () => {
+    const current = registeredReenrol(ctx, operation.operationId);
+    if (current.profileId !== profileId) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    return current;
+  };
+  await abandonDuoReenrol(ctx, operation.operationId, authorize);
+}
+
+export async function commitDuoReenrol(ctx: SessionContext, token: string, operationId: string): Promise<ActiveProfileSession> {
+  const { session: initial, operation: draft } = requireReenrol(ctx, token, operationId), fence = ctx.input.idleFence;
+  ctx.onboarding.assertBrowserAvailable(operationId);
+  if (fence === undefined || reenrolState(ctx, draft).step !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  withProfileLock(ctx.machineRoot, () => fence.withIdleProfile(initial.profileId, () => undefined));
+  ctx.onboarding.beginTransition(operationId);
+  try { await ctx.onboarding.drain(operationId).catch(retainOnboardingBrowserFailure); }
+  finally { ctx.onboarding.endTransition(operationId); }
+  return withProfileLock(ctx.machineRoot, () => {
+    const { session, operation } = requireReenrol(ctx, token, operationId), profileId = session.profileId;
+    const intent = prepareDuoReenrolCommit(ctx, operation);
+    try { fence.withIdleProfile(profileId, () => { ctx.commitHolds.add(profileId); }); }
+    catch (error) { ctx.commitHolds.delete(profileId); throw error; }
+    try {
+      writeOperation(ctx, { ...operation, commit: intent });
+      duoStore(ctx, profileId).commitReenrol(intent);
+      deleteOperation(ctx, operationId);
+    } catch (error) { reconcileDuoReenrolCommit(ctx, { profileId, operationId, intent, failure: error }); }
+    ctx.commitHolds.delete(profileId);
+    return { state: "active", token, epoch: session.epoch, profileId };
+  });
+}
+
+export function duoReenrolCommitHeld(ctx: SessionContext, profileId: string): boolean { return ctx.commitHolds.has(profileId); }
