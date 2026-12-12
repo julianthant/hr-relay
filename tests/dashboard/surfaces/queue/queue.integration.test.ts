@@ -563,7 +563,6 @@ describe("queue and run panel loading and status", () => {
     assert.match(rowMarkup(waitingOnDuo), />Needs Duo</);
     assert.doesNotMatch(rowMarkup(waitingOnDuo), />Review</);
     assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: waitingOnDuo })), />Needs Duo</);
-    // The same status and message without the served wait stays an ordinary Review row.
     const review = QueueSurfaceWireSchema.parse({ ...live("awaiting-approval", { state: "present", value: "Waiting for Duo approval" }), operatorWait: { state: "absent" } });
     assert.match(rowMarkup(review), />Review</);
     assert.doesNotMatch(rowMarkup(review), /Needs Duo/);
@@ -579,7 +578,12 @@ describe("queue and run panel loading and status", () => {
 
   it("marks a dry run in the panel header", () => {
     const dry = QueueSurfaceWireSchema.parse({ ...single(), dryRun: true });
-    assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: dry })), /Dry run/);
+    const panel = document.createElement("div");
+    panel.innerHTML = renderToStaticMarkup(createElement(RunStateChips, { row: dry }));
+    assert.match(panel.textContent ?? "", /Dry run/);
+    const mark = panel.querySelector("span[title^='Dry run']");
+    assert.ok(mark);
+    assert.equal(mark.querySelector("svg"), null);
     const real = QueueSurfaceWireSchema.parse({ ...single(), dryRun: false });
     assert.doesNotMatch(renderToStaticMarkup(createElement(RunStateChips, { row: real })), /Dry run/);
   });
