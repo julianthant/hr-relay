@@ -123,6 +123,9 @@ function unseekedTableReads(plan: readonly string[]): string[] {
 function observeLookups() {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
+  const parse = JSON.parse.bind(JSON);
+  const decoded = vi.spyOn(JSON, "parse");
+  const projections: string[] = [];
   const reads = new Map<string, number>(), statements: string[] = [], scans: string[] = [];
   const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function(this: DatabaseSync, sql: string) {
     const statement = prepare.call(this, sql);
@@ -134,13 +137,57 @@ function observeLookups() {
       vi.spyOn(statement, "all").mockImplementation((key, ...parameters) => {
         assert.ok(typeof key === "string");
         reads.set(key, (reads.get(key) ?? 0) + 1);
-        return all(key, ...parameters);
+        const rows = all(key, ...parameters);
+        const unique = new Set<string>();
+        for (const row of rows) {
+          assert.ok(typeof row.lookup_json === "string" && typeof row.id === "string");
+          assert.ok(!unique.has(row.id), "each candidate is decoded once per key");
+          unique.add(row.id);
+          projections.push(row.lookup_json);
+          const fields = sql.includes("json_array(id)") ? ["manifestId"] : ["targetId", "requestRunId", "resultRunId", "continuationOwnerRunId"];
+          const lookup: unknown = parse(row.lookup_json);
+          assert.ok(lookup && typeof lookup === "object" && fields.some(field => Reflect.get(lookup, field) === key),
+            "a nested reference alone must not reach the lifecycle decoder");
+        }
+        return rows;
       });
     }
     return statement;
   });
-  return { reads, statements, scans, restore: () => { spy.mockRestore(); } };
+  return { reads, statements, scans, projections, checkBudget() {
+    assert.equal(statements.length, reads.size, "one prepare per distinct key in the snapshot");
+    const projected = new Set(projections);
+    const parses = decoded.mock.calls.flatMap(([text]) => projected.has(text) ? [text] : []);
+    assert.deepEqual(parses.sort(), projections.sort(), "one production decode per row");
+  }, restore: () => { spy.mockRestore(); decoded.mockRestore(); } };
 }
+
+it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
+  const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
+  cleanups.push(h.dispose);
+  const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, eid)).envelope.runId);
+  const journal = h.database.authority.lifecycleJournal;
+  const origins = ids.map(id => journal.findRunOrigin(id));
+  assert.ok(origins.every(origin => origin !== undefined));
+  h.database.dashboard.summaryWorkflows();
+  const missing = randomUUID();
+  const observed = observeLookups();
+  try {
+    h.database.withAuthorityReadSnapshot(() => {
+      h.database.dashboard.summaryWorkflows();
+      assert.equal(journal.findRunOrigin(missing), undefined);
+      assert.equal(journal.findRunOrigin(missing), undefined);
+      assert.equal(observed.projections.length, 0);
+      for (const [index, id] of ids.entries()) {
+        assert.deepEqual(journal.findRunOrigin(id), origins[index]);
+        assert.deepEqual(journal.findRunOrigin(id), origins[index]);
+        assert.equal(observed.projections.length, index + 1);
+      }
+    });
+    assert.deepEqual(observed.reads, new Map([missing, ...ids].map(key => [key, 1])));
+    observed.checkBudget();
+  } finally { observed.restore(); }
+});
 
 it("reads each run or manifest once per snapshot while preserving retry and delegation lookup rows and order", async () => {
   const { f, runs, manifests, retryIds } = await settledRetriedDelegation();
@@ -158,6 +205,7 @@ it("reads each run or manifest once per snapshot while preserving retry and dele
       assert.deepEqual(lookupRead(journal, runs, manifests, retryIds), expected);
     });
     const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(manifest => manifest.manifestId)];
+    observed.checkBudget();
     assert.deepEqual(observed.reads, new Map(keys.map(key => [key, 1])));
     assert.deepEqual(observed.scans, []);
   } finally { observed.restore(); }
@@ -195,6 +243,7 @@ it("reads archived and current lifecycle commands through the attached history i
     });
     assert.ok(observed.statements.length > 0 && observed.statements.every(sql => sql.trim().startsWith("WITH candidates")));
     const keys = [...runs.map(run => run.envelope.runId), ...manifests.map(entry => entry.manifestId)];
+    observed.checkBudget();
     assert.deepEqual(observed.reads, new Map(keys.map(key => [key, 1])));
     assert.deepEqual(observed.scans, [], "archive lookups seek commands and run references by index");
   } finally { observed.restore(); }

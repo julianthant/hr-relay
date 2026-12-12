@@ -712,6 +712,10 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+Startup checks scan stored runs, failures and receipts once per inspection. Each nonempty page
+executes one failure query and one receipt query, reusing both statements on the same connection.
+Each returned receipt still requires a settlement check. Lifecycle snapshots load each requested
+run or manifest once and exclude commands that mention it only in unrelated nested fields.
 
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner
