@@ -4,7 +4,7 @@ import { createPersonPreferences } from "../../../src/dashboard/state/person-pre
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_EXPLORER_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-explorer.js";
-import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m1, servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { workflowComposition as servedWorkflowComposition } from "../../../src/dashboard/app/workflow-sources.js";
 import { vi } from "vitest";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
