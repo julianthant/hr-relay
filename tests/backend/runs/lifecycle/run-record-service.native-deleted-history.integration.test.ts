@@ -31,6 +31,16 @@ function assertHistoryRefusal(read: () => unknown, causePattern: RegExp): Error 
   assert.ok(cause);
   return cause;
 }
+
+function withoutTriggers(raw: DatabaseSync, triggers: Record<string, SQLOutputValue>[], mutate: () => void) {
+  for (const trigger of triggers) raw.exec(`DROP TRIGGER ${String(trigger.name)}`);
+  try {
+    mutate();
+  } finally {
+    for (const trigger of triggers) raw.exec(String(trigger.sql));
+  }
+}
+
 it("retains exact same-clock confirmed operations through authenticated deletion and reopen without inventing delivery or disclosure",async ()=>{
   const w=await historyWorld();try{
     const first=w.commit(501,{instance:"prod"});const second=w.commit(502,{instance:"test",confirmedAt:first.confirmedAt});
@@ -71,14 +81,11 @@ it("retains exact same-clock confirmed operations through authenticated deletion
         } else raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=? WHERE run_id=?").run(saved.command_id,saved.receipt_json,owner.envelope.runId);
         for (const trigger of triggers) raw.exec(String(trigger.sql));
       } };
-      {
-        for (const trigger of triggers) raw.exec(`DROP TRIGGER ${String(trigger.name)}`);
-        try {
-          if (fault === "wrong-deletion-command") raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=json_set(receipt_json,'$.commandId',?) WHERE run_id=?")
-            .run("50000000-0000-4000-8000-000000000001", "50000000-0000-4000-8000-000000000001",owner.envelope.runId);
-          else raw.prepare("DELETE FROM deleted_runs WHERE run_id=?").run(owner.envelope.runId);
-        } finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
-      }
+      withoutTriggers(raw, triggers, () => {
+        if (fault === "wrong-deletion-command") raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=json_set(receipt_json,'$.commandId',?) WHERE run_id=?")
+          .run("50000000-0000-4000-8000-000000000001", "50000000-0000-4000-8000-000000000001",owner.envelope.runId);
+        else raw.prepare("DELETE FROM deleted_runs WHERE run_id=?").run(owner.envelope.runId);
+      });
       const refusal = assertHistoryRefusal(() => w.history.query({ ...range, system: "kuali" }), fault === "wrong-deletion-command" ? /confirmed-publication-deletion-settlement-mismatch/u : /^authority table write_intents failed native record validation: confirmed-history-checkpoint-missing$/u);
       if (fault === "missing-deletion-owner") {
         assert.ok(refusal.cause instanceof Error);
@@ -114,12 +121,11 @@ it.each(["missing-live-delivery", "publication-proof", "attempt-owner"] as const
       }
       for(const trigger of triggers)raw.exec(String(trigger.sql));
     } };
-    for(const trigger of triggers)raw.exec(`DROP TRIGGER ${String(trigger.name)}`);
-    try {
+    withoutTriggers(raw, triggers, () => {
       if(fault === "missing-live-delivery")raw.prepare("DELETE FROM run_evidence WHERE id=?").run(eventId);
       else if(fault === "publication-proof")raw.prepare("UPDATE write_intents SET publication_json=json_set(publication_json,'$.ledger.operator','forged-actor') WHERE id=?").run(fixture.commit.writeIntentId);
       else raw.prepare("UPDATE write_attempts SET payload_json=json_set(payload_json,'$.runId','50000000-0000-4000-8000-000000009999') WHERE id=?").run(String(fixture.intent.currentAttemptId));
-    }finally{for(const trigger of triggers)raw.exec(String(trigger.sql));}
+    });
     const before=permanent(w.path);
     const causePattern=fault === "missing-live-delivery" ? /confirmed-publication-timeline-missing/u
       : fault === "publication-proof" ? /authority table write_intents failed native record validation:[\s\S]*confirmation publication must preserve its exact native timeline/u
@@ -168,17 +174,14 @@ it.each(["live-owner-overlap", "forged-deletion-owner"] as const)("refuses %s gl
       else raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=? WHERE run_id=?").run(savedDeletion.command_id,savedDeletion.receipt_json,owner.envelope.runId);
       for(const trigger of triggers)raw.exec(String(trigger.sql));
     } };
-    {
-      for (const trigger of triggers) raw.exec(`DROP TRIGGER ${String(trigger.name)}`);
-      try {
-        if (fault === "live-owner-overlap") {
-          const columns = Object.keys(savedRun);
-          raw.prepare(`INSERT INTO runs (${columns.join(",")}) VALUES (${columns.map(()=>"?").join(",")})`).run(...Object.values(savedRun));
-          assert.equal(raw.prepare("SELECT count(*) AS count FROM runs JOIN deleted_runs ON runs.id=deleted_runs.run_id").get()?.count,1);
-        } else raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=json_set(receipt_json,'$.commandId',?) WHERE run_id=?")
-          .run("50000000-0000-4000-8000-000000000011","50000000-0000-4000-8000-000000000011",owner.envelope.runId);
-      } finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
-    }
+    withoutTriggers(raw, triggers, () => {
+      if (fault === "live-owner-overlap") {
+        const columns = Object.keys(savedRun);
+        raw.prepare(`INSERT INTO runs (${columns.join(",")}) VALUES (${columns.map(()=>"?").join(",")})`).run(...Object.values(savedRun));
+        assert.equal(raw.prepare("SELECT count(*) AS count FROM runs JOIN deleted_runs ON runs.id=deleted_runs.run_id").get()?.count,1);
+      } else raw.prepare("UPDATE deleted_runs SET command_id=?,receipt_json=json_set(receipt_json,'$.commandId',?) WHERE run_id=?")
+        .run("50000000-0000-4000-8000-000000000011","50000000-0000-4000-8000-000000000011",owner.envelope.runId);
+    });
     const causePattern=fault === "live-owner-overlap" ? /confirmed-publication-owner-ambiguous/u : /confirmed-publication-deletion-settlement-mismatch/u;
     assert.equal(w.database.authority.runs.updatePresentation({runId:survivingRun.envelope.runId,expectedVersion:survivingRun.version,displayName:"Unrelated rename",now:HISTORY_NOW}).state,"applied");
     assert.equal(raw.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()?.authority_generation,generation+1);

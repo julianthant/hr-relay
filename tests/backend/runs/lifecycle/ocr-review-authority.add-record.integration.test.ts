@@ -75,8 +75,30 @@ it.each(["oath", "emergency-contact", "i9"] as const)("creates and approves an o
   assert.deepEqual(approved.ocr?.approvedSnapshots[0].records[0].provenance?.pages, pages);
 });
 
+function assertAddedRecordPreview(f: Fixture, recordId: string) {
+  const repositories = f.database.authority;
+  const parentResult = repositories.runResults.get(f.parentRun.envelope.runId); assert.ok(parentResult);
+  assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(parentResult.result.value).externalCommit, "none");
+  const members = repositories.runs.listChildren(f.parentRun.envelope.runId).filter(run => run.envelope.workflow === "emergency-contact-member");
+  assert.equal(members.length, 1);
+  const member = members[0]; assert.ok(member);
+  const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
+  assert.equal(input.record.recordId, recordId); assert.equal(input.record.assertedEid, "10800001");
+  assert.deepEqual(input.record.provenance?.pages, [{ pageKind: "emergency-contact", sourcePage: 1 }]);
+  const result = repositories.runResults.get(member.envelope.runId); assert.ok(result);
+  const memberPreview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);
+  assert.equal(memberPreview.externalCommit, "none");
+  assert.equal(memberPreview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
+  assert.equal(memberPreview.steps.find(step => step.nodeId === "onbase-filing")?.state, "delegation-preview");
+  const filings = repositories.runs.listChildren(member.envelope.runId);
+  assert.deepEqual(filings.map(run => run.envelope.workflow), ["onbase"]);
+  const onbase = filings[0]; assert.ok(onbase?.envelope.dryRun);
+  assert.deepEqual(onbase.input.parsed.value, { ucpathId: "10800001", referenceName: "Example, Manual", document: input.document, sourcePage: 1 });
+  assert.ok(onbase.lifecycle.state === "terminal" && onbase.lifecycle.outcome === "done");
+  for (const run of [f.parentRun, f.run, member, onbase]) assert.deepEqual(repositories.writeIntents.listByRun(run.envelope.runId), []);
+}
+
 it("durably creates, corrects and approves an operator-added record through native downstream dry-run execution and restart", async () => {
-  // Every UCPath session opens the persisted contact page afresh; a dry run never saves, so it stays the original.
   const contactPages: ReturnType<typeof createDeterministicUcpathContactPage>[] = [];
   const filing = await onbaseFilingFixture(2);
   const sessions = sessionFactoryHarness({ onbase: filing.session(() => f.clock), ucpath: (): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> => {
@@ -149,26 +171,7 @@ it("durably creates, corrects and approves an operator-added record through nati
       lifecycle: repositories.runs.get(run.envelope.runId)?.lifecycle,
       failures: repositories.failures.listByRun(run.envelope.runId).map(failure => failure.code) })),
   }));
-  const parentResult = repositories.runResults.get(f.parentRun.envelope.runId); assert.ok(parentResult);
-  assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(parentResult.result.value).externalCommit, "none");
-  const members = repositories.runs.listChildren(f.parentRun.envelope.runId).filter(run => run.envelope.workflow === "emergency-contact-member");
-  assert.equal(members.length, 1);
-  const member = members[0]; assert.ok(member);
-  const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
-  assert.equal(input.record.recordId, manual.recordId); assert.equal(input.record.assertedEid, "10800001");
-  assert.deepEqual(input.record.provenance?.pages, [{ pageKind: "emergency-contact", sourcePage: 1 }]);
-  const result = repositories.runResults.get(member.envelope.runId); assert.ok(result);
-  // The member previews its Save and then files the operator-added record's page to OnBase as a preview.
-  const memberPreview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);
-  assert.equal(memberPreview.externalCommit, "none");
-  assert.equal(memberPreview.steps.find(step => step.nodeId === "contact-preview")?.state, "transaction-preview");
-  assert.equal(memberPreview.steps.find(step => step.nodeId === "onbase-filing")?.state, "delegation-preview");
-  const filings = repositories.runs.listChildren(member.envelope.runId);
-  assert.deepEqual(filings.map(run => run.envelope.workflow), ["onbase"]);
-  const onbase = filings[0]; assert.ok(onbase?.envelope.dryRun);
-  assert.deepEqual(onbase.input.parsed.value, { ucpathId: "10800001", referenceName: "Example, Manual", document: input.document, sourcePage: 1 });
-  assert.ok(onbase.lifecycle.state === "terminal" && onbase.lifecycle.outcome === "done");
-  for (const run of [f.parentRun, f.run, member, onbase]) assert.deepEqual(repositories.writeIntents.listByRun(run.envelope.runId), []);
+  assertAddedRecordPreview(f, manual.recordId);
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
   assert.ok(contactPages[0]?.actions.includes("fill-fields:1"));
   const snapshot = repositories.ocrReviews.snapshots(runId)[0]; assert.ok(snapshot);

@@ -30,23 +30,28 @@ const profiles = createProfileFixtureSet();
 const heldProfiles: BoundProfileStorageFixture[] = [];
 afterAll(() => profiles.close());
 const databases: AuthorityDatabase[] = [];
-afterEach(async () => {
-  for (const database of databases.splice(0)) {
-    for (const run of database.authority.runs.listByWorkflow(WORKFLOW_ID)) {
-      for (const intent of database.authority.writeIntents.listByRun(run.envelope.runId)) {
-        if (intent.status !== "attempting") continue;
-        database.authority.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-          expectedVersion: intent.version, code: "unknown", message: "fixture release",
-          authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "fixture release"), now: MUCH_LATER });
-      }
-      if (run.lifecycle.state === "parked-write") {
-        const intent = database.authority.writeIntents.get(run.lifecycle.writeIntentId);
-        if (intent === undefined || !("runId" in intent) || intent.runId !== run.envelope.runId) {
-          assert.equal(database.authority.runs.transition({ runId: run.envelope.runId,
-            expectedVersion: run.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: MUCH_LATER }, now: MUCH_LATER }).state, "applied");
-        }
+
+function releaseParkedRuns(database: AuthorityDatabase) {
+  for (const run of database.authority.runs.listByWorkflow(WORKFLOW_ID)) {
+    for (const intent of database.authority.writeIntents.listByRun(run.envelope.runId)) {
+      if (intent.status !== "attempting") continue;
+      database.authority.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+        expectedVersion: intent.version, code: "unknown", message: "fixture release",
+        authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "fixture release"), now: MUCH_LATER });
+    }
+    if (run.lifecycle.state === "parked-write") {
+      const intent = database.authority.writeIntents.get(run.lifecycle.writeIntentId);
+      if (intent === undefined || !("runId" in intent) || intent.runId !== run.envelope.runId) {
+        assert.equal(database.authority.runs.transition({ runId: run.envelope.runId,
+          expectedVersion: run.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: MUCH_LATER }, now: MUCH_LATER }).state, "applied");
       }
     }
+  }
+}
+
+afterEach(async () => {
+  for (const database of databases.splice(0)) {
+    releaseParkedRuns(database);
     releaseSeededWriteOwners(database, MUCH_LATER);
     database.close();
   }
@@ -64,7 +69,6 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   return database;
 }
 
-/** The attempting intent, rebound to the person-lookup run fixture's item. */
 const PERSON_LOOKUP_PROOF = { ...WRITE_INTENT_ATTEMPTING.bindingProof,
   afterPrepareSpanPath: `${QUEUED_RUN.envelope.traceId}/termination/prepare` };
 const PERSON_LOOKUP_ATTEMPTING_INTENT = {

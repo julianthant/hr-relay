@@ -423,6 +423,11 @@ tests live under `tests/backend/runtime/workers/`, and backup, doctor, and resto
 tests live under `tests/backend/storage/sqlite/`.
 Shared fixtures, fresh-authority builders, and child-process entrypoints live under `tests/support/`.
 
+Under `tests/backend/runs/`, the intake command tests use `commands/intake-command-grid.ts` for worksheet parsing.
+The XLSX export tests build search pages in `exports/operator-xlsx-search-pages.ts`.
+The lifecycle tests simulate interrupted OCR runs in `lifecycle/ocr-review-interruption.ts` and check incomplete
+or mismatched command and audit pairs in `lifecycle/run-record-journal-pairs.ts`.
+
 In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
 worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,

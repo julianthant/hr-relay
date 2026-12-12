@@ -8,83 +8,23 @@ import { reviewedIntakeFixture } from "../../../support/fixtures/intake-kernel-s
 
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { deriveIntakeParse } from "../../../../src/backend/processing/spreadsheet/intake-parser.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { detectColumns,headerFingerprint } from "../../../../src/models/intake/mapping.js";
 import { IntakeSessionSchema } from "../../../../src/models/intake/session.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { ItemIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import type { IntakeParser } from "../../../../src/workflow-kit/intake-parser.js";
 import {
-INTAKE_FIXTURE_WORKFLOW_ID,
-INTAKE_SERIAL_WORKFLOW_ID,
-intakeFixtureDescriptor,
-intakeFixtureProjection,
-intakeSerialFixtureDescriptor,
+  INTAKE_FIXTURE_WORKFLOW_ID, INTAKE_SERIAL_WORKFLOW_ID, intakeFixtureDescriptor,
+  intakeFixtureProjection, intakeSerialFixtureDescriptor,
 } from "../../../support/fixtures/intake-workflow-fixture.js";
-import {
-CONFIG_SNAPSHOT,
-HASH_A,
-NOW,
-UUID_1,
-UUID_2,
-UUID_3,
-UUID_7,
-} from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { CONFIG_SNAPSHOT, HASH_A, NOW, UUID_1, UUID_2, UUID_3, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-
-/* ── the source file, as a grid the shared edge would have produced ──────── */
+import {
+  SHEET, OTHER_SHEET, HEADER_ROW, LAYOUT_FINGERPRINT, EID_COLUMN, DATE_COLUMN, DEPT_COLUMN, fixtureParser,
+} from "./intake-command-grid.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
-const SHEET = "Cohort A";
-const GRID: readonly (readonly string[])[] = [
-  ["Work-study roster", "", ""],
-  ["Employee ID#", "Effective Date", "Dept"],
-  ["10456712", "07/01/2026", "Housing Dining Hospitality"],
-  ["10-4567", "07/01/2026", "Housing Dining Hospitality"],
-  ["10998801", "07/01/2026", "Student Affairs"],
-];
-const HEADER_ROW = 1;
-const COLUMNS = detectColumns(
-  [...GRID[HEADER_ROW]],
-  [["10456712", "10-4567", "10998801"], ["07/01/2026"], ["Housing Dining Hospitality"]],
-);
-const LAYOUT_FINGERPRINT = headerFingerprint(COLUMNS);
-const EID_COLUMN = COLUMNS[0].sourceColumnId;
-const DATE_COLUMN = COLUMNS[1].sourceColumnId;
-const DEPT_COLUMN = COLUMNS[2].sourceColumnId;
-
-/** A second worksheet, so a sheet switch is a real layout change. */
-const OTHER_SHEET = "Cohort B";
-const OTHER_GRID: readonly (readonly string[])[] = [
-  ["EID", "Effective Date"],
-  ["10111111", "08/01/2026"],
-];
-
-function grid(sheet: string) {
-  if (sheet === SHEET) {
-    return { state: "parsed" as const, sheets: [SHEET, OTHER_SHEET], sheet: SHEET, grid: GRID };
-  }
-  if (sheet === OTHER_SHEET) {
-    return { state: "parsed" as const, sheets: [SHEET, OTHER_SHEET], sheet: OTHER_SHEET, grid: OTHER_GRID };
-  }
-  return {
-    state: "refused" as const,
-    code: "unknown-sheet" as const,
-    message: `worksheet ${JSON.stringify(sheet)} is not in this workbook`,
-  };
-}
-
-/** The seam a caller would have prepared — pure over the fixture grids. */
-const fixtureParser: IntakeParser = Object.freeze({
-  parse: (request: Readonly<{ sheet: string; headerRowIndex: number | null }>) =>
-    deriveIntakeParse(grid(request.sheet), request.headerRowIndex),
-});
-
-/* ── harness ─────────────────────────────────────────────────────────────── */
 
 const openFixtures: Awaited<ReturnType<typeof openBoundDatabaseFixture>>[] = [];
 afterEach(async () => {
@@ -103,9 +43,7 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
   const database = opened.database;
   const path = opened.path;
   openFixtures.push(opened);
-  // The config identity an intake fan-out stamps must name a stored snapshot.
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-
 
   const session = IntakeSessionSchema.parse({
     intakeSessionId: UUID_7,
@@ -188,7 +126,6 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
     headerFingerprint: LAYOUT_FINGERPRINT,
   });
 
-  /** Both REQUIRED targets bound, then validated — the pre-enqueue state. */
   const mapAndValidate = () => {
     bindEid();
     send("confirm-intake-mapping", {
@@ -201,8 +138,6 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
 
   return { database, kernel, current, send, bindEid, mapAndValidate };
 }
-
-/* ── the arms ────────────────────────────────────────────────────────────── */
 
 describe("intake arms — confirm-intake-mapping", () => {
   it("mints a binding against the layout the file actually presents", async () => {
@@ -406,9 +341,6 @@ describe("intake arms — every arm needs its session", () => {
   });
 });
 
-
-
-/** The fixture file's row 2 (`10-4567`) is the one the canonical EID refuses. */
 const REJECTED_ROW = 2;
 
 function enqueue(send: Awaited<ReturnType<typeof harness>>["send"], dryRun = false) {
@@ -630,8 +562,6 @@ describe("enqueue-intake-manifest — the fan-out", () => {
     });
     send("validate-intake");
 
-    // Source row 3 already has an active run, and this workflow is
-    // `reject-active` — so the fan-out refuses AFTER inserting row 1's.
     const collidingItemId = ItemIdSchema.parse(deriveItemId(INTAKE_SERIAL_WORKFLOW_ID, "eid:10998801"));
     database.withAuthorityTransaction((repositories) => repositories.runs.enqueue({
       ...QUEUED_RUN,
