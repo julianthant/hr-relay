@@ -24,11 +24,13 @@ async function start() {
   f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "read-model-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());
-  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"] });
+  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"], start: "parallel" });
   cleanups.push(() => lanes.close());
   const model = lanes.model;
   if (model === undefined) throw new Error("fixture missing model lane");
-  await model.whenAt(0, AbortSignal.timeout(5_000));
+  const ready = AbortSignal.timeout(5_000);
+  await Promise.all([lanes.ready, model.whenAt(0, ready)]);
+  ready.throwIfAborted();
   expect(model.position().state).toBe("live");
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
