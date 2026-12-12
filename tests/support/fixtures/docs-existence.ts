@@ -100,14 +100,15 @@ export const rolloutSections = ["", "### Steps\n", "Paths relative to `src/`.\n"
   const current = `## Current rollout\n${context}`;
   const history = `## Historical rollout\n${context}${original}`;
   const inserted = "## Preparation\nCheck the import schedule.\n\n";
+  const followUp = "Record the import outcome.\nSend the completion notice.\n";
   return {
-    base: current + original,
-    decorated: current.replace("Current rollout", "Current rollout ##") + original,
-    renamed: current.replace("Current rollout", "Active deployment") + original,
-    shifted: inserted + current.replace("Current rollout", "Active deployment") + original,
-    inserted: inserted + current + original,
-    unchanged: current + original + history,
-    corrected: current + "Run `plan.ts` after import.\n" + history,
+    base: current + original + followUp,
+    decorated: current.replace("Current rollout", "Current rollout ##") + original + followUp,
+    renamed: current.replace("Current rollout", "Active deployment") + original + followUp,
+    shifted: inserted + current.replace("Current rollout", "Active deployment") + original + followUp,
+    inserted: inserted + current + original + followUp,
+    unchanged: current + original + followUp + history,
+    corrected: current + "Run `plan.ts` after import.\n" + followUp + history,
   };
 });
 export const planSections = [
