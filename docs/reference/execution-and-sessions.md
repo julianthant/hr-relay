@@ -386,8 +386,10 @@ condition, not evidence that an operation succeeded.
 ### 5.5 Task deadline
 
 The [timeout scheduler](../../src/backend/runtime/scheduling/timeout-deadline-scheduler.ts) rounds
-a positive remaining delay up to the next whole millisecond. It rejects nonfinite delays and
-delays above Node's single-timer limit of 2,147,483,647 ms. An overdue deadline runs asynchronously.
+a positive remaining delay up to the next whole millisecond. For waits longer than Node's
+2,147,483,647 ms timer limit, it checks the original monotonic deadline after each full interval
+and schedules only the time left. Cancellation clears the active timer. The scheduler rejects
+nonfinite delays and runs overdue deadlines asynchronously.
 
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
