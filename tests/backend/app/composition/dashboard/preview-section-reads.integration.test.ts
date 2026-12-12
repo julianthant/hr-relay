@@ -38,11 +38,12 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
-function launchPreview(directory: string) {
+const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
+
+function launchPreview(directory: string, entry = previewEntry) {
   validatePreviewStoreDirectory(directory);
   const release = reservePreviewFolders({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
   try {
-    const entry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
     const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
         ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) },
@@ -80,8 +81,8 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
   }
 }
 
-async function startPreview(directory: string) {
-  const { ready, stop } = launchPreview(directory);
+async function startPreview(directory: string, entry?: string) {
+  const { ready, stop } = launchPreview(directory, entry);
   const deadline = Date.now() + 30_000;
   try {
     const ports = await ready;
@@ -147,6 +148,22 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   finally { clearTimeout(timer); await reader.cancel().catch(() => undefined); }
   return stream;
 }
+
+it("retains invalid readiness and the child exit status after IPC shutdown", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
+  try {
+    const entry = 'process.once("disconnect", () => process.exit(17)); process.send({ type: "invalid" });';
+    await assert.rejects(startPreview(directory, entry), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, 2);
+      assert.ok(error.errors[0] instanceof z.ZodError);
+      assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
+      return true;
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
