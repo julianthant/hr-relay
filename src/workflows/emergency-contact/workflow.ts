@@ -15,7 +15,7 @@ const UNNAMED_PDF_TITLE = "Emergency Contact PDF";
 
 export const emergencyContactWorkflow = defineWorkflow({
   id: "emergency-contact", version: 2, code: "ec", label: "Emergency Contact", icon: "Users", category: "documents",
-  summary: "Reads and releases a PDF, then delegates exactly its approved records for primary contact previews.",
+  summary: "After PDF review, Relay saves approved primary contact changes in UCPath and optionally files source pages to OnBase. Dry runs preview changes without saving or filing.",
   requiredWorkbookFields: [...OCR_ROSTER_FIELDS], workbookReference: { id: OCR_ROSTER_TYPE_ID, keyFieldId: "eid", mode: "all", writableFields: [] }, workbookCheck: EMPLOYEE_REFERENCE_CHECK, input: EmergencyContactInputSchema, canonicalInput: EmergencyContactCanonicalInput,
   inputSubject: "document", surface: { shape: "operation" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   requiresOcrProvider: usesOcrProvider,

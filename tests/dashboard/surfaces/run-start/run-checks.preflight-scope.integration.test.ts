@@ -39,7 +39,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function checksHarness(workflowId: string, failingCheck: "config.valid" | "secrets.ucpath-sso" | false = "config.valid", beforeRerun?: () => Promise<void>, beforeRead?: () => Promise<void>, firstAttempt: Readonly<Record<string, "lost" | "silent">> = {}) {
+interface ChecksHarnessOptions {
+  failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
+  beforeRerun?: () => Promise<void>;
+  beforeRead?: () => Promise<void>;
+  firstAttempt?: Readonly<Record<string, "lost" | "silent">>;
+}
+
+function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, firstAttempt = {} }: ChecksHarnessOptions = {}) {
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
   assert.ok(descriptor, `registered workflow ${workflowId}`);
   const clock = manualClock(new Date("2026-11-17T12:00:00Z"));
@@ -89,7 +96,6 @@ function checksHarness(workflowId: string, failingCheck: "config.valid" | "secre
   return { client, clock, observations, reports, requests, scope };
 }
 
-/** The unavailable-checks notice with its Check again action is on screen. */
 const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
 
 function Checks({ client, workflowId, requiresOcr }: { client: DashboardClient; workflowId: string; requiresOcr: boolean }) {
@@ -136,7 +142,7 @@ it("produces Emergency Contact's exact-scope report and shows its real failed ch
 });
 
 it("blocks Emergency Contact Start when its delegated UCPath sign-in is unavailable", async () => {
-  const h = checksHarness("emergency-contact", "secrets.ucpath-sso");
+  const h = checksHarness("emergency-contact", { failingCheck: "secrets.ucpath-sso" });
   await mount(h.client, "emergency-contact");
 
   const readiness = await h.client.readPreflight(PreflightSelectionSchema.parse({ workflowId: "emergency-contact" }));
@@ -147,7 +153,7 @@ it("blocks Emergency Contact Start when its delegated UCPath sign-in is unavaila
 });
 
 it("answers the 257th workflow preflight rerun", async () => {
-  const h = checksHarness("emergency-contact", false);
+  const h = checksHarness("emergency-contact", { failingCheck: false });
   for (let attempt = 1; attempt <= 257; attempt += 1) {
     const commandId = `00000000-0000-4000-8000-${String(attempt).padStart(12, "0")}`;
     const result = await h.client.rerunPreflight({
@@ -164,7 +170,7 @@ it("answers the 257th workflow preflight rerun", async () => {
 
 it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter(([, source]) => servesWorkflowRuns(source)).map(([id]) => id))(
   "reports the exact preflight scope and readiness for %s", async workflowId => {
-    const h = checksHarness(workflowId, false);
+    const h = checksHarness(workflowId, { failingCheck: false });
     await mount(h.client, workflowId);
     const wire = await h.client.readPreflight(PreflightSelectionSchema.parse({ workflowId }));
     assert.equal(wire.state, "present");
@@ -180,7 +186,7 @@ it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter
 );
 
 it.each([false, true])("Check again executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
-  const h = checksHarness("emergency-contact", false);
+  const h = checksHarness("emergency-contact", { failingCheck: false });
   let scopesUnavailable = true;
   const checkChatGptAccount: DashboardClient["checkChatGptAccount"] = async (_signal, options) => {
     assert.equal(options?.fresh, true);
@@ -218,7 +224,7 @@ it.each([false, true])("Check again executes new exact-scope detectors with OCR 
 });
 
 it.each([false, true])("enables OCR Start only when the connected account's fresh check finds the fixed model (%s)", async ocrModelAvailable => {
-  const h = checksHarness("emergency-contact", false);
+  const h = checksHarness("emergency-contact", { failingCheck: false });
   const status = { ...FIXTURE_CHATGPT_OCR_AVAILABLE, ocrModelAvailable };
   const checkChatGptAccount = vi.fn<DashboardClient["checkChatGptAccount"]>(async (_signal, options) => {
     assert.equal(options?.fresh, true);
@@ -234,7 +240,7 @@ it.each([false, true])("enables OCR Start only when the connected account's fres
 });
 
 it("does not execute a late check after the dialog has closed during settings acquisition", async () => {
-  const h = checksHarness("emergency-contact", false);
+  const h = checksHarness("emergency-contact", { failingCheck: false });
   const settings = Promise.withResolvers<typeof FIXTURE_EDITABLE_SETTINGS>();
   await mount({ ...h.client, editableSettings: () => settings.promise }, "emergency-contact");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
@@ -248,7 +254,7 @@ it("does not execute a late check after the dialog has closed during settings ac
 
 it("shows the checks when the live rerun answers after the read deadline", async () => {
   const rerun = Promise.withResolvers<void>();
-  const h = checksHarness("emergency-contact", false, () => rerun.promise);
+  const h = checksHarness("emergency-contact", { failingCheck: false, beforeRerun: () => rerun.promise });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await mount(h.client, "emergency-contact");
   await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS + 5_000); });
@@ -261,7 +267,7 @@ it("shows the checks when the live rerun answers after the read deadline", async
 
 it("asks a checks read that got no answer in time again and shows the checks", async () => {
   let reads = 0;
-  const h = checksHarness("emergency-contact", false, undefined, () => (reads += 1) === 1 ? new Promise<void>(() => undefined) : Promise.resolve());
+  const h = checksHarness("emergency-contact", { failingCheck: false, beforeRead: () => (reads += 1) === 1 ? new Promise<void>(() => undefined) : Promise.resolve() });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await mount(h.client, "emergency-contact");
   await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS + 250); });
@@ -272,7 +278,7 @@ it("asks a checks read that got no answer in time again and shows the checks", a
 });
 
 it("asks the settings read before a rerun again at the request when its first attempt gets no answer in time", async () => {
-  const h = checksHarness("emergency-contact", false, undefined, undefined, { "/api/v1/settings/editable": "silent" });
+  const h = checksHarness("emergency-contact", { failingCheck: false, firstAttempt: { "/api/v1/settings/editable": "silent" } });
   await h.client.readProfileSession();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await mount(h.client, "emergency-contact");
@@ -286,7 +292,7 @@ it("asks the settings read before a rerun again at the request when its first at
 });
 
 it("asks the workflow-scope read before a rerun again at the request when its first attempt gets no answer in time", async () => {
-  const h = checksHarness("emergency-contact", false, undefined, undefined, { "/api/v1/bootstrap": "silent" });
+  const h = checksHarness("emergency-contact", { failingCheck: false, firstAttempt: { "/api/v1/bootstrap": "silent" } });
   await h.client.readProfileSession();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await mount(h.client, "emergency-contact");
@@ -300,7 +306,7 @@ it("asks the workflow-scope read before a rerun again at the request when its fi
 });
 
 it("asks the settings and workflow-scope reads again at the request after a lost connection and reports nothing", async () => {
-  const h = checksHarness("emergency-contact", false, undefined, undefined, { "/api/v1/settings/editable": "lost", "/api/v1/bootstrap": "lost" });
+  const h = checksHarness("emergency-contact", { failingCheck: false, firstAttempt: { "/api/v1/settings/editable": "lost", "/api/v1/bootstrap": "lost" } });
   await h.client.readProfileSession();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await mount(h.client, "emergency-contact");
@@ -316,7 +322,7 @@ it("asks the settings and workflow-scope reads again at the request after a lost
 
 it("bounds a stalled rerun response, ignores its late completion and permits an explicit fresh check", async () => {
   const response = Promise.withResolvers<void>();
-  const h = checksHarness("emergency-contact", false, () => response.promise);
+  const h = checksHarness("emergency-contact", { failingCheck: false, beforeRerun: () => response.promise });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await mount(h.client, "emergency-contact");

@@ -69,7 +69,7 @@ export function createStorageRestoreTestWorld() {
   let childrenSpawned = 0;
   const attemptClosureFailures = new Set<AuthoritySourceClosureUnprovedError>();
 
-  async function composeStorageCommand(isolation:typeof rebuildRuntimeIsolation,args:readonly string[],clock:typeof CLOCK,repoRoot:string){const fixture=admissions.get(repoRoot);assert.ok(fixture);return composeNativeStorageCommand(isolation,args,clock,repoRoot,fixture.admission,boundProfileCredentials(fixture.admission));}
+  async function composeStorageCommand(isolation:typeof rebuildRuntimeIsolation,args:readonly string[],clock:typeof CLOCK,repoRoot:string){const fixture=admissions.get(repoRoot);assert.ok(fixture);return composeNativeStorageCommand(isolation, args, clock, { admission: fixture.admission, credentials: boundProfileCredentials(fixture.admission) });}
   async function repairAutomatically(paths: DrillPaths, clock = CLOCK) {
     const fixture = admissions.get(paths.repoRoot); assert.ok(fixture);
     const report = await restoreNewestPersonBackup(fixture.admission, fixture.admission.machine.acquireOfflineMaintenance(), clock);
@@ -272,7 +272,7 @@ export function createStorageRestoreTestWorld() {
       { stateRoot: paths.stateRoot, artifactRoot: join(paths.stateRoot, "artifacts") });
     const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
     const commit = { ...HISTORICAL_COMMIT, transaction: { ...HISTORICAL_COMMIT.transaction, configFingerprint: snapshot.fingerprint } };
-    seedAtomicWriteOwner(database, commit, paths.authorityPath, undefined, snapshot);
+    seedAtomicWriteOwner(database, commit, paths.authorityPath, { snapshot });
     const run=database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);assert.ok(run);
     const claimGeneration=run.claimGeneration;
     const fenced = fenceWriteFixture(database, {

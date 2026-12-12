@@ -31,7 +31,7 @@ export function bindReadSnapshotConnection(session: SessionReader<"assertOpen" |
   };
 }
 
-export function bindTransactionConnection(session: SessionReader<"admitMutation" | "assertOpen" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "slowOperation" | "transactionState">): TransactionConnection {
+export function bindTransactionConnection(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "slowOperation" | "transactionState">): TransactionConnection {
   return {
     database: () => session().database,
     get state() { return session().transactionState; },
@@ -39,6 +39,7 @@ export function bindTransactionConnection(session: SessionReader<"admitMutation"
     historyOwned: () => session().historyLanes.owner !== undefined,
     assertOpen: () => session().assertOpen(),
     admitMutation: () => session().admitMutation(),
+    store: () => ({ admission: session().admission, path: session().path }),
     failNativeClosure: errors => failNativeClosure(session().nativeClosure, errors),
     isOwnerLost: isWorkerExecutionLost,
     readSnapshot: read => withReadSnapshot(session().readSnapshotConnection, read),
