@@ -112,6 +112,10 @@ describe("closed error origins", () => {
     assert.equal(PRIVATE.test(JSON.stringify(rows)), false);
   });
 
+  it("reserves the schema-invalid code for client schema failures", () => {
+    assert.equal(clientCauseRowAccepted({ message: "DashboardClientError", code: "SCHEMA_INVALID", reason: "read-failed" }), false);
+  });
+
   it("revalidates client-claimed rows", () => {
     const error = new DashboardClientError({ kind: "schema", message: "x" });
     error.stack = "DashboardClientError: x\n    at load (http://127.0.0.1:5173/assets/index-abc123.js:1:2345)";
