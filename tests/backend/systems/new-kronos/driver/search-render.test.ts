@@ -31,6 +31,10 @@ describe("slatRenderComplete — the four stages, only the last of which is read
 });
 
 describe("judgeSearchRender — the Employee Search render verdict", () => {
+  it("keeps polling when a rendered card has only whitespace beside a complete row", () => {
+    assert.equal(judgeSearchRender([COMPLETE, { label: " \t\n ", cardRendered: true }]), "hydrating");
+  });
+
   it("no rows is `absent`, so the sentinel logic decides", () => {
     assert.equal(judgeSearchRender([]), "absent");
   });
