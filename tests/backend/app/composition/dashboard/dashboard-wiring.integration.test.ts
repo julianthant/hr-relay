@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import type * as WriteSafety from "../../../../../src/backend/app/composition/dashboard/write-safety.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { LanePanelSchema, requestRunRead } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
-import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
+import * as LogWriter from "../../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -32,7 +33,7 @@ vi.mock("../../../../../config/dashboard-workflow-sources.json", async importOri
 
 const wiring = vi.hoisted(() => {
   const composed: (Parameters<typeof WriteSafety.composeWriteSafety>[0] & ReturnType<typeof WriteSafety.composeWriteSafety>)[] = [];
-  return { composed };
+  return { composed, flushes: 0 };
 });
 vi.mock("../../../../../src/backend/app/composition/dashboard/write-safety.js", async importOriginal => {
   const real = await importOriginal<typeof WriteSafety>();
@@ -43,8 +44,25 @@ vi.mock("../../../../../src/backend/app/composition/dashboard/write-safety.js", 
   } };
 });
 
+vi.mock("../../../../../src/backend/storage/events/log-writer.js", async importOriginal => {
+  const real = await importOriginal<typeof LogWriter>();
+  return { ...real, startLogWriter: (input: Parameters<typeof real.startLogWriter>[0]) => real.startLogWriter({
+    ...input,
+    createWorker(entry, options) {
+      const worker = new Worker(entry, options);
+      const post = worker.postMessage.bind(worker);
+      vi.spyOn(worker, "postMessage").mockImplementation((request: unknown, transfer) => {
+        if (request !== null && typeof request === "object" && "kind" in request && request.kind === "flush") wiring.flushes++;
+        post(request, transfer);
+      });
+      return worker;
+    },
+  }) };
+});
+
 afterEach(() => {
   wiring.composed.length = 0;
+  wiring.flushes = 0;
   for (const id of Object.keys(configured.sources)) Reflect.deleteProperty(configured.sources, id);
   Object.assign(configured.sources, configured.original);
 });
@@ -76,7 +94,7 @@ it("serves the run panel before its deadline while an unrelated flush remains op
   try {
     const composed = wiring.composed.at(-1);
     assert.ok(composed);
-    const writer = activeLogWriter(join(composed.stateRoot, "state.db"));
+    const writer = LogWriter.activeLogWriter(join(composed.stateRoot, "state.db"));
     assert.ok(writer);
     const { runId, day, note } = queuedRun(fixture);
     note("First committed line");
@@ -133,21 +151,23 @@ it.each([["separations", "assistant-only"], ["ucpath-check", "served"]])(
   },
 );
 
-it("includes every line queued for the run before the panel read", async () => {
+it("asks the writer to flush and includes every line queued before the panel read", async () => {
   const fixture = await startAdmissionFixture();
   try {
     const composed = wiring.composed.at(-1);
     assert.ok(composed);
-    const writer = activeLogWriter(join(composed.stateRoot, "state.db"));
+    const writer = LogWriter.activeLogWriter(join(composed.stateRoot, "state.db"));
     assert.ok(writer);
     const { runId, note } = queuedRun(fixture);
-    const { response } = await writer.withPausedQueue(() => {
+    const { response, priorFlushes } = await writer.withPausedQueue(() => {
       note("First queued line");
       note("Second queued line");
+      const priorFlushes = wiring.flushes;
       const response = requestRunRead(composed.runDetailDeps, { kind: "panel", runId, captures: { state: "absent", reason: "no captures" } });
-      return Promise.resolve({ response });
+      return Promise.resolve({ response, priorFlushes });
     });
     const body = await response;
+    assert.equal(wiring.flushes, priorFlushes + 1, "the panel requests a flush of its pending log batch");
     assert.ok(body);
     const panel = LanePanelSchema.parse(JSON.parse(body));
     assert.deepEqual(panel.logs.notes.map(entry => entry.message), ["First queued line", "Second queued line"]);
