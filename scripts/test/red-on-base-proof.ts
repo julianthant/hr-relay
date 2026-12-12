@@ -34,9 +34,9 @@ function escapeCommand(value: string): string {
   return value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 }
 
-function annotate(file: string, title: string, message: string): void {
+function annotation(file: string, title: string, message: string): string {
   const path = escapeCommand(file).replaceAll(":", "%3A").replaceAll(",", "%2C");
-  process.stdout.write(`::error file=${path}::${escapeCommand(title)}: ${escapeCommand(message)}\n`);
+  return `::error file=${path}::${escapeCommand(title)}: ${escapeCommand(message)}\n`;
 }
 
 function readExceptions({ before, after, git, run }: ProofPlan): Map<ProofCase, string> {
@@ -62,8 +62,9 @@ function readExceptions({ before, after, git, run }: ProofPlan): Map<ProofCase, 
 }
 
 function annotateException(message: string, exception?: z.infer<typeof exceptionSchema>): void {
-  if (exception && "file" in exception) annotate(exception.file, exception.case, message);
-  else annotate("scripts/test/red-on-base-proof.ts", "Red-On-Base-Exception", message);
+  process.stdout.write(exception && "file" in exception
+    ? annotation(exception.file, exception.case, message)
+    : annotation("scripts/test/red-on-base-proof.ts", "Red-On-Base-Exception", message));
 }
 
 function parseException(value: string, sha: string) {
@@ -202,12 +203,12 @@ function isRed(outcome: BaseOutcome): boolean {
 
 type ProofOutcome = { results: Map<ProofCase, BaseOutcome[]>; missing: Map<ProofCase, string[]>; uncollected: string[] };
 
-function annotateRefusal(file: string, test: ProofCase, outcome: string, missing: string[] = []): void {
-  for (const id of missing) annotate(file, test.title, `Missing base result for ${id}`);
-  annotate(file, test.title, `requires a failing base result, got ${outcome}`);
+function requiresFailure(statuses: BaseOutcome[]): boolean {
+  return statuses.length === 0 || statuses.some(status => !isRed(status));
 }
 
-function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, missing, uncollected }: ProofOutcome): number {
+function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, missing, uncollected }: ProofOutcome) {
+  const annotations: string[] = [];
   let failures = 0;
   const lines = [`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`];
   for (const { file, cases } of plan.run.filter(({ file }) => !uncollected.includes(file))) {
@@ -217,9 +218,12 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
       const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
       const outcome = statuses.join(", ") || "not run";
       lines.push(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
-      if (!exception && (statuses.length === 0 || statuses.some(status => !isRed(status)))) {
+      for (const id of missing.get(test) ?? []) {
+        annotations.push(annotation(file, test.title, `Missing base result for ${id}`));
+      }
+      if (!exception && requiresFailure(statuses)) {
         failures++;
-        annotateRefusal(file, test, outcome, missing.get(test));
+        annotations.push(annotation(file, test.title, `requires a failing base result, got ${outcome}`));
         process.stderr.write(`Red-on-base requires a failing base result for ${label}, got ${outcome}.\n`);
       }
     }
@@ -228,13 +232,12 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
   for (const file of uncollected) {
     failures++;
     lines.push(`${JSON.stringify(file)}: ${uncollectedReason}`);
-    annotate(file, "cannot grade", uncollectedReason);
+    annotations.push(annotation(file, "cannot grade", uncollectedReason));
     process.stderr.write(`Red-on-base cannot grade ${JSON.stringify(file)}: ${uncollectedReason}.\n`);
   }
   for (const { file, reason: exclusion } of plan.excluded) lines.push(`${JSON.stringify(file)}: excluded (${exclusion})`);
   lines.push("~~~", "");
-  appendFileSync(plan.summaryPath, lines.join("\n"));
-  return failures > 0 ? 1 : 0;
+  return { annotations, summary: lines.join("\n"), exitCode: failures > 0 ? 1 : 0 };
 }
 
 async function runOnBase(plan: ProofPlan, proof: ProofOutcome): Promise<string[]> {
@@ -257,12 +260,17 @@ async function runOnBase(plan: ProofPlan, proof: ProofOutcome): Promise<string[]
 export async function proveRedOnBase(plan: ProofPlan): Promise<number> {
   const outcome: ProofOutcome = { results: new Map(), missing: new Map(), uncollected: [] };
   let exceptions = new Map<ProofCase, string>();
+  let completed = false;
   let exitCode: number;
   try {
     exceptions = readExceptions(plan);
     if (plan.changed.length > 0) outcome.uncollected = await runOnBase(plan, outcome);
+    completed = true;
   } finally {
-    exitCode = report(plan, exceptions, outcome);
+    const result = report(plan, exceptions, outcome);
+    exitCode = result.exitCode;
+    if (!completed || exitCode !== 0) process.stdout.write(result.annotations.join(""));
+    appendFileSync(plan.summaryPath, result.summary);
   }
   return exitCode;
 }
