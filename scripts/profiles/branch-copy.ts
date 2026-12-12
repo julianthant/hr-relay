@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../src/backend/storage/configuration/duo-signing.js";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, type ApplicationDataHostFacts } from "../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -27,14 +27,31 @@ function report(root: string, { binding }: BranchRow): string {
   ].join("\n");
 }
 
-function ownedFolder(root: string, row: BranchRow): string {
+const ownerFile = ".relay-branch";
+
+function ownerBytes({ id, binding }: BranchRow): string {
+  return JSON.stringify({ id, binding });
+}
+
+function verifyFolder(root: string, row: BranchRow): void {
   const folder = join(root, row.binding.folder);
+  if (row.removing && lstatSync(folder, { throwIfNoEntry: false }) === undefined) return;
   requireDirectory(folder);
-  const marker = join(folder, ".relay-branch");
-  if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() !== true || readFileSync(marker, "utf8") !== row.id) {
+  if (row.removing && readdirSync(folder).length === 0) return;
+  const marker = join(folder, ownerFile);
+  const file = lstatSync(marker, { throwIfNoEntry: false });
+  if (!file?.isFile() || file.nlink !== 1 || readFileSync(marker, "utf8") !== ownerBytes(row)) {
     throw new BranchProfileRefusedError("branch-owner-mismatch");
   }
-  return folder;
+}
+
+function verifyRegistry(root: string, rows: BranchRow[]): void {
+  const folders = new Set(rows.map(row => row.binding.folder));
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.name === ".registry-lock" || entry.isFile() && !entry.name.startsWith("branch-")) continue;
+    if (!folders.has(entry.name)) throw new BranchProfileRefusedError("branch-registry-mismatch");
+  }
+  for (const row of rows) verifyFolder(root, row);
 }
 
 async function acquire(options: BranchCopyOptions, port: number, profile: string) {
@@ -57,7 +74,7 @@ async function createBranch(root: string, rows: BranchRow[], options: BranchCopy
     try {
       copyDisposableProfile(source, target, "tracker");
       rebindControlWorkspace(target, target);
-      writeFileSync(join(target, ".relay-branch"), row.id, { flag: "wx", mode: 0o600 });
+      writeFileSync(join(target, ownerFile), ownerBytes(row), { flag: "wx", mode: 0o600 });
       writeRegistry(root, [...rows, row]);
     } catch (cause) {
       rmSync(target, { recursive: true });
@@ -68,12 +85,20 @@ async function createBranch(root: string, rows: BranchRow[], options: BranchCopy
 }
 
 function retireBranch(root: string, rows: BranchRow[], row: BranchRow): void {
-  const target = ownedFolder(root, row);
-  const retired = join(root, `.removing-${randomUUID()}`);
-  renameSync(target, retired);
-  try { writeRegistry(root, rows.filter(other => other !== row)); }
-  catch (cause) { renameSync(retired, target); throw cause; }
-  rmSync(retired, { recursive: true });
+  verifyFolder(root, row);
+  if (!row.removing) {
+    writeRegistry(root, rows.map(other => other === row ? { ...row, removing: true } : other));
+  }
+  const folder = join(root, row.binding.folder);
+  if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) {
+    for (const entry of readdirSync(folder)) {
+      if (entry !== ownerFile && entry !== DISPOSABLE_PROFILE_CLONE_MARKER) rmSync(join(folder, entry), { recursive: true });
+    }
+    rmSync(join(folder, DISPOSABLE_PROFILE_CLONE_MARKER), { force: true });
+    rmSync(join(folder, ownerFile), { force: true });
+    rmdirSync(folder);
+  }
+  writeRegistry(root, rows.filter(other => other !== row));
 }
 
 async function removeBranch(root: string, rows: BranchRow[], row: BranchRow, options: BranchCopyOptions): Promise<string> {
@@ -98,13 +123,14 @@ export async function runBranchCopy(options: BranchCopyOptions): Promise<string>
   mkdirSync(mutex, { mode: 0o700 });
   try {
     const rows = readRegistry(root);
+    verifyRegistry(root, rows);
     const row = rows.find(candidate => candidate.binding.branch === branch);
     if (row === undefined) {
       if (remove) throw new BranchProfileRefusedError(`branch-unregistered: ${branch}`);
       return await createBranch(root, rows, options);
     }
     if (remove) return await removeBranch(root, rows, row, options);
-    ownedFolder(root, row);
+    if (row.removing) throw new BranchProfileRefusedError("branch-removal-pending: retry --remove");
     return report(root, row);
   } finally { rmdirSync(mutex); }
 }

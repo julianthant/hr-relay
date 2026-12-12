@@ -602,8 +602,10 @@ installation and owner records. The disposable clone marker stays in place. The 
 the source keychain references and the restrictions on keychain writes and Duo signing.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
-folder's ownership marker and both branch locks. It retires the folder before publishing
-the shorter registry and restores the folder if publication fails.
+folder's ownership marker and both branch locks. Each marker records the original ID and
+complete launch binding. A missing registry row or conflicting marker stops allocation.
+Removal marks the row pending and deletes the marker last. If cleanup fails, retry
+`--remove`. The pending copy cannot be reused and keeps its ports until cleanup succeeds.
 
 ## Installation roots, boot, and maintenance
 

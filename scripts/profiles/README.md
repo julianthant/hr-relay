@@ -50,7 +50,8 @@ npm run profile -- task/dashboard-speed/startup-phases --remove
 The first command copies the stopped development data and prints the branch, folder and four
 ports. Repeat it to see the same values without refreshing the copy. The command leaves Git
 worktrees alone. Stop the branch dashboard before removal. Removal permanently deletes the
-branch's local changes and frees its ports. The installed profiles cannot be removed this way.
+branch's local changes and frees its ports. Retry `--remove` if cleanup fails.
+A pending removal keeps its ports. The installed profiles cannot be removed this way.
 
 See [Branch profiles](../../docs/reference/clock-config-secrets.md#branch-profiles) for the
 registry, naming and isolation rules.

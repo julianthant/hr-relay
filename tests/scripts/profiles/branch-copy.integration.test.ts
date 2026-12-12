@@ -1,3 +1,4 @@
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,6 +117,11 @@ it("refuses an overflowing allocation without rewriting the full registry", asyn
     };
   });
   mkdirSync(root);
+  for (const row of profiles) {
+    const folder = join(root, row.binding.folder);
+    mkdirSync(folder);
+    writeFileSync(join(folder, ".relay-branch"), JSON.stringify(row));
+  }
   const bytes = JSON.stringify({ schemaVersion: 1, profiles });
   writeFileSync(registry, bytes);
   await expect(runBranchCopy(options)).rejects.toThrow(`branch-ports-exhausted: ${String(first)}-${String(last)}`);
@@ -153,7 +159,7 @@ it.each(["ports", "branch"])("rejects a structurally valid %s substitution on re
   const original = readFileSync(registry, "utf8");
   const branch = field === "branch" ? "task-one" : options.branch;
   const changed = field === "branch" ? original.replace(options.branch, branch)
-    : original.replace(/1800[0-3]/gu, port => String(Number(port) + 4));
+    : original.replace(/:1800[0-3]/gu, port => `:${String(Number(port.slice(1)) + 4)}`);
   expect(changed).not.toEqual(original);
   writeFileSync(registry, changed);
   const marker = join(root, "branch-task-one", ".relay-branch");
@@ -193,6 +199,7 @@ it("retains the owner and ports through a failed deletion until removal succeeds
     await expect(runBranchCopy({ ...options, remove: true })).rejects.toThrow("file locked");
   } finally { vi.mocked(rmSync).mockRestore(); }
   expect(readFileSync(marker)).toEqual(owner);
+  expect(existsSync(join(folder, DISPOSABLE_PROFILE_CLONE_MARKER))).toBe(true);
   expect(readFileSync(registry, "utf8")).toContain(options.branch);
   await expect(runBranchCopy(options)).rejects.toThrow("removal-pending");
   expect(await runBranchCopy({ ...options, branch: "second" })).toContain("backend 18004");

@@ -11,7 +11,7 @@ export class BranchProfileRefusedError extends Error {
   }
 }
 
-const RowSchema = z.strictObject({ id: z.uuid(), binding: BranchProfileSchema });
+const RowSchema = z.strictObject({ id: z.uuid(), binding: BranchProfileSchema, removing: z.literal(true).optional() });
 export type BranchRow = z.infer<typeof RowSchema>;
 const RegistrySchema = z.strictObject({ schemaVersion: z.literal(1), profiles: z.array(RowSchema) })
   .refine(({ profiles }) => new Set(profiles.map(row => row.binding.folder)).size === profiles.length
