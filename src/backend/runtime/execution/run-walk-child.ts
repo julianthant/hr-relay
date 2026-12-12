@@ -16,9 +16,8 @@ import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-ou
 import type { Walk, Entry } from "./run-walk-state.js";
 
 function childSourceEvidence(walk: Walk, node: ChildRunRuntimeNode) {
-  const { boundInputIdentity } = walk.context;
-  const { accounting, scopeFor } = walk.state;
-  const { plan, continuationAuthority, sourceScopeFor, completedOwnDelegation } = walk.preparedPlan;
+  const { accounting } = walk.state;
+  const { plan, completedOwnDelegation } = walk.preparedPlan;
   const entry = plan.get(String(node.id));
   if (entry === undefined) throw new Error("delegation-branch-plan-unavailable");
   if (entry.mode === "replay-child"
@@ -27,6 +26,13 @@ function childSourceEvidence(walk: Walk, node: ChildRunRuntimeNode) {
   }
   if (accounting?.plan.retain.includes(String(node.id)) && entry.mode === "replay-child") return entry.evidence;
   if (accounting?.plan.joinNodeId === node.id) return undefined;
+  return continuedChildEvidence(walk, node);
+}
+
+function continuedChildEvidence(walk: Walk, node: ChildRunRuntimeNode) {
+  const { boundInputIdentity } = walk.context;
+  const { scopeFor } = walk.state;
+  const { continuationAuthority, sourceScopeFor } = walk.preparedPlan;
   const sourceEvidence = continuationAuthority?.delegation(String(node.id), String(node.edgeId));
   if (sourceEvidence !== undefined) {
     const admitted = continuationAuthority?.delegationScope(String(node.id), String(node.edgeId)) ?? [];
@@ -151,6 +157,12 @@ function settleChild(walk: Walk, node: ChildRunRuntimeNode, entry: Entry, result
   }
 }
 
+function mustPropagateChildError(error: unknown) {
+  return error instanceof WorkerLogChannelError || error instanceof RunAbandonedError
+    || error instanceof WorkerSessionClosureUnprovedError
+    || error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
+}
+
 export async function executeChild(walk: Walk, node: ChildRunRuntimeNode, entry: Entry) {
   const { deps, claim, runId, nodes, getRun, input, requireOriginalClaim, transitionTo, runningLifecycle, checkCancellation } = walk.context;
   const { failNode, abortReason } = walk;
@@ -181,9 +193,7 @@ export async function executeChild(walk: Walk, node: ChildRunRuntimeNode, entry:
     }
     settleChild(walk, node, entry, { raw, sourceEvidence });
   } catch (error) {
-    if (error instanceof WorkerLogChannelError) throw error;
-    if (error instanceof RunAbandonedError || error instanceof WorkerSessionClosureUnprovedError
-      || error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost") throw error;
+    if (mustPropagateChildError(error)) throw error;
     if (runClaim(getRun())?.claimGeneration !== claim.claimGeneration) throw error;
     deps.lifecycle.assertCurrentExecution({ runId, claim });
     return await failNode(owner, undefined, error);
