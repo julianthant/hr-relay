@@ -348,7 +348,6 @@
     "tests/perf/dashboard-benchmark.ts": 538,
     "tests/perf/dashboard-fixture.ts": 742,
     "tests/perf/storage-read-benchmark.ts": 313,
-    "tests/rules/runs/summary-derivation.activity-report.integration.test.ts": 745,
     "tests/scripts/release/production-smoke.test.ts": 551,
     "tests/smoke/dashboard-live-updates.smoke.ts": 477,
     "tests/smoke/dashboard-skeletons.smoke.ts": 438,

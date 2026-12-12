@@ -435,6 +435,9 @@ and system login recipes, `ucsd-sso.discovery.integration.test.ts` covers sign-i
 
 - `tests/support/duo-ceremony-setup.ts` registers the shared Duo fixture cleanup for every Vitest project; the fixture owner stays process-safe.
 
+In `tests/rules/runs/`, `activity-report-fixtures.ts` seeds runs, receipts and results for
+`summary-derivation.activity-report.integration.test.ts`. The suite owns world creation and cleanup.
+
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,
