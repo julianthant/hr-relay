@@ -108,9 +108,13 @@ function assertFailures({ database, options, drivers }: Review, result: Result, 
   }
 }
 
+function reviewLifecycle({ database, root, ocrRoot }: Review, run: RunRecord, result: Result) {
+  return root === ocrRoot ? result.run?.lifecycle : database.authority.runs.get(run.envelope.runId)?.lifecycle;
+}
+
 function assertReview(context: Review, run: RunRecord, result: Result, lookupAdmitted: () => boolean) {
-  const { database, options, root, ocrRoot, coordinator, drivers: { failedPage } } = context;
-  const lifecycle = root === ocrRoot ? result.run?.lifecycle : database.authority.runs.get(run.envelope.runId)?.lifecycle;
+  const { options, coordinator, drivers: { failedPage } } = context;
+  const lifecycle = reviewLifecycle(context, run, result);
   assert.ok(options.pauseAtLookup === true ? lookupAdmitted() && (lifecycle?.state === "queued" || lifecycle?.state === "parked-gate")
     : failedPage && options.stopAfterPageFailure === true ? lifecycle?.state === "queued"
     : (options.release === true || coordinator !== undefined) ? lifecycle?.state === "parked-gate"

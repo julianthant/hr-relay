@@ -15,7 +15,7 @@ import { RUN_ID, sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures
 import { personLookupQueuedRun } from "../phase1f-executor-harness.js";
 
 import { HASH_B, type Harness } from "./http-route-storage.js";
-export { HASH_B, type Harness, type DiagnosticBundleHarnessDeps, type CommandAuditInsertFault, disposeHttpRouteHarness } from "./http-route-storage.js";
+export { HASH_B, type Harness, disposeHttpRouteHarness } from "./http-route-storage.js";
 export { harness } from "./http-route-app.js";
 export {
   currentSeparationsRun, seedCurrentSeparationsRun, persistCurrentSeparationsEvidence,

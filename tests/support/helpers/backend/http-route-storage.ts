@@ -52,7 +52,7 @@ export interface Harness {
   readonly artifactSourceReads: number[];
 }
 
-export type DiagnosticBundleHarnessDeps = DiagnosticBundleQueryDeps
+type DiagnosticBundleHarnessDeps = DiagnosticBundleQueryDeps
   & ArtifactBytesQueryDeps
   & Readonly<{ artifacts: ReturnType<typeof createContentAddressedArtifactWriter> }>;
 
@@ -61,7 +61,7 @@ export const disposeHttpRouteHarness = async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 };
 
-export type CommandAuditInsertFault = {
+type CommandAuditInsertFault = {
   commandId: string;
   armed: boolean;
   failures: string[];
