@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { Capture } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
+import type { CaptureContext, Ledger } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
 import { createHeapProbe, readHeapBreakdown, type HeapBreakdown } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoint-run.js";
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
-import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, launchLedger, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
@@ -93,13 +93,13 @@ function reply(session: Session, params: Record<string, unknown>, scenario: stri
   else emit();
 }
 
-function read(scenario: string, captures: Capture[]) {
+function read(scenario: string, captures: Ledger, context: CaptureContext) {
   const getHeapStatistics = () => {
     if (scenario === "statistics") return Promise.reject(new Error("live read failed"));
     if (scenario === "exited") return Promise.reject(Object.assign(new Error("gone"), { code: "ERR_WORKER_NOT_RUNNING" }));
     return Promise.resolve({ used_heap_size: 1, total_heap_size: 2, external_memory: 0 });
   };
-  return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures);
+  return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures, context);
 }
 
 function attachWorkers(sessions: Session[], scenario: string) {
@@ -112,7 +112,7 @@ function attachWorkers(sessions: Session[], scenario: string) {
   }
 }
 
-async function reorderedReads(directory: string, profiled: boolean, captures: Capture[], scenario: string) {
+async function reorderedReads(directory: string, profiled: boolean, captures: Ledger, scenario: string) {
   const breakdown = (rss: number, worker: number): HeapBreakdown => ({
     rssBytes: rss * MiB, heapUsedBytes: MiB, heapTotalBytes: 10 * MiB, externalBytes: 0, arrayBuffersBytes: 0,
     workers: [{ name: "test", heapUsedBytes: MiB, heapTotalBytes: worker * MiB, externalBytes: 0 }],
@@ -125,22 +125,21 @@ async function reorderedReads(directory: string, profiled: boolean, captures: Ca
   if (scenario === "between") expect(probe.rss(128 * MiB)).toBeUndefined();
   ready.resolve(breakdown(100, 3));
   await pending;
-  probe.quit();
-  return probe.result();
+  probe.quit((scenario === "quit peak" ? 132 : 100) * MiB);
 }
 
-async function sample(directory: string, scenario: string, captures: Capture[]) {
+async function sample(directory: string, scenario: string, captures: Ledger) {
   const profiled = directory.includes("relay-checkpoint-profiled-");
   const sessions = profiled ? inspector(scenario) : [];
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
   if (["ready last", "between", "quit peak"].includes(scenario)) {
-    const result = await reorderedReads(directory, profiled, captures, scenario);
+    await reorderedReads(directory, profiled, captures, scenario);
     profile?.stopLanes();
     profile?.write();
-    return result;
+    return;
   }
   let reading = scenario === "exited" ? "exited" : "ok";
-  const probe = createHeapProbe({ directory, profiled, captures, read: () => read(reading, captures) });
+  const probe = createHeapProbe({ directory, profiled, captures, read: context => read(reading, captures, context) });
   if (profiled) attachWorkers(sessions, scenario);
   await probe.ready(100 * MiB);
   if (scenario === "reverse") {
@@ -153,20 +152,19 @@ async function sample(directory: string, scenario: string, captures: Capture[]) 
   }
   if (scenario.endsWith("peak")) await probe.rss(164 * MiB);
   profile?.stopLanes();
-  probe.quit();
+  probe.quit(100 * MiB);
   profile?.write();
-  return probe.result();
 }
 
 async function launch(directory: string, scenario: string) {
-  const captures: Capture[] = [];
-  const stats = await sample(directory, scenario, captures);
+  const captures = launchLedger(directory);
+  await sample(directory, scenario, captures);
   const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228]]);
   const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1,
     rssReadyBytes: 100 * MiB, rssPeakBytes: (peak.get(scenario) ?? 100) * MiB, rssQuitBytes: (scenario === "quit peak" ? 132 : 100) * MiB,
-    stalls: [], ...stats, profileStartEpochMs: 1 };
+    stalls: [], profileStartEpochMs: 1 };
   const write = (file: string, data: unknown) => writeFileSync(join(directory, file), JSON.stringify(data));
-  write(CHECKPOINT_PROBE_FILE, { captures, probe });
+  write(CHECKPOINT_PROBE_FILE, { captures: captures.entries, probe });
   write(CHECKPOINT_FINISHER_FILE, { pid: 2 ** 22 + 1, endEpochMs: 210, code: 0 });
   write("finisher.pid", 1);
   write(CHECKPOINT_FINISHER_PROFILE_FILE, scenario === "empty finisher" ? { ...cpu, samples: [], timeDeltas: [] } : cpu);

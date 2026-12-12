@@ -1,11 +1,11 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
-import { requestCapture, requireCaptures, saveProfile, type Capture } from "./dashboard-checkpoint-captures.js";
+import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
 const liveObjectsOnly = { includeObjectsCollectedByMajorGC: false, includeObjectsCollectedByMinorGC: false };
-const HEAP_PROFILE_FILE = /^heap-(ready|peak|quit)-([\w-]+)\.heapprofile$/u;
+const HEAP_PROFILE_FILE = /^heap-(ready|peak|quit)-(?:\d+-)?([\w-]+)\.heapprofile$/u;
 
 const bytes = z.int().nonnegative();
 export const HeapBreakdownSchema = z.strictObject({
@@ -28,13 +28,15 @@ export function heapProfileFile(name: string): { moment: HeapMoment; thread: str
 
 export const heapThreadSlug = (title: string) => title.replaceAll(/[^\w]+/gu, "-").replaceAll(/^-|-$/gu, "");
 
-async function readWorker(worker: HeapWorker, captures: Capture[]): Promise<HeapBreakdown["workers"][number] | undefined> {
-  const entry = requestCapture(captures, `worker-${String(worker.threadId)} statistics`, "worker statistics");
+async function readWorker(worker: HeapWorker, captures: Ledger, context: CaptureContext): Promise<HeapBreakdown["workers"][number] | undefined> {
+  const entry = requestCapture(captures, `worker-${String(worker.threadId)} statistics`, "worker statistics", context);
   try {
     const stats = await worker.getHeapStatistics();
-    entry.state = "measured";
-    return { name: worker.threadName ?? `thread-${String(worker.threadId)}`, heapUsedBytes: stats.used_heap_size,
+    const reading = { name: worker.threadName ?? `thread-${String(worker.threadId)}`, heapUsedBytes: stats.used_heap_size,
       heapTotalBytes: stats.total_heap_size, externalBytes: stats.external_memory };
+    entry.data = reading;
+    entry.state = "measured";
+    return reading;
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ERR_WORKER_NOT_RUNNING") {
       entry.state = "worker exited before sampling";
@@ -45,10 +47,10 @@ async function readWorker(worker: HeapWorker, captures: Capture[]): Promise<Heap
   }
 }
 
-export async function readHeapBreakdown(workers: Iterable<HeapWorker>, captures: Capture[] = []): Promise<HeapBreakdown> {
+export async function readHeapBreakdown(workers: Iterable<HeapWorker>, captures: Ledger = createLedger(), context?: CaptureContext): Promise<HeapBreakdown> {
   const { rss, heapUsed, heapTotal, external, arrayBuffers } = process.memoryUsage();
-  const readings = await Promise.all([...workers].map(worker => readWorker(worker, captures)));
-  return { rssBytes: rss, heapUsedBytes: heapUsed, heapTotalBytes: heapTotal, externalBytes: external, arrayBuffersBytes: arrayBuffers,
+  const readings = await Promise.all([...workers].map(worker => readWorker(worker, captures, context ?? { role: "standalone", rssBytes: rss })));
+  return { rssBytes: context?.rssBytes ?? rss, heapUsedBytes: heapUsed, heapTotalBytes: heapTotal, externalBytes: external, arrayBuffersBytes: arrayBuffers,
     workers: readings.filter(entry => entry !== undefined) };
 }
 
@@ -61,14 +63,14 @@ function trackWorkers(): Set<HeapWorker> {
   return workers;
 }
 
-function startHeapSampling(directory: string, captures: Capture[]) {
+function startHeapSampling(directory: string, captures: Ledger) {
   const session = new Session();
   session.connect();
   const workers = new Map<string, string>(), replies = new Map<number, Capture>();
-  let sent = 0;
-  const send = (sessionId: string, method: string, params: object = {}, file?: string) => {
+  let sent = 0, growth = 0;
+  const send = (sessionId: string, method: string, params: object = {}, entry?: Capture) => {
     sent += 1;
-    if (file !== undefined) replies.set(sent, requestCapture(captures, file, "worker profile"));
+    if (entry !== undefined) replies.set(sent, entry);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id: sent, method, params }) });
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
@@ -88,28 +90,32 @@ function startHeapSampling(directory: string, captures: Capture[]) {
   });
   session.post("HeapProfiler.startSampling", liveObjectsOnly);
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
-  return (moment: HeapMoment) => {
-    const entry = requestCapture(captures, `heap-${moment}-main.heapprofile`);
+  return (moment: HeapMoment, context: CaptureContext) => {
+    if (moment === "peak") growth += 1;
+    const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
+    const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
     session.post("HeapProfiler.getSamplingProfile", (error, result) => {
       saveProfile(directory, entry, error === null ? result.profile : undefined);
     });
     if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) send(sessionId, "HeapProfiler.getSamplingProfile", {}, `heap-${moment}-${thread}.heapprofile`);
+    for (const [sessionId, thread] of workers) {
+      const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
+      send(sessionId, "HeapProfiler.getSamplingProfile", {}, worker);
+    }
   };
 }
 
-export function createHeapProbe(options: { directory: string; profiled: boolean; captures?: Capture[]; read?: () => Promise<HeapBreakdown> }) {
-  const captures: Capture[] = options.captures === undefined ? [] : options.captures;
+export function createHeapProbe(options: { directory: string; profiled: boolean; captures?: Ledger; read?: (context: CaptureContext) => Promise<HeapBreakdown> }) {
+  const captures = options.captures ?? createLedger();
   const read = options.read ?? readHeapBreakdown.bind(undefined, trackWorkers(), captures);
   const capture = options.profiled ? startHeapSampling(options.directory, captures) : undefined;
-  let ready: HeapBreakdown | undefined, peak: HeapBreakdown | undefined, readAt = 0, capturedAt = 0;
-  const readNow = (rssBytes: number, moment: "ready" | "peak") => {
-    readAt = rssBytes;
-    const entry = requestCapture(captures, "checkpoint-heap-read-pending", "heap read");
-    const reading = read().then(breakdown => {
+  let growth = 0, readAt = 0, capturedAt = 0;
+  const readNow = (context: CaptureContext) => {
+    readAt = context.rssBytes;
+    const entry = requestCapture(captures, "checkpoint-heap-read-pending", "heap read", context);
+    const reading = read(context).then(breakdown => {
+      entry.data = breakdown;
       entry.state = "measured";
-      if (moment === "ready") ready = breakdown;
-      if (peak === undefined || breakdown.rssBytes > peak.rssBytes) peak = breakdown;
     });
     void reading.catch((cause: unknown) => {
       entry.state = "rejected";
@@ -120,20 +126,39 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
   return {
     ready(rssBytes: number) {
       capturedAt = rssBytes;
-      capture?.("ready");
-      return readNow(rssBytes, "ready");
+      const context = { role: "ready", rssBytes };
+      capture?.("ready", context);
+      return readNow(context);
     },
     rss(rssBytes: number) {
-      if (capture !== undefined && rssBytes - capturedAt >= captureStepBytes) {
+      const allocate = capture !== undefined && rssBytes - capturedAt >= captureStepBytes;
+      if (!allocate && rssBytes - readAt < readStepBytes) return undefined;
+      growth += 1;
+      const context = { role: `growth-${String(growth)}`, rssBytes };
+      if (allocate) {
         capturedAt = rssBytes;
-        capture("peak");
+        capture("peak", context);
       }
-      return rssBytes - readAt >= readStepBytes ? readNow(rssBytes, "peak") : undefined;
+      return rssBytes - readAt >= readStepBytes ? readNow(context) : undefined;
     },
-    quit() { capture?.("quit"); },
+    quit(rssBytes = process.memoryUsage.rss()) { capture?.("quit", { role: "quit", rssBytes }); },
     result() {
-      if (options.captures === undefined) requireCaptures(captures);
-      return { heapReady: ready, heapPeak: peak };
+      requireCaptures(captures);
+      const readings = captures.entries.filter(entry => entry.kind === "heap read").map(entry => HeapBreakdownSchema.parse(entry.data));
+      return { heapReady: readings[0], heapPeak: readings.toSorted((a, b) => b.rssBytes - a.rssBytes)[0] };
     },
   };
+}
+
+export function heapReadings(entries: readonly Capture[], peak: number) {
+  const reads = entries.filter(entry => entry.kind === "heap read" && entry.state === "measured");
+  const breakdown = (entry: Capture) => {
+    if (entry.rssBytes === null) throw new Error(`checkpoint-heap-rss-missing: ${entry.id}`);
+    return { ...HeapBreakdownSchema.parse(entry.data), rssBytes: entry.rssBytes };
+  };
+  const ready = reads.find(entry => entry.role === "ready");
+  const growth = reads.findLast(entry => entry.role.startsWith("growth-"));
+  const highest = reads.findLast(entry => entry.rssBytes === peak);
+  return { heapReady: ready && breakdown(ready), heapPeak: highest === undefined ? null : breakdown(highest),
+    heapGrowth: growth && breakdown(growth) };
 }

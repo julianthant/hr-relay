@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { requireCaptures, type Capture } from "./dashboard-checkpoint-captures.js";
+import { createLedger, isArtifact, readArtifact, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import { comparisonTable, hostLoadLine } from "./dashboard-checkpoint-compare.js";
 import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput } from "./dashboard-checkpoint-launch.js";
@@ -32,17 +32,18 @@ const runDetailReady = (mode: CheckpointMode) => RUN_DETAIL_READY[mode.kind === 
 const runDetailLine = (mode: CheckpointMode) => `Run Detail with Logs reads end at the ${runDetailReady(mode)}; figures with a different endpoint are not comparable.`;
 const failedMeasure = (measure: ReturnType<typeof summarizeMeasure>) => measure.runs === 0 && measure.note === undefined;
 
-function attribution(profiled: CheckpointLaunch, output: string, files: readonly string[], skipped: readonly string[] = []): string {
+function attribution(profiled: CheckpointLaunch, output: string, files: readonly Capture[], skipped: readonly string[] = []): string {
   const checkout = process.cwd();
   const captured = (file: string): unknown => {
-    if (!files.includes(file)) throw new Error(`checkpoint-capture-missing: ${file}`);
-    return JSON.parse(readFileSync(join(output, file), "utf8"));
+    const entry = files.find(item => item.id === file);
+    if (entry === undefined) throw new Error(`checkpoint-capture-missing: ${file}`);
+    return readArtifact(output, entry);
   };
-  const read = (file: string) => parseCpuProfile(captured(file));
-  const backendProfile = read(CHECKPOINT_PROFILE_FILE);
+  const backendProfile = parseCpuProfile(captured(CHECKPOINT_PROFILE_FILE));
   const backend = backendAttribution(profiled, backendProfile, checkout);
-  const lanes = files.filter(file => CHECKPOINT_LANE_PROFILE.test(file)).sort().map(file => laneAttribution(profiled,
-    { name: file.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""), profile: read(file) }, { backendStartUs: backendProfile.startUs, checkout }));
+  const lanes = files.filter(entry => CHECKPOINT_LANE_PROFILE.test(entry.id)).sort((a, b) => a.id.localeCompare(b.id))
+    .map(entry => laneAttribution(profiled, { name: entry.id.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""),
+      profile: parseCpuProfile(readArtifact(output, entry)) }, { backendStartUs: backendProfile.startUs, checkout }));
   const browser = CHECKPOINT_SCREENS.filter(screen => !skipped.includes(screen)).map(screen => {
     const trace = z.strictObject({ traceEvents: z.array(z.unknown()) }).parse(captured(checkpointTraceFile(screen)));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(parseTraceProfile(trace.traceEvents), { checkout }));
@@ -50,31 +51,40 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
   return [backend, ...lanes, ...browser, heapSection(profiled, output, files)].join("\n\n");
 }
 
-function heapSection(profiled: CheckpointLaunch, output: string, files: readonly string[]): string {
+function heapSection(profiled: CheckpointLaunch, output: string, files: readonly Capture[]): string {
   const moments = ["ready", "peak", "quit"];
-  const profiles = files.flatMap(name => {
-    const file = heapProfileFile(name);
-    if (file === undefined) return [];
-    const profile: unknown = JSON.parse(readFileSync(join(output, name), "utf8"));
-    return [{ ...file, profile }];
+  const last = files.findLast(entry => entry.role.startsWith("growth-") && entry.id.endsWith(".heapprofile"));
+  const profiles = files.flatMap(entry => {
+    const file = heapProfileFile(entry.id);
+    if (file === undefined || (file.moment === "peak" && entry.role !== last?.role)) return [];
+    return [{ ...file, profile: readArtifact(output, entry) }];
   }).sort((a, b) => moments.indexOf(a.moment) - moments.indexOf(b.moment) || a.thread.localeCompare(b.thread));
   if (!profiles.some(entry => entry.moment === "ready" && entry.thread === "main")) throw new Error("checkpoint-heap-profile-missing");
-  return [heapBreakdownList("Backend memory at ready, profiled launch", profiled.probe.heapReady),
-    heapBreakdownList("Backend memory at peak RSS, profiled launch", profiled.probe.heapPeak),
-    heapAttribution(profiles, process.cwd())].join("\n\n");
+  const { heapReady, heapPeak, heapGrowth, rssPeakBytes } = profiled.probe;
+  const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  const lines = [heapBreakdownList("Backend memory at ready, profiled launch", heapReady)];
+  if (heapPeak === null) {
+    lines.push(`**Backend memory at peak RSS, profiled launch: RSS ${mib(rssPeakBytes)}, unmeasured**`);
+    if (heapGrowth !== undefined) lines.push(heapBreakdownList("Backend memory at last growth, profiled launch", heapGrowth));
+  } else lines.push(heapBreakdownList("Backend memory at peak RSS, profiled launch", heapPeak));
+  if (last !== undefined) {
+    if (last.rssBytes === null) throw new Error("checkpoint-allocation-rss-missing");
+    lines.push(`Allocation profiles requested at RSS ${mib(last.rssBytes)} for the last growth capture.`);
+  }
+  return [...lines, heapAttribution(profiles, process.cwd())].join("\n\n");
 }
 
 type RunOptions = { shape: BackendShape; runs: number; warmReads: number; output: string; signal: AbortSignal };
 
-async function collectCheckpoint<T>(output: string, run: (captures: Capture[]) => Promise<T>) {
-  const captures: Capture[] = [];
+async function collectCheckpoint<T>(output: string, run: (captures: Ledger) => Promise<T>) {
+  if (readdirSync(output).length > 0) throw new Error("checkpoint-output-not-empty");
+  const captures = createLedger();
   const result = await run(captures);
   requireCaptures(captures, output);
-  const measured = captures.filter(entry => entry.state === "measured" && (entry.kind === "file" || entry.kind === "worker profile"));
-  return { result, files: [...new Set(measured.map(entry => entry.name))] };
+  return { result, files: captures.entries.filter(isArtifact) };
 }
 
-async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions, captures: Capture[]) {
+async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions, captures: Ledger) {
   const serve = await checkpointServe(options.shape, mode.kind === "copy" ? mode.profile : "private");
   const stopLoad = trackLoad();
   try {

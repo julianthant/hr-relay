@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { requestCapture, type Capture } from "./dashboard-checkpoint-captures.js";
+import { requestCapture, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
@@ -66,7 +66,7 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
 
 export function saveCheckpointTrace(path: string, events: readonly unknown[], completion: { dataLossOccurred: boolean }): void {
   if (completion.dataLossOccurred !== false) throw new Error("checkpoint-trace-data-loss");
-  writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600, flag: "wx" });
 }
 
 async function endTrace(cdp: CDPSession, signal: AbortSignal, name: string) {
@@ -89,13 +89,15 @@ async function endTrace(cdp: CDPSession, signal: AbortSignal, name: string) {
   }
 }
 
-async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, options: { captures: Capture[]; signal: AbortSignal }): Promise<void> {
+async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, options: { captures: Ledger; signal: AbortSignal }): Promise<void> {
   const { captures, signal } = options;
   const entry = requestCapture(captures, basename(path));
   const chunks: Capture[] = [];
   const events: unknown[] = [];
   const collect = (chunk: { value: unknown[] }) => {
-    chunks.push(requestCapture(captures, `${entry.name} chunk ${String(chunks.length + 1)}`, "trace chunk"));
+    const part = requestCapture(captures, `${entry.name} chunk ${String(chunks.length + 1)}`, "trace chunk");
+    part.data = chunk.value;
+    chunks.push(part);
     events.push(...chunk.value);
   };
   cdp.on("Tracing.dataCollected", collect);
@@ -150,7 +152,7 @@ async function closeAssistant(page: Page): Promise<void> {
 }
 
 export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
-  warmReads: number; traceDirectory?: string; captures: Capture[];
+  warmReads: number; traceDirectory?: string; captures: Ledger;
 }) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);

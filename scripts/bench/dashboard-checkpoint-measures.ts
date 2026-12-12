@@ -32,9 +32,15 @@ export function checkpointTable(measures: readonly MeasureSummary[]): string {
 const MiB = 1024 * 1024;
 export const outsideHeaps = (heap: HeapBreakdown) => heap.rssBytes - heap.heapTotalBytes - workerHeaps(heap);
 const workerHeaps = (heap: HeapBreakdown) => heap.workers.reduce((sum, worker) => sum + worker.heapTotalBytes, 0);
-const heapMoments: readonly (readonly [string, (launch: CheckpointLaunch) => HeapBreakdown])[] = [
-  ["at ready", launch => launch.probe.heapReady], ["at peak RSS", launch => launch.probe.heapPeak],
-];
+function heapRows(at: string, readings: readonly (HeapBreakdown | null)[]): CheckpointMeasure[] {
+  const heaps = readings.filter(heap => heap !== null);
+  const row = (name: string, bytes: (heap: HeapBreakdown) => number): CheckpointMeasure => ({
+    name: `${name} ${at}`, unit: "MiB",
+    ...(heaps.length === readings.length ? { samples: heaps.map(heap => bytes(heap) / MiB) } : { samples: [], note: "unmeasured" }),
+  });
+  return [row("Backend main heap committed", heap => heap.heapTotalBytes), row("Backend worker heaps committed", workerHeaps),
+    row("Backend RSS outside V8 heaps", outsideHeaps)];
+}
 const longest = (entries: readonly { ms: number }[]) => Math.max(0, ...entries.map(entry => entry.ms));
 
 export const SEEDED_BUNDLE_RSS_TARGETS = Object.freeze({ readyMiB: 700, addedMiB: 600 });
@@ -65,11 +71,8 @@ export function checkpointMeasures(launches: readonly CheckpointLaunch[], screen
     { name: "Backend RSS at ready", unit: "MiB", samples: each(launch => launch.probe.rssReadyBytes / MiB), ...rssTarget(rssTargets?.readyMiB) },
     { name: "Backend RSS added, ready to quit (peak)", unit: "MiB", samples: each(launch => (launch.probe.rssPeakBytes - launch.probe.rssReadyBytes) / MiB),
       ...rssTarget(rssTargets?.addedMiB) },
-    ...heapMoments.flatMap<CheckpointMeasure>(([at, heap]) => [
-      { name: `Backend main heap committed ${at}`, unit: "MiB", samples: each(launch => heap(launch).heapTotalBytes / MiB) },
-      { name: `Backend worker heaps committed ${at}`, unit: "MiB", samples: each(launch => workerHeaps(heap(launch)) / MiB) },
-      { name: `Backend RSS outside V8 heaps ${at}`, unit: "MiB", samples: each(launch => outsideHeaps(heap(launch)) / MiB) },
-    ]),
+    ...heapRows("at ready", launches.map(launch => launch.probe.heapReady)),
+    ...heapRows("at peak RSS", launches.map(launch => launch.probe.heapPeak)),
     { name: "Quit time", unit: "ms", samples: each(launch => launch.probe.quitMs), target: { p: "p95", limit: 10_000 } },
     { name: "Quit to verified backup (detached finisher)", unit: "ms", samples: each(launch => launch.finisherMs) },
   ];

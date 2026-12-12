@@ -1,4 +1,4 @@
-import { copyFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { constants, copyFileSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,20 +7,20 @@ import { z } from "zod";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
-import { CapturePacketSchema, requestCapture, requireCaptures, type Capture } from "./dashboard-checkpoint-captures.js";
+import { CapturePacketSchema, isArtifact, requestCapture, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import type { HostLoad } from "./dashboard-checkpoint-compare.js";
-import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
-import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
+import { heapReadings } from "./dashboard-checkpoint-heap.js";
+import { parseCpuProfile, type CheckpointLaunch } from "./dashboard-checkpoint-report.js";
 import { walkCheckpointScreens, type CheckpointTargets } from "./dashboard-checkpoint-screens.js";
 import {
-  awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PID_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_PROFILE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
+  awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PID_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
   writeCheckpointLockPort,
 } from "./dashboard-checkpoint-serve.js";
 import type { SeededSignin } from "./seeded-store-signin.js";
 
 export type ServeEntry = Readonly<{ entry: string; execArgv: readonly string[] }>;
 export type LaunchInput = {
-  captures: Capture[]; kind: CheckpointLaunch["kind"]; serve: ServeEntry; workspace: string; profileId: string; targets: CheckpointTargets;
+  captures: Ledger; kind: CheckpointLaunch["kind"]; serve: ServeEntry; workspace: string; profileId: string; targets: CheckpointTargets;
   warmReads: number; output: string; signal: AbortSignal; retainClone: () => void; lockPort: number;
   checkout?: string; signin?: SeededSignin;
 };
@@ -49,7 +49,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
   const cleanup = () => { if (!retained) rmSync(directory, { recursive: true, force: true }); };
   const waitForFinisher = () => closeLaunchFinisher({ directory, workspace, signal, retain });
   try {
-    writeCheckpointLockPort(directory, lockPort);
+    writeCheckpointLockPort(directory, lockPort, captures.runId);
     const launchEpochMs = systemClock.nowMs();
     const finisherProfile = kind === "profiled" ? requestCapture(captures, CHECKPOINT_FINISHER_PROFILE_FILE) : undefined;
     started = true;
@@ -63,7 +63,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
       try {
         const finisher = await waitForFinisher();
         if (finisher === undefined) throw new Error("checkpoint-finisher-missing");
-        if (finisherProfile !== undefined) collectProfiles(directory, output, finisherProfile);
+        if (finisherProfile !== undefined) collectProfiles(directory, output, captures, finisherProfile);
         return { ...launch, finisherMs: finisher.endEpochMs - probe.quitEpochMs };
       } finally { cleanup(); }
     } };
@@ -95,20 +95,27 @@ async function closeLaunchFinisher({ directory, workspace, signal, retain }: {
   }
 }
 
-function readProbe(directory: string, captures: Capture[]) {
+function readProbe(directory: string, captures: Ledger) {
   const packet = CapturePacketSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_PROBE_FILE), "utf8")));
-  captures.push(...packet.captures);
-  const probe = CheckpointProbeSchema.safeParse(packet.probe);
+  if (packet.captures.some(entry => entry.runId !== captures.runId)) throw new Error("checkpoint-capture-run-mismatch");
+  captures.entries.push(...packet.captures);
+  const raw = CheckpointProbeSchema.omit({ heapReady: true, heapPeak: true, heapGrowth: true }).parse(packet.probe);
+  const probe = CheckpointProbeSchema.safeParse({ ...raw, ...heapReadings(packet.captures, raw.rssPeakBytes) });
   if (probe.success) return probe.data;
-  requireCaptures(packet.captures);
+  requireCaptures({ runId: captures.runId, entries: packet.captures });
   throw probe.error;
 }
 
-function collectProfiles(directory: string, output: string, finisher: Capture): void {
-  for (const file of readdirSync(directory)) {
-    if (file !== finisher.name && file !== CHECKPOINT_PROFILE_FILE && !CHECKPOINT_LANE_PROFILE.test(file) && heapProfileFile(file) === undefined) continue;
-    copyFileSync(join(directory, file), join(output, file));
-    if (file === finisher.name) finisher.state = "measured";
+function collectProfiles(directory: string, output: string, captures: Ledger, finisher: Capture): void {
+  for (const entry of captures.entries) {
+    if (!isArtifact(entry) || !/\.(?:cpu|heap)profile$/u.test(entry.id)) continue;
+    if (entry !== finisher && entry.state !== "measured") continue;
+    const source = join(directory, entry.id);
+    if (entry === finisher) {
+      parseCpuProfile(JSON.parse(readFileSync(source, "utf8")));
+      entry.state = "measured";
+    }
+    copyFileSync(source, join(output, entry.id), constants.COPYFILE_EXCL);
   }
 }
 

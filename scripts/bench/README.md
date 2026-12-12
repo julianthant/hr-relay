@@ -104,7 +104,7 @@ heap profiles hold page data, so keep the directory private and post only the ta
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
-| Backend RSS split | At ready and at the highest RSS reading, re-read after each 16 MiB of growth: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
+| Backend RSS split | At ready and after each 16 MiB of RSS growth, with a peak split only when sampled at that RSS: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
 | Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
 | Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
@@ -124,20 +124,24 @@ Backend and read-lane CPU profiles require an end time. Browser traces can
 omit the end marker. When present, it closes the profile once. Sample intervals are nonnegative whole microseconds
 and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
-thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
-thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
-Worker allocation filenames include the Inspector worker ID so workers with the same title retain separate
-profiles. The ready breakdown comes from the read requested at readiness, even if a later read finishes first.
-The checkpoint records each requested heap reading, allocation profile, CPU profile and trace in a run ledger.
+thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
+of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+Successive growth requests have distinct files. The report shows the last requested growth profiles
+with the RSS that triggered them, even when an earlier request finishes later.
+
+Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
+from the ready request. When peak RSS falls between heap reads or first occurs at quit, the report marks
+the peak split unmeasured and shows the last growth breakdown at its own RSS if one exists. A timed
+aggregate needs a peak breakdown from every launch. The finisher CPU profile must contain valid samples.
 Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
-Comparison runs use the same check across both checkouts, including their first launches.
-Attribution reads only files measured in the current run. Profiles left in the output directory by an earlier
-run do not contribute. If a browser trace fails to finish within 60 seconds of the end request or the session
+Both comparison checkouts must support the same run ledger, including their first launches.
+Choose an empty output directory. Attribution reads only this run’s completed entries.
+If a browser trace fails to finish within 60 seconds of the end request or the session
 is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
-measure has no sample.
+required measure has no sample.
 
 The finisher runs the production `storage finish-shutdown-backup` command with keychain writes refused. It checks the
 serving backend's build id before opening the clone, so its quit-time receipt can be reused by that build. Every

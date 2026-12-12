@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { createLedger } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { walkLaunch, type LaunchInput } from "../../../scripts/bench/dashboard-checkpoint-launch.js";
 import { CHECKPOINT_FINISHER_FILE } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
@@ -71,7 +72,7 @@ it("needs no build for a source run", async () => {
 });
 
 const launchInput = {
-  captures: [],
+  captures: createLedger(),
   kind: "timed", serve: { entry: "serve", execArgv: [] }, workspace: "/tmp/seeded-store", profileId: "seeded",
   targets: { data: "seeded", logs: { runId: "run", day: "2026-12-10" } },
   signin: { email: "seed@example.test", password: "test-only" }, warmReads: 1, output: "/tmp", lockPort: 41234,
