@@ -16,14 +16,12 @@ const BROWSER_WORD: Record<WorkerBrowser["state"], string> = { ready: "Open", ac
 const BROWSER_TONE: Record<WorkerBrowser["state"], string> = { ready: "text-ui-positive", active: "text-ui-info", starting: "text-ui-warning", unopened: "text-ui-muted", closed: "text-ui-muted", unavailable: "text-ui-warning", failed: "text-ui-danger", "needs-duo": "text-ui-warning", "signed-out": "text-ui-warning" };
 const MAX_SYSTEMS = 4;
 
-/** Why a settled worker ended, a failed step, or a pending pause or stop: it rides on the status word, since the card has no progress block. */
 function cardNote(worker: SessionWorker): string | undefined {
   if (worker.state === "failed" || worker.state === "stopped" || worker.state === "idle" || worker.state === "unavailable") return worker.problem;
   if (worker.timeline?.some(node => node.state === "failed")) return "This step failed.";
   return worker.note;
 }
 
-/** A nickname or a served reason stays reachable: the focusable chip carries the full text as its name and shows it in the design-system tooltip. */
 function BrowserRow({ browser }: { browser: WorkerBrowser }) {
   const detail = [browser.name, browser.reason].filter(Boolean).join(" · ");
   const row = <>
@@ -36,40 +34,51 @@ function BrowserRow({ browser }: { browser: WorkerBrowser }) {
     : <Tooltip content={detail}><div tabIndex={0} role="group" aria-label={name} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info">{row}</div></Tooltip>}</li>;
 }
 
-/** Browser sessions are always the chip grid, two per row; a workflow past four systems gets a wider card and three per row. */
 function Browsers({ worker, wide }: { worker: SessionWorker; wide: boolean }) {
   if (worker.browsers.length === 0) return <p className="m-0 min-h-[4.5rem] flex-1 py-3 text-caption text-ui-muted">{worker.browsersNote ?? "No browser sessions open"}</p>;
   return <TooltipProvider delayDuration={200}><ul aria-label={`${worker.label} systems`} className={cn("m-0 grid min-h-[4.5rem] flex-1 list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>{worker.browsers.map(browser => <BrowserRow key={browser.id} browser={browser} />)}</ul></TooltipProvider>;
 }
 
-/** The elapsed time ticks here, so the card around it does not re-render every second. */
 function WorkerElapsed({ worker }: { worker: SessionWorker }) {
   const card = worker.authority;
   const elapsed = useServedView("", now => card === undefined || card.state === "idle" || now === "" ? worker.elapsed : formatDuration(workerElapsedSeconds(card, now)));
   return <span className="flex h-7 items-center text-caption tabular-nums text-ui-muted">{elapsed !== undefined && worker.state === "running" ? `Working · ${elapsed}` : elapsed ?? (worker.state === "idle" ? "Available" : worker.state === "unavailable" ? "" : "Not measured")}</span>;
 }
 
-export function WorkerCard({ worker, countdown, operation, disabled = false, onControl }: { worker: SessionWorker; countdown?: IdleSessionCountdown; operation?: SessionPreviewOperation; disabled?: boolean; onControl: (id: string, control: SessionControl) => void }) {
-  const locked = disabled || operation?.state === "pending";
-  const removing = operation?.state === "pending" && operation.request.action === "remove";
-  const settled = worker.state === "failed" || worker.state === "stopped";
+type WorkerCardProps = { worker: SessionWorker; countdown?: IdleSessionCountdown; operation?: SessionPreviewOperation; disabled?: boolean; onControl: (id: string, control: SessionControl) => void };
+
+function WorkerStatus({ worker, countdown, removing, note }: { worker: SessionWorker; countdown?: IdleSessionCountdown; removing: boolean; note: string | undefined }) {
+  const mark = removing ? <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
+    : worker.state === "idle" && countdown ? <IdleRefreshRing countdown={countdown} /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />;
+  return <span title={note} className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>{mark}{removing ? "Removing" : SESSION_STATE_LABELS[worker.state]}{note !== undefined && <span className="sr-only">. {note}</span>}</span>;
+}
+
+function WorkerControls({ worker, locked, onControl }: { worker: SessionWorker; locked: boolean; onControl: (id: string, control: SessionControl) => void }) {
+  const icon = (label: string, control: SessionControl, Glyph: typeof Pause) => <IconActionButton tone="muted" label={label} disabled={locked} icon={<Glyph aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, control)} />;
+  if (worker.state === "failed" || worker.state === "stopped") {
+    return <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Restart" title="Restart" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Restart</Button>;
+  }
+  return <>{worker.state === "running" && icon("Pause", "pause", Pause)}{worker.state === "paused" && icon("Resume", "resume", Play)}
+    {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>;
+}
+
+export function WorkerCard({ worker, countdown, operation, disabled = false, onControl }: WorkerCardProps) {
+  const pending = operation?.state === "pending";
+  const locked = disabled || pending;
+  const removing = pending && operation.request.action === "remove";
   const note = cardNote(worker);
   const wide = worker.browsers.length > MAX_SYSTEMS;
-  const icon = (label: string, control: SessionControl, Glyph: typeof Pause) => <IconActionButton tone="muted" label={label} disabled={locked} icon={<Glyph aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, control)} />;
   return <article aria-label={`${worker.label} · ${worker.workflow}`} className={cn("flex shrink-0 flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5", wide ? "w-[32rem]" : "w-[25rem]")}>
-    <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={worker.workflow}>{worker.workflow}</h3><span title={note} className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>{removing ? <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" /> : worker.state === "idle" && countdown ? <IdleRefreshRing countdown={countdown} /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />}{removing ? "Removing" : SESSION_STATE_LABELS[worker.state]}{note !== undefined && <span className="sr-only">. {note}</span>}</span></header>
+    <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={worker.workflow}>{worker.workflow}</h3><WorkerStatus worker={worker} countdown={countdown} removing={removing} note={note} /></header>
     <p className="mb-0 mt-1 truncate text-caption text-ui-secondary" title={worker.subject}>{worker.subject ?? "No run assigned"}</p>
     <Browsers worker={worker} wide={wide} />
     {!removing && <WorkerOperationNote operation={operation} />}
     <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2"><WorkerElapsed worker={worker} /><span className="flex h-7 items-center gap-1">
-      {settled ? <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Restart" title="Restart" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Restart</Button>
-        : <>{worker.state === "running" && icon("Pause", "pause", Pause)}{worker.state === "paused" && icon("Resume", "resume", Play)}
-          {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>}
+      <WorkerControls worker={worker} locked={locked} onControl={onControl} />
     </span></footer>
   </article>;
 }
 
-/** An add in flight: a card of the strip's own shape until the worker is served. */
 export function StartingCard({ workflow, count }: { workflow: string; count: number }) {
   return <ul aria-label="Workers being added" className="m-0 flex shrink-0 list-none p-0"><li aria-busy className="flex w-[25rem] flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5">
     <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={workflow}>{workflow}{count > 1 && <span className="text-ui-muted"> × {count}</span>}</h3><span className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor("starting"))}><Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />{SESSION_STATE_LABELS.starting}</span></header>
@@ -79,7 +88,6 @@ export function StartingCard({ workflow, count }: { workflow: string; count: num
   </li></ul>;
 }
 
-/** The idle session's countdown to the next page refresh: a ring that drains with the remaining time (never spins), with the time in its Tooltip. */
 export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown }) {
   const [now, setNow] = useState(() => systemClock.nowMs());
   useEffect(() => { setNow(systemClock.nowMs()); const timer = setInterval(() => setNow(systemClock.nowMs()), 1000); return () => clearInterval(timer); }, [countdown.dueAt]);

@@ -5,12 +5,11 @@ import { BareButton, DelayedSpinner, dsFocus, IconButton, Skeleton } from "../..
 import { cn } from "../../lib/utils.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
-import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionsViewState } from "./sessions-view-model.js";
+import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionWorker, type SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-command-model.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
-/** The bar's counts: one quiet summary line. */
 function BarCounts({ data }: { data: SessionsViewState }) {
   if (data.state !== "ready") return <span className="text-body text-ui-muted">{data.state === "loading" ? "Loading" : "Unavailable"}</span>;
   const tallies = sessionTallies(data.workers).filter(tally => tally.count > 0);
@@ -19,7 +18,6 @@ function BarCounts({ data }: { data: SessionsViewState }) {
     <span className="tabular-nums">{tally.count} {SESSION_STATE_LABELS[tally.state].toLocaleLowerCase()}</span></span>)}{data.stale && <StaleMark />}</span>;
 }
 
-/** Says the counts are from the day last read with a small spinner; like a skeleton, it shows only once the new day has been slow. */
 function StaleMark() {
   return <span data-sessions-stale className="ml-1.5 inline-flex size-4 items-center justify-center align-middle"><DelayedSpinner /></span>;
 }
@@ -36,17 +34,17 @@ const MIN_HEIGHT = 120;
 const DEFAULT_HEIGHT = 320;
 const RESIZE_STEP = 24;
 
-/** The Sessions console: a docked panel under the queue and the log, resizable from its top border; it sizes to its cards up to the dragged height. */
-export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: {
+type PendingAdd = Extract<SessionPreviewOperation["request"], { action: "add" }>;
+type SessionsViewProps = {
   workflows?: readonly { id: string; label: string }[];
   data: SessionsViewState; open: boolean; onOpenChange: (open: boolean) => void;
   onControl: (id: string, control: SessionControl) => void;
   idleCountdowns?: Readonly<Record<string, IdleSessionCountdown>>;
   operations?: Readonly<Record<string, SessionPreviewOperation>>;
-}) {
-  const toggleRef = useRef<HTMLButtonElement>(null);
+};
+
+function useConsoleResize(open: boolean) {
   const consoleRef = useRef<HTMLElement>(null);
-  const [collapsed, setCollapsed] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
   const [limit, setLimit] = useState(DEFAULT_HEIGHT);
@@ -63,22 +61,60 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
-    // The panel may be shorter than the dragged height, so it grows from that height and shrinks from what shows.
     resize(event.key === "ArrowUp" ? height + RESIZE_STEP : Math.min(height, consoleRef.current?.offsetHeight || height) - RESIZE_STEP);
   };
-  const actionable = data.state === "ready" && !data.stale;
-  const all = data.state === "ready" ? data.workers : [];
-  const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
-  const pendingAdd = operations.add?.state === "pending" && operations.add.request.action === "add" ? operations.add.request : undefined;
-  const adding = pendingAdd !== undefined;
-  const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
-  const stripRef = useRef<HTMLDivElement>(null);
-  // The Starting card is first, so a strip scrolled away from it comes back.
-  useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
-  const announcement = [
+  return { consoleRef, height, limit, drag, key };
+}
+
+function pendingAddOf(operations: Readonly<Record<string, SessionPreviewOperation>>): PendingAdd | undefined {
+  const add = operations.add;
+  return add?.state === "pending" && add.request.action === "add" ? add.request : undefined;
+}
+
+function sessionsAnnouncement(all: readonly SessionWorker[], operations: Readonly<Record<string, SessionPreviewOperation>>, pendingAdd: PendingAdd | undefined, pendingAddLabel: string | undefined): string {
+  return [
     pendingAdd && `Starting ${pendingAdd.count > 1 ? `${String(pendingAdd.count)} workers` : "a worker"} for ${pendingAddLabel ?? ""}.`,
     ...all.filter(worker => operations[worker.id]?.state === "pending" && operations[worker.id]?.request.action === "remove").map(worker => `Removing ${worker.label}, ${worker.workflow}.`),
   ].filter(Boolean).join(" ");
+}
+
+function NoWorkers() {
+  return <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div>;
+}
+
+function SessionsUnavailable({ reason }: { reason: string }) {
+  return <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{reason}</p></div>;
+}
+
+function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountdowns, onControl }: {
+  data: Extract<SessionsViewState, { state: "ready" }>; pendingAdd: PendingAdd | undefined; pendingAddLabel: string | undefined;
+  operations: Readonly<Record<string, SessionPreviewOperation>>; idleCountdowns: Readonly<Record<string, IdleSessionCountdown>>;
+  onControl: (id: string, control: SessionControl) => void;
+}) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  const adding = pendingAdd !== undefined;
+  useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
+  if (data.workers.length === 0 && !pendingAdd) return <NoWorkers />;
+  return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
+    {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
+    {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={data.stale === true} onControl={onControl} />)}
+  </div>;
+}
+
+function closeSessions(onOpenChange: (open: boolean) => void) {
+  document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`)?.focus();
+  onOpenChange(false);
+}
+
+export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: SessionsViewProps) {
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const { consoleRef, height, limit, drag, key } = useConsoleResize(open);
+  const all = data.state === "ready" ? data.workers : [];
+  const onWorkerControl = (id: string, control: SessionControl) => { onControl(id, control); if (control === "remove") toggleRef.current?.focus(); };
+  const pendingAdd = pendingAddOf(operations);
+  const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
+  const announcement = sessionsAnnouncement(all, operations, pendingAdd, pendingAddLabel);
   if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only"><p role="status">{announcement}</p></section>;
   return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console ui-theme-scope font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
     <div role="separator" aria-orientation="horizontal" aria-label="Resize Sessions" aria-valuemin={MIN_HEIGHT} aria-valuemax={Math.max(height, limit)} aria-valuenow={height} tabIndex={0} className={cn("session-console-grip", dsFocus)} onPointerDown={drag} onKeyDown={key} />
@@ -86,15 +122,13 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
       <BareButton ref={toggleRef} type="button" aria-expanded={!collapsed} aria-controls={`${SESSIONS_CONSOLE_ID}-body`} className={cn("session-toggle", dsFocus)} onClick={() => setCollapsed(value => !value)}>
         {collapsed ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}<UsersRound aria-hidden /><span className="session-pill-title">Sessions</span><span aria-hidden className="session-divider" /><span className="session-pill-counts"><BarCounts data={data} /></span>
       </BareButton>
-      <IconButton variant="ghost" size="sm" label="Close Sessions" title="" onClick={() => { document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`)?.focus(); onOpenChange(false); }} icon={<X aria-hidden className="size-4" />} />
+      <IconButton variant="ghost" size="sm" label="Close Sessions" title="" onClick={() => closeSessions(onOpenChange)} icon={<X aria-hidden className="size-4" />} />
     </header>
     <p role="status" className="sr-only">{announcement}</p>
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
-      {data.state === "ready" ? all.length || pendingAdd ? <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
-        {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
-        {all.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={!actionable} onControl={onWorkerControl} />)}
-      </div> : <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div> : data.state === "loading" ? <SessionsSkeleton /> : <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{data.reason}</p></div>}
+      {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
+        : data.state === "loading" ? <SessionsSkeleton /> : <SessionsUnavailable reason={data.reason} />}
       </div>
     </div>}
   </section>;

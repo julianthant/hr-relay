@@ -3,7 +3,7 @@ import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
-import { workerBrowserView, workerDirectiveNote, workerElapsedSeconds } from "./session-panel-model.js";
+import { workerBrowserView, workerDirectiveNote, workerElapsedSeconds, type WorkerBrowserSlot } from "./session-panel-model.js";
 import { formatDuration } from "../../lib/date-format.js";
 
 type WorkerCardWire = DashboardDayWire["workerCards"][number];
@@ -74,61 +74,104 @@ export function sessionWorkerAuthorityKey(card: WorkerCardWire): string {
   return JSON.stringify([sessionWorkerLifetimeKey(card), card.controls?.basis]);
 }
 
+type QueueStep = QueueSurfaceWire["pipeline"][number];
+type OpenBrowser = Extract<WorkerBrowserSlot, { state: "open" }>["browser"];
+
+const atStep = (step: QueueStep) => step.state === "active";
+
+function timelineUnavailableReason(card: WorkerCardWire, runId: string | undefined, row: QueueSurfaceWire | undefined): string | undefined {
+  if (runId === undefined) return card.currentRun.state === "absent" ? card.currentRun.reason : undefined;
+  if (card.timeline?.state === "unavailable") return TIMELINE_REASON[card.timeline.reason];
+  if (row === undefined) return TIMELINE_REASON["run-not-in-day"];
+  if (row.pipeline.length === 0) return TIMELINE_REASON["no-steps-recorded"];
+  return row.pipeline.some(step => step.state === "skipped" || step.state === "cancelled") ? TIMELINE_REASON["timeline-incompatible"] : undefined;
+}
+
+function sessionNodeState(step: QueueStep, card: WorkerCardWire): SessionNode["state"] {
+  if (step.state === "done") return "completed";
+  if (step.state === "blocked") return "waiting";
+  if (atStep(step)) return card.state === "paused" ? "paused" : "active";
+  return step.state === "failed" ? "failed" : "pending";
+}
+
+function openBrowserState(browser: OpenBrowser, card: WorkerCardWire): SessionBrowserState {
+  if (browser.signIn === "needs-duo") return "needs-duo";
+  if (browser.signIn === "signed-out") return "signed-out";
+  if (browser.observation?.state !== "present") return "unavailable";
+  const health = browser.observation.health;
+  if (health === "starting") return "starting";
+  if (health === "authenticated") return "ready";
+  if (health === "failed") return "failed";
+  return health === "unknown" && card.state === "running" ? "active" : "unavailable";
+}
+
+function sessionBrowser(slot: WorkerBrowserSlot, index: number, card: WorkerCardWire): SessionWorker["browsers"][number] {
+  if (slot.state !== "open") {
+    return { id: `required:${card.workerId}:${index}:${slot.system}`, ...systemLabel(slot.system), state: slot.state === "closed" ? "closed" : "unopened" };
+  }
+  return { id: slot.browser.sessionId, ...systemLabel(slot.browser.system),
+    ...(slot.browser.observation?.state === "unavailable" ? { reason: slot.browser.observation.reason } : {}),
+    state: openBrowserState(slot.browser, card) };
+}
+
+function workerTimeline(card: WorkerCardWire, runId: string | undefined, row: QueueSurfaceWire | undefined): Pick<SessionWorker, "timeline" | "timelineUnavailable"> {
+  const timelineUnavailable = timelineUnavailableReason(card, runId, row);
+  const timeline: SessionNode[] | undefined = timelineUnavailable === undefined
+    ? row?.pipeline.map(step => ({ id: step.id, label: step.label, state: sessionNodeState(step, card) })) : undefined;
+  return timeline === undefined ? { timelineUnavailable } : { timeline };
+}
+
+function workerAction(card: WorkerCardWire, row: QueueSurfaceWire | undefined): string {
+  if (row?.liveMessage.state === "present") return row.liveMessage.value;
+  const stepLabel = row?.pipeline.find(step => atStep(step) || step.state === "blocked" || step.state === "failed")?.label;
+  return stepLabel ?? RUNLESS_LINE[card.state];
+}
+
+function workerProblemAndNote(card: WorkerCardWire): Pick<SessionWorker, "problem" | "note"> {
+  const lastRun = card.lastRun?.state === "present" ? card.lastRun : undefined;
+  const problem = card.state === "idle" && lastRun?.outcome !== undefined ? LAST_RUN_LINE[lastRun.outcome] : undefined;
+  const note = workerDirectiveNote(card) ?? (card.waitingActivity === undefined ? undefined : WAITING_LINE[card.waitingActivity]);
+  return { ...(problem === undefined ? {} : { problem }), ...(note === undefined ? {} : { note }) };
+}
+
+function sessionWorkerFromCard(card: WorkerCardWire, workflow: string, day: DashboardDayWire, nowIso: string): SessionWorker {
+  const runId = card.currentRun.state === "present" ? card.currentRun.runId : undefined;
+  const row = runId === undefined ? undefined : day.queueSurfaces.find(run => run.runId === runId && run.workflowId === card.workflowId);
+  return { id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.workflowId, workflow,
+    authority: card, state: card.state,
+    ...(row === undefined ? {} : { subject: row.title }),
+    action: workerAction(card, row),
+    ...(card.state === "idle" ? {} : { elapsed: formatDuration(workerElapsedSeconds(card, nowIso)) }),
+    ...workerTimeline(card, runId, row),
+    ...workerProblemAndNote(card),
+    browsers: workerBrowserView(card).slots.map((slot, index) => sessionBrowser(slot, index, card)),
+  };
+}
+
+function unavailableSessionWorker(card: UnavailableWorkerCard, workflow: string): SessionWorker {
+  return { id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.member.workflowId, workflow,
+    state: "unavailable", subject: `Worker ${card.member.ordinal}`, elapsed: "Time unavailable", action: "Details unavailable", problem: "No actions until it can be read.", browsersNote: UNAVAILABLE_LINE[card.availability.reason], browsers: [] };
+}
+
+function sortByWorkflowAndOrdinal(workers: SessionWorker[], cards: readonly (WorkerCardWire | UnavailableWorkerCard)[]): void {
+  const ordinals = new Map<string, number>(cards.map(card => [card.workerId, card.member.ordinal]));
+  const workflows = [...new Set(workers.map(worker => worker.workflowId))];
+  workers.sort((a, b) => workflows.indexOf(a.workflowId) - workflows.indexOf(b.workflowId) || ordinals.get(a.id)! - ordinals.get(b.id)!);
+}
+
 export function sessionsFromDay(day: DashboardDayWire, catalog: readonly WorkflowCatalogEntry[], nowIso: string): SessionsViewState {
   if (day.workerAuthority.state !== "present") return sessionsUnavailable(day.workerAuthority);
   const workers: SessionWorker[] = [];
   for (const card of day.workerCards) {
     const registration = catalog.find(entry => entry.id === card.workflowId);
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.workflowId });
-    if (card.browsers.length === 0) continue;
-    const currentRun = card.currentRun;
-    const lastRun = card.lastRun?.state === "present" ? card.lastRun : undefined;
-    const runId = currentRun.state === "present" ? currentRun.runId : undefined;
-    const row = runId === undefined ? undefined : day.queueSurfaces.find(run => run.runId === runId && run.workflowId === card.workflowId);
-    const timelineUnavailable = runId === undefined ? currentRun.state === "absent" ? currentRun.reason : undefined
-      : card.timeline?.state === "unavailable" ? TIMELINE_REASON[card.timeline.reason]
-      : row === undefined ? TIMELINE_REASON["run-not-in-day"]
-      : row.pipeline.length === 0 ? TIMELINE_REASON["no-steps-recorded"]
-      : row.pipeline.some(step => step.state === "skipped" || step.state === "cancelled") ? TIMELINE_REASON["timeline-incompatible"] : undefined;
-    const atStep = (step: QueueSurfaceWire["pipeline"][number]) => step.state === "active";
-    const timeline: SessionNode[] | undefined = timelineUnavailable === undefined ? row?.pipeline.map(step => ({ id: step.id, label: step.label,
-      state: step.state === "done" ? "completed" : step.state === "blocked" ? "waiting" : atStep(step) && card.state === "paused" ? "paused"
-        : atStep(step) ? "active" : step.state === "failed" ? "failed" : "pending" })) : undefined;
-    const seconds = workerElapsedSeconds(card, nowIso);
-    const browserView = workerBrowserView(card);
-    const stepLabel = row?.pipeline.find(step => atStep(step) || step.state === "blocked" || step.state === "failed")?.label;
-    const problem = card.state === "idle" && lastRun?.outcome !== undefined ? LAST_RUN_LINE[lastRun.outcome] : undefined;
-    const note = workerDirectiveNote(card) ?? (card.waitingActivity === undefined ? undefined : WAITING_LINE[card.waitingActivity]);
-    workers.push({ id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.workflowId, workflow: registration.label,
-      authority: card, state: card.state,
-      ...(row === undefined ? {} : { subject: row.title }),
-      action: row?.liveMessage.state === "present" ? row.liveMessage.value : stepLabel ?? RUNLESS_LINE[card.state],
-      ...(card.state === "idle" ? {} : { elapsed: formatDuration(seconds) }),
-      ...(timeline === undefined ? { timelineUnavailable } : { timeline }),
-      ...(problem === undefined ? {} : { problem }),
-      ...(note === undefined ? {} : { note }),
-      browsers: browserView.slots.map((slot, index) => slot.state !== "open"
-        ? { id: `required:${card.workerId}:${index}:${slot.system}`, ...systemLabel(slot.system), state: slot.state === "closed" ? "closed" : "unopened" }
-        : { id: slot.browser.sessionId, ...systemLabel(slot.browser.system),
-          ...(slot.browser.observation?.state === "unavailable" ? { reason: slot.browser.observation.reason } : {}),
-          state: slot.browser.signIn === "needs-duo" ? "needs-duo" : slot.browser.signIn === "signed-out" ? "signed-out"
-            : slot.browser.observation?.state !== "present" ? "unavailable"
-            : slot.browser.observation.health === "starting" ? "starting"
-            : slot.browser.observation.health === "authenticated" ? "ready"
-            : slot.browser.observation.health === "failed" ? "failed"
-            : slot.browser.observation.health === "unknown" && card.state === "running" ? "active" : "unavailable" }),
-    });
+    if (card.browsers.length > 0) workers.push(sessionWorkerFromCard(card, registration.label, day, nowIso));
   }
   for (const card of day.unavailableWorkerCards ?? []) {
     const registration = catalog.find(entry => entry.id === card.member.workflowId);
     if (registration === undefined) return sessionsUnavailable({ code: "SESSION_WORKFLOW_UNREGISTERED", workflowId: card.member.workflowId });
-    workers.push({ id: card.workerId, label: `Worker ${card.member.ordinal}`, workflowId: card.member.workflowId, workflow: registration.label,
-      state: "unavailable", subject: `Worker ${card.member.ordinal}`, elapsed: "Time unavailable", action: "Details unavailable", problem: "No actions until it can be read.", browsersNote: UNAVAILABLE_LINE[card.availability.reason], browsers: [] });
+    workers.push(unavailableSessionWorker(card, registration.label));
   }
-  if (day.unavailableWorkerCards?.length) {
-    const ordinals = new Map<string, number>([...day.workerCards, ...day.unavailableWorkerCards].map(card => [card.workerId, card.member.ordinal]));
-    const workflows = [...new Set(workers.map(worker => worker.workflowId))];
-    workers.sort((a, b) => workflows.indexOf(a.workflowId) - workflows.indexOf(b.workflowId) || ordinals.get(a.id)! - ordinals.get(b.id)!);
-  }
+  if (day.unavailableWorkerCards?.length) sortByWorkflowAndOrdinal(workers, [...day.workerCards, ...day.unavailableWorkerCards]);
   return { state: "ready", workers };
 }
