@@ -2,27 +2,11 @@
 import assert from "node:assert/strict";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { describe,it } from "vitest";
-import {
-START_DOOR_ABSENCE,
-foldStepOmissionFacts,
-forcedStepOmissions,
-handOffStepOmissions,
-initialStepOmissionDraft,
-inputRunFieldLabel,
-omittedStepViews,
-runControlGroups,
-startRequestFingerprint,
-toggleStepSelection,
-previewRunInput,
-planRefusalNotice,
-typedInputDefaults,
-typedInputMode,
-typedControlAvailable,
-restoreTypedInput,
-changeTypedInput,
-type StartRequestShape,
-type StepOmissionStepView,
-} from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { START_DOOR_ABSENCE, runControlGroups, startRequestFingerprint, planRefusalNotice, type StartRequestShape } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { foldStepOmissionFacts } from "../../../../src/dashboard/surfaces/run-start/run-start-omission-fold.js";
+import { forcedStepOmissions, handOffStepOmissions, initialStepOmissionDraft, omittedStepViews, toggleStepSelection, type StepOmissionStepView } from "../../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
+import { inputRunFieldLabel, previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
+import { typedInputDefaults, typedInputMode, typedControlAvailable, restoreTypedInput, changeTypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-typed-draft.js";
 import { StepOmissionFormSchema,type StepOmissionForm } from "../../../../src/models/workflow/step-omission.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 
@@ -105,7 +89,6 @@ describe("compact input guidance follows the declared parser", () => {
 describe("why this dialog cannot start a workflow", () => {
   it("names the modal's own precondition and does not speak for the server", () => {
     const reason = START_DOOR_ABSENCE["no-typed-input"];
-    // No typed-input dialog does not forbid API input; JSON submissions still use the workflow schema.
     assert.match(reason, /This dialog/u);
     assert.doesNotMatch(reason, /refus|server|not allowed|cannot be started/u);
   });
@@ -115,8 +98,6 @@ describe("why this dialog cannot start a workflow", () => {
     assert.deepEqual(Object.keys(START_DOOR_ABSENCE), ["no-typed-input"]);
   });
 });
-
-
 
 describe("a plan outlives no change to the request that shaped it", () => {
   const base: StartRequestShape = {
@@ -202,9 +183,6 @@ describe("run-control rail numbers match the drawn groups", () => {
   });
 });
 
-
-
-
 const EVERY_KIND: StepOmissionForm = StepOmissionFormSchema.parse({
   fields: [
     { key: "note", label: "Note", kind: "text" },
@@ -229,7 +207,6 @@ const COMPLETE_DRAFT = Object.freeze({
 
 describe("an omission form starts EMPTY", () => {
   it("seeds every typed kind with nothing and only a checkbox with an answer", () => {
-    // Seed no date or identifier: untouched controls must not fabricate a person fact; false is a valid checkbox answer.
     assert.deepEqual(initialStepOmissionDraft(EVERY_KIND), {
       note: "",
       lastDayWorked: "",
@@ -250,7 +227,6 @@ describe("an omission form starts EMPTY", () => {
       ["emplId", "hours", "lastDayWorked", "note", "status"],
       "every kind whose declared schema requires a value must be refused when it has none",
     );
-    // Untouched false and an optional empty text list are schema-valid answers.
     assert.equal(fold.errors["reviewed"], undefined);
     assert.equal(fold.errors["codes"], undefined);
   });
@@ -262,8 +238,6 @@ describe("a complete draft reads as the facts the declared schema produces", () 
     assert.equal(fold.state, "facts", fold.state === "invalid" ? JSON.stringify(fold.errors) : "");
     if (fold.state !== "facts") return;
     assert.deepEqual(fold.facts, {
-      // the schema's own `.trim()`, so what the operator confirms is what the
-      // server receives
       note: "filed by hand",
       lastDayWorked: "06/30/2026",
       emplId: "10873698",
@@ -299,15 +273,12 @@ describe("every kind's refusal is the declared schema's own", () => {
   }
 
   it("accepts an empty text-list, because the declared schema does", () => {
-    // The screen never invents a rule the server does not have: `text-list`
-    // declares no minimum, so an empty box is an empty list and not a refusal.
     const fold = foldStepOmissionFacts(EVERY_KIND, { ...COMPLETE_DRAFT, codes: "  \n  " });
     assert.equal(fold.state, "facts");
     if (fold.state !== "facts") return;
     assert.deepEqual(fold.facts["codes"], []);
   });
 });
-
 
 const CASCADING_STEPS: readonly StepOmissionStepView[] = Object.freeze([
   { key: "read", label: "Read", control: { state: "omittable", form: EVERY_KIND, forces: ["stage"] } },
@@ -344,8 +315,6 @@ describe("the cascade locks exactly what the planner would refuse", () => {
     const next = toggleStepSelection(CASCADING_STEPS, ["read", "stage", "finalize"], "read", false);
     assert.deepEqual(next, ["finalize"], "omitting `read` must drag `stage` out with it");
     assert.deepEqual([...forcedStepOmissions(CASCADING_STEPS, next)], [["stage", ["read"]]]);
-    // The lock is the fold's, not the checkbox's: pressing the locked row
-    // changes nothing at all.
     assert.deepEqual(toggleStepSelection(CASCADING_STEPS, next, "stage", true), next);
   });
 
@@ -381,7 +350,6 @@ describe("the cascade locks exactly what the planner would refuse", () => {
     );
   });
 });
-
 
 describe("explicit unchosen typed mode", () => {
   const surface = DESCRIPTORS.find(workflow => workflow.id === "onboarding")?.surfaces.inputRun;

@@ -7,42 +7,33 @@ import type { RunStartWorkflow } from "./run-start.js";
 import {
   defaultRerunSteps, initialRerunValueDrafts, partialRerunTypedInput, plainRerunInputText, rerunsInOneClick, type RerunValueDraft,
 } from "./run-start-rerun-model.js";
-import {
-  changeTypedInput, foldStepOmissionFacts, initialStepOmissionDraft, restoreTypedInput, stoppedStepOmissions, toggleStepSelection, typedControlAvailable, typedInputDefaults, typedInputText, typedDateControls, usDateText,
-  type BrowserMode, type StartPriority, type StepOmissionDraft, type StepOmissionFactDraft,
-} from "./run-start-model.js";
+import { changeTypedInput, restoreTypedInput, typedControlAvailable, typedInputDefaults, typedInputText, typedDateControls, usDateText } from "./run-start-typed-draft.js";
+import { foldStepOmissionFacts } from "./run-start-omission-fold.js";
+import { initialStepOmissionDraft, stoppedStepOmissions, toggleStepSelection, type StepOmissionDraft, type StepOmissionFactDraft } from "./run-start-omission-model.js";
+import { type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import type { PdfRunDraft, PdfRunPicks } from "./run-start-pdfs.js";
 import { childStepViews, factDraft, includedRowCount, rowFieldsOpen, rowIncluded, preselectionBadge, retainedRowSteps, sourceTypedFacts, startRowsOf, type ManualRows, type StepRow } from "./run-steps-model.js";
 
-/** `sheetIds` holds at least one worksheet; more than one only where the workflow reads them all. */
 export type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[] }>;
 type WorksheetSource = Readonly<{ libraryId: string; version: number; sheetId: string }>;
 export type CheckPick = Readonly<{ sheetIds: readonly string[] }>;
 export type ReferenceDraft = Readonly<{ libraryId: string }>;
 
-/** Everything the operator has entered into the Run and Rerun dialog. The PDF files stay with their upload hook. */
 export type LaunchDraft = Readonly<{
   text: string;
-  /** A typed draft belongs to the workflow that made it. */
   typed: Readonly<{ workflowId: string; draft: TypedInputDraft }>;
   sourceInputUnchanged: boolean;
   interruptedRerun?: true;
-  /** A step selection belongs to the workflow that made it; another workflow shows its own defaults. */
   stepSelection?: Readonly<{ workflowId: string; keys: readonly string[] }>;
-  /** Typed fields by row key. */
   stepDrafts: Readonly<Record<string, StepOmissionDraft>>;
-  /** Rows whose typed fields are open without a step switch: a locked row's Enter manually, a child row switched off. */
   manualRows: ManualRows;
-  /** Undefined until the operator picks; `effectivePriority` supplies the default. */
   priority: StartPriority | undefined;
   dryRunRequested: boolean;
   browserMode: BrowserMode;
   referenceSelections: Readonly<Record<string, ReferenceSelection>>;
   referenceDrafts: Readonly<Record<string, ReferenceDraft>>;
-  /** The optional check's picked spreadsheets: library id to the named version and the worksheets chosen in it. */
   checkPicks: Readonly<Record<string, CheckPick>>;
-  /** Declared launch fields by key; a field is absent until the operator picks it. */
   launchFields: Readonly<Record<string, string>>;
   valueDrafts: Readonly<Record<number, RerunValueDraft>>;
   copiedOmissions: Readonly<Record<number, boolean>>;
@@ -51,7 +42,6 @@ export type LaunchDraft = Readonly<{
 const NO_TYPED_DRAFT: TypedInputDraft = {};
 const typedDeclarationOf = (workflow: RunStartWorkflow | undefined) =>
   workflow?.inputRun.state === "present" ? workflow.inputRun.surface.typedInput : undefined;
-/** A required date starts on the dashboard day; clearing it still refuses. A declaration with no initial mode starts on its first mode. */
 const typedDefaultsOf = (workflow: RunStartWorkflow | undefined, today: string | undefined): TypedInputDraft => {
   const declaration = typedDeclarationOf(workflow);
   if (declaration === undefined) return {};
@@ -65,9 +55,7 @@ const omit = <T>(record: Readonly<Record<string, T>>, key: string): Record<strin
   Object.fromEntries(Object.entries(record).filter(([entry]) => entry !== key));
 const withSteps = (draft: LaunchDraft, workflowId: string, keys: readonly string[]): LaunchDraft => ({ ...draft, stepSelection: { workflowId, keys } });
 
-/** Every input the plan request is built from or refused by. A new one must be added here to reach the request. */
 export type LaunchRequestInputs = Readonly<{
-  /** The whole draft, so a new draft field shapes the request without being named. */
   draft: LaunchDraft;
   rowIdentity: string;
   customizeSteps: boolean;
@@ -79,19 +67,15 @@ export type LaunchRequestInputs = Readonly<{
   spreadsheets: ReturnType<typeof namedSpreadsheets>;
   worksheetSources: readonly WorksheetSource[];
   checks: Readonly<{ pending: boolean; selections: readonly WorksheetSource[] }>;
-  /** `startRequestFingerprint`: the request controls as the dialog resolves them. */
   request: string;
 }>;
 
-/** The library facts of every spreadsheet the draft names, picked or half picked. */
 export function namedSpreadsheets(draft: LaunchDraft, catalog: readonly Readonly<{ libraryId: string; version: number; state: Readonly<{ revision: number }> }>[]) {
   const named = new Set([...[draft.referenceSelections, draft.referenceDrafts].flatMap(picks => Object.values(picks).map(pick => pick.libraryId)), ...Object.keys(draft.checkPicks)]);
   return catalog.filter(entry => named.has(entry.libraryId)).map(entry => [entry.libraryId, entry.version, entry.state.revision] as const);
 }
 
-/** A plan is good for one fingerprint: a change to any input drops it. */
 export function launchRequestFingerprint(inputs: LaunchRequestInputs): string {
-  // JSON drops the draft's undefined fields, which the canonical form refuses.
   return canonicalJsonStringify(JSON.parse(JSON.stringify(inputs)));
 }
 
@@ -105,7 +89,6 @@ export function freshLaunchDraft(workflow: RunStartWorkflow | undefined, today?:
   };
 }
 
-/** A routed workflow the draft was not made for (a restored route, a late catalog) shows the workflow's own defaults, not an empty draft. */
 export function typedDraftOf(draft: LaunchDraft, workflowId: string, workflow?: RunStartWorkflow, today?: string): TypedInputDraft {
   if (draft.typed.workflowId === workflowId) return draft.typed.draft;
   return workflow?.workflowId === workflowId ? typedDefaultsOf(workflow, today) : NO_TYPED_DRAFT;
@@ -116,7 +99,6 @@ export function selectedStepKeys(draft: LaunchDraft, workflow: RunStartWorkflow 
     ? draft.stepSelection.keys : defaultStepKeys(workflow);
 }
 
-/** Another workflow cannot reuse the old one's input, steps, facts or options; reference picks and rerun values stay. */
 export function changeWorkflow(draft: LaunchDraft, workflow: RunStartWorkflow | undefined, today?: string): LaunchDraft {
   return { ...freshLaunchDraft(workflow, today), referenceDrafts: draft.referenceDrafts, valueDrafts: draft.valueDrafts, copiedOmissions: draft.copiedOmissions };
 }
@@ -137,7 +119,6 @@ export function changeTypedValue(draft: LaunchDraft, workflow: RunStartWorkflow,
     sourceInputUnchanged: field === declaration.modeField ? false : draft.sourceInputUnchanged }, workflow.workflowId, keys);
 }
 
-/** Offer the source run's values in a row that just opened: what it typed, else what its step produced. Typed text is kept. */
 function prefillRow(draft: LaunchDraft, snapshot: RerunValuesSnapshot | null, row: StepRow): LaunchDraft {
   const form = row.form;
   if (snapshot === null || form === undefined || draft.stepDrafts[row.key] !== undefined) return draft;
@@ -154,7 +135,6 @@ function prefillRow(draft: LaunchDraft, snapshot: RerunValuesSnapshot | null, ro
   return next;
 }
 
-/** A switch row on or off. Off opens its typed fields; on closes them and keeps what was typed. */
 export function toggleRow(draft: LaunchDraft, workflow: RunStartWorkflow, snapshot: RerunValuesSnapshot | null, row: StepRow, next: boolean): LaunchDraft {
   if (snapshot?.retainedSteps !== undefined) {
     const retained = retainedRowSteps(row, snapshot);
@@ -175,19 +155,16 @@ export function toggleRow(draft: LaunchDraft, workflow: RunStartWorkflow, snapsh
   return next ? changed : prefillRow(changed, snapshot, row);
 }
 
-/** Enter manually on a locked row that offers it. */
 export function toggleManual(draft: LaunchDraft, snapshot: RerunValuesSnapshot | null, row: StepRow, next: boolean): LaunchDraft {
   if (row.kind !== "locked-manual") return draft;
   const changed = { ...draft, manualRows: next ? [...new Set([...draft.manualRows, row.key])] : draft.manualRows.filter(key => key !== row.key) };
   return next ? prefillRow(changed, snapshot, row) : changed;
 }
 
-/** Every row starts as the workflow serves it; a change of steps keeps the rows closed. */
 export function enterCustomization(draft: LaunchDraft, workflow: RunStartWorkflow | undefined): LaunchDraft {
   return workflow === undefined ? draft : withSteps(draft, workflow.workflowId, defaultStepKeys(workflow));
 }
 
-/** Leaving customization clears the facts so unchosen assertions cannot survive invisibly. */
 export function leaveCustomization(draft: LaunchDraft, workflow: RunStartWorkflow | undefined): LaunchDraft {
   return { ...enterCustomization(draft, workflow), stepDrafts: {}, manualRows: [] };
 }
@@ -221,7 +198,6 @@ export function setLaunchField(draft: LaunchDraft, key: string, value: string): 
   return { ...draft, launchFields: { ...draft.launchFields, [key]: value } };
 }
 
-/** A new library pick invalidates the worksheet chosen under the old one. */
 export function pickReference(draft: LaunchDraft, typeId: string, libraryId: string): LaunchDraft {
   return { ...draft, referenceDrafts: { ...draft.referenceDrafts, [typeId]: { libraryId } }, referenceSelections: omit(draft.referenceSelections, typeId) };
 }
@@ -245,7 +221,6 @@ export function removeCheck(draft: LaunchDraft, libraryId: string): LaunchDraft 
 const refusal = (code: Parameters<typeof createErrorCatalogFailure>[0]): Error =>
   new Error(formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text);
 
-/** The spreadsheets the source run was started with, including their selected worksheets. */
 function spreadsheetPicks(snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): Pick<LaunchDraft, "referenceSelections" | "referenceDrafts" | "checkPicks"> {
   const picked = (typeId: string | undefined) => (snapshot.spreadsheets ?? []).filter(pick => pick.typeId === typeId);
   const [required, ...others] = picked(workflow.workbookReference?.id);
@@ -258,7 +233,6 @@ function spreadsheetPicks(snapshot: RerunValuesSnapshot, workflow: RunStartWorkf
   return { referenceSelections: { [typeId]: { libraryId, sheetIds: [required, ...others].map(pick => pick.sheetId) } }, referenceDrafts: { [typeId]: { libraryId } }, checkPicks };
 }
 
-/** A step the typed input decides (its control sits on the Input stage or is unavailable) is neither switched nor typed on its row. */
 export function rowInputDriven(workflow: RunStartWorkflow | undefined, typedValues: TypedInputDraft, row: StepRow): boolean {
   const declaration = typedDeclarationOf(workflow);
   const control = row.stepKey === undefined ? undefined : workflow?.steps.find(step => step.key === row.stepKey)?.control;
@@ -266,8 +240,6 @@ export function rowInputDriven(workflow: RunStartWorkflow | undefined, typedValu
     && (declaration.controls.some(field => field.field === control.inputField && field.placement === "input") || !typedControlAvailable(declaration, typedValues, control.inputField));
 }
 
-/** A rerun picks up from the first row that did not complete: completed rows before it are off and rows the source skipped stay skipped.
- * A row stays on when switching it off would take a later row with it, or leave a value nobody recorded to type. */
 function preselectRerunSteps(draft: LaunchDraft, snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): LaunchDraft {
   if (snapshot.retainedSteps !== undefined) {
     const retained = new Set(snapshot.retainedSteps.map(step => step.key));
@@ -294,7 +266,6 @@ function preselectRerunSteps(draft: LaunchDraft, snapshot: RerunValuesSnapshot, 
   return next;
 }
 
-/** The draft a rerun opens with, from its source snapshot and the workflow that ran it. */
 export function restoreRerunDraft(snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow, rerunInputText?: string): LaunchDraft {
   const id = workflow.workflowId, { browserMode } = snapshot.source;
   if (browserMode === undefined) throw refusal("RERUN_BROWSER_MODE_UNKNOWN");
@@ -307,7 +278,6 @@ export function restoreRerunDraft(snapshot: RerunValuesSnapshot, workflow: RunSt
   if (rerunInputText !== undefined) {
     if (workflow.inputRun.state !== "present" || workflow.inputRun.surface.typedInput !== undefined
       || snapshot.source.outcome !== "failed" || snapshot.transactions.length !== 0) throw refusal("COMMAND_REFUSED");
-    // A corrected input may be another person's, so no earlier result stands in for a step.
     return withSteps({ ...next, text: rerunInputText, valueDrafts: {} }, id, workflow.steps.map(step => step.key));
   }
   if (workflow.inputRun.state === "present" && workflow.inputRun.surface.typedInput !== undefined) {

@@ -1,0 +1,117 @@
+import { z } from "zod";
+import { inputRunValueNoun, parseInputRunText, splitEntries, toRawSubmission, type InputParserSpec, type InputRunSurface, type TypedInputDraft, type TypedInputSurface } from "../../../models/workflow/ingress.js";
+import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
+import { maskedTupleRow, parseNameTupleEntry, tupleEntries } from "./run-start-name-tuple.js";
+import { invalidDates, recordMode, restoreTypedInput, typedControlAvailable, typedDates, typedInputDefaults, typedInputMode, typedInputText, typedRecord, type TypedMode } from "./run-start-typed-draft.js";
+
+export interface RunInputPreview {
+  readonly entries: readonly Readonly<{ index: number; sourceText: string }>[];
+  readonly submissions: readonly JsonValue[];
+  readonly problem: string | null;
+  readonly refusedIndexes?: readonly number[];
+  readonly dateProblems?: Readonly<Record<string, string>>;
+}
+
+function requireMode(surface: TypedInputSurface, draft: TypedInputDraft): TypedMode {
+  const mode = typedInputMode(surface, draft);
+  if (mode === undefined) throw new Error(`Choose ${surface.modeLabel}.`);
+  return mode;
+}
+
+function parseTypedEntries(surface: TypedInputSurface, text: string, draft: TypedInputDraft): readonly JsonValue[] {
+  const mode = requireMode(surface, draft);
+  const options = { ...Object.fromEntries(mode.defaults.map(({ field }) => [field, draft[field]])), ...typedDates(surface, mode.value, draft) };
+  const named = surface.submitsMode === false ? {} : { [surface.modeField]: mode.value };
+  for (const control of surface.controls) {
+    if (options[control.field] === true && !typedControlAvailable(surface, draft, control.field)) throw new Error(`${control.label} requires its declared mode and options`);
+  }
+  const parser = mode.parser;
+  if (parser.kind === "entries") return parseInputRunText(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
+  return tupleEntries(text, parser.delimiter).map(entry => parseNameTupleEntry(parser, entry, named, options));
+}
+
+function typedPeople(declaration: TypedInputSurface, mode: TypedMode, text: string, values: TypedInputDraft, sourceInput: JsonValue | undefined): readonly JsonValue[] {
+  if (sourceInput !== undefined) restoreTypedInput(declaration, sourceInput);
+  const source = sourceInput === undefined ? undefined : typedRecord(sourceInput);
+  if (source !== undefined && recordMode(declaration, source) === mode.value && text === typedInputText(declaration, source)) {
+    return [JsonValueSchema.parse({ ...source, ...Object.fromEntries(mode.defaults.map(({ field }) => [field, values[field]])), ...typedDates(declaration, mode.value, values) })];
+  }
+  return parseTypedEntries(declaration, text, values);
+}
+
+function uniquePeople(mode: TypedMode, people: readonly JsonValue[]): JsonValue[] {
+  const unique = new Map<string, JsonValue>();
+  for (const person of people) {
+    const record = typedRecord(person);
+    const key = JSON.stringify(mode.identityFields.map(field => record[field] ?? null)).toLowerCase().replace(/\s+/gu, " ");
+    if (!unique.has(key)) unique.set(key, person);
+  }
+  return [...unique.values()];
+}
+
+function previewTyped(declaration: TypedInputSurface, text: string, draft: TypedInputDraft, sourceInput: JsonValue | undefined): RunInputPreview {
+  const mode = requireMode(declaration, draft);
+  const values = { ...typedInputDefaults(declaration, mode.value), ...draft };
+  const submissions = uniquePeople(mode, typedPeople(declaration, mode, text, values, sourceInput));
+  return { entries: submissions.map((person, index) => ({ index, sourceText: typedInputText(declaration, person) })), submissions, problem: null };
+}
+
+function previewPlain(parser: InputParserSpec, text: string): RunInputPreview {
+  const parsed = parseInputRunText(parser, text);
+  const entries = parsed.filter((entry, index) => parsed.findIndex(other => JSON.stringify(toRawSubmission(other)) === JSON.stringify(toRawSubmission(entry))) === index).map((entry, index) => ({ ...entry, index }));
+  return { entries, submissions: entries.map(entry => JsonValueSchema.parse(toRawSubmission(entry))), problem: null };
+}
+
+function emptyPreview(surface: InputRunSurface, draft: TypedInputDraft): RunInputPreview {
+  const dateProblems = surface.typedInput === undefined ? {} : invalidDates(surface.typedInput, draft, true);
+  return { entries: [], submissions: [], problem: null, ...(Object.keys(dateProblems).length === 0 ? {} : { dateProblems }) };
+}
+
+function plainRefusal(caught: unknown): string {
+  if (caught instanceof z.ZodError) return caught.issues[0]?.message ?? "This entry is not valid.";
+  return caught instanceof Error ? caught.message : String(caught);
+}
+
+function refusedRows(surface: InputRunSurface, text: string, draft: TypedInputDraft): RunInputPreview["entries"] {
+  const typed = surface.typedInput;
+  const chosen = typed === undefined ? undefined : draft[typed.modeField] ?? typed.initialMode;
+  const parser = typed?.modes.find(candidate => candidate.value === chosen)?.parser;
+  const texts = parser === undefined ? splitEntries(surface.parser, text)
+    : parser.kind === "entries" ? splitEntries(parser.spec, text)
+      : tupleEntries(text, parser.delimiter).map(entry => maskedTupleRow(parser, entry));
+  return texts.map((sourceText, index) => ({ index, sourceText }));
+}
+
+function failedRowIndexes(parser: InputParserSpec, rows: RunInputPreview["entries"]): number[] {
+  return rows.flatMap(row => {
+    try {
+      parseInputRunText(parser, row.sourceText);
+      return [];
+    } catch {
+      return [row.index];
+    }
+  });
+}
+
+function refusedPreview(surface: InputRunSurface, text: string, draft: TypedInputDraft, caught: unknown): RunInputPreview {
+  const rows = refusedRows(surface, text, draft);
+  const dateProblems = surface.typedInput === undefined ? {} : invalidDates(surface.typedInput, draft);
+  if (Object.keys(dateProblems).length > 0) return { entries: rows, submissions: [], problem: plainRefusal(caught), refusedIndexes: [], dateProblems };
+  const refusedIndexes = surface.typedInput === undefined ? failedRowIndexes(surface.parser, rows) : undefined;
+  return { entries: rows, submissions: [], problem: plainRefusal(caught), ...(refusedIndexes === undefined || refusedIndexes.length === 0 ? {} : { refusedIndexes }) };
+}
+
+export function previewRunInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {
+  if (text.trim().length === 0) return emptyPreview(surface, draft);
+  try {
+    if (surface.typedInput !== undefined) return previewTyped(surface.typedInput, text, draft, sourceInput);
+    return previewPlain(surface.parser, text);
+  } catch (caught) {
+    return refusedPreview(surface, text, draft, caught);
+  }
+}
+
+export function inputRunFieldLabel(parser: InputParserSpec): string {
+  const noun = inputRunValueNoun(parser);
+  return noun === "Kuali document numbers" ? "Kuali ID" : noun.charAt(0).toUpperCase() + noun.slice(1);
+}

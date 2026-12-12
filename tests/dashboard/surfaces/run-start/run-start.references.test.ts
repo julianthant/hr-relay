@@ -3,7 +3,7 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from '../../../../src/mod
 import { expect, it } from 'vitest';
 import { workbookRowChoices } from '../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js';
 import { EditableWorkbookWireSchema } from '../../../../src/models/dashboard/workbooks.js';
-import { launchWorkbookReferences } from '../../../../src/dashboard/surfaces/run-start/run-start-model.js';
+import { launchWorkbookReferences } from '../../../../src/dashboard/surfaces/run-start/run-start-references.js';
 import { WorkbookLibraryEntrySchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 3, name: 'Roster.xlsx', updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
@@ -13,65 +13,64 @@ const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 3
 const selections = { 'roster-type': { libraryId: 'roster', sheetIds: ['people'] } };
 const sources = [{ libraryId: 'roster', version: 3, sheetId: 'people' }];
 it('sends the exact content revision and selection identity for each parsed input', () => {
-  expect(launchWorkbookReferences(['roster-type'], [entry], selections, 2, sources)).toEqual([
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 2, eligibleSources: sources })).toEqual([
     { entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
     { entry: 2, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
   ]);
 });
 it('sends no reference for a workflow whose only spreadsheet need is the optional check', () => {
-  expect(launchWorkbookReferences([], [entry], {}, 2, sources)).toEqual([]);
-  expect(launchWorkbookReferences([], [], {}, 1, [])).toEqual([]);
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 2, eligibleSources: sources })).toEqual([]);
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [], selections: {}, submissionCount: 1, eligibleSources: [] })).toEqual([]);
 });
 it('sends each check pick with its declaration beside the required reference, for every parsed input', () => {
   const check = { typeId: 'reference-check', picks: [{ libraryId: 'roster', version: 3, sheetId: 'people' }] };
-  expect(launchWorkbookReferences([], [entry], {}, 2, sources, undefined, check)).toEqual([1, 2].map(number => (
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 2, eligibleSources: sources, checks: check })).toEqual([1, 2].map(number => (
     { typeId: 'reference-check', entry: number, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 })));
-  expect(launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources, undefined, check)).toEqual([
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 1, eligibleSources: sources, checks: check })).toEqual([
     { entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
     { typeId: 'reference-check', entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
   ]);
-  expect(launchWorkbookReferences([], [entry], {}, 1, sources, undefined, { typeId: 'reference-check', picks: [] })).toEqual([]);
-  expect(() => launchWorkbookReferences([], [entry], {}, 1, [], undefined, check)).toThrow();
-  expect(() => launchWorkbookReferences([], [], {}, 1, sources, undefined, check)).toThrow();
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 1, eligibleSources: sources, checks: { typeId: 'reference-check', picks: [] } })).toEqual([]);
+  expect(() => launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 1, eligibleSources: [], checks: check })).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: [], catalog: [], selections: {}, submissionCount: 1, eligibleSources: sources, checks: check })).toThrow();
 });
 it('names the missing required reference when only a check spreadsheet is picked', () => {
   const check = { typeId: 'reference-check', picks: [{ libraryId: 'roster', version: 3, sheetId: 'people' }] };
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources, undefined, check)).toThrow(ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text);
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: {}, submissionCount: 1, eligibleSources: sources, checks: check })).toThrow(ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text);
 });
 it('refuses missing reference identities, unavailable spreadsheets', () => {
-  expect(() => launchWorkbookReferences(['missing'], [entry], selections, 1, sources)).toThrow();
-  expect(() => launchWorkbookReferences(['roster-type'], [], selections, 1, sources)).toThrow();
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], { 'roster-type': { libraryId: 'deleted', sheetIds: ['people'] } }, 1, sources)).toThrow();
-  expect(() => launchWorkbookReferences(['roster-type'], [{ ...entry, state: { ...entry.state, origin: { kind: 'unavailable', code: 'WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE' } } }], selections, 1, sources)).toThrow();
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, [])).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['missing'], catalog: [entry], selections, submissionCount: 1, eligibleSources: sources })).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [], selections, submissionCount: 1, eligibleSources: sources })).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: { 'roster-type': { libraryId: 'deleted', sheetIds: ['people'] } }, submissionCount: 1, eligibleSources: sources })).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [{ ...entry, state: { ...entry.state, origin: { kind: 'unavailable', code: 'WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE' } } }], selections, submissionCount: 1, eligibleSources: sources })).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 1, eligibleSources: [] })).toThrow();
 });
 it('sends one reference per chosen worksheet and attaches a picked row only to its own sheet', () => {
   const several = { 'roster-type': { libraryId: 'roster', sheetIds: ['people', 'staff'] } };
   const both = [...sources, { libraryId: 'roster', version: 3, sheetId: 'staff' }];
-  expect(launchWorkbookReferences(['roster-type'], [entry], several, 1, both)).toEqual(['people', 'staff'].map(sheetId => (
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: several, submissionCount: 1, eligibleSources: both })).toEqual(['people', 'staff'].map(sheetId => (
     { entry: 1, libraryId: 'roster', sheetId, expectedVersion: 3 })));
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], several, 1, sources)).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: several, submissionCount: 1, eligibleSources: sources })).toThrow();
   const row = { sheetId: 'staff', rowId: 'first' };
-  expect(launchWorkbookReferences(['roster-type'], [entry], several, 1, both, { typeId: 'roster-type', rows: [row] })).toEqual([
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: several, submissionCount: 1, eligibleSources: both, selectedRows: { typeId: 'roster-type', rows: [row] } })).toEqual([
     { entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
     { entry: 1, libraryId: 'roster', sheetId: 'staff', expectedVersion: 3, selectedRow: row },
   ]);
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], several, 1, both,
-    { typeId: 'roster-type', rows: [{ ...row, sheetId: 'unknown' }] })).toThrow(ERROR_CATALOG.WORKBOOK_INVALID.text);
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: several, submissionCount: 1, eligibleSources: both, selectedRows: { typeId: 'roster-type', rows: [{ ...row, sheetId: 'unknown' }] } })).toThrow(ERROR_CATALOG.WORKBOOK_INVALID.text);
 });
 
 it('refuses eligibility computed for a stale content revision', () => {
   const stale = [{ libraryId: 'roster', version: 2, sheetId: 'people' }];
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, stale)).toThrow();
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 1, eligibleSources: stale })).toThrow();
 });
 
 it('pairs each selected physical row with its own ordinary entry and leaves single-source fresh references unselected', () => {
   const rows = [{ sheetId: 'people', rowId: 'first' }, { sheetId: 'people', rowId: 'second' }];
-  expect(launchWorkbookReferences(['roster-type'], [entry], selections, 2, sources, { typeId: 'roster-type', rows })).toEqual(rows.map((selectedRow, index) => ({
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 2, eligibleSources: sources, selectedRows: { typeId: 'roster-type', rows } })).toEqual(rows.map((selectedRow, index) => ({
     entry: index + 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3, selectedRow,
   })));
-  expect(launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources)[0]).not.toHaveProperty('selectedRow');
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources, { typeId: 'roster-type', rows })).toThrow();
+  expect(launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 1, eligibleSources: sources })[0]).not.toHaveProperty('selectedRow');
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: 1, eligibleSources: sources, selectedRows: { typeId: 'roster-type', rows } })).toThrow();
 });
 
 it('projects full selected row choices into coordinate-only strict request references', () => {
@@ -83,7 +82,7 @@ it('projects full selected row choices into coordinate-only strict request refer
   });
   const rows = workbookRowChoices(workbook, 'email', 'people');
   expect(rows[0]).toHaveProperty('sourceLabel'); expect(rows[0]).toHaveProperty('key');
-  const references = launchWorkbookReferences(['roster-type'], [entry], selections, rows.length, sources, { typeId: 'roster-type', rows });
+  const references = launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections, submissionCount: rows.length, eligibleSources: sources, selectedRows: { typeId: 'roster-type', rows } });
   const expected = ['first', 'second'].map((rowId, index) => ({ entry: index + 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3, selectedRow: { sheetId: 'people', rowId } }));
   expect(JSON.parse(JSON.stringify(references))).toEqual(expected);
   const parsed = StartPlanRequestSchema.parse({ workflowId: 'row-workflow', submissions: rows.map(() => ({ email: 'duplicate@example.test', mode: 'new-hire' })),
@@ -147,5 +146,5 @@ it('refuses missing returned references and selections outside the input vector'
 });
 
 it('names a required reference with no selection as a plain refusal, not a malformed workbook', () => {
-  expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources)).toThrow('Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.');
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: {}, submissionCount: 1, eligibleSources: sources })).toThrow('Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.');
 });

@@ -4,7 +4,7 @@ import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "..
 import { DashboardClientError, schemaError } from "../../client/errors.js";
 import { encodeEditableWorkbook, type EditableWorkbookWire } from "../../../models/dashboard/workbooks.js";
 import type { InputRunSurface, TypedInputDraft } from "../../../models/workflow/ingress.js";
-import { previewRunInput, type RunInputPreview } from "./run-start-model.js";
+import { previewRunInput, type RunInputPreview } from "./run-start-input-preview.js";
 
 interface WorkbookRowCoordinate {
   readonly sheetId: string;

@@ -7,7 +7,7 @@ import { JsonValueSchema, type JsonObject } from "../../../rules/validation/cano
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
-import type { RunInputPreview } from "./run-start-model.js";
+import type { RunInputPreview } from "./run-start-input-preview.js";
 
 const PdfSourceSchema = OcrSourceUploadSchema.pick({ artifact: true, fileName: true });
 type Pdf = { source: z.infer<typeof PdfSourceSchema>; readingId: string; original?: JsonObject };

@@ -4,7 +4,9 @@ import { StartPlanRequestSchema, type StartPlanRequest } from "../../../models/d
 import type { InputRunSurface, TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
-import { launchWorkbookReferences, previewRunInput, startRequestFingerprint, type RunInputPreview, type StartPriority } from "./run-start-model.js";
+import { launchWorkbookReferences } from "./run-start-references.js";
+import { previewRunInput, type RunInputPreview } from "./run-start-input-preview.js";
+import { startRequestFingerprint, type StartPriority } from "./run-start-model.js";
 import { previewPdfRun, type usePdfRunInput } from "./run-start-pdfs.js";
 import { rerunSubmission, rerunTypedSourceInput } from "./run-start-rerun-model.js";
 import type { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
@@ -163,10 +165,10 @@ function copiedOmissionSources(copiedOmissions: launchDraft.LaunchDraft["copiedO
 function workbookReferencesOf(spreadsheets: Spreadsheets, { rowCapability, rowsToRun }: SavedRows, referenceSelections: launchDraft.LaunchDraft["referenceSelections"], count: number) {
   const { library, workbookCheck, requiredTypes, worksheetSources, checkSelections } = spreadsheets;
   if (!requiredTypes.length && !checkSelections.length) return {};
-  return { workbookReferences: launchWorkbookReferences(requiredTypes, library.catalog, referenceSelections, count,
-    [...worksheetSources, ...checkSelections],
-    rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: rowsToRun } : undefined,
-    workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections }) };
+  return { workbookReferences: launchWorkbookReferences({ requiredTypes, catalog: library.catalog, selections: referenceSelections, submissionCount: count,
+    eligibleSources: [...worksheetSources, ...checkSelections],
+    selectedRows: rowCapability !== undefined ? { typeId: rowCapability.typeId, rows: rowsToRun } : undefined,
+    checks: workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections } }) };
 }
 
 export function runStartPlanRequest(draft: launchDraft.LaunchDraft, spreadsheets: Spreadsheets, savedRows: SavedRows, facts: PlanRequestFacts): () => StartPlanRequest {

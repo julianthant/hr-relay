@@ -4,7 +4,8 @@ import type { StartPlanResponse } from "../../client/commands/start-commands.js"
 import { runChecksBlocked, type RunChecksState } from "./run-checks-model.js";
 import type { LaunchGates } from "./run-dialog-model.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
-import { MISSING_REFERENCE_REASON, type RunInputPreview } from "./run-start-model.js";
+import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
+import { type RunInputPreview } from "./run-start-input-preview.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";

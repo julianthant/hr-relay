@@ -1,5 +1,6 @@
 import type { InputRunSurface, TypedInputSurface } from "../../../models/workflow/ingress.js";
-import { previewRunInput, typedInputDefaults, typedInputText, typedControlAvailable, usDateText } from "./run-start-model.js";
+import { previewRunInput } from "./run-start-input-preview.js";
+import { typedInputDefaults, typedInputText, typedControlAvailable, usDateText } from "./run-start-typed-draft.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonObject, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";

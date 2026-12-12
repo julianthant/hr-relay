@@ -7,7 +7,8 @@ import { DateInput, IconButton, Switch, Textarea, dsIcon } from "../../ds/ui.js"
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
 import { RunChoice } from "./run-launch-layout.js";
-import { typedInputMode, typedInputDefaults, inputRunFieldLabel, type RunInputPreview } from "./run-start-model.js";
+import { typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
+import { inputRunFieldLabel, type RunInputPreview } from "./run-start-input-preview.js";
 
 const INPUT_NOTES: Readonly<Record<string, string>> = { "Lookup mode": "Search by ID or name, or match on details.", crmCheck: "Cross-check each person against CRM.", effectiveDate: "The day the change takes effect." };
 

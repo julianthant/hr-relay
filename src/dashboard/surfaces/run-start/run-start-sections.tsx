@@ -9,7 +9,7 @@ import type { RunDialogView } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import { RunChoice, RunOptionsLayout } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
-import { typedDateControls, typedInputMode, usDateText } from "./run-start-model.js";
+import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
 import { RunStartSteps } from "./run-start-steps.js";
 

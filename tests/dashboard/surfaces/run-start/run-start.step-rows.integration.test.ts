@@ -9,7 +9,7 @@ import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../s
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { lastIncludedSwitch, startRowsOf, stepEntries, rowOpenFold, includedRowCount, rowFieldsOpen, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
-import { initialStepOmissionDraft } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { initialStepOmissionDraft } from "../../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
 const h = createRunStartDialogHarness();

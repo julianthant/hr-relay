@@ -9,7 +9,7 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
-import type { RunInputPreview } from "./run-start-model.js";
+import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
 import { newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";

@@ -3,7 +3,8 @@ import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values
 import type { StartRowKind, StartRowLockReason, StartRowOff, StepOmissionField, StepOmissionForm, StepOmissionInput } from "../../../models/workflow/step-omission.js";
 import type { BrowserSystemId } from "../shared/status/system-chip-model.js";
 import { servedStepRow, stepOnlyRows, stepRowContext } from "./run-steps-rows.js";
-import { foldStepOmissionFacts, type StepOmissionDraft, type StepOmissionFactDraft, type StepOmissionFactsFold, type StepOmissionFactValue, type StepOmissionStepView } from "./run-start-model.js";
+import { foldStepOmissionFacts, type StepOmissionFactsFold, type StepOmissionFactValue } from "./run-start-omission-fold.js";
+import { type StepOmissionDraft, type StepOmissionFactDraft, type StepOmissionStepView } from "./run-start-omission-model.js";
 
 type ServedRow = NonNullable<WorkflowStartWire["rows"]>[number];
 
