@@ -56,16 +56,16 @@ function trackWorkers(): Set<HeapWorker> {
   return workers;
 }
 
-function startHeapSampling(directory: string) {
+function startHeapSampling(directory: string, pending: Map<number, string>) {
   const session = new Session();
   session.connect();
-  const workers = new Map<string, string>(), pending = new Map<number, string>();
+  const workers = new Map<string, string>();
   let sent = 0;
   const write = (file: string, profile: unknown) => { writeFileSync(join(directory, file), JSON.stringify(profile), { mode: 0o600 }); };
-  const send = (sessionId: string, method: string, params: object = {}) => {
+  const send = (sessionId: string, method: string, params: object = {}, file?: string) => {
     sent += 1;
+    if (file !== undefined) pending.set(sent, file);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id: sent, method, params }) });
-    return sent;
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
     workers.set(params.sessionId, heapThreadSlug(params.workerInfo.title));
@@ -77,9 +77,9 @@ function startHeapSampling(directory: string) {
     const reply = WorkerReplySchema.parse(JSON.parse(params.message));
     const file = reply.id === undefined ? undefined : pending.get(reply.id);
     if (reply.id === undefined || file === undefined) return;
-    pending.delete(reply.id);
     if (reply.result?.profile === undefined) throw new Error("checkpoint-heap-worker-profile-missing");
     write(file, reply.result.profile);
+    pending.delete(reply.id);
   });
   session.post("HeapProfiler.startSampling", liveObjectsOnly);
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
@@ -89,13 +89,14 @@ function startHeapSampling(directory: string) {
       write(`heap-${moment}-main.heapprofile`, result.profile);
     });
     if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) pending.set(send(sessionId, "HeapProfiler.getSamplingProfile"), `heap-${moment}-${thread}.heapprofile`);
+    for (const [sessionId, thread] of workers) send(sessionId, "HeapProfiler.getSamplingProfile", {}, `heap-${moment}-${thread}.heapprofile`);
   };
 }
 
 export function createHeapProbe(options: { directory: string; profiled: boolean; read?: () => Promise<HeapBreakdown> }) {
   const read = options.read ?? readHeapBreakdown.bind(undefined, trackWorkers());
-  const capture = options.profiled ? startHeapSampling(options.directory) : undefined;
+  const pendingProfiles = new Map<number, string>();
+  const capture = options.profiled ? startHeapSampling(options.directory, pendingProfiles) : undefined;
   let ready: HeapBreakdown | undefined, peak: HeapBreakdown | undefined, readAt = 0, capturedAt = 0;
   let pending = 0, failure: Error | undefined;
   const readNow = (rssBytes: number) => {
@@ -129,6 +130,7 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
     result() {
       if (failure !== undefined) throw failure;
       if (pending > 0) throw new Error("checkpoint-heap-read-pending");
+      if (pendingProfiles.size > 0) throw new Error("checkpoint-heap-worker-profile-pending");
       return { heapReady: ready, heapPeak: peak };
     },
   };
