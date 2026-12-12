@@ -21,6 +21,9 @@ vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
 vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
 
 const MiB = 1024 * 1024;
+const memory = (rss: number, committed: number) => ({
+  rss: rss * MiB, heapTotal: committed * MiB, heapUsed: MiB, external: 0, arrayBuffers: 0,
+});
 const frame = { functionName: "(root)", url: "", lineNumber: 0, columnNumber: 0 };
 const cpu = { startTime: 1, endTime: 2, samples: [1], timeDeltas: [1], nodes: [{ id: 1, callFrame: frame }] };
 const heap = { head: { callFrame: frame, selfSize: 0, children: [] } };
@@ -50,6 +53,8 @@ function inspector(scenario: string) {
       if (typeof params === "function") {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
+        if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
+        if (scenario === "empty growth" && main === 2) return params(null, { profile: {} });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
           const profile = { head: { ...heap.head, selfSize: main * MiB } };
           return reverse("main", () => { params(null, { profile }); });
@@ -141,10 +146,10 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
   let reading = scenario === "exited" ? "exited" : "ok";
   const probe = createHeapProbe({ directory, profiled, captures, read: context => read(reading, captures, context) });
   if (profiled) attachWorkers(sessions, scenario);
-  await probe.ready(100 * MiB);
-  if (scenario === "reverse") {
-    await probe.rss(164 * MiB);
-    await probe.rss(228 * MiB);
+  await probe.ready(memory(100, 10));
+  if (["reverse", "empty growth", "snapshot"].includes(scenario)) {
+    await probe.rss(memory(164, 20));
+    await probe.rss(memory(228, 30));
   }
   if (profiled && scenario === "statistics") {
     reading = "statistics";
@@ -159,7 +164,7 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
 async function launch(directory: string, scenario: string) {
   const captures = launchLedger(directory);
   await sample(directory, scenario, captures);
-  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228]]);
+  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228], ["snapshot", 228]]);
   const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1,
     rssReadyBytes: 100 * MiB, rssPeakBytes: (peak.get(scenario) ?? 100) * MiB, rssQuitBytes: (scenario === "quit peak" ? 132 : 100) * MiB,
     stalls: [], profileStartEpochMs: 1 };
@@ -210,6 +215,14 @@ function run(scenario: string) {
   return { output, result, stop, ...trace };
 }
 
+it("keeps the main counters sampled with ready and peak RSS before Inspector replies", async () => {
+  const { output, result } = run("snapshot");
+  await result;
+  const report = readFileSync(join(output, "checkpoint.md"), "utf8");
+  expect(report).toContain("Backend memory at ready, profiled launch: RSS 100.0 MiB**\n- main thread: heap 1.0 MiB used of 10.0 MiB committed");
+  expect(report).toContain("Backend memory at peak RSS, profiled launch: RSS 228.0 MiB**\n- main thread: heap 1.0 MiB used of 30.0 MiB committed");
+});
+
 it("attributes the last requested growth even when both replies arrive backwards", async () => {
   const { output, result } = run("reverse");
   await result;
@@ -230,7 +243,7 @@ it.each([["between", 128], ["quit peak", 132]] as const)("marks peak heap unmeas
   expect(report).toContain("| Backend RSS outside V8 heaps at peak RSS | MiB | n/a | n/a | n/a–n/a | 0 |  | unmeasured |");
 });
 
-it.each([["empty finisher", "checkpoint-profile-samples-missing"], ["stale output", "checkpoint-output-not-empty"]])(
+it.each([["empty growth", "heap-peak-main.heapprofile"], ["empty finisher", "checkpoint-profile-samples-missing"], ["stale output", "checkpoint-output-not-empty"]])(
   "refuses %s before publishing either report", async (scenario, error) => {
     const { output, result } = run(scenario);
     await expect(result).rejects.toThrow(error);

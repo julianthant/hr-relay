@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { comparisonTable } from "../../../scripts/bench/dashboard-checkpoint-compare.js";
 import {
   backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
@@ -372,4 +373,15 @@ it("keeps Queue timing without attributing Queue work to an unobserved day strea
     "**Read lane navigation-1, day stream response to Queue visible (unmeasured)**",
   ]);
   expect(checkpointTable(checkpointMeasures([missing], ["Queue"]).map(summarizeMeasure))).toContain("| Queue first read | ms | 400 | 400 |");
+});
+
+it("withholds a mixed day-stream aggregate and compares both Queue paints", () => {
+  const timed = { ...launch, kind: "timed" as const };
+  const missing = { ...timed, dayStream: undefined };
+  const faster = { ...timed, dayStream: { requestEpochMs: 12_150, responseEpochMs: 12_200 } };
+  const rows = (first: CheckpointLaunch, second: CheckpointLaunch) => checkpointMeasures([first, second], ["Queue"]).map(summarizeMeasure);
+  const mixed = rows(timed, missing);
+  expect(mixed.find(row => row.name === "First day stream, request to response")).toMatchObject({ runs: 0 });
+  expect(mixed.find(row => row.name === "Launch to first Queue paint")).toMatchObject({ runs: 2, p95: 2400 });
+  expect(comparisonTable(mixed, rows(faster, faster))).toContain("| First day stream, request to response | ms | n/a | n/a | n/a–n/a | 0 | 50.0 | 50.0 | 50.0–50.0 | 2 | unmeasured |");
 });
