@@ -203,9 +203,6 @@
     "src/rules/notifications/notification-triggers.ts": 298,
     "src/rules/preflight/preflight-semantics.ts": 353,
     "src/rules/redaction/redaction.ts": 252,
-    "src/workflow-kit/flow.ts": 718,
-    "src/workflow-kit/validation/scenario-execution.ts": 460,
-    "src/workflow-kit/workflow-definition.ts": 1584,
     "src/workflows/onboarding/steps/hire-review/step.ts": 780,
     "src/workflows/separations/steps/identity-check/step.ts": 751,
     "src/workflows/separations/steps/kronos-timecard/step.ts": 475,
@@ -379,7 +376,6 @@
     "src/models/dashboard/activity.ts#<anonymous>[8]": 227,
     "src/models/intake/validate.ts#validateIntakeRows": 218,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
-    "src/workflow-kit/workflow-definition.ts#workflowAuthor": 215,
     "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308,
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
   },

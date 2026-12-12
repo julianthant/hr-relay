@@ -12,19 +12,15 @@ export interface WorkflowModuleBindingView {
   readonly stores: readonly RegisteredTaskStore[];
 }
 
-/** A definition-backed module as the compiler's registry audit sees it. */
 export interface WorkflowDefinitionModuleView extends WorkflowModuleBindingView {
-  /** Every registered module is compiled from its one authored workflow.ts or step.ts definition. */
   readonly definition: AnyWorkflowDefinition;
 }
 
-/** One definition and the exact descriptor it compiled, as registered at the composition root. */
 export interface WorkflowDefinitionRegistration {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly definition: AnyWorkflowDefinition;
 }
 
-// Reject a definition that did not compile this descriptor.
 export function workflowDefinitionRegistry(
   modules: readonly WorkflowDefinitionModuleView[],
 ): readonly WorkflowDefinitionRegistration[] {
@@ -40,8 +36,6 @@ export function workflowDefinitionRegistry(
   return Object.freeze(registrations);
 }
 
-
-// Keep intake outside the descriptor fingerprint.
 export interface WorkflowIntakeView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly intake?: IntakeProjection;
@@ -53,7 +47,7 @@ export function intakeProjectionRegistry(
   const entries: [string, IntakeProjection][] = [];
   for (const module of modules) {
     if (module.intake === undefined) continue;
-      // Reuse the canonical schema object; copies can accept different rows.
+
     if (module.intake.inputSchema !== module.descriptor.input) {
       throw new Error(
         `workflow ${String(module.descriptor.id)} declares an intake projection over a different input schema `
@@ -65,23 +59,15 @@ export function intakeProjectionRegistry(
   return Object.freeze(Object.fromEntries(entries));
 }
 
-
-// Require an explicit role; never infer one.
 export interface WorkflowRoleView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly role: WorkflowModuleRole;
 }
 
-// Harnesses target declared composition steps, not derived node timelines.
-export function auditWorkflowModuleRoles(
-  modules: readonly WorkflowRoleView[],
-): readonly string[] {
-  const violations: string[] = [];
-  // One entry per module, so the role and the steps a harness may name can
-  // never be looked up from two maps that disagree about who is registered.
+function registeredRoles(modules: readonly WorkflowRoleView[]) {
   const registered = new Map<string, {
     role: WorkflowModuleRole;
-    /** DECLARED keys only, `undefined` when the descriptor declared no timeline. */
+
     steps: readonly string[] | undefined;
   }>();
   for (const module of modules) {
@@ -92,8 +78,11 @@ export function auditWorkflowModuleRoles(
         : undefined,
     });
   }
-  // `(of, step)` is an ADDRESS: two harnesses claiming the same pair claim the same
-  // folder. Checked in its own pass so a collision is still reported when the step is undeclared.
+  return registered;
+}
+
+function harnessCollisions(modules: readonly WorkflowRoleView[]): string[] {
+  const violations: string[] = [];
   const byAddress = new Map<string, { of: string; step: string; claimants: string[] }>();
   for (const module of modules) {
     if (module.role.kind !== "chunk-harness") continue;
@@ -110,6 +99,14 @@ export function auditWorkflowModuleRoles(
       + `step ${step}; a step has ONE harness and ${address}/ is the one folder they would share`,
     );
   }
+  return violations;
+}
+
+export function auditWorkflowModuleRoles(
+  modules: readonly WorkflowRoleView[],
+): readonly string[] {
+  const registered = registeredRoles(modules);
+  const violations = harnessCollisions(modules);
   for (const module of modules) {
     if (module.role.kind !== "chunk-harness") continue;
     const workflowId = String(module.descriptor.id);
@@ -130,8 +127,6 @@ export function auditWorkflowModuleRoles(
     }
     const declaredSteps = registration.steps;
     if (declaredSteps === undefined) {
-      // The rule bites only when a timeline is DECLARED; the factory always supplies a default
-      // timeline, so checking it would accept node ids as steps — check the declared list.
       violations.push(
         `workflow ${workflowId} declares role chunk-harness of ${target} step ${module.role.step}, `
         + `but ${target} declares no timeline steps; a harness cannot be a step of it`,
@@ -159,8 +154,6 @@ export function workflowRoleRegistry(
   ));
 }
 
-
-// Duplicate codes make trace and archive identity ambiguous.
 export function auditWorkflowCodes(
   descriptors: readonly AnyWorkflowDescriptor[],
 ): readonly string[] {
@@ -185,7 +178,6 @@ export function workflowCodeRegistry(
     descriptors.map((descriptor) => [descriptor.code, String(descriptor.id)]),
   ));
 }
-
 
 export function auditWorkflowModuleBindings(
   modules: readonly WorkflowModuleBindingView[],
