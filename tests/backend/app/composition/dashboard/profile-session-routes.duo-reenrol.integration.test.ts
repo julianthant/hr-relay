@@ -213,6 +213,7 @@ it("serves a writer-lock commit refusal as the typed busy wait without a fault, 
         return transaction(...args);
       });
       try {
+        assert.equal(database.withAuthorityTransaction(() => "competing"), "competing");
         const response = await post("/api/v1/profile/duo/reenrol/commit", { operationId: begun.operationId }, credential);
         const body = PublicProfileStateSchema.parse(await response.json());
         if (expected === "busy") {
