@@ -3,11 +3,23 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
+import type { QueueInput } from "../../../storage/sqlite/read-model/model-protocol.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { DashboardDayLane, createRunQueueProjection } from "../run-queue-projection.js";
 
 type Projection = Parameters<typeof createRunQueueProjection>[0];
 type Options = Parameters<DashboardDayLane["read"]>[1];
+
+async function openQueueBody(model: ReadModel, key: `queue-day:${string}`, signal: AbortSignal,
+  { minimum, queue }: { minimum: number; queue: QueueInput }) {
+  const openDay = model.open.bind(model);
+  for (;;) {
+    if (model.position().seq < minimum) await model.whenAt(minimum, signal);
+    await openDay(key, signal, queue);
+    const ready = model.body(key);
+    if (ready !== undefined && ready.seq >= minimum) return ready;
+  }
+}
 
 export async function readQueueDay(model: ReadModel, day: string, options: Options, input: { revision: number; facts: unknown }) {
   const key = `queue-day:${LocalDateSchema.parse(day)}${options.omitMonthCounts === true ? ":rows" : ""}` as const;
@@ -21,12 +33,7 @@ export async function readQueueDay(model: ReadModel, day: string, options: Optio
     if (signal.aborted || ready === undefined || ready.processRevision !== input.revision
       || ready.seq < minimum || (ready.validUntil !== undefined && ready.validUntil <= systemClock.nowMs())) {
       const queue = { revision: input.revision, facts: JSON.stringify(input.facts) };
-      const openDay = model.open.bind(model);
-      do {
-        if (model.position().seq < minimum) await model.whenAt(minimum, signal);
-        await openDay(key, signal, queue);
-        ready = model.body(key);
-      } while (ready === undefined || ready.seq < minimum);
+      ready = await openQueueBody(model, key, signal, { minimum, queue });
     }
     const { body, generation, processRevision, validUntil } = ready;
     return { body, processRevision: processRevision ?? null, current: () => {
