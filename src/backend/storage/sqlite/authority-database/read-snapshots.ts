@@ -133,7 +133,7 @@ function readAndCommit<Result>(
 ): Result {
   connection.assertOpen();
   if (connection.historyOwner() !== undefined) validateHistoryRead(database, readIntPragma(database, "data_version"));
-  if (admittedDamage(database)) validatePeerStore(connection, "original", "all");
+  else if (admittedDamage(database)) validatePeerStore(connection, "original", "all");
   const result = withNativeRecordReadScope(read);
   revalidateOperationProof(witnesses);
   connection.assertOpen();

@@ -111,7 +111,7 @@ export function reproveDamage(database: Database, cursor?: number) {
   if (cursor !== undefined) {
     const changes = readAuthorityChanges(database, cursor);
     if (changes.length !== changeLogHighWater(database) - cursor
-      || changes.some(change => change.keys.includes(`run:${damage.owner.runId}`))) throw new RunUnreadableError();
+      || changes.some(change => change.table !== "run_search" && change.keys.includes(`run:${damage.owner.runId}`))) throw new RunUnreadableError();
   }
   prove(database, damage.owner, false);
 }
