@@ -142,7 +142,6 @@ function includeForwardingSites(
   checker: ts.TypeChecker,
 ): void {
   const backingCalls = new Set<ts.CallExpression>();
-  // Map iteration visits the appended registrations, so wrappers can compose.
   for (const [call, callbackIndex] of timeouts) {
     const parameter = forwardingParameter(call, callbackIndex, checker);
     if (parameter === undefined) continue;
