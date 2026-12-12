@@ -259,8 +259,10 @@ function admittedBackend(call: ts.CallExpression, file: string, name: string): b
   if (file === "read-lanes" && name === "withBenchProfileClone") return call.parent.getText() === "use => withBenchProfileClone(profile, use)"
     && objectValue(call.parent.parent.parent, "admit")?.getText() === "admitG4Copy";
   if (name === "startG4AdmissionBackend") return call.parent.getText() === "(workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) })";
-  if (file !== "read-lanes-queue-admission" || name !== "withCopy") return true;
-  const callback = call.arguments[0];
+  return file !== "read-lanes-queue-admission" || name !== "withCopy" || admittedQueueCopy(call.arguments[0]);
+}
+
+function admittedQueueCopy(callback: ts.Expression | undefined): boolean {
   if (!callback || !ts.isArrowFunction(callback) || callback.parameters[0]?.name.getText() !== "workspace") return false;
   if (!ts.isBlock(callback.body)) return callback.body.getText() === "measure(run, workspace, retainClone)";
   return callback.body.statements[0]?.getText() === "const profileId = await deps.admit(workspace);"
