@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { testAdmittedWorker } from '../fixtures/run-lifecycle-fixtures.js';
 import { capturedInstantClock } from '../../../src/rules/time/clock.js';
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
-import { RunRecordSchema, runClaim } from "../../../src/models/run/record.js";
+import { RunRecordSchema, runClaim, type RunClaim, type RunRecord } from "../../../src/models/run/record.js";
 import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
 import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -15,7 +15,6 @@ import type { AuthorityDatabase } from "./synthetic-storage-admission.js";
 import { HASH_A, HASH_B, CONFIG_SNAPSHOT } from "../fixtures/phase1c-contract-fixtures.js";
 import { ConfigSnapshotRecordSchema, type ConfigSnapshotRecord } from "../../../src/models/config/snapshot.js";
 
-/** Populate the immutable output that real sequencer settlement always supplies. */
 export function atomicWriteCheckpoint(input: unknown) {
   const commit = currentAtomicWriteFixture(input);
   const ledger = commit.transaction;
@@ -26,9 +25,8 @@ export function atomicWriteCheckpoint(input: unknown) {
     provenance: [], writtenAt: commit.confirmedAt });
 }
 
-/** Unit fixtures retain an actual owner; timeline history may never manufacture it. */
-export function seedAtomicWriteOwner(database: AuthorityDatabase, input: unknown, path: string, preferredPoolIndex?: number,
-  snapshot: ConfigSnapshotRecord = ConfigSnapshotRecordSchema.parse(CONFIG_SNAPSHOT)): void {
+export function seedAtomicWriteOwner(database: AuthorityDatabase, input: unknown, path: string,
+  ...[preferredPoolIndex, snapshot = ConfigSnapshotRecordSchema.parse(CONFIG_SNAPSHOT)]: [preferredPoolIndex?: number, snapshot?: ConfigSnapshotRecord]): void {
   const commit = currentAtomicWriteFixture(input);
   const ledger = commit.transaction;
   const existing = database.authority.runs.get(ledger.runId);
@@ -52,22 +50,7 @@ export function seedAtomicWriteOwner(database: AuthorityDatabase, input: unknown
     lifecycle: { state: "queued" }, claimGeneration: 0, version: 1,
     createdAt: ledger.fencedAt, updatedAt: ledger.fencedAt,
   }));
-  const repositories = database.authority;
-  const currentSlots = repositories.workerSlots.list(ledger.workflowId).filter(slot => slot.retiredAt === null);
-const admitted = currentSlots.find(slot => (preferredPoolIndex === undefined || slot.poolIndex === preferredPoolIndex)
-      && !repositories.runs.listByWorker(slot.workerId).some(run =>
-      ["claimed", "validating", "running"].includes(run.lifecycle.state)));
-  let poolIndex: number | undefined = admitted?.poolIndex;
-  if (admitted === undefined) {
-    const occupied = new Set<number>(currentSlots.map(slot => slot.poolIndex));
-poolIndex = (preferredPoolIndex === undefined ? [1, 2, 3] : [preferredPoolIndex]).find(index => !occupied.has(index));
-if (poolIndex === undefined) throw new Error("fixture has no unheld worker slot");
-  }
-  assert.ok(poolIndex !== undefined);
-  const owned = admitted === undefined ? testAdmittedWorker(database, capturedInstantClock(ledger.fencedAt), { path, workflow: ledger.workflowId, poolIndex,
-    browserSystems: [ledger.system] }) : undefined;
-  const slot = owned?.member ?? admitted;
-  if (slot === undefined) throw new Error("fixture has no unheld worker slot");
+  const slot = writeOwnerSlot(database, ledger, path, preferredPoolIndex);
   const claim = database.authority.runs.claimNext({ workflow: ledger.workflowId, workerId: slot.workerId,
     now: ledger.fencedAt });
   assert.equal(claim.state, "claimed");
@@ -76,64 +59,95 @@ if (poolIndex === undefined) throw new Error("fixture has no unheld worker slot"
   assert.equal(database.authority.runs.get(ledger.runId)?.claimGeneration, 1);
 }
 
+function writeOwnerSlot(database: AuthorityDatabase, ledger: ReturnType<typeof currentAtomicWriteFixture>["transaction"],
+  path: string, preferredPoolIndex?: number) {
+  const repositories = database.authority;
+  const currentSlots = repositories.workerSlots.list(ledger.workflowId).filter(slot => slot.retiredAt === null);
+  const admitted = currentSlots.find(slot => (preferredPoolIndex === undefined || slot.poolIndex === preferredPoolIndex)
+      && !repositories.runs.listByWorker(slot.workerId).some(run =>
+      ["claimed", "validating", "running"].includes(run.lifecycle.state)));
+  let poolIndex: number | undefined = admitted?.poolIndex;
+  if (admitted === undefined) {
+    const occupied = new Set<number>(currentSlots.map(slot => slot.poolIndex));
+    poolIndex = (preferredPoolIndex === undefined ? [1, 2, 3] : [preferredPoolIndex]).find(index => !occupied.has(index));
+    if (poolIndex === undefined) throw new Error("fixture has no unheld worker slot");
+  }
+  assert.ok(poolIndex !== undefined);
+  const owned = admitted === undefined ? testAdmittedWorker(database, capturedInstantClock(ledger.fencedAt), { path, workflow: ledger.workflowId, poolIndex,
+    browserSystems: [ledger.system] }) : undefined;
+  const slot = owned?.member ?? admitted;
+  if (slot === undefined) throw new Error("fixture has no unheld worker slot");
+  return slot;
+}
+
 export function releaseSeededWriteOwners(database: AuthorityDatabase, now: string): void {
   const authorityReason = deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "fixture release");
   for (const slot of database.authority.workerSlots.list()) {
     for (const owned of database.authority.runs.listByWorker(slot.workerId)) {
       if (owned.lifecycle.state !== "claimed" && owned.lifecycle.state !== "validating" && owned.lifecycle.state !== "running") continue;
-      let run = database.authority.runs.get(owned.envelope.runId);
-      if (run === undefined) continue;
-      let parkedIntent: { writeIntentId: string; generation: number } | undefined;
-      for (const intent of database.authority.writeIntents.listByRun(run.envelope.runId)) {
-        if (intent.status !== "attempting") continue;
-        const parked = database.authority.writeIntents.parkAttempt({
-          writeIntentId: intent.writeIntentId, generation: intent.generation, expectedVersion: intent.version,
-          code: "unknown", message: "fixture release", authorityReason, now,
-        });
-        parkedIntent = { writeIntentId: parked.writeIntentId, generation: parked.generation };
-        run = database.authority.runs.get(run.envelope.runId) ?? run;
-      }
-      const held = runClaim(run);
-      if (held === undefined) continue;
-      const claim = { workerId: held.workerId, claimGeneration: held.claimGeneration };
-      if (parkedIntent !== undefined) {
-        if (run.lifecycle.state === "claimed" || run.lifecycle.state === "validating") {
-          const stepping = database.authority.runs.transition({
-            runId: run.envelope.runId, expectedVersion: run.version, claim,
-            lifecycle: { state: run.lifecycle.state === "claimed" ? "validating" : "running", workerId: claim.workerId,
-              claimedAt: now, heartbeatAt: now },
-            now,
-          });
-          if (stepping.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
-          run = stepping.run;
-          if (run.lifecycle.state === "validating") {
-            const running = database.authority.runs.transition({
-              runId: run.envelope.runId, expectedVersion: run.version, claim,
-              lifecycle: { state: "running", workerId: claim.workerId,
-                claimedAt: now, heartbeatAt: now },
-              now,
-            });
-            if (running.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
-            run = running.run;
-          }
-        }
-        const parkedRun = database.authority.runs.transition({
-          runId: run.envelope.runId, expectedVersion: run.version, claim,
-          lifecycle: { state: "parked-write", writeIntentId: parkedIntent.writeIntentId,
-            intentGeneration: parkedIntent.generation, parkedAt: now, code: "unknown", message: "fixture release" },
-          now,
-        });
-        if (parkedRun.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
-        continue;
-      }
-      const released = database.authority.runs.requeue({
-        runId: run.envelope.runId, expectedVersion: run.version,
-        claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
-        cause: "recovery", now,
-      });
-      if (released.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
+      releaseOwner(database, owned.envelope.runId, now, authorityReason);
     }
   }
+}
+
+function releaseOwner(database: AuthorityDatabase, runId: RunRecord["envelope"]["runId"], now: string,
+  authorityReason: ReturnType<typeof deriveWriteAuthorityReason>) {
+  let run = database.authority.runs.get(runId);
+  if (run === undefined) return;
+  let parkedIntent: { writeIntentId: string; generation: number } | undefined;
+  for (const intent of database.authority.writeIntents.listByRun(run.envelope.runId)) {
+    if (intent.status !== "attempting") continue;
+    const parked = database.authority.writeIntents.parkAttempt({
+      writeIntentId: intent.writeIntentId, generation: intent.generation, expectedVersion: intent.version,
+      code: "unknown", message: "fixture release", authorityReason, now,
+    });
+    parkedIntent = { writeIntentId: parked.writeIntentId, generation: parked.generation };
+    run = database.authority.runs.get(run.envelope.runId) ?? run;
+  }
+  const held = runClaim(run);
+  if (held === undefined) return;
+  const claim = { workerId: held.workerId, claimGeneration: held.claimGeneration };
+  if (parkedIntent !== undefined) {
+    run = advanceToRunning(database, run, claim, now);
+    const parkedRun = database.authority.runs.transition({
+      runId: run.envelope.runId, expectedVersion: run.version, claim,
+      lifecycle: { state: "parked-write", writeIntentId: parkedIntent.writeIntentId,
+        intentGeneration: parkedIntent.generation, parkedAt: now, code: "unknown", message: "fixture release" },
+      now,
+    });
+    if (parkedRun.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
+    return;
+  }
+  const released = database.authority.runs.requeue({
+    runId: run.envelope.runId, expectedVersion: run.version,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
+    cause: "recovery", now,
+  });
+  if (released.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
+}
+
+function advanceToRunning(database: AuthorityDatabase, run: RunRecord, claim: Pick<RunClaim, "workerId" | "claimGeneration">, now: string) {
+  if (run.lifecycle.state === "claimed" || run.lifecycle.state === "validating") {
+    const stepping = database.authority.runs.transition({
+      runId: run.envelope.runId, expectedVersion: run.version, claim,
+      lifecycle: { state: run.lifecycle.state === "claimed" ? "validating" : "running", workerId: claim.workerId,
+        claimedAt: now, heartbeatAt: now },
+      now,
+    });
+    if (stepping.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
+    run = stepping.run;
+    if (run.lifecycle.state === "validating") {
+      const running = database.authority.runs.transition({
+        runId: run.envelope.runId, expectedVersion: run.version, claim,
+        lifecycle: { state: "running", workerId: claim.workerId,
+          claimedAt: now, heartbeatAt: now },
+        now,
+      });
+      if (running.state !== "applied") throw new Error("fixture-worker-claim-release-unproved");
+      run = running.run;
+    }
+  }
+  return run;
 }
 
 export function currentAtomicWriteFixture(input: unknown) {
