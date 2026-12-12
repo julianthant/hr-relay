@@ -63,7 +63,7 @@ export function runModelLane(port: MessagePort, input: unknown): void {
       return;
     }
     model.request(request);
-    schedule();
+    if (request.kind !== "model-touch") schedule();
   });
   send({ kind: "ready" });
   schedule();

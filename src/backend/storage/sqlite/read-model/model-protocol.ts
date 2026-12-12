@@ -21,6 +21,7 @@ export type ModelFrame = z.infer<typeof ModelFrameSchema>;
 
 const request = z.int().positive();
 export const ModelRequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("model-touch"), key: ViewKeySchema }),
   z.strictObject({ kind: z.literal("model-tick"), request }),
   z.strictObject({ kind: z.literal("model-open"), key: ViewKeySchema, request }),
   z.strictObject({ kind: z.literal("model-release"), key: ViewKeySchema, request }),

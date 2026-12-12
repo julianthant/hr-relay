@@ -34,6 +34,8 @@ and authentication leases invalidate their dependent views at table granularity.
 
 The lane publishes JSON strings and their change sequence to the BFF. Both caches account for UTF-8
 bytes, evict least-recently-used bodies at 64 MiB, and retain pinned active and open run bodies.
+On a cache hit the BFF sends the view key to the worker on the same channel as opens and releases.
+The worker promotes the key without scheduling a database read or acknowledging a new open.
 Both caches check the final pinned size of a frame before replacing any bodies.
 An open resolves only after the lane acknowledges the request that pinned its view. Authentication
 leases refresh from the lease table alone. A changed run rereads only the evidence families its change

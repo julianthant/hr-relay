@@ -36,7 +36,10 @@ interface Host {
 }
 
 function bodyOf(host: Host, view: ViewKey): ReadyBody | undefined {
-  return host.position.state === "live" ? host.bodies.get(view) : undefined;
+  if (host.position.state !== "live") return undefined;
+  const body = host.bodies.get(view);
+  if (body !== undefined) host.send({ kind: "model-touch", key: view });
+  return body;
 }
 
 function issue(host: Host, request: RequestBody): number {

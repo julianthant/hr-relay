@@ -102,6 +102,10 @@ interface Replica {
 }
 
 function request(replica: Replica, message: ModelRequest): void {
+  if (message.kind === "model-touch") {
+    replica.bodies.get(message.key);
+    return;
+  }
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
   const { key } = message;
