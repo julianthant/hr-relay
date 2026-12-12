@@ -1,0 +1,144 @@
+import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
+import type { DashboardClient } from "../client/index.js";
+import { formatDuration, formatTimeWithSeconds } from "../lib/date-format.js";
+import type { LogDecision } from "../surfaces/run-detail/logs/log-decision-model.js";
+import type { LogEntry, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
+import type { LogTimelineStage } from "../surfaces/run-detail/logs/log-timeline-model.js";
+import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/run-detail/logs/typed-values-model.js";
+import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
+import { plainStepLabel } from "./log-display.js";
+import { decisionEventIds, decisionSteps } from "./run-log-decisions.js";
+import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
+import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
+import { rowSteps, type PlacedStep } from "./run-log-rows.js";
+
+const EVENT_STATE_WORD = { done: "Done", active: "Running", failed: "Failed", blocked: "Waiting", cancelled: "Cancelled", skipped: "Skipped" } as const;
+
+function gateCard(gate: RunDetailWire["gate"], event: TimelineEvent): LogDecision | undefined {
+  if (gate.state === "absent" || gate.nodeId === undefined || requireNative(event.native).nodeId !== gate.nodeId) return undefined;
+  if (gate.state === "open") return event.state === "blocked" && gate.decision !== undefined ? { state: "review", title: gate.decision.title, served: gate.decision } : undefined;
+  return gate.answer === undefined ? undefined : { state: "review", title: plainStepLabel(gate.label), answered: gate.answer };
+}
+
+function skippedMessage(event: TimelineEvent, category: TimelineCategory | undefined, word: string): string {
+  const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
+  const typed = category?.typedValues;
+  if (typed === undefined || typed.fields.length === 0) return reasoned(word, reason);
+  if (event.state === "skipped" && reason === "operator-asserted") return REPLACED_READING;
+  const byHand = typed.doneByHand?.some(nodeId => nodeId === requireNative(event.native).nodeId) === true;
+  return reasoned(word, reason === "step-omitted" && !byHand ? "operator-asserted" : reason);
+}
+
+function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string): LogEntry | undefined {
+  if (event.state === "pending") return undefined;
+  const id = event.noteId, label = plainStepLabel(event.label), word = EVENT_STATE_WORD[event.state];
+  if (detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked")) {
+    return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
+  }
+  if (event.state === "done" || event.state === "active" || event.state === "failed") {
+    return { kind: "note", id, time, message: `${label} · ${word}`, state: event.state, ...(event.state === "failed" ? { tone: "danger" } : {}) };
+  }
+  const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
+  return { kind: "note", id, time, message: skippedMessage(event, category, word) };
+}
+
+function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
+  const { gate } = detail;
+  const shown = decisionEventIds(detail, sections);
+  const events = detail.timeline.events.filter(event => !shown.has(requireNative(event.native).eventId));
+  const gateEvent = events.find(event => gateCard(gate, event) !== undefined);
+  return events.flatMap((event): PlacedStep[] => {
+    const { order, nodeId } = requireNative(event.native);
+    const time = formatTimeWithSeconds(event.at);
+    const decision = event === gateEvent ? gateCard(gate, event) : undefined;
+    if (decision !== undefined && gate.state !== "absent") {
+      const id = gate.gateId;
+      return [{ step: { id, time, title: plainStepLabel(gate.label), entries: [{ kind: "decision", id, time, decision }] }, order, nodeId }];
+    }
+    const entry = eventEntry(event, detail, time);
+    return entry === undefined ? [] : [{ step: { id: event.noteId, time, title: plainStepLabel(event.label), entries: [entry] }, order, nodeId, groupable: true }];
+  });
+}
+
+function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): readonly PlacedStep[] {
+  if (new Set(placed.map(({ step }) => step.id)).size !== placed.length) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_DUPLICATE");
+  const ordered = placed.toSorted((left, right) => left.order - right.order);
+  const systemOf = new Map(ordered.flatMap(({ step, nodeId }) => step.system === undefined || nodeId === undefined ? [] : [[nodeId, step.system] as const]));
+  const grouped: PlacedStep[] = [];
+  let previousKey: string | undefined;
+  for (const current of ordered) {
+    const { step, nodeId } = current;
+    const category = categoryOf(nodeId);
+    const system = step.system ?? category?.system ?? (nodeId === undefined ? undefined : systemOf.get(nodeId));
+    const key = JSON.stringify([category?.key ?? step.id, system]);
+    const previous = grouped.at(-1);
+    if (previous?.groupable === true && current.groupable === true && key === previousKey) {
+      grouped[grouped.length - 1] = { ...previous, step: { ...previous.step, entries: [...previous.step.entries, ...step.entries] } };
+    } else grouped.push({ ...current, step: { ...step, title: category === undefined ? step.title : plainStepLabel(category.label), ...(system === undefined ? {} : { system }) } });
+    previousKey = key;
+  }
+  return grouped;
+}
+
+function namedStep({ step, nodeId }: PlacedStep, categoryOf: CategoryOf): LogStep {
+  const category = categoryOf(nodeId);
+  const { system: raw, ...rest } = step;
+  const entries = [...(category?.typedValues === undefined ? [] : [typedValuesEntry(step.id, step.time, category.typedValues)]),
+    ...(category?.usesTyped === undefined ? [] : [usesTypedEntry(step.id, step.time, category.usesTyped)]), ...step.entries];
+  const system = systemName(raw);
+  return system === undefined ? { ...rest, entries } : { ...rest, system, entries: entries.map(entry => entryWithSystem(entry, system)) };
+}
+
+function timelineSubstep(member: TimelineCategory["members"][number]): LogTimelineStage["substeps"][number] {
+  if (member.nodeId === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
+  return { id: member.nodeId, label: plainStepLabel(member.label), state: member.state === "replayed" ? "completed" : timelineState(member.state),
+    ...(member.durationSec === undefined ? {} : { durationLabel: formatDuration(member.durationSec) }) };
+}
+
+function timelineStage(category: TimelineCategory, first: LogStep | undefined): LogTimelineStage {
+  const system = systemName(category.system);
+  if (category.key === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  return { id: category.key, label: plainStepLabel(category.label), state: category.state === "replayed" ? "completed" : timelineState(category.state),
+    ...(first === undefined ? {} : { stepId: first.id, time: first.time }),
+    ...(system === undefined ? {} : { system }),
+    ...(category.durationSec === undefined ? {} : { durationLabel: formatDuration(category.durationSec) }),
+    substeps: category.members.map(timelineSubstep) };
+}
+
+function lastRecordedTime(steps: readonly LogStep[]): string | undefined {
+  const last = steps.at(-1), entry = last?.entries.at(-1);
+  return entry !== undefined && "time" in entry && typeof entry.time === "string" ? entry.time : last?.time;
+}
+
+function lastEventTime(events: readonly TimelineEvent[]): string | undefined {
+  if (events.length === 0) return undefined;
+  return formatTimeWithSeconds(events.reduce((latest, event) => event.at > latest ? event.at : latest, events[0].at));
+}
+
+function closingSteps(detail: RunDetailWire, recorded: readonly LogStep[]): readonly LogStep[] {
+  const time = detail.decision?.type === "paused" && detail.pausedAt !== undefined ? formatTimeWithSeconds(detail.pausedAt)
+    : lastRecordedTime(recorded) ?? lastEventTime(detail.timeline.events);
+  return [...runDecisionStep(detail.decision, time), ...cancelledEnding(detail.cancellation)];
+}
+
+type UcpathFindings = Readonly<{ stepId: string; attemptLabel: string; presentation: UcpathFoundPresentation }>;
+function ucpathFindingsOf({ sections }: RunLogSnapshot): UcpathFindings | undefined {
+  for (const section of sections) {
+    if (section.section !== "parked-write" || section.payload.ucpathFindings === undefined) continue;
+    const { writeIntentId, runAttempt, ucpathFindings } = section.payload;
+    return { stepId: writeIntentId, attemptLabel: `Attempt ${runAttempt}`, presentation: ucpathFoundPresentation(ucpathFindings) };
+  }
+  return undefined;
+}
+
+export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): Readonly<{
+  steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings;
+}> {
+  const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
+  const { detail, sections } = snapshot;
+  const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
+  const timeline = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
+  const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
+  const ucpathFindings = ucpathFindingsOf(snapshot);
+  return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };
+}
