@@ -45,17 +45,22 @@ export function mockStepInputError(id: MockWorkflowId, draft: MockDraft): string
   const steps = mockWorkflow(id).steps;
   if (draft.manualSteps?.some(key => !steps.some(step => step.key === key))) return "Unknown manual reading step.";
   for (const step of steps) {
-    if (id === "oath-upload" && draft.uploadMode === "upload-only" && mockStepIsDependency(step)) continue;
-    if ((mockStepIsLocked(id, step) || mockStepIsDependency(step)) && !draft.selectedSteps.includes(step.key)) return `${step.label} is required.`;
-    const fields = manualReadFields(id, step.key), manual = usesManualRead(draft, step.key);
-    if (fields.length && !draft.selectedSteps.includes(step.key) && !manual) return `Enter manual values for ${inSentence(step.label)}.`;
-    if (!manual) continue;
-    if (!fields.length) return `${step.label} does not accept manual values.`;
-    const error = manualValueError(step, draft, fields);
+    const error = stepInputError({ id, draft, step });
     if (error) return error;
   }
   return undefined;
 }
+
+function stepInputError({ id, draft, step }: { id: MockWorkflowId; draft: MockDraft; step: MockStep }) {
+  if (id === "oath-upload" && draft.uploadMode === "upload-only" && mockStepIsDependency(step)) return undefined;
+  if ((mockStepIsLocked(id, step) || mockStepIsDependency(step)) && !draft.selectedSteps.includes(step.key)) return `${step.label} is required.`;
+  const fields = manualReadFields(id, step.key), manual = usesManualRead(draft, step.key);
+  if (fields.length && !draft.selectedSteps.includes(step.key) && !manual) return `Enter manual values for ${inSentence(step.label)}.`;
+  if (!manual) return undefined;
+  if (!fields.length) return `${step.label} does not accept manual values.`;
+  return manualValueError(step, draft, fields);
+}
+
 const aliases: Readonly<Record<string, string>> = { "Signature date": "Signed date", "Oath date": "Signed date", "Compensation rate": "Wage", "Pay rule": "New pay rule", EID: "Employee ID", "UCPath ID": "Employee ID", "Employee name": "Employee", Name: "Employee" };
 export function manualFact(id: MockWorkflowId, draft: MockDraft, label: string, token?: string): string | undefined {
   const wanted = aliases[label] ?? label;
