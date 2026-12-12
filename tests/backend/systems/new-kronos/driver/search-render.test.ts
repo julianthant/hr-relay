@@ -62,6 +62,7 @@ describe("judgeSearchRender — the Employee Search render verdict", () => {
 describe("parseSlatIdentity — the row's subject, or nothing", () => {
   it.each([
     "Name Alpha ID 10000001 Name Beta ID 10000002",
+    "Name Alpha ID 10000001Name Beta ID 10000002",
     "Name Alpha ID 10000001 ID 10000002",
   ])("refuses a result with multiple employee IDs in %s", label => {
     assert.equal(parseSlatIdentity(label), null);
