@@ -45,7 +45,7 @@ export interface RuntimeSideContract {
 }
 
 export interface OperationalIsolationContract {
-  readonly schemaVersion: 3;
+  readonly schemaVersion: 4;
   readonly legacy: RuntimeSideContract;
   readonly rebuild: RuntimeSideContract;
 }
@@ -213,7 +213,6 @@ function hasExactExportedRunnerCompositionCall(
     || !hasExactAdmissionParameter(source, runner, importerFile, admissionFile)) return false;
   const matchingCalls = runner.body.statements.filter((statement) => {
     if (!ts.isExpressionStatement(statement)) return false;
-    // Awaiting the direct runner call preserves ownership of its lifetime promise.
     const expression = ts.isAwaitExpression(statement.expression)
       ? statement.expression.expression
       : statement.expression;
@@ -369,12 +368,9 @@ function validateCommands(
   return output;
 }
 
-/** Resources that must differ between the two runtimes on one machine. */
 export const DISTINCT_RESOURCE_KEYS = [
-  // Repository-relative state roots do not collide across checkouts.
   "artifactRoot",
   "processLockRoot",
-  // Repository-relative profiles stay separate on disk; session namespaces prevent cross-runtime reuse.
   "browserSessionNamespace",
 ] as const;
 
@@ -399,7 +395,6 @@ function validateDistinctResources(
     contract.legacy.backendPort, contract.legacy.frontendPort].includes(contract.rebuild.lockPort)) {
     addViolation(output, "runtime-binding", repoRoot, contractFile, "lockPort must be a dedicated port distinct from both runtimes' HTTP ports");
   }
-  // Command names may coincide; each checkout must retain its own exact launch scripts.
   return output;
 }
 
