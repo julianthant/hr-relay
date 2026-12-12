@@ -33,20 +33,25 @@ async function renderLabel(served: () => Response): Promise<HTMLElement> {
   return host;
 }
 
-it.each([
-  ["a seeded dashboard", { kind: "installed", profile: "development", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
-  ["seeded staging", { kind: "installed", profile: "staging", scenario: "everyday" }, { branch: "staging", commit: "3bd36f7" }, "staging · 3bd36f7 · Seeded · everyday"],
-  ["production", { kind: "installed", profile: "production" }, { branch: "main", commit: "3bd36f7" }, "Production · 3bd36f7"],
-  ["a staging copy", { kind: "installed", profile: "staging" }, { commit: "3bd36f7" }, "Staging · 3bd36f7"],
-  ["a development copy", { kind: "installed", profile: "development" }, { branch: "development", commit: "3bd36f7" }, "Development · 3bd36f7"],
-  ["a seeded dashboard without a stamped branch", { kind: "installed", profile: "development", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
-  ["a build without a stamp", { kind: "installed", profile: "production" }, undefined, "Unknown environment"],
-] as const)("labels %s from the served environment and the build stamp", async (_title, environment, build, text) => {
+async function checkLabel(_title: string, environment: object, build: object | undefined, text: string) {
   stamp(build);
   const host = await renderLabel(() => Response.json(environment));
   assert.equal(host.querySelector('[aria-label="Runtime profile"]')?.textContent, text);
   assert.ok(host.querySelector('[role="alert"]') === null);
-});
+}
+
+it.each([
+  ["a seeded dashboard", { kind: "installed", profile: "development", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
+  ["seeded staging", { kind: "installed", profile: "staging", scenario: "everyday" }, { branch: "staging", commit: "3bd36f7" }, "staging · 3bd36f7 · Seeded · everyday"],
+  ["a seeded dashboard without a stamped branch", { kind: "installed", profile: "development", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
+] as const)("labels %s from the seeded environment and the build stamp", checkLabel);
+
+it.each([
+  ["production", { kind: "installed", profile: "production" }, { branch: "main", commit: "3bd36f7" }, "Production · 3bd36f7"],
+  ["a staging copy", { kind: "installed", profile: "staging" }, { commit: "3bd36f7" }, "Staging · 3bd36f7"],
+  ["a development copy", { kind: "installed", profile: "development" }, { branch: "development", commit: "3bd36f7" }, "Development · 3bd36f7"],
+  ["a build without a stamp", { kind: "installed", profile: "production" }, undefined, "Unknown environment"],
+] as const)("labels %s from the installed environment and the build stamp", checkLabel);
 
 it("shows the failure notice rather than a guessed label when the environment read fails", async () => {
   stamp({ branch: "main", commit: "3bd36f7" });

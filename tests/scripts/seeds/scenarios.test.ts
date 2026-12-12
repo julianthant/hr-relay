@@ -14,7 +14,7 @@ async function inFreshDirectory(body: (directory: string) => Promise<void>) {
 
 it.each([undefined, "production"])("the scenario seeder refuses runtime profile %s", async profile => {
   await inFreshDirectory(async directory => {
-    expect(await refusedStderr([scenariosPath, "empty", directory], profile)).toContain("seed-requires-development-process");
+    expect(await refusedStderr([scenariosPath, "empty", directory], profile)).toContain("Error: seed-requires-development-process");
     expect(readdirSync(directory)).toEqual([]);
   });
 });
@@ -31,7 +31,7 @@ it("the scenario seeder refuses a marked store that already holds files", async 
   await inFreshDirectory(async directory => {
     writeFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "");
     writeFileSync(join(directory, "existing.txt"), "keep");
-    expect(await refusedStderr([scenariosPath, "empty", directory], "development")).toContain("seed-store-not-empty");
+    expect(await refusedStderr([scenariosPath, "empty", directory], "development")).toContain("Error: seed-store-not-empty");
     expect(readdirSync(directory).sort()).toEqual([SEEDED_FOLDER_MARKERS.store, "existing.txt"]);
   });
 });
@@ -43,5 +43,7 @@ it("the scenario seeder refuses the installed profile workspace", async () => {
 
 it.each([["unknown scenario", ["nope", "/tmp/x"]], ["missing directory", ["empty"]], ["extra argument", ["empty", "/tmp/x", "more"]]])(
   "the scenario command refuses %s", async (_title, args) => {
-    expect(await refusedStderr([scenariosPath, ...args], "development")).toContain("seed-arguments");
+    expect(await refusedStderr([scenariosPath, ...args], "development")).toContain(
+      `Error: seed-arguments: ${JSON.stringify(args[0])} requires a registered scenario (empty, everyday, needs-you, signed-out)`,
+    );
   });

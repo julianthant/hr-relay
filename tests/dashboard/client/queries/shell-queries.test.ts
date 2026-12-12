@@ -21,15 +21,22 @@ it("resumes search with an opaque cursor and accepts the lane's JSON response", 
   assert.deepEqual(await queries.searchRuns({ q: "", facets: { day: "2026-08-03" }, limit: 1, cursor }), page);
 });
 
-it.each([
-  [{ kind: "installed", profile: "staging" }],
-  [{ kind: "installed", profile: "development", scenario: "needs-you" }],
-])("reads the served environment %j", async environment => {
+async function checkEnvironment(environment: object) {
   const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async input => {
     assert.equal(new URL(String(input)).pathname, "/api/v1/environment");
     return Response.json(environment);
   } });
   assert.deepEqual(await createShellQueries(transport).environment(), environment);
+}
+
+it("reads the installed environment", () => checkEnvironment({ kind: "installed", profile: "staging" }));
+
+it("reads the seeded environment", () => checkEnvironment({ kind: "installed", profile: "development", scenario: "needs-you" }));
+
+it("refuses the retired preview environment", async () => {
+  const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async () =>
+    Response.json({ kind: "preview", scenario: "needs-you" }) });
+  await assert.rejects(createShellQueries(transport).environment(), DashboardClientError);
 });
 
 it.each([

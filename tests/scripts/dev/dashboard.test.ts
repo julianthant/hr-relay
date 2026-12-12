@@ -168,12 +168,20 @@ describe("dashboard launcher", () => {
     assert.equal(mocks.spawn.mock.calls.length, 0);
   });
 
-  it.each(["production", "staging", "development", "preview"])("rejects --profile %s", async profile => {
+  it.each(["production", "staging", "development"])("rejects --profile %s", async profile => {
     vi.resetModules();
     mocks.spawn.mockReset();
     const module = await import("../../../scripts/dev/dashboard.js");
     const args = profile === "development" ? ["--profile=development"] : ["--profile", profile];
     assert.throws(() => module.launchOptionsFromArguments(args), /The checkout branch selects the profile/u);
+    assert.equal(mocks.spawn.mock.calls.length, 0);
+  });
+
+  it("rejects the retired preview profile before spawning", async () => {
+    vi.resetModules();
+    mocks.spawn.mockReset();
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--profile", "preview"]), /The checkout branch selects the profile/u);
     assert.equal(mocks.spawn.mock.calls.length, 0);
   });
 
