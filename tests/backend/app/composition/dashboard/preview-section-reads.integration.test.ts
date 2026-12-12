@@ -181,50 +181,73 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   return stream;
 }
 
+const exitFailureEntry = `
+  process.once("message", message => {
+    if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
+  });
+  ${previewEntry}
+`;
+
+function failingRelease(error: Error): typeof reservePreviewFolders {
+  return (preview, nonce) => {
+    const release = reservePreviewFolders(preview, nonce);
+    return () => { release(); throw error; };
+  };
+}
+
 it.each(["exit", "stalled child", "exit and release failure"] as const)(
   "retains invalid readiness and the child exit status after IPC shutdown with %s", async scenario => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-shutdown-")));
-    try {
-      const entry = `
-        const send = process.send.bind(process);
-        process.send = message => send({ ...message, lockPort: 0 });
-        process.once("message", message => {
-          if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
-        });
-        ${previewEntry}
-        ${scenario === "stalled child" ? 'process.removeAllListeners("message"); setTimeout(() => process.exit(18), 15_000);' : ""}
-      `;
-      const releaseError = new Error("preview folder release denied");
-      const reserve: typeof reservePreviewFolders = (preview, nonce) => {
-        const release = reservePreviewFolders(preview, nonce);
-        return () => {
-          release();
-          if (scenario === "exit and release failure") throw releaseError;
-        };
-      };
-      await assert.rejects(startPreview(directory, entry, reserve), (error: unknown) => {
-        assert.ok(error instanceof AggregateError);
-        assert.equal(error.errors.length, 2);
-        const readiness: unknown = error.errors[0];
-        assert.ok(readiness instanceof z.ZodError);
-        assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
-        assert.equal(error.cause, error.errors[1]);
-        const cleanup: unknown = error.errors[1];
-        if (scenario === "exit and release failure") {
-          assert.ok(cleanup instanceof AggregateError);
-          assert.equal(cleanup.errors.length, 2);
-          assert.ok(cleanup.errors[0] instanceof Error && cleanup.errors[0].message.includes("code 17"));
-          assert.equal(cleanup.errors[1], releaseError);
-        } else {
-          assert.ok(cleanup instanceof Error);
-          assert.match(cleanup.message, scenario === "stalled child" ? /SIGKILL/u : /code 17/u);
-        }
-        return true;
-      });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const entry = `
+      const send = process.send.bind(process);
+      process.send = message => send({ ...message, lockPort: 0 });
+      ${exitFailureEntry}
+      ${scenario === "stalled child" ? 'process.removeAllListeners("message"); setTimeout(() => process.exit(18), 15_000);' : ""}
+    `;
+    const releaseError = new Error("preview folder release denied");
+    const reserve = scenario === "exit and release failure" ? failingRelease(releaseError) : reservePreviewFolders;
+    await assert.rejects(withPreview(async start => { await start(); }, { entry, reserve }), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, scenario === "exit and release failure" ? 3 : 2);
+      const readiness: unknown = error.errors[0];
+      assert.ok(readiness instanceof z.ZodError);
+      assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
+      assert.equal(error.cause, error.errors[1]);
+      const cleanup: unknown = error.errors[1];
+      assert.ok(cleanup instanceof Error);
+      assert.match(cleanup.message, scenario === "stalled child" ? /SIGKILL/u : /code 17/u);
+      if (scenario === "exit and release failure") assert.equal(error.errors[2], releaseError);
+      return true;
+    });
   });
+
+it("keeps the read assertion, failed exit and seed removal failure in order", async () => {
+  const removal = new Error("seed removal denied");
+  await assert.rejects(withPreview(async start => {
+    const preview = await start();
+    assert.equal(await preview.read("/api/v1/profile/state"), null, "injected read failure");
+  }, { entry: exitFailureEntry, remove(directory) { removeSeed(directory); throw removal; } }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 3);
+    assert.ok(error.errors[0] instanceof assert.AssertionError && error.errors[0].message.includes("injected read failure"));
+    assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
+    assert.equal(error.errors[2], removal);
+    return true;
+  });
+});
+
+it("reports reservation release failure after both refused and successful spawn", async () => {
+  const release = new Error("reservation release denied");
+  const reserve = failingRelease(release);
+  const run = (entry: string) => withPreview(async start => { await start(); }, { entry, reserve });
+  await assert.rejects(run("\0"), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.ok(error.errors[0] instanceof TypeError && error.errors[0].message.includes("null bytes"));
+    assert.equal(error.errors[1], release);
+    return true;
+  });
+  await assert.rejects(run(previewEntry), { errors: [release] });
+});
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-reads-")));
