@@ -10,12 +10,8 @@ import { expression, job, workflowSources } from "../../support/helpers/scripts/
 import { redOnBaseCases } from "../../support/fixtures/red-on-base-cases.js";
 const roots: string[] = [];
 const command = fileURLToPath(new URL("../../../scripts/test/red-on-base.ts", import.meta.url));
-const changedFile = "tests/cases.test.ts";
-const newFile = "tests/new.test.ts";
-const uncollectedFile = "tests/new.test.tsx";
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const changedFile = "tests/cases.test.ts", newFile = "tests/new.test.ts", uncollectedFile = "tests/new.test.tsx";
+afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true })));
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "red-on-base-"));
   roots.push(root);
@@ -36,10 +32,8 @@ function fixture() {
   }
   return { root, git, write, commit };
 }
-function runCommand(root: string, base: string, head: string) {
-  return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, base, head], {
-    cwd: root, encoding: "utf8" });
-}
+const runCommand = (root: string, base: string, head: string) =>
+  spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, base, head], { cwd: root, encoding: "utf8" });
 describe("red-on-base plan", () => {
   it("lists new and changed declarations and preserves parameterized titles", () => {
     const { root, write, commit } = fixture();
@@ -121,8 +115,7 @@ describe("red-on-base plan", () => {
   });
 });
 const withMissingResult = (cases: string, sibling = "") => `import { existsSync, writeFileSync } from "node:fs";
-import { expect, it } from "vitest";
-${cases}
+import { expect, it } from "vitest"; ${cases}
 if (!existsSync(".collected")) it("covered", () => expect(1).toBe(2));
 ${sibling}
 writeFileSync(".collected", "yes");`;
@@ -286,19 +279,24 @@ describe("red-on-base workflow proof", () => {
     const repo = workflowFixture();
     const marker = join(repo.root, ".ran");
     const hook = ["beforeEach", "afterAll"].includes(phase) ? phase + "(fail)" : phase;
-    repo.write(newFile, `import { describe, it, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
+    const fixture = phase === "fixture";
+    const accepted = phase === "callback" || (fixture && ran);
+    repo.write(newFile, `import { describe, test as base, beforeEach, afterAll, aroundEach, onTestFinished } from "vitest";
       import { writeFileSync } from "node:fs";
       describe("nested", () => {
         const fail = () => { throw new Error("broken hook"); };
-        ${phase === "callback" ? "" : hook};
-        it("proof", () => { writeFileSync(${JSON.stringify(marker)}, "ran"); if (${throws}) throw new Error("callback red"); });
+        const it = ${fixture ? `base.extend({ item: async ({}, use) => { if (!${ran}) fail(); await use("ran"); } })` : "base"};
+        ${accepted || fixture ? "" : hook};
+        it("proof", (${fixture ? "{ item }" : ""}) => {
+          writeFileSync(${JSON.stringify(marker)}, ${fixture ? "item" : '"ran"'}); if (${throws}) throw new Error("callback red");
+        });
       });`);
     repo.commit();
     const result = runProof(repo.root);
     expect(existsSync(marker)).toBe(ran);
-    expect(result.status, result.stderr).toBe(phase === "callback" ? 0 : 1);
+    expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
     const failure = hook === phase ? "hook-failed" : `hook-failed (${phase})`;
-    expect(result.summary).toContain(phase === "callback" ? '"proof": failed' : failure);
+    expect(result.summary).toContain(accepted ? '"proof": failed' : failure);
   }
   it.each([
     ["beforeEach(() => fail)", true, false],
@@ -308,6 +306,8 @@ describe("red-on-base workflow proof", () => {
     ["aroundEach(async run => { await run(); fail(); })", true, false],
   ] as const)("refuses %s (ran=%s, throws=%s)", checkHook);
   it.each(["beforeEach", "callback"])("#2777 7c32fb9c38 grades only the callback (%s)", phase => checkHook(phase));
+  it("rejects failed fixture setup before handler entry", () => checkHook("fixture", false));
+  it("accepts a throwing handler after fixture use", () => checkHook("fixture", true));
   it("rejects a nested afterAll failure alongside a red callback", () => checkHook("afterAll"));
   it("counts a file that cannot import on the base as red with collect-failed", () => {
     const result = proveFile(`import { expect, it } from "vitest";
