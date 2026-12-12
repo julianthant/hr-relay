@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { ChatGptDeliveryUncertainError } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import type { AssistantInferenceRequest } from "../../../src/models/dashboard/assistant.js";
 import { chatGptFixture, createChatGptFixtureSigningKeys } from "../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
@@ -58,9 +59,8 @@ for (const operation of ["ocr", "assistant"] as const) {
       f.setResponse(() => new Response(new ReadableStream<Uint8Array>({ start(controller) {
         const input = events();
         if (repeatedOutput) { const completed = event(input, "response.completed"); completed.response = { ...completed.response, output: [item] }; }
-        const payload = wire(input);
+        const payload = repeatedOutput ? wire(input) + "data: [DONE]\n\n" : wire(input);
         const encoder = new TextEncoder();
-        // Split the SSE prefix, one JSON frame of each event type, and the terminal separator.
         const boundaries = [...new Set(input.map(event => event.type))].map(type => {
           const marker = `"type":"${type}"`;
           const offset = payload.indexOf(marker);
@@ -89,6 +89,18 @@ for (const operation of ["ocr", "assistant"] as const) {
       assert.equal(chunks - firstChunks, 13);
       assert.equal(f.calls.filter(call => call.url.endsWith("/responses")).length, 2);
       assert.equal(ChatGptStreamEventTypeSchema.parse("response.output_text.annotation.added"), "response.output_text.annotation.added");
+    } finally { await f.cleanup(); }
+  });
+
+  it(`${operation} keeps delivery uncertain when [DONE] precedes the completion event`, async () => {
+    const f = await chatGptFixture();
+    try {
+      await f.connected();
+      const input = events();
+      f.setSse(wire(input.slice(0, -1)) + "data: [DONE]\n\n" + wire(input.slice(-1)));
+      await assert.rejects(operation === "ocr" ? f.service.extractText(image) : f.service.inferAssistant(assistant),
+        (error: unknown) => error instanceof ChatGptDeliveryUncertainError && error.code === "CHATGPT_OCR_INCOMPLETE");
+      assert.equal(f.calls.filter(call => call.url.endsWith("/responses")).length, 1);
     } finally { await f.cleanup(); }
   });
 
