@@ -125,12 +125,6 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
-function forget(replica: Replica, key: ViewKey, removed: Set<ViewKey>): void {
-  replica.observed.delete(key);
-  replica.bodies.remove(key);
-  removed.add(key);
-}
-
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
   const { dirty, bodies, observed, opened } = replica;
   const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
@@ -139,20 +133,17 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
     const item = released ? undefined : renderView(replica, model, key);
     if (item !== undefined) { rendered.push(item); continue; }
     if (!released) retry.add(key);
-    forget(replica, key, removed);
+    removed.add(key);
   }
-  const views: ViewBody[] = [];
-  for (const item of [...rendered.filter(({ pinned }) => !pinned), ...rendered.filter(({ pinned }) => pinned)]) {
-    removed.delete(item.key);
-    for (const evicted of bodies.set(item.key, item, item.pinned)) {
-      observed.delete(evicted);
-      removed.add(evicted);
-    }
-    if (!removed.has(item.key)) { observed.add(item.key); views.push(item); }
-  }
+  const evicted = bodies.apply(removed, rendered.map(value => ({ key: value.key, pinned: value.pinned, value })));
+  for (const key of evicted) removed.add(key);
+  for (const key of removed) observed.delete(key);
+  const views = rendered.filter(({ key }) => !removed.has(key));
+  for (const { key } of views) observed.add(key);
   dirty.clear();
   for (const key of retry) dirty.add(key);
-  replica.emit({ state: "live", seq, views: views.filter(({ key }) => !removed.has(key)), removed: [...removed], acknowledged: replica.acknowledged });
+  if (rebuildExpired(replica)) { invalidate(replica, true); return; }
+  replica.emit({ state: "live", seq, views, removed: [...removed], acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
 
@@ -224,11 +215,14 @@ function invalidate(replica: Replica, degraded: boolean): boolean {
   return !degraded;
 }
 
+function rebuildExpired(replica: Replica): boolean {
+  return replica.rebuildStartedAt !== undefined && replica.clock.monotonicMs() - replica.rebuildStartedAt >= REBUILD_DEADLINE_MS;
+}
+
 function recover(replica: Replica, error: unknown): boolean {
-  const started = replica.rebuildStartedAt;
-  const expired = started !== undefined && replica.clock.monotonicMs() - started >= REBUILD_DEADLINE_MS;
+  const expired = rebuildExpired(replica);
   if (error instanceof AuthoritySnapshotChangedError && !expired) return true;
-  if (started === undefined) return invalidate(replica, false);
+  if (replica.rebuildStartedAt === undefined) return invalidate(replica, false);
   if (!(error instanceof ModelSourceMovedError) || expired) return invalidate(replica, true);
   resetScan(replica);
   return true;
@@ -236,6 +230,7 @@ function recover(replica: Replica, error: unknown): boolean {
 
 function step(replica: Replica): boolean {
   if (replica.degraded) return false;
+  if (rebuildExpired(replica)) return invalidate(replica, true);
   const { entities, cursor, offset } = replica;
   try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
   catch (error) { return recover(replica, error); }

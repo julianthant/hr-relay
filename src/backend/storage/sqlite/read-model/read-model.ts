@@ -82,8 +82,9 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal): Promise<string
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
   if (frame.state === "live") {
-    for (const key of frame.removed) host.bodies.remove(key);
-    for (const item of frame.views) host.bodies.set(item.key, Object.freeze({ generation, seq: frame.seq, body: item.body }), item.pinned);
+    host.bodies.apply(frame.removed, frame.views.map(({ key, body, pinned }) => ({
+      key, pinned, value: Object.freeze({ generation, seq: frame.seq, body }),
+    })));
     host.acknowledged = frame.acknowledged;
     host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });
   } else {

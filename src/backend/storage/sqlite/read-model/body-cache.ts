@@ -1,5 +1,11 @@
 import type { ViewKey } from "./model-protocol.js";
 
+interface Replacement<Value> {
+  readonly key: ViewKey;
+  readonly value: Value;
+  readonly pinned: boolean;
+}
+
 const MODEL_BODY_LIMIT = 64 * 1024 * 1024;
 
 export function createModelBodyCache<Value extends { readonly body: string }>(limit = MODEL_BODY_LIMIT) {
@@ -9,7 +15,6 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
     const held = entries.get(key);
     if (held === undefined) return;
     bytes -= held.size;
-    if (held.pinned) pinnedBytes -= held.size;
     entries.delete(key);
   };
   return {
@@ -20,14 +25,22 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
       entries.set(key, held);
       return held.value;
     },
-    set(key: ViewKey, value: Value, pinned: boolean): ViewKey[] {
-      const size = Buffer.byteLength(value.body);
-      const previous = entries.get(key);
-      if (pinned && pinnedBytes - (previous?.pinned ? previous.size : 0) + size > limit) throw new Error("dashboard-read-model-pinned-body-limit");
-      remove(key);
-      entries.set(key, { value, size, pinned });
-      bytes += size;
-      if (pinned) pinnedBytes += size;
+    apply(removed: Iterable<ViewKey>, views: readonly Replacement<Value>[]): ViewKey[] {
+      const next = new Map(views.map(({ key, value, pinned }) => [key, { value, pinned, size: Buffer.byteLength(value.body) }]));
+      const obsolete = new Set([...removed, ...next.keys()]);
+      let total = pinnedBytes;
+      for (const key of obsolete) {
+        const previous = entries.get(key);
+        if (previous?.pinned) total -= previous.size;
+      }
+      for (const held of next.values()) if (held.pinned) total += held.size;
+      if (total > limit) throw new Error("dashboard-read-model-pinned-body-limit");
+      for (const key of obsolete) remove(key);
+      for (const [key, held] of next) {
+        entries.set(key, held);
+        bytes += held.size;
+      }
+      pinnedBytes = total;
       const evicted: ViewKey[] = [];
       for (const [candidate, held] of entries) {
         if (bytes <= limit) break;
@@ -37,7 +50,6 @@ export function createModelBodyCache<Value extends { readonly body: string }>(li
       }
       return evicted;
     },
-    remove,
     clear() { entries.clear(); bytes = 0; pinnedBytes = 0; },
   };
 }

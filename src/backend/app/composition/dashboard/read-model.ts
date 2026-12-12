@@ -15,7 +15,7 @@ async function readBaseline(model: ReadModel, signal: AbortSignal) {
     try {
       await model.open(key, AbortSignal.any([page.signal, signal]));
       const body = model.body(key);
-      if (body === undefined || body.generation !== first.generation || body.seq !== first.seq) return undefined;
+      if (body === undefined || body.generation !== first.generation) return undefined;
       const result = StartupPageSchema.parse(JSON.parse(body.body));
       runs.push(...result.runs);
       offset = result.next;
