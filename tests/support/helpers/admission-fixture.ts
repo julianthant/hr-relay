@@ -98,7 +98,6 @@ export function readAuthenticatedCredentialFixture(machineRoot: string, profileI
   return frame.value;
 }
 
-/** Re-seals a profile's record in place under its own key, so a test can stage a stored shape the current writers refuse. */
 export function rewriteAuthenticatedCredentialFixture(machineRoot: string, profileId: string, change: (payload: unknown) => unknown,
   kind: "protected" | "duo" = "protected"): void {
   const payload = change(readAuthenticatedCredentialFixture(machineRoot, profileId, kind));
@@ -116,12 +115,14 @@ export function rewriteAuthenticatedCredentialFixture(machineRoot: string, profi
   writeFileSync(path, canonicalJsonStringify({ ...header, ciphertext: ciphertext.toString("base64"), tag: cipher.getAuthTag().toString("base64") }), { mode: 0o600 });
 }
 
-const failedBoundProfileFixtures = new Set<Readonly<{
-  workspace: string;
-  admissions: readonly RuntimeAdmission[];
-  primary: unknown;
-  lifetime: RuntimeLifetimeLock;
-}>>();
+const failedBoundProfileFixtures = new Set<Readonly<{ workspace: string; admissions: readonly RuntimeAdmission[]; primary: unknown; lifetime: RuntimeLifetimeLock }>>();
+
+export function prepareUnenrolledPredecessor(machine: RuntimeAdmission, profileId: string): void {
+  const name = `stopped-store-${profileId}`, context = machine.readInstallationContext();
+  if (!context) throw new Error("fixture-installation-required");
+  rmSync(join(machine.stateRoot, "machine", name + ".json"));
+  for (const suffix of [".pin", ".enrolled"]) rmSync(join(context.workspace, ".tracker", "control", name + suffix));
+}
 
 export function syntheticOnboardingDuo(): ProfileOnboardingDuoProvider {
   return {
@@ -265,8 +266,7 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
   }
 }
 
-export type BoundProfileStorageFixture = Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>,
-  "workspace" | "stateRoot" | "path" | "machine" | "admission" | "close">;
+export type BoundProfileStorageFixture = Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>, "workspace" | "stateRoot" | "path" | "machine" | "admission" | "close">;
 
 export function createProfileFixtureSet() {
   const fixtures = new Set<Awaited<ReturnType<typeof createBoundProfileFixture>>>();

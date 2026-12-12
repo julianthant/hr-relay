@@ -1,9 +1,5 @@
-import { fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import type { HostConfigFacts } from "../../../../models/config/host-display.js";
-import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import type { SettingsCommandRequestSchema, CommandResult } from "../../../../rules/commands/commands.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -11,27 +7,33 @@ import { createSettingsApplicationExecutor } from "../../../runs/commands/settin
 import { executeSettingsCommand } from "../../../runs/commands/settings-command.js";
 import type { ProtectedSettingsEditorFacts } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader } from "../../../runtime/settings/settings-runtime.js";
-import { WORKER_IDLE_TIMEOUT_MS, WORKER_READY_TIMEOUT_MS } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { receiveRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
 import { hasUnprovedSourceClosure } from "../../../storage/source-closure.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../host/backend-entry.js";
+import { isBackendEntrypoint } from "../../host/backend-entry.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
-import { copySigninFixtureWorkspace, useCopySigninFixtureWorkspace } from "../../config/runtime-isolation.js";
+import { useCopySigninFixtureWorkspace } from "../../config/runtime-isolation.js";
 import { assertProfileBrowserRoot } from "../profile-credential-inventory.js";
-import { FactsSchema, LaunchSchema, ReplySchema, RequestSchema, type SettingsProcessRole, type WorkerReply, type WorkerRequest } from "./profile-settings-protocol.js";
+import { FactsSchema, LaunchSchema, RequestSchema } from "./profile-settings-protocol.js";
+
+import { profileSettingsProcess } from "./profile-settings-client.js";
 
 type ProcessLifetime = Pick<RuntimeLifetimeLock, "port" | "share" | "observeOwnedChildClosure" | "assertOwnedChildClosed">;
-const STOP_TIMEOUT_MS = 10_000;
-const SAVE_REPLY_TIMEOUT_MS = 10_000;
 const unavailable = () => new Error("profile-settings-worker-unavailable");
-const commandClosureUnproved = () => new Error("settings-command-worker-close-unproved");
-export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission, "profileBinding">, lifetime: ProcessLifetime, profileEpoch: number, hostFacts: HostConfigFacts, assertCurrent: () => void) {
+export function createProfileSettingsProcesses(options: Readonly<{
+  admission: Pick<RuntimeAdmission, "profileBinding">;
+  lifetime: ProcessLifetime;
+  profileEpoch: number;
+  hostFacts: HostConfigFacts;
+  assertCurrent: () => void;
+}>) {
+  const { admission, lifetime, profileEpoch, hostFacts, assertCurrent } = options;
   const { profileId } = admission.profileBinding;
-  const editor = profileSettingsProcess(profileId, lifetime, profileEpoch, "editor");
-  const commands = profileSettingsProcess(profileId, lifetime, profileEpoch, "ordinary-command", assertCurrent);
+  const launch = { profileId, lifetime, profileEpoch, entry: import.meta.url };
+  const editor = profileSettingsProcess(launch, "editor");
+  const commands = profileSettingsProcess(launch, "ordinary-command", assertCurrent);
   let commandTail = Promise.resolve();
   return {
     async read(): Promise<ProtectedSettingsEditorFacts> {
@@ -57,129 +59,7 @@ export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission,
   };
 }
 
-function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, profileEpoch: number, role: SettingsProcessRole, assertCurrent?: () => void) {
-  const fixture = copySigninFixtureWorkspace() !== undefined;
-  const readyTimeoutMs = role === "ordinary-command" ? WORKER_READY_TIMEOUT_MS : STOP_TIMEOUT_MS;
-  let worker: ReturnType<typeof spawn> | undefined;
-  let closing: Promise<void> | undefined;
-  let stopping: Promise<void> | undefined;
-  let closureFailure: Error | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let activeRequests = 0;
-  function spawn() {
-    const child = fork(fileURLToPath(backendEntry(import.meta.url)), [String(lifetime.port), profileId, String(profileEpoch), role, ...(fixture ? ["fixture"] : [])], {
-      execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],
-    });
-    const ready = Promise.withResolvers<void>();
-    void ready.promise.catch(() => {});
-    const startup = setTimeout(() => { failed(); child.kill("SIGKILL"); }, readyTimeoutMs);
-    const pending = new Map<string, ReturnType<typeof Promise.withResolvers<WorkerReply>>>();
-    const failed = () => {
-      clearTimeout(startup);
-      ready.reject(unavailable());
-      for (const reply of pending.values()) reply.reject(unavailable());
-      pending.clear();
-    };
-    child.on("error", failed);
-    child.once("disconnect", failed);
-    const exited = new Promise<void>(resolve => child.once("close", code => {
-      if (role === "ordinary-command" && code !== 0) closureFailure = commandClosureUnproved();
-      failed();
-      worker = undefined;
-      resolve();
-    }));
-    child.on("message", (input: unknown) => {
-      const result = ReplySchema.safeParse(input);
-      if (!result.success) { failed(); child.kill("SIGKILL"); return; }
-      const reply = result.data;
-      if (reply.kind === "ready") { clearTimeout(startup); ready.resolve(); }
-      else if (reply.kind === "read" || reply.kind === "command") pending.get(reply.id)?.resolve(reply);
-      else pending.get(reply.id)?.reject(unavailable());
-    });
-    let owned = false;
-    try {
-      const shared = lifetime.share(child);
-      lifetime.observeOwnedChildClosure(child);
-      owned = true;
-      void shared.catch(() => { failed(); child.kill("SIGKILL"); });
-    } catch {
-      failed();
-      child.kill("SIGKILL");
-    }
-    return {
-      async request(request: WorkerRequest, onReplyDeadline?: () => void) {
-        const id = randomUUID(), reply = Promise.withResolvers<WorkerReply>();
-        const timer = role === "editor" ? setTimeout(() => { failed(); child.kill("SIGKILL"); }, STOP_TIMEOUT_MS) : undefined;
-        let replyTimer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await ready.promise;
-          if (closing !== undefined || !child.connected) throw unavailable();
-          assertCurrent?.();
-          pending.set(id, reply);
-          child.send({ ...request, id }, error => { if (error !== null) reply.reject(unavailable()); });
-          if (onReplyDeadline !== undefined) replyTimer = setTimeout(onReplyDeadline, SAVE_REPLY_TIMEOUT_MS);
-          return await reply.promise;
-        } finally {
-          clearTimeout(timer);
-          clearTimeout(replyTimer);
-          pending.delete(id);
-        }
-      },
-      async close() {
-        const stopped = ready.promise.then(() => {
-          if (child.connected) child.send({ kind: "stop" }, error => { if (error !== null && child.connected) child.disconnect(); });
-          return exited;
-        }, () => exited);
-        const deadline = Promise.withResolvers<never>();
-        const timeout = setTimeout(() => {
-          if (role === "editor") child.kill("SIGKILL");
-          else { failed(); deadline.reject(commandClosureUnproved()); }
-        }, STOP_TIMEOUT_MS);
-        try {
-          await Promise.race([stopped, deadline.promise]);
-          if (owned) lifetime.assertOwnedChildClosed(child);
-        } finally { clearTimeout(timeout); }
-      },
-    };
-  }
-
-  function stop(): Promise<void> {
-    return stopping ??= (async () => {
-      try {
-        await worker?.close();
-        if (closureFailure !== undefined) throw closureFailure;
-      } catch (error) {
-        closureFailure = error instanceof Error ? error : new Error("profile-settings-worker-close-unproved", { cause: error });
-        throw closureFailure;
-      } finally { stopping = undefined; }
-    })();
-  }
-
-  return {
-    async request(request: WorkerRequest, onReplyDeadline?: () => void) {
-      if (closing !== undefined || closureFailure !== undefined) throw unavailable();
-      clearTimeout(idleTimer);
-      activeRequests += 1;
-      try {
-        if (stopping !== undefined) await stopping;
-        if (closing !== undefined || closureFailure !== undefined) throw unavailable();
-        return await (worker ??= spawn()).request(request, onReplyDeadline);
-      } finally {
-        activeRequests -= 1;
-        if (activeRequests === 0 && closing === undefined && worker !== undefined && closureFailure === undefined) {
-          idleTimer = setTimeout(() => { void stop().catch(() => {}); }, WORKER_IDLE_TIMEOUT_MS);
-          idleTimer.unref();
-        }
-      }
-    },
-    close() {
-      clearTimeout(idleTimer);
-      return closing ??= stop();
-    },
-  };
-}
-
-async function serve() {
+async function openWorker() {
   const [port, profileId, epoch, role, fixture] = LaunchSchema.parse(process.argv.slice(2));
   const release: (() => void)[] = [];
   const close = () => {
@@ -200,6 +80,11 @@ async function serve() {
     path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "settings-command-worker", checkpointOwner: "dashboard-navigation",
   }, systemClock, undefined, undefined, undefined, credentials) : undefined;
   if (database !== undefined) release.unshift(() => database.close());
+  return { close, selected, admitted, credentials, protectedSettings, database };
+}
+
+async function serve() {
+  const { close, selected, admitted, credentials, protectedSettings, database } = await openWorker();
   process.on("message", (input: unknown) => {
     const request = RequestSchema.parse(input);
     if (request.kind === "stop") { close(); return; }
