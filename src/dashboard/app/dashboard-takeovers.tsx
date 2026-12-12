@@ -24,7 +24,6 @@ activeTakeover,
 routeWithoutTakeovers,
 type AppRouteState
 } from "./navigation/url-state.js";
-// The pages' code loads with the dashboard, under the startup loader, which waits for a page the URL opens; a failed or stalled load reaches PanelBoundary.
 const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
 const workflowExplorer = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
@@ -33,7 +32,6 @@ const IntakeWorkspace = intakeWorkspace.Component;
 const SettingsPage = settingsPage.Component;
 const ActivityReport = activityReport.Component;
 const WorkflowExplorer = workflowExplorer.Component;
-/** Nothing is drafted while the Settings code loads or after it failed, so leaving proceeds. */
 function SettingsPassThrough({ onExitGuardChange }: { onExitGuardChange: (guard: SettingsExitGuard | undefined) => void }) {
  useEffect(() => {
    onExitGuardChange(proceed => proceed());
@@ -63,7 +61,7 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
  const dataSection = takeover === "settings" ? route.settings
    : takeover === "explore" ? "explorer" : takeover === "archive" || takeover === "activity" ? takeover : undefined;
  const dataContent = dataSection === "activity" ? <ActivityReport client={client} today={today} useReport={useActivityReport} workflowSources={workflowSources} range={route.activity ?? ""} onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />
- : dataSection === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} /></div> : undefined;
+ : dataSection === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} startingWorkflow={route.explore} /></div> : undefined;
  return (takeover === "settings" || takeover === "archive" || dataContent !== undefined ? (
             <PanelBoundary resetKey={route.settings ?? takeover} sentence="Couldn't open Settings." className="m-4" failed={<SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />}>
             <Suspense fallback={<><SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} /><CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} /></>}>
@@ -90,8 +88,6 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
             </Suspense>
             </PanelBoundary>
           ) : takeover === "intake" && route.intake !== undefined ? (
-             /** The surface owns the same full-bleed `TakeoverFrame` as every other
- * window-replacing view; no shell gutter may sit between frame and column. */
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <IntakeWorkspace
               workflowLabel={workflowLabelOf(activeWorkflowId)}
@@ -99,8 +95,6 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
               supportsDryRun={
                 supportsDryRun
               }
-              /** Always a real id, NARROWED rather than defaulted.
- * `activeTakeover` selects this arm off `route.intake` itself */
               sessionId={route.intake}
               onClose={() => closeTakeoverTo(
                 RUN_START_DOOR_ID,
