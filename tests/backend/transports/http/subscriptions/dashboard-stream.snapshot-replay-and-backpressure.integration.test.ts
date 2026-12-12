@@ -234,7 +234,7 @@ describe("dashboard stream hub", () => {
     assert.deepEqual(atHead.initial.map(({ type }) => type), ["hello", "health", "change"], "at head: only the connection's own cursor-only handoff");
     atHead.close();
 
-    taskEventsOf(w, 1, "searching"); // count-neutral -> retained change
+    taskEventsOf(w, 1, "searching");
     const resumed = await hub.connect({
       day: DAY,
       lastEventId: cursorAt,
@@ -581,7 +581,7 @@ describe("dashboard stream hub", () => {
     const sameDayA = await hub.connect({ day: DAY });
     const sameDayB = await hub.connect({ day: DAY });
     builds.length = 0;
-    queuedEventOf(w, { seed: 2 }); // count-bearing → snapshot for every subscriber
+    queuedEventOf(w, { seed: 2 });
     assert.deepEqual(builds, [DAY]);
     const [a, b] = await Promise.all([drain(sameDayA), drain(sameDayB)]);
     assert.equal(a[0]?.type, "snapshot");
