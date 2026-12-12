@@ -4,7 +4,8 @@ import { createOperatorProjection } from "../../../../../src/backend/app/composi
 import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
-import { bindRunDetailReadLane, readCommittedRunNotes, readRunPanel, readRunSectionBody } from "../../../../../src/backend/runs/queries/run-detail.js";
+import { bindRunDetailReadLane } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { readCommittedRunNotes, readRunPanel, readRunSectionBody } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { createWorkerLogChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
@@ -50,7 +51,6 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       operatorName: () => "Fixture Operator" });
     bindRunDetailReadLane(detail, lanes, runDetailLane, logs.waitForPending);
     await Promise.all([logs.ready, lanes.ready]);
-    // A cold first read can pass the stream's read deadline on a loaded runner and be retried; warm the lane before the counted read.
     await readRunPanel(detail, runId, new AbortController().signal);
 
     let drop = false, dropped = 0, panelReads = 0;
@@ -75,7 +75,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         const request = new Request(url, init);
         const path = new URL(request.url);
         if (path.pathname === `/api/v1/runs/${runId}/logs`) {
-          return new Response(await readRunSectionBody(detail, runId, "logs", undefined, request.signal),
+          return new Response(await readRunSectionBody(detail, runId, "logs", { signal: request.signal }),
             { headers: { "content-type": "application/json" } });
         }
         assert.equal(path.pathname, "/events/v1");

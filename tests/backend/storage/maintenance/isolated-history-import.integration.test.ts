@@ -652,7 +652,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
     publishQueued() { throw new Error("unexpected-archive-queue-publication"); } });
   const importedRoot = history.authority.runs.get(parentRun.envelope.runId);
   assert.ok(importedRoot);
-  expect(history.withAuthorityReadSnapshot(() => readQueueRecordMembers(history.authority, reader, importedRoot,
+  expect(history.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: history.authority, reader }, importedRoot,
     history.authority.runs.listChildren(importedRoot.envelope.runId), source.resolve))).toBeDefined();
   expect(copy.database.authority.runs.listNonTerminal()).toEqual([]);
   copy.closeDatabase();

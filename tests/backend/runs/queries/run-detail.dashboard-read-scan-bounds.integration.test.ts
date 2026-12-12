@@ -8,7 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { deterministicUuid } from "../../../../src/backend/runs/lifecycle/support.js";
-import { buildRunSection, createRunNoteScanCache, type RunDetailQueryDeps, type RunNoteScanEntry } from "../../../../src/backend/runs/queries/run-detail.js";
+import { createRunNoteScanCache } from "../../../../src/backend/runs/queries/run-logs.js";
+import { buildRunSection, type RunDetailQueryDeps, type RunNoteScanEntry } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 
@@ -27,7 +28,6 @@ afterEach(async () => {
   for (const w of worlds.splice(0)) await w.dispose();
 });
 
-/** A settled `done` run, fold and authority agreeing, as the projector sees one. */
 
 
 describe("a logs GET opens only its run partitions", () => {
@@ -35,7 +35,6 @@ describe("a logs GET opens only its run partitions", () => {
 
 
 
-  /** `count` note lines for a run, written by the REAL writer at the clock's day. */
   function emitNotes(w: DashboardWorld, seed: number, count: number, from = 0): void {
     const notes = createNoteTimelineWriter({ repository: w.database.authority.timelineEvents, clock: w.clock, pid: 4242 });
     for (let index = 0; index < count; index += 1) {
@@ -62,8 +61,6 @@ describe("a logs GET opens only its run partitions", () => {
     const w = await world();
     terminalDone(w, 1);
     emitNotes(w, 1, 3);
-    // A whole-corpus reader would hand these bytes to `NoteWireSchema.parse`
-    // and throw; serving the page is the observation that it never opened them.
     poison(w, "2026-06-01");
     poison(w, "2026-12-31");
     const section = buildRunSection(depsOf(w), uuidOf(1), "logs");
@@ -90,8 +87,6 @@ describe("a logs GET opens only its run partitions", () => {
     terminalDone(w, 1);
     emitNotes(w, 1, 2);
     poison(w, "2026-08-03");
-    // A bare SyntaxError/ZodError names no byte on disk, so the operator whose
-    // logs tab just answered 500 has nothing to grep for.
     assert.throws(
       () => buildRunSection(depsOf(w), uuidOf(1), "logs"),
       /timeline-record-invalid/u,
@@ -102,8 +97,6 @@ describe("a logs GET opens only its run partitions", () => {
     const w = await world();
     terminalDone(w, 1);
     emitNotes(w, 1, 1);
-    // The midnight the margin exists for: an append-at-now partition rolls over
-    // between the terminal transition and the worker's last note.
     w.clock.setWall(new Date(AT.getTime() + DAY_MS));
     emitNotes(w, 1, 1, 1);
     const section = buildRunSection(depsOf(w), uuidOf(1), "logs");
@@ -444,8 +437,6 @@ describe("a logs GET opens only its run partitions", () => {
 describe("native logs snapshot scans a run once", () => {
 
   it("serves one run from one scan and a second run from its own", () => {
-    // The cache OBJECT's keying, which is the half `buildRunSection` cannot
-    // show: a per-run map, not a per-call one.
     const inner = createRunNoteScanCache();
     let scans = 0;
     const counting = (): readonly RunNoteScanEntry[] => {

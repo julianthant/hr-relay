@@ -43,7 +43,7 @@ function queueMemberStatuses(f: Fixture) {
   const rows = database.withAuthorityReadSnapshot(() => {
     const parent = database.authority.runs.get(runId);
     assert.ok(parent);
-    return readQueueRecordMembers(database.authority, canonical.lifecycle, parent, database.authority.runs.listChildren(runId), resolve);
+    return readQueueRecordMembers({ repositories: database.authority, reader: canonical.lifecycle }, parent, database.authority.runs.listChildren(runId), resolve);
   });
   assert.ok(rows);
   return rows.members.map(({ kind, status, statusLabel }) => [kind, status, statusLabel]);
