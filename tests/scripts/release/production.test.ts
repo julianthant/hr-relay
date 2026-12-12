@@ -1,0 +1,280 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { githubRelease, remote, repository } from "../../../scripts/release/github.js";
+import { productionRelease } from "../../../scripts/release/production.js";
+import { ProductionSmokeError } from "../../../scripts/release/production-smoke.js";
+import { runRelease } from "../../../scripts/release/release.js";
+
+vi.mock("playwright", () => ({ chromium: { launch: vi.fn() } }));
+vi.mock("node:child_process", async importOriginal => ({
+  ...await importOriginal<typeof import("node:child_process")>(),
+  execFileSync: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn(),
+}));
+vi.mock("node:os", async importOriginal => ({
+  ...await importOriginal<typeof import("node:os")>(), homedir: vi.fn(),
+}));
+vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(),
+  acquireRuntimeLifetimeLock: vi.fn(),
+}));
+
+const target = { tag: "v2026.11.30", commit: "a".repeat(40) };
+const privateDiagnostic = "private\ndiagnostic";
+const temporaries: string[] = [];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  for (const home of temporaries.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+function installCheckout(checkout: string, output: string, status: number) {
+  const bin = join(checkout, "node_modules", ".bin");
+  mkdirSync(bin, { recursive: true });
+  const tsx = join(bin, "tsx");
+  writeFileSync(tsx, `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "${join(checkout, "invocation")}"\nprintf '${output.replaceAll("\n", "\\n")}'\nexit ${String(status)}\n`);
+  chmodSync(tsx, 0o755);
+}
+
+function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false, failedBuilds = [] }: {
+  postSmokeLookup?: () => Promise<void>;
+  checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["deployAndRestartDashboard"]>[2];
+  competingListener?: boolean;
+  failedBuilds?: readonly ("attempted" | "previous")[];
+} = {}) {
+  const home = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-smoke-test-"));
+  temporaries.push(home);
+  const checkout = join(home, "Projects", "hr-relay");
+  if (postSmokeLookup === undefined) installCheckout(checkout, "failed: sign-in route\n", 1);
+  else installCheckout(checkout, "passed\n", 0);
+  const before = { tag: `${target.tag}.2`, commit: "b".repeat(40) };
+  const attempted = { tag: `${target.tag}.10`, commit: target.commit };
+  const draft = { tag: `${target.tag}.9`, commit: "c".repeat(40) };
+  const later = { tag: `${target.tag}.11`, commit: "f".repeat(40) };
+  const other = { tag: target.tag, commit: "d".repeat(40) };
+  const commits = new Map([attempted, draft, later, ...(previous ? [other, before] : [])].map(({ tag, commit }) => [`refs/tags/${tag}`, commit]));
+  const tags = [...commits].map(([ref, commit]) => `${commit}\t${ref}`).join("\n");
+  const releases = [`${attempted.tag}\tfalse`, `${draft.tag}\ttrue`, `${later.tag}\tfalse`,
+    ...(previous ? [`${other.tag}\tfalse`, `${before.tag}\tfalse`] : [])].join("\n");
+  const report = vi.fn<(message: string) => void>();
+  const operations: string[] = [];
+  const child = Object.assign(new EventEmitter(), { pid: 4321, exitCode: null, signalCode: null, unref: vi.fn() });
+  let running = false;
+  let head: string | undefined;
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "signed-out" })));
+  vi.mocked(homedir).mockReturnValue(home);
+  vi.mocked(acquireRuntimeLifetimeLock).mockImplementation(async () => {
+    const actual = await vi.importActual<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(
+      "../../../src/backend/storage/admission/lifetime-lock.js",
+    );
+    const lock = await actual.acquireRuntimeLifetimeLock(0);
+    const close = lock.close.bind(lock);
+    vi.spyOn(lock, "close").mockImplementation(async () => {
+      await close();
+      operations.push("unlock");
+    });
+    operations.push("lock");
+    return lock;
+  });
+  vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    expect(pid).toBe(-child.pid);
+    if (!running) throw Object.assign(new Error("Exited"), { code: "ESRCH" });
+    expect(signal).toBe("SIGTERM");
+    running = false;
+    operations.push("stop dashboard");
+    return true;
+  });
+  vi.mocked(spawn).mockImplementation((program, args) => {
+    expect([program, ...(args ?? [])]).toEqual([process.execPath, join(checkout, "scripts", "dev", "relay-start.ts"), "serve"]);
+    operations.push("start dashboard");
+    running = true;
+    return child as unknown as ReturnType<typeof spawn>;
+  });
+  vi.mocked(spawnSync).mockImplementation(() => {
+    const competingPid = competingListener && operations.includes("stop dashboard") ? "4322" : "";
+    const stdout = running ? String(child.pid) : competingPid;
+    return { status: stdout === "" ? 1 : 0, stdout, stderr: "" } as ReturnType<typeof spawnSync>;
+  });
+  const git = (program: string, args: readonly string[], command: string) => {
+    if (command === `-C ${checkout} rev-parse --show-toplevel`) return checkout;
+    if (command.endsWith("remote get-url origin")) return remote;
+    if (command.endsWith("status --porcelain --untracked-files=all")) return "";
+    if (command.endsWith("rev-parse --abbrev-ref HEAD")) return "HEAD";
+    if (command.endsWith("rev-parse HEAD")) return head ?? "";
+    if (args[2] === "fetch") return "";
+    if (args[2] === "switch" && args[3] === "--detach") {
+      head = commits.get(args[4]);
+      return "";
+    }
+    if (args[2] === "rev-parse") return commits.get(args[3].replace(/\^\{commit\}$/u, "")) ?? "";
+    throw new Error(`Unexpected command: ${program} ${command}`);
+  };
+  vi.mocked(execFileSync).mockImplementation((program, args = []) => {
+    const command = args.join(" ");
+    if (program === "lsof") return `n${checkout}`;
+    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
+    operations.push(`${program} ${command}`.replace(` -C ${checkout}`, ""));
+    if (program === "npm") {
+      if (command === "run web:build") {
+        if (head === attempted.commit && failedBuilds.includes("attempted")) throw new Error("New dashboard build failed.");
+        if (head === before.commit && failedBuilds.includes("previous")) throw new Error("Previous dashboard build failed.");
+      }
+      return "";
+    }
+    return git(program, args, command);
+  });
+  const api = `repos/${repository}`;
+  const run = (program: string, args: string[]) => {
+    operations.push(`${program} ${args.join(" ")}`);
+    if (program === "git" && args[0] === "ls-remote") return tags;
+    if (program === "gh") {
+      const staging = "e".repeat(40);
+      if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
+      if (args[0] === "api" && args[1] === `${api}/pulls/42`) return JSON.stringify({
+        head: { ref: "staging", sha: staging, repo: { full_name: repository } },
+        base: { ref: "main", sha: attempted.commit, repo: { full_name: repository } },
+        state: "closed", draft: false, merged: true, merge_commit_sha: attempted.commit, mergeable_state: "clean",
+      });
+      if (args[1] === `${api}/branches/main`) return JSON.stringify({ commit: { sha: attempted.commit } });
+      if (args[1] === `${api}/commits/${attempted.commit}`) return JSON.stringify({ parents: [{ sha: before.commit }, { sha: staging }] });
+      if (args[1] === `${api}/releases`) return releases;
+      if (args[1] === `${api}/compare/staging...${attempted.commit}`) return JSON.stringify({ ahead_by: 0 });
+    }
+    throw new Error(`Unexpected command: ${program} ${args.join(" ")}`);
+  };
+  const github = githubRelease("42", run, report);
+  const production = productionRelease(report);
+  return {
+    attempted, before, operations, report, checkout,
+    release: async () => {
+      try {
+        await runRelease(false, {
+          printPlan: () => {},
+          verifyPromotion: () => github.verifyPromotion(),
+          stopIdleDashboard: () => production.stopIdleDashboard(),
+          publish: () => github.publish(),
+          syncStaging: () => github.syncStaging(),
+          deployAndRestartDashboard: () => production.deployAndRestartDashboard(github.target(), postSmokeLookup, checkLookupSubject),
+        });
+      } finally {
+        await production.close();
+      }
+    },
+  };
+}
+
+describe("failed production release", () => {
+  it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
+    const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
+
+    await expect(release()).rejects.toThrow(/^New dashboard build failed\.$/u);
+
+    expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
+    expect(operations.indexOf("lock")).toBeLessThan(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`));
+    expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
+      `git switch --detach refs/tags/${attempted.tag}`, "npm ci", "npm run web:build",
+      "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
+      `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
+      `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
+    ]);
+    expect(operations).not.toContain("start dashboard");
+    expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
+  });
+
+  it("reports unconfirmed rollback if rebuilding the previous tag also fails", async () => {
+    const { before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted", "previous"] });
+
+    await expect(release()).rejects.toThrow("New dashboard build failed. Local rollback could not be confirmed.");
+
+    expect(operations.slice(-4)).toEqual([`git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "unlock"]);
+    expect(operations).not.toContain("start dashboard");
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining("The dashboard is stopped."));
+  });
+
+  it("checks the fixed subject under the release lock before spawning the dashboard", async () => {
+    const lookup = vi.fn(async () => {});
+    const checked = vi.fn();
+    const { before, checkout, operations, release, report } = failedRelease(true, {
+      postSmokeLookup: lookup,
+      checkLookupSubject: async (lock, root) => {
+        lock.assertHeld();
+        checked(root);
+        return { exitCode: 1, output: privateDiagnostic };
+      },
+    });
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at Person Lookup test-data check.");
+    expect(checked).toHaveBeenCalledExactlyOnceWith(checkout);
+    expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
+    expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
+    expect(operations).not.toContain("start dashboard");
+    expect(lookup).not.toHaveBeenCalled();
+    expect(report.mock.calls.flat().join("\n")).not.toContain(privateDiagnostic);
+  });
+
+  it("stops the dashboard and rebuilds the previous published tag under stopped custody", async () => {
+    const { attempted, before, operations, release, report } = failedRelease(true);
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
+
+    expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
+      `git switch --detach refs/tags/${attempted.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
+      "start dashboard", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
+      `git rev-parse refs/tags/${attempted.tag}^{commit}`, "stop dashboard", "lock",
+      "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
+      `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
+      `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
+    ]);
+    expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
+    expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
+  });
+
+  it("leaves the dashboard stopped when there is no previous published tag", async () => {
+    const { attempted, operations, release, report } = failedRelease(false);
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
+
+    expect(operations.filter(command => command.startsWith("git switch"))).toEqual([`git switch --detach refs/tags/${attempted.tag}`]);
+    expect(operations.slice(-3)).toEqual(["stop dashboard", "lock", "unlock"]);
+    expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
+    expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. No previous release tag was found. The dashboard is stopped.`);
+  });
+
+  it("reports unconfirmed rollback if a competing listener remains on the first release", async () => {
+    const { attempted, operations, release, report } = failedRelease(false, { competingListener: true });
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route. Local rollback could not be confirmed.");
+
+    expect(operations.filter(command => command.startsWith("git switch"))).toEqual([`git switch --detach refs/tags/${attempted.tag}`]);
+    expect(operations.slice(-3)).toEqual(["stop dashboard", "lock", "unlock"]);
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining("The dashboard is stopped."));
+  });
+
+  it("uses the same rollback when the lookup fails after smoke passes", async () => {
+    const lookup = vi.fn(async () => { throw new Error(privateDiagnostic); });
+    const { before, operations, release, report } = failedRelease(true, { postSmokeLookup: lookup });
+
+    await expect(release()).rejects.toThrow(/^Production release lookup failed\.$/u);
+
+    const smoke = report.mock.calls.findIndex(([message]) => message.startsWith("Production dashboard smoke passed"));
+    expect(smoke).toBeGreaterThanOrEqual(0);
+    expect(report.mock.invocationCallOrder[smoke]).toBeLessThan(lookup.mock.invocationCallOrder[0]);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(operations.filter(command => command.endsWith(" dashboard"))).toEqual(["start dashboard", "stop dashboard"]);
+    expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
+    expect(report).not.toHaveBeenCalledWith("The production dashboard is ready for sign-in.");
+  });
+
+  it("keeps the safe lookup check name when rolling back", async () => {
+    const lookup = async () => { throw new ProductionSmokeError("Person Lookup write safety"); };
+    const { before, operations, release } = failedRelease(true, { postSmokeLookup: lookup });
+    await expect(release()).rejects.toThrow(/^Production dashboard smoke failed at Person Lookup write safety\.$/u);
+    expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
+  });
+});

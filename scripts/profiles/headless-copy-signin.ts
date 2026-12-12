@@ -77,28 +77,9 @@ export interface HeadlessCopySession extends CopyProfile {
   readonly signal: AbortSignal;
 }
 
-export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: {
-  readonly signal?: AbortSignal;
-  readonly beforeStart?: (profile: CopyProfile) => void;
-  readonly expectedSha?: string;
-  readonly backendPreload?: URL;
-} = {}): Promise<T> {
-  options.signal?.throwIfAborted();
-  const workspace = applicationDataWorkspace(undefined, profile);
-  const selected = await enrolledProfile(workspace, options.beforeStart);
-  const checkout = developmentCopyCheckout();
-  const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
-  const requireHead = (expected: string) => {
-    if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
-      throw new CopySigninError("copy-signin-headless-sha-changed");
-    }
-  };
-  requireHead(options.expectedSha ?? head);
-  const backendEntry = join(checkout, "scripts", "profiles", "copy-signin.ts");
-  const viteEntry = join(checkout, "node_modules", "vite", "bin", "vite.js");
-  if (realpathSync(backendEntry) !== backendEntry || realpathSync(viteEntry) !== viteEntry) throw new CopySigninError("copy-signin-headless-worktree-refused");
+function dashboardProcesses(checkout: string, parent?: AbortSignal) {
   const stop = new AbortController();
-  const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
+  const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
@@ -120,25 +101,102 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     children.push({ process: child, closed });
     return { child, closed };
   }
+  return { signal, stop, halt, launch, stopped, children, nonce };
+}
+
+type Processes = ReturnType<typeof dashboardProcesses>;
+
+async function startDashboard(processes: Processes, backendEntry: string, viteEntry: string, backendPreload?: URL) {
+  const { signal, launch, stop, stopped, nonce } = processes;
+  signal.throwIfAborted();
+  const preload = backendPreload === undefined ? [] : ["--import", backendPreload.href];
+  const backend = launch(["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
+  const ready = Promise.withResolvers<void>();
+  backend.child.on("message", (message: unknown) => {
+    if (message === null || typeof message !== "object" || !("type" in message)) return;
+    if (message.type === "hrauto-dashboard-ready") ready.resolve();
+    if (message.type === "relay-copy-signin-phone") stop.abort(new CopySigninError("copy-signin-headless-enrollment-required"));
+  });
+  await Promise.race([ready.promise, backend.closed.then(() => { signal.throwIfAborted(); throw stopped(); })]);
+  signal.throwIfAborted();
+  launch([viteEntry, "--config", "vite.dashboard.config.ts"]);
+  await waitForFrontend(ports.frontendPort, nonce, signal);
+}
+
+async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, signal: AbortSignal) {
+  await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort("blockedbyclient"));
+  await context.routeWebSocket(/.*/u, socket => {
+    if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
+    else void socket.close({ code: 1008 });
+  });
+  const page = context.pages()[0] ?? await context.newPage();
+  await page.goto(`${origin}${stateRoute}`);
+  if (new URL(page.url()).origin !== origin) throw new CopySigninError("copy-signin-headless-dashboard-refused");
+  let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
+  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+    const url = new URL(input);
+    if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-headless-dashboard-refused");
+    const headers = new Headers(init?.headers);
+    if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
+    const response = await fetch(url, { ...init, headers, redirect: "error", signal });
+    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
+    return response;
+  } });
+  const refuseEnrollment = () => { throw new CopySigninError("copy-signin-headless-enrollment-required"); };
+  const check = (state: PublicProfileState) => {
+    if (state.state === "onboarding" || state.state === "signed-out" && state.signUpRequired === true) return refuseEnrollment();
+    if (state.state === "active" && (state.profileId !== selected.profileId || state.duoState !== "ready")) {
+      throw new CopySigninError("copy-signin-headless-profile-changed");
+    }
+    return state;
+  };
+  await driveCopySignin(profile, {
+    async readProfileSession() { return check(await dashboard.readProfileSession()); },
+    async resumeProfile() { return check(await dashboard.resumeProfile()); },
+    async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
+    signUpProfile: refuseEnrollment, openProfileOnboardingPortal: refuseEnrollment, completeProfileOnboarding: refuseEnrollment,
+  }, operatorCredentials);
+  await page.evaluate(({ origin, key, value }) => {
+    if (location.origin !== origin) throw new Error("copy-signin-headless-dashboard-refused");
+    localStorage.setItem(key, value);
+  }, { origin, key: resumeKey, value: z.string().min(1).parse(proof) });
+  return page;
+}
+
+function checkedCheckout(expectedSha?: string) {
+  const checkout = developmentCopyCheckout();
+  const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
+  const requireHead = (expected: string) => {
+    if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
+      throw new CopySigninError("copy-signin-headless-sha-changed");
+    }
+  };
+  requireHead(expectedSha ?? head);
+  const backendEntry = join(checkout, "scripts", "profiles", "copy-signin.ts");
+  const viteEntry = join(checkout, "node_modules", "vite", "bin", "vite.js");
+  if (realpathSync(backendEntry) !== backendEntry || realpathSync(viteEntry) !== viteEntry) throw new CopySigninError("copy-signin-headless-worktree-refused");
+  return { checkout, backendEntry, viteEntry, requireHead, head };
+}
+
+export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: {
+  readonly signal?: AbortSignal;
+  readonly beforeStart?: (profile: CopyProfile) => void;
+  readonly expectedSha?: string;
+  readonly backendPreload?: URL;
+} = {}): Promise<T> {
+  options.signal?.throwIfAborted();
+  const workspace = applicationDataWorkspace(undefined, profile);
+  const selected = await enrolledProfile(workspace, options.beforeStart);
+  const { checkout, backendEntry, viteEntry, requireHead, head } = checkedCheckout(options.expectedSha);
+  const processes = dashboardProcesses(checkout, options.signal);
+  const { signal, halt, stop, children, stopped } = processes;
   signal.addEventListener("abort", halt, { once: true });
   let browser: OwnedBrowserProcess | undefined;
   let context: BrowserContext | undefined;
   let result: T;
   let dashboardClosed: boolean;
   try {
-    signal.throwIfAborted();
-    const preload = options.backendPreload === undefined ? [] : ["--import", options.backendPreload.href];
-    const backend = launch(["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
-    const ready = Promise.withResolvers<void>();
-    backend.child.on("message", (message: unknown) => {
-      if (message === null || typeof message !== "object" || !("type" in message)) return;
-      if (message.type === "hrauto-dashboard-ready") ready.resolve();
-      if (message.type === "relay-copy-signin-phone") stop.abort(new CopySigninError("copy-signin-headless-enrollment-required"));
-    });
-    await Promise.race([ready.promise, backend.closed.then(() => { signal.throwIfAborted(); throw stopped(); })]);
-    signal.throwIfAborted();
-    launch([viteEntry, "--config", "vite.dashboard.config.ts"]);
-    await waitForFrontend(ports.frontendPort, nonce, signal);
+    await startDashboard(processes, backendEntry, viteEntry, options.backendPreload);
     requireHead(head);
     const origin = `http://127.0.0.1:${String(ports.frontendPort)}`;
     const browserDirectory = join(workspace, "copy-signin-browser");
@@ -151,42 +209,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     });
     context.once("close", () => { stop.abort(new CopySigninError("copy-signin-headless-browser-stopped")); });
     signal.throwIfAborted();
-    await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort("blockedbyclient"));
-    await context.routeWebSocket(/.*/u, socket => {
-      if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
-      else void socket.close({ code: 1008 });
-    });
-    const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(`${origin}${stateRoute}`);
-    if (new URL(page.url()).origin !== origin) throw new CopySigninError("copy-signin-headless-dashboard-refused");
-    let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
-    const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
-      const url = new URL(input);
-      if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-headless-dashboard-refused");
-      const headers = new Headers(init?.headers);
-      if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
-      const response = await fetch(url, { ...init, headers, redirect: "error", signal });
-      if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-      return response;
-    } });
-    const refuseEnrollment = () => { throw new CopySigninError("copy-signin-headless-enrollment-required"); };
-    const check = (state: PublicProfileState) => {
-      if (state.state === "onboarding" || state.state === "signed-out" && state.signUpRequired === true) return refuseEnrollment();
-      if (state.state === "active" && (state.profileId !== selected.profileId || state.duoState !== "ready")) {
-        throw new CopySigninError("copy-signin-headless-profile-changed");
-      }
-      return state;
-    };
-    await driveCopySignin(profile, {
-      async readProfileSession() { return check(await dashboard.readProfileSession()); },
-      async resumeProfile() { return check(await dashboard.resumeProfile()); },
-      async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
-      signUpProfile: refuseEnrollment, openProfileOnboardingPortal: refuseEnrollment, completeProfileOnboarding: refuseEnrollment,
-    }, operatorCredentials);
-    await page.evaluate(({ origin, key, value }) => {
-      if (location.origin !== origin) throw new Error("copy-signin-headless-dashboard-refused");
-      localStorage.setItem(key, value);
-    }, { origin, key: resumeKey, value: z.string().min(1).parse(proof) });
+    const page = await signInPage(context, origin, selected, signal);
     signal.throwIfAborted();
     result = await use({ context, page, origin, signal, ...selected });
     signal.throwIfAborted();

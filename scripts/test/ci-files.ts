@@ -140,7 +140,8 @@ export function balance(files: readonly string[], jobs: number, weight: (file: s
   return bins.map(bin => bin.files.sort());
 }
 
-export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner, job: number, jobs: number, durations: CiDurations): string[] {
+export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner,
+  ...[job, jobs, durations]: [job: number, jobs: number, durations: CiDurations]): string[] {
   if (!Number.isSafeInteger(job) || !Number.isSafeInteger(jobs) || job < 1 || job > jobs) {
     throw new Error(`Invalid CI slice: ${job}/${jobs}`);
   }
