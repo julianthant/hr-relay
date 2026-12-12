@@ -5,8 +5,11 @@ import { createModelReplica } from "../../../../../src/backend/storage/sqlite/re
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 
-function world() {
-  const root = runRecordOf({ seed: 41 });
+function world(archive = false) {
+  const at = "2026-12-07T10:13:37.000Z";
+  const active = { claimGeneration: 1, lifecycle: { state: "running", workerId: "person-lookup-worker-1", claimedAt: at, heartbeatAt: at } };
+  const root = archive ? runRecordOf({ seed: 41, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: at } })
+    : runRecordOf({ seed: 41, ...active });
   const child = runRecordOf({ seed: 42, parentSeed: 41, workflow: "ocr" });
   const page = runRecordOf({ seed: 43, parentSeed: 42, workflow: "ocr-page" });
   const rows = [root, child, page];
@@ -29,8 +32,13 @@ function world() {
       gateResults: { listByRun: () => [...gates] }, runCheckpoints: { listByItem: () => [...checkpoints] },
     },
   } as unknown as AuthorityDatabase;
+  let historyReads = 0;
+  const native = archive ? Object.assign({}, database, { authority: { ...database.authority,
+    runs: { ...database.authority.runs, get: (id: string) => id === root.envelope.runId ? undefined : database.authority.runs.get(id) } } }) : database;
+  const history = archive ? Object.assign({}, database, { authority: { ...database.authority,
+    runs: { ...database.authority.runs, get: (id: string) => { historyReads++; return database.authority.runs.get(id); } } } }) : database;
   const host = createReadModel(message => replica.request(message));
-  const replica = createModelReplica({ database, history: database, emit: host.publish, runView: {
+  const replica = createModelReplica({ database: native, history, emit: host.publish, runView: {
     highWaterMark: () => through,
     render: ({ entity, entities }) => ({
       gates: entity?.gates, checkpoints: entity?.checkpoints, through,
@@ -45,7 +53,7 @@ function world() {
     entries.push({ table, keys, seq: entries.length + 1, rowKey: ["fixture"], op: "update" });
     settle();
   }
-  return { model: host.readModel, settle, commit, root, rows, gates, checkpoints, advance: () => { through++; } };
+  return { active, historyReads: () => historyReads, model: host.readModel, settle, commit, root, rows, gates, checkpoints, advance: () => { through++; } };
 }
 
 it.each(["run-detail", "run-panel"] as const)("refreshes the open %s for each dependency at the committed sequence", async surface => {
@@ -63,7 +71,7 @@ it.each(["run-detail", "run-panel"] as const)("refreshes the open %s for each de
   check(0, { versions: [1, 1, 1], gates: [], checkpoints: [], through: 0 });
   for (const [index, row] of f.rows.entries()) {
     f.rows[index] = runRecordOf({ seed: 41 + index, version: 2, workflow: row.envelope.workflow,
-      ...(index === 0 ? {} : { parentSeed: 40 + index }) });
+      ...(index === 0 ? f.active : { parentSeed: 40 + index }) });
     f.commit("runs", [`run:${row.envelope.runId}`]);
     check(index + 1, { versions: [2, index >= 1 ? 2 : 1, index >= 2 ? 2 : 1] });
   }
@@ -73,9 +81,11 @@ it.each(["run-detail", "run-panel"] as const)("refreshes the open %s for each de
   f.checkpoints.push("saved");
   f.commit("run_checkpoints", [`item:${JSON.stringify([workflow, itemId])}`]);
   check(5, { checkpoints: ["saved"] });
+  f.commit("run_evidence", [`run:${runId}`]);
+  check(6, { through: 0 });
   f.advance();
   f.settle();
-  check(5, { through: 1 });
+  check(6, { through: 1 });
 });
 
 it("rejects a run open at the caller deadline while rebuilding", async () => {
@@ -86,4 +96,30 @@ it("rejects a run open at the caller deadline while rebuilding", async () => {
   controller.abort();
   await expect(pending).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
   expect(model.body(key)).toBeUndefined();
+});
+
+
+it("loads history on first open, reuses it warm and refreshes its item and child dependencies", async () => {
+  const f = world(true);
+  const { runId, workflow, itemId } = f.root.envelope;
+  const key = `run-detail:${runId}` as const;
+  f.settle();
+  expect(f.historyReads()).toBe(0);
+  const open = () => {
+    const pending = f.model.open(key, new AbortController().signal);
+    f.settle();
+    return pending;
+  };
+  const first = await open();
+  expect(await open()).toBe(first);
+  expect(f.historyReads()).toBe(1);
+  f.checkpoints.push("latest");
+  f.commit("run_checkpoints", [`item:${JSON.stringify([workflow, itemId])}`]);
+  expect(f.model.body(key)?.seq).toBe(1);
+  expect(JSON.parse(f.model.body(key)?.body ?? "null")).toMatchObject({ checkpoints: ["latest"] });
+  const child = runRecordOf({ seed: 42, parentSeed: 41, workflow: "ocr", version: 3 });
+  f.rows[1] = child;
+  f.commit("runs", [`run:${child.envelope.runId}`]);
+  expect(f.model.body(key)?.seq).toBe(2);
+  expect(JSON.parse(f.model.body(key)?.body ?? "null")).toMatchObject({ versions: [null, 3, 1] });
 });

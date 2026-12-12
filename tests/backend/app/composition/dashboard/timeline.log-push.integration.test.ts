@@ -50,7 +50,6 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       operatorName: () => "Fixture Operator" });
     bindRunDetailReadLane(detail, lanes, runDetailLane, logs.waitForPending);
     await Promise.all([logs.ready, lanes.ready]);
-    // A cold first read can pass the stream's read deadline on a loaded runner and be retried; warm the lane before the counted read.
     await readRunPanel(detail, runId, new AbortController().signal);
 
     let drop = false, dropped = 0, panelReads = 0;
