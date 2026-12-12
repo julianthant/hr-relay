@@ -177,14 +177,20 @@ async function checkDraft(branch: string | undefined): Promise<void> {
   }
   const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
   const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
-  const merge = sparse && shallow;
-  if (shallow && !sparse && branch && gitText(["branch", "--show-current"]) !== branch) return;
-  const base = merge ? gitText(["rev-parse", "--verify", "HEAD^1"]) : gitText(["merge-base", "origin/development", "HEAD"]);
+  const current = gitText(["branch", "--show-current"]);
+  const merge = sparse && !current;
+  if (!merge && shallow && branch && current !== branch) {
+    reject(report(branch, "cannot verify topic history in this shallow checkout"));
+  }
+  const development = merge ? gitText(["rev-parse", "--verify", "HEAD^1"]) : "origin/development";
+  const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";
+  if (merge && shallow) gitText(["fetch", "--no-tags", "--unshallow", "origin", development, head]);
+  const base = gitText(["merge-base", development, head]);
   if (merge && !existsSync("node_modules/typescript")) {
     execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
   }
   const { draftProblems } = await import("./names-check-obligations.ts");
-  const problems = draftProblems(args => execFileSync("git", args, { maxBuffer: 128 * 1024 * 1024 }), base, draft);
+  const problems = draftProblems(args => execFileSync("git", args, { maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
   if (problems.length) reject(problems.join("\n"));
 }
 

@@ -488,8 +488,14 @@ Obligation: src/example.ts:4 | Save before loading the module. | tests/example.t
 
 The architecture check looks for changed enforcement. The Task metadata check also verifies
 the exact citation. Run `npm run names:check -- --closing-line < pr-body.md` with a draft
-that includes the closing line. The check compares words in the requirement with the code
-and test title. Reviewers still verify that the assertion or rule enforces the behavior.
+that includes the closing line. Both checks compare the topic head with its development
+merge base. In a shallow PR merge checkout the command fetches the parents’ history first.
+
+The check matches words in the enforcement itself. Test titles, disabled tests and disabled
+suites cannot supply proof. Use an assertion that exercises the condition or checks the
+required sequence. For example, check the binding phase for a module initialization rule.
+Descriptive table legends can use “before” without requiring enforcement. Reviewers still
+verify that the assertion or rule enforces the behavior.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title

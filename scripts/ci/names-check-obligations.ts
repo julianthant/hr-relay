@@ -58,6 +58,12 @@ interface Obligation {
 
 const requirement = /\b(?:must|before|only|never|requires?|cannot|order(?:ing)?|at module initiali[sz]ation)\b/iu;
 
+function statesRequirement(text: string): boolean {
+  if (!requirement.test(text)) return false;
+  if (/\b(?:must|never|requires?|cannot|at module initiali[sz]ation)\b/iu.test(text)) return true;
+  return !/^(?:columns?|rows?|fields?|labels?|legend|key|example|table)\b[^:]*:\s+(?:the|a|an)\b/iu.test(text);
+}
+
 function commentBlocks(source: ts.SourceFile, comments: readonly Comment[]): Comment[] {
   const blocks: Comment[] = [];
   for (const comment of comments) {
@@ -84,7 +90,7 @@ export function deletedObligations(
   const retained = sentences(after, current).map(comment => comment.text);
   const deleted: Obligation[] = [];
   for (const { start, text } of sentences(before, original)) {
-    if (!requirement.test(text)) continue;
+    if (!statesRequirement(text)) continue;
     const index = retained.indexOf(text);
     if (index >= 0) {
       retained.splice(index, 1);
@@ -99,10 +105,9 @@ export function deletedObligations(
 interface Proof {
   location: string;
   code: string;
-  title: string;
 }
 
-function proofCode(node: ts.Node, source: ts.SourceFile, title: string): string | undefined {
+function proofCode(node: ts.Node, source: ts.SourceFile, inTest: boolean): string | undefined {
   if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
     if (ts.isInterfaceDeclaration(node) && !node.members.length) return;
     if (ts.isTypeAliasDeclaration(node) && /^(?:unknown|any|\{\s*\})$/u.test(node.type.getText(source))) return;
@@ -110,28 +115,33 @@ function proofCode(node: ts.Node, source: ts.SourceFile, title: string): string 
   }
   if (!ts.isCallExpression(node)) return;
   const callee = node.expression.getText(source);
-  if (title && /\.test\.tsx?$/u.test(source.fileName) && /^(?:expect\s*\([\s\S]+\)\.[\w.]+|assert(?:\.\w+)?)$/u.test(callee)) {
+  if (inTest && /\.test\.tsx?$/u.test(source.fileName) && /^(?:expect\s*\([\s\S]+\)\.[\w.]+|assert(?:\.\w+)?)$/u.test(callee)) {
     return node.getText(source);
   }
   if (/lint/u.test(source.fileName) && callee.endsWith(".report") && node.arguments.length) return node.getText(source);
 }
 
+function disabled(callee: string): boolean {
+  return /^(?:it|test|describe|suite)\b/u.test(callee)
+    && /\.\s*(?:skip|todo|fails)\b|\.\s*skipIf\s*\((?!\s*false\s*\))|\.\s*runIf\s*\((?!\s*true\s*\))/u.test(callee);
+}
+
 function proofs(source: ts.SourceFile): Proof[] {
   const found: Proof[] = [];
-  function visit(node: ts.Node, title: string): void {
+  function visit(node: ts.Node, inTest: boolean): void {
     if (ts.isCallExpression(node)) {
       const callee = node.expression.getText(source);
-      if (/^(?:it|test|describe)\.(?:skip|todo|fails)\b/u.test(callee)) return;
+      if (disabled(callee)) return;
       const name = node.arguments[0];
-      if (/^(?:it|test)(?:\.|$)/u.test(callee) && name && ts.isStringLiteralLike(name)) title = name.text;
+      if (/^(?:it|test)(?:\.|$)/u.test(callee) && name && ts.isStringLiteralLike(name)) inTest = true;
     }
-    const code = proofCode(node, source, title);
+    const code = proofCode(node, source, inTest);
     if (code) {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      found.push({ location: `${source.fileName}:${line}`, code, title });
-    } else ts.forEachChild(node, child => visit(child, title));
+      found.push({ location: `${source.fileName}:${line}`, code });
+    } else ts.forEachChild(node, child => visit(child, inTest));
   }
-  visit(source, "");
+  visit(source, false);
   return found;
 }
 
@@ -141,12 +151,25 @@ function words(text: string): Set<string> {
     !requirement.test(word) && !/^(?:the|and|for|with|from|this|that|should|not|can|when|are|expect|true|false|type)$/u.test(word)));
 }
 
+function coversCondition(text: string, assertion: string, code: Set<string>): boolean {
+  if (/\bcombined failures?\b/iu.test(text)) {
+    return code.has("combined") && (code.has("failure") || code.has("failures"))
+      && (!/certify damage/iu.test(text) || (code.has("damage") && code.has("certify")));
+  }
+  if (/\bat module initiali[sz]ation\b/iu.test(text)) {
+    return code.has("module") && (code.has("initialization") || code.has("initialisation"));
+  }
+  return !/\b(?:before|order|ordering)\b/iu.test(text)
+    || /before|after|order|toBeLessThan|toBeGreaterThan|to(?:Strict)?Equal\(\s*\[/iu.test(assertion);
+}
+
 function related(rule: Obligation, proof: Proof): boolean {
   const terms = words(rule.text);
-  const code = words(proof.code);
-  const title = words(proof.title);
-  const matching = [...terms].filter(term => code.has(term) || title.has(term));
-  return matching.some(term => code.has(term)) && matching.length >= Math.min(terms.size > 5 ? 3 : 2, terms.size);
+  const code = words(proof.code.replace(/\bAggregateError\b/gu, "combined failures"));
+  if (/\.toBe(?:Defined|Truthy)\(\s*\)$/u.test(proof.code) && /\b(?:before|order|ordering|at module initiali[sz]ation)\b/iu.test(rule.text)) return false;
+  if (!coversCondition(rule.text, proof.code, code)) return false;
+  const matching = [...terms].filter(term => code.has(term));
+  return matching.length > 0 && matching.length >= Math.min(terms.size > 5 ? 3 : 2, terms.size);
 }
 
 interface Change {
@@ -176,9 +199,9 @@ export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: 
 
 type ReadGit = (args: string[]) => Buffer;
 
-export function changedTypeScriptFiles(readGit: ReadGit, base: string, includeDeleted = false): { path: string; status: string }[] {
+export function changedTypeScriptFiles(readGit: ReadGit, base: string, includeDeleted = false, head = "HEAD"): { path: string; status: string }[] {
   const records = readGit([
-    "diff", "--name-status", "-z", "--no-renames", includeDeleted ? "--diff-filter=ADMT" : "--diff-filter=AMT", base, "HEAD",
+    "diff", "--name-status", "-z", "--no-renames", includeDeleted ? "--diff-filter=ADMT" : "--diff-filter=AMT", base, head,
     "--", "src/", "scripts/", "tests/", "electron/",
   ]).toString("utf8").split("\0");
   const files: { path: string; status: string }[] = [];
@@ -190,16 +213,16 @@ export function changedTypeScriptFiles(readGit: ReadGit, base: string, includeDe
   return files;
 }
 
-export function readChanges(readGit: ReadGit, base: string): Change[] {
-  return changedTypeScriptFiles(readGit, base, true).map(({ path, status }) => ({
+export function readChanges(readGit: ReadGit, base: string, head = "HEAD"): Change[] {
+  return changedTypeScriptFiles(readGit, base, true, head).map(({ path, status }) => ({
     path,
     before: status === "A" ? undefined : readGit(["show", `${base}:${path}`]).toString("utf8"),
-    after: status === "D" ? "" : readGit(["show", `HEAD:${path}`]).toString("utf8"),
+    after: status === "D" ? "" : readGit(["show", `${head}:${path}`]).toString("utf8"),
   }));
 }
 
-export function draftProblems(readGit: ReadGit, base: string, draft: string): string[] {
-  const files = readChanges(readGit, base);
+export function draftProblems(readGit: ReadGit, base: string, draft: string, head: string): string[] {
+  const files = readChanges(readGit, base, head);
   const rules = files.flatMap(file => deletedObligations(
     parseSource(file.path, file.before ?? ""), parseSource(file.path, file.after),
   ));
