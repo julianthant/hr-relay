@@ -130,7 +130,7 @@ function observeLookups(passes = 1) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const hydration = observeHydration({ DatabaseSync, StatementSync, constants }, passes);
-  let projectionDatabase: DatabaseSync | undefined;
+  let prepareProjection: typeof prepare | undefined;
   const projectedStatements = new Map<string, StatementSync>();
   const parse = JSON.parse.bind(JSON);
   const decoded = vi.spyOn(JSON, "parse");
@@ -144,7 +144,7 @@ function observeLookups(passes = 1) {
       }
     }
     if (/\bAS lookup_json\b/u.test(sql)) {
-      projectionDatabase = this;
+      prepareProjection = prepare.bind(this);
       statements.push(sql);
       const all = statement.all.bind(statement);
       statement.all = (...args) => {
@@ -176,8 +176,8 @@ function observeLookups(passes = 1) {
     return statement;
   });
   return { reads, statements, scans, projections, projectedStatements, checkArchiveScan() {
-    assert.ok(projectionDatabase);
-    const rows = prepare.call(projectionDatabase, "EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
+    assert.ok(prepareProjection);
+    const rows = prepareProjection("EXPLAIN QUERY PLAN SELECT run_id FROM history.run_references NOT INDEXED").all();
     const plan = rows.map(row => typeof row.detail === "string" ? row.detail : "");
     assert.ok(unseekedTableReads(plan).some(line => /^SCAN (?:history\.)?run_references\b/u.test(line)));
   }, checkBudget() {
