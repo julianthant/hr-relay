@@ -1,14 +1,19 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { useEffect, useRef, useState } from "react";
-import { Check, KeyRound, LoaderCircle } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, KeyRound } from "lucide-react";
 import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
-import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoSummary, reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useWaitStage } from "./onboarding-duo-model.js";
+import { BusyButton } from "./onboarding-steps.js";
 import { AppLockup } from "./app-lockup.js";
 import "./onboarding-setup.css";
 
 const methods = [["key", "Security key", "Use a security key or passkey with Duo."]] as const;
 const statusLabels = { idle: "Not started", pending: "Waiting for Duo", complete: "Added", unknown: "Not confirmed", unavailable: "Unavailable" } as const;
+
+function Notice({ failed, children }: { failed: boolean; children: ReactNode }) {
+  return <p role={failed ? "alert" : "status"} className="setup-notice" data-tone={failed ? "failure" : "info"}>{children}</p>;
+}
 
 export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   const duo = page === "duo";
@@ -32,10 +37,8 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     if (closeLatch.current || reenrolSwitch?.switching) return;
     closeLatch.current = true; setClosing(action); setCloseFailure(undefined);
     try { await port[action](); }
-    catch (error) {
-      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN";
-      setCloseFailure(`${action === "complete" ? "Duo setup not switched" : "Duo setup not cancelled"}. ${operatorFailureSentence(code)}`);
-    } finally { closeLatch.current = false; setClosing(undefined); }
+    catch (error) { setCloseFailure(`Duo setup not ${action === "complete" ? "switched" : "cancelled"}. ${reenrolFailure(error)}`); }
+    finally { closeLatch.current = false; setClosing(undefined); }
   };
   const browser = draft?.browser;
   const reenrol = port.reenrol === true;
@@ -45,10 +48,8 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     if (reopening) return;
     setReopening(true); setReopenFailure(undefined);
     try { await port.reopenBrowser(); }
-    catch (error) {
-      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN";
-      setReopenFailure(operatorFailureSentence(code));
-    } finally { setReopening(false); }
+    catch (error) { setReopenFailure(reenrolFailure(error)); }
+    finally { setReopening(false); }
   };
   const preparing = browser?.state === "opening" || browser?.state === "reopening" || browser?.state === "checking";
   const preparingStage = useWaitStage(preparing && browser !== undefined ? `${draft?.operationId}:${browser.state}:${browser.generation}` : undefined);
@@ -95,13 +96,13 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
           </div>}
         </Panel></li>;
       })}</ul>
-      {statusReadFailed && <p role="alert" className="setup-notice" data-tone="failure">{status}</p>}
-      {!statusReadFailed && browserNotice !== undefined && <p role={canReopen ? "alert" : "status"} className="setup-notice" data-tone={canReopen ? "failure" : "info"}>{browserNotice}</p>}
-      {reopenFailure !== undefined && reopenFailure !== browserNotice && <p role="alert" className="setup-notice" data-tone="failure">{reopenFailure}</p>}
-      {!statusReadFailed && status !== undefined && browserNotice === undefined && <p role="status" className="setup-notice" data-tone="info">{status}</p>}
+      {statusReadFailed && <Notice failed>{status}</Notice>}
+      {!statusReadFailed && browserNotice !== undefined && <Notice failed={canReopen}>{browserNotice}</Notice>}
+      {reopenFailure !== undefined && reopenFailure !== browserNotice && <Notice failed>{reopenFailure}</Notice>}
+      {!statusReadFailed && status !== undefined && browserNotice === undefined && <Notice failed={false}>{status}</Notice>}
     </main>
-    <footer className="setup-footer">{feedback !== undefined && <p role={reenrolSwitch?.waiting ? "status" : "alert"} className="setup-notice" data-tone={reenrolSwitch?.waiting ? "info" : "failure"}>{feedback}</p>}
-      {reenrol ? <div className="action-row"><Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={closing === "cancel" || undefined} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined} onClick={() => void closeReenrol("complete")}>{switching && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{switching ? "Switching…" : "Use new key"}</Button></div>
+    <footer className="setup-footer">{feedback !== undefined && <Notice failed={!reenrolSwitch?.waiting}>{feedback}</Notice>}
+      {reenrol ? <div className="action-row"><BusyButton variant="secondary" disabled={closingSetup} busy={closing === "cancel"} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</BusyButton><BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching} onClick={() => void closeReenrol("complete")}>{switching ? "Switching…" : "Use new key"}</BusyButton></div>
         : <div className="action-row"><Button variant="secondary" size="lg" onClick={() => window.close()}>Close</Button><Button variant={added ? "primary" : "secondary"} size="lg" onClick={() => setup.returnToParent()}>Back to Relay</Button></div>}
     </footer>
     <span className="sr-only" role="status">{summary}</span>

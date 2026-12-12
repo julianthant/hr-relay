@@ -1,147 +1,95 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { PROFILE_ONBOARDING_STATE, profilePendingStep } from "../../../models/profiles/public-profile.js";
+import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
-import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
-import { profileFailureSentence, reenrolWait, validateOnboarding, waitError, type ServedOnboardingPort } from "./onboarding-model.js";
+import { confirmRequest, draftRequired, failedState, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
 
-type Operation = "duo-switch" | "duo-cancel";
-type ReenrolScope = { client: DashboardClient; operationId: string | undefined; profileId: string | undefined; enabled: boolean; pending: Operation | undefined; closing: boolean; closed: boolean; revision: number; counts: ProfileBusyCounts | undefined };
+type ReenrolScope = { client: DashboardClient; operationId: string | undefined; profileId: string | undefined; enabled: boolean; pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; closed: boolean; revision: number; counts: ProfileBusyCounts | undefined };
 type SwitchState = { scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
-type Loaded = { client: DashboardClient; draft: DuoReenrolState };
-type ReenrolContext = Readonly<{ client: DashboardClient; scope: ReenrolScope; current: () => boolean; setSwitchState: Dispatch<SetStateAction<SwitchState | undefined>>; setLoaded: Dispatch<SetStateAction<Loaded | undefined>>; setUnavailable: (value: boolean) => void }>;
 type Finish = (action: "complete" | "cancel", automatic?: boolean) => Promise<PublicProfileState>;
+type ReenrolView = Readonly<{ setDraft: (draft: DuoReenrolState | undefined) => void; setUnavailable: (value: boolean) => void; setSwitchState: Dispatch<SetStateAction<SwitchState | undefined>> }>;
 
 const asDraft = (state: DuoReenrolState): ProfileOnboardingState => ({ ...state, state: PROFILE_ONBOARDING_STATE });
-const reenrolFailure = (error: unknown): string => {
-  const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
-  return operatorFailureSentence(code === undefined ? "PROFILE_DUO_REENROL_UNCERTAIN" : code);
-};
+const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
+const settled = (scope: ReenrolScope, feedback: string): SwitchState => ({ scope, switching: false, waiting: scope.pending !== undefined, feedback });
 
-function refusedFeedback(scope: ReenrolScope, operation: Operation, result: Extract<PublicProfileState, { state: "refused" | "error" }>): string | undefined {
-  if (profilePendingStep(operation, result) === "wait") {
-    scope.pending = operation;
-    scope.counts = result.busyCounts ?? scope.counts;
-    return reenrolWait(operation, scope.counts);
-  }
-  return operation === "duo-switch" ? profileFailureSentence(result) : undefined;
-}
-
-function failedSwitch(scope: ReenrolScope, action: "complete" | "cancel", automatic: boolean, message: string): SwitchState | undefined {
-  if (scope.pending !== undefined || action === "complete") return { scope, switching: false, waiting: scope.pending !== undefined, feedback: message };
-  return automatic ? { scope, switching: false, waiting: false, feedback: `Duo setup not cancelled. ${message}` } : undefined;
-}
-
-function markSwitching(setSwitchState: ReenrolContext["setSwitchState"], scope: ReenrolScope): void {
-  setSwitchState(previous => ({ scope, switching: true, waiting: previous?.scope === scope && previous.waiting, feedback: previous?.scope === scope ? previous.feedback : undefined }));
-}
-
-async function sendFinish(context: ReenrolContext, operation: Operation, operationId: string, note: { feedback: string | undefined }): Promise<PublicProfileState> {
-  const { client, scope, current, setLoaded } = context;
-  const result = await (operation === "duo-switch" ? client.commitProfileDuoReenrol({ operationId }) : client.cancelProfileDuoReenrol({ operationId }));
-  if (!current()) throw new Error("ONBOARDING_SCOPE_REPLACED");
-  if (result.state === "refused" || result.state === "error") {
-    note.feedback = refusedFeedback(scope, operation, result);
-    throw Object.assign(new Error(result.code), { code: result.code });
-  }
-  if (result.state !== "active" || result.profileId !== scope.profileId || result.duoState !== "ready") throw new Error("ONBOARDING_SCOPE_REPLACED");
-  scope.closed = true;
-  setLoaded(undefined);
-  return result;
-}
-
-async function finishReenrol(context: ReenrolContext, action: "complete" | "cancel", automatic: boolean): Promise<PublicProfileState> {
-  const { scope, current, setSwitchState } = context;
-  const operationId = scope.operationId;
-  if (!current() || operationId === undefined || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
-  const operation: Operation = action === "complete" ? "duo-switch" : "duo-cancel";
-  scope.closing = true;
-  scope.revision++;
-  scope.pending = undefined;
-  if (action === "complete") markSwitching(setSwitchState, scope);
-  const note: { feedback: string | undefined } = { feedback: undefined };
-  try {
-    return await sendFinish(context, operation, operationId, note);
-  } catch (error) {
-    if (current()) setSwitchState(failedSwitch(scope, action, automatic, note.feedback ?? reenrolFailure(error)));
-    throw error;
-  } finally { scope.closing = false; }
-}
-
-function readFailure(context: ReenrolContext, error: unknown): void {
-  const { scope, setSwitchState, setUnavailable } = context;
-  if (waitError(error)) {
-    const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
-    if (scope.pending !== undefined && counts !== undefined) {
-      scope.counts = counts;
-      setSwitchState({ scope, switching: false, waiting: true, feedback: reenrolWait(scope.pending, counts) });
-    }
-    return;
-  }
-  if (error instanceof Error && "kind" in error && error.kind === "http") {
+function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {
+  return useCallback<Finish>(async (action, automatic = false) => {
+    const { client, operationId } = scope;
+    if (!current() || operationId === undefined || scope.closing) throw scopeReplaced();
+    const complete = action === "complete", operation = complete ? "duo-switch" : "duo-cancel";
+    scope.closing = true;
+    scope.revision++;
     scope.pending = undefined;
-    setSwitchState({ scope, switching: false, waiting: false, feedback: reenrolFailure(error) });
-  }
-  setUnavailable(true);
+    if (complete) setSwitchState(previous => previous?.scope === scope ? { ...previous, switching: true } : { scope, switching: true, waiting: false });
+    let feedback: string | undefined;
+    const refuse = (result: Parameters<typeof profileFailureSentence>[0]) => {
+      if (profilePendingStep(operation, result) === "wait") {
+        scope.pending = operation;
+        scope.counts = result.busyCounts ?? scope.counts;
+        feedback = reenrolWait(operation, scope.counts);
+      } else if (complete) feedback = profileFailureSentence(result);
+      return Object.assign(new Error(result.code), { code: result.code });
+    };
+    const send = async () => {
+      const result = await (complete ? client.commitProfileDuoReenrol({ operationId }) : client.cancelProfileDuoReenrol({ operationId }));
+      if (!current()) throw scopeReplaced();
+      if (failedState(result)) throw refuse(result);
+      if (result.state !== "active" || result.profileId !== scope.profileId || result.duoState !== "ready") throw scopeReplaced();
+      scope.closed = true;
+      setDraft(undefined);
+      return result;
+    };
+    try {
+      return await send();
+    } catch (error) {
+      const message = feedback ?? reenrolFailure(error), shown = scope.pending !== undefined || complete;
+      if (current()) setSwitchState(shown || automatic ? settled(scope, shown ? message : `Duo setup not cancelled. ${message}`) : undefined);
+      throw error;
+    } finally { scope.closing = false; }
+  }, [scope, current, setDraft, setSwitchState]);
 }
 
-async function pollReenrol(context: ReenrolContext, finish: Finish, operationId: string): Promise<void> {
-  const { client, scope, current, setSwitchState, setLoaded, setUnavailable } = context;
-  const revision = scope.revision;
-  try {
-    if (scope.pending === "duo-cancel") { await finish("cancel", true).catch(() => {}); return; }
-    const next = await client.readProfileDuoReenrol({ operationId });
-    if (!current() || scope.revision !== revision) return;
-    if (next.profileId !== scope.profileId) { scope.pending = undefined; setSwitchState(undefined); setUnavailable(true); return; }
-    setLoaded({ client, draft: next }); setUnavailable(false);
-    if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
-  } catch (error) {
-    if (current() && scope.revision === revision) readFailure(context, error);
-  }
-}
-
-function useReenrolPoll(context: ReenrolContext, finish: Finish) {
-  const { scope, current } = context;
+function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Finish, { setDraft, setUnavailable, setSwitchState }: ReenrolView) {
   useEffect(() => {
-    const operationId = scope.operationId;
+    const { client, operationId } = scope;
     if (operationId === undefined) return;
     let reading = false;
-    const poll = async () => {
+    const refused = (error: unknown) => {
+      if (waitError(error)) {
+        const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
+        if (scope.pending === undefined || counts === undefined) return;
+        scope.counts = counts;
+        setSwitchState(settled(scope, reenrolWait(scope.pending, counts)));
+        return;
+      }
+      if (error instanceof Error && "kind" in error && error.kind === "http") { scope.pending = undefined; setSwitchState(settled(scope, reenrolFailure(error))); }
+      setUnavailable(true);
+    };
+    const read = async () => {
+      const revision = scope.revision;
+      const stale = () => !current() || scope.revision !== revision;
+      try {
+        if (scope.pending === "duo-cancel") { await finish("cancel", true).catch(() => {}); return; }
+        const next = await client.readProfileDuoReenrol({ operationId });
+        if (stale()) return;
+        if (next.profileId !== scope.profileId) { scope.pending = undefined; setSwitchState(undefined); setUnavailable(true); return; }
+        setDraft(next); setUnavailable(false);
+        if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
+      } catch (error) { if (!stale()) refused(error); }
+    };
+    const timer = window.setInterval(() => {
       if (reading || scope.closing || !current()) return;
       reading = true;
-      try { await pollReenrol(context, finish, operationId); } finally { reading = false; }
-    };
-    const timer = window.setInterval(() => { void poll(); }, 1000);
+      void read().finally(() => { reading = false; });
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [context, finish, scope, current]);
-}
-
-function reenrolPort(context: ReenrolContext, state: DuoReenrolState, view: { finish: Finish; reenrolSwitch: SwitchState | undefined; unavailable: boolean }): ServedOnboardingPort {
-  const { client, scope, current, setLoaded } = context;
-  const step = async (action: () => Promise<DuoReenrolState>) => {
-    if (!current() || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
-    const revision = ++scope.revision;
-    const next = await action();
-    if (!current() || scope.revision !== revision || next.profileId !== state.profileId) throw new Error("ONBOARDING_SCOPE_REPLACED");
-    setLoaded({ client, draft: next });
-    return asDraft(next);
-  };
-  const id = { operationId: state.operationId };
-  const refused = () => Promise.reject(new Error("ONBOARDING_DRAFT_REQUIRED"));
-  return Object.freeze<ServedOnboardingPort>({ reenrol: true, reenrolSwitch: view.reenrolSwitch, validate: validateOnboarding, onboarding: asDraft(state), unavailable: view.unavailable, authorityScope: scope,
-    complete: () => view.finish("complete"), cancel: () => view.finish("cancel"),
-    cancelDuo: (method, attemptId) => step(() => client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
-    showBrowser: () => step(() => client.showProfileDuoReenrolBrowser(id)),
-    reopenBrowser: () => step(() => client.reopenProfileDuoReenrolBrowser({ ...id, generation: state.browser.generation })),
-    openPortal: () => step(() => client.openProfileDuoReenrolPortal(id)),
-    start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
-    confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol({ operationId: confirmation.operationId, method: confirmation.method, attemptId: confirmation.attemptId, operatorConfirmed: true })),
-    resume: refused, submit: refused });
+  }, [scope, current, finish, setDraft, setUnavailable, setSwitchState]);
 }
 
 export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
-  const [loaded, setLoaded] = useState<Loaded>();
+  const [loaded, setLoaded] = useState<{ client: DashboardClient; draft: DuoReenrolState }>();
   if (!enabled && loaded !== undefined) setLoaded(undefined);
   const state = enabled && loaded?.client === client ? loaded.draft : undefined;
   const [unavailable, setUnavailable] = useState(false);
@@ -152,14 +100,36 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
   const currentScope = useRef(scope); currentScope.current = scope;
   const current = useCallback(() => live.current && enabled && currentScope.current === scope && !scope.closed, [enabled, scope]);
   const [switchState, setSwitchState] = useState<SwitchState>();
-  const context = useMemo<ReenrolContext>(() => ({ client, scope, current, setSwitchState, setLoaded, setUnavailable }), [client, scope, current]);
-  const finish = useCallback<Finish>((action, automatic = false) => finishReenrol(context, action, automatic), [context]);
-  useReenrolPoll(context, finish);
+  const setDraft = useCallback((draft: DuoReenrolState | undefined) => setLoaded(draft && { client, draft }), [client]);
+  const view = { setDraft, setUnavailable, setSwitchState };
+  const finish = useReenrolFinish(scope, current, view);
+  useReenrolPoll(scope, current, finish, view);
   const reenrolSwitch = switchState?.scope === scope ? switchState : undefined;
-  const port = useMemo(() => state === undefined ? undefined : reenrolPort(context, state, { finish, reenrolSwitch, unavailable }), [context, finish, reenrolSwitch, state, unavailable]);
+  const port = useMemo<ServedOnboardingPort | undefined>(() => {
+    if (state === undefined) return undefined;
+    const step = async (action: () => Promise<DuoReenrolState>) => {
+      if (!current() || scope.closing) throw scopeReplaced();
+      const revision = ++scope.revision;
+      const next = await action();
+      if (!current() || scope.revision !== revision || next.profileId !== state.profileId) throw scopeReplaced();
+      setDraft(next);
+      return asDraft(next);
+    };
+    const id = { operationId: state.operationId };
+    const refused = () => Promise.reject(draftRequired());
+    return Object.freeze<ServedOnboardingPort>({ reenrol: true, reenrolSwitch, validate: validateOnboarding, onboarding: asDraft(state), unavailable, authorityScope: scope,
+      complete: () => finish("complete"), cancel: () => finish("cancel"),
+      cancelDuo: (method, attemptId) => step(() => client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
+      showBrowser: () => step(() => client.showProfileDuoReenrolBrowser(id)),
+      reopenBrowser: () => step(() => client.reopenProfileDuoReenrolBrowser({ ...id, generation: state.browser.generation })),
+      openPortal: () => step(() => client.openProfileDuoReenrolPortal(id)),
+      start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
+      confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol(confirmRequest(confirmation))),
+      resume: refused, submit: refused });
+  }, [client, current, finish, reenrolSwitch, setDraft, state, unavailable, scope]);
   return { port,
     async begin(this: void): Promise<string | undefined> {
-      try { const next = await client.beginProfileDuoReenrol(); if (current()) { setUnavailable(false); setLoaded({ client, draft: next }); } return undefined; }
+      try { const next = await client.beginProfileDuoReenrol(); if (current()) { setUnavailable(false); setDraft(next); } return undefined; }
       catch (error) { return reenrolFailure(error); }
     } };
 }

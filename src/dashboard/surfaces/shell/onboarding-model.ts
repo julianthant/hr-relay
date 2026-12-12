@@ -1,4 +1,4 @@
-import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES } from "../../../models/profiles/public-profile.js";
+import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
 import type { ConfirmProfileOnboardingDuoRequest, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
@@ -6,7 +6,7 @@ import { operatorFailureSentence } from "../../../models/failures/error-catalog.
 export type OnboardingStep = "login" | "signup" | "duo" | "ready";
 export type OnboardingDetails = { firstName: string; lastName: string; email: string; password: string; ucpathUsername?: string; ucpathPassword?: string };
 export type OnboardingErrors = Partial<Record<keyof OnboardingDetails, string>>;
-export type DuoMethods = { key: boolean };
+type DuoMethods = { key: boolean };
 export type DuoConfirmationScope = Readonly<Pick<ConfirmProfileOnboardingDuoRequest, "operationId" | "method" | "attemptId"> & {
   profileId: ProfileOnboardingState["profileId"]; generation: number; authorityScope: object | undefined;
 }>;
@@ -32,6 +32,11 @@ export interface ServedOnboardingPort {
   submit(step: "login" | "signup", details: OnboardingDetails): Promise<PublicProfileState>;
 }
 
+type FailedProfileState = Extract<PublicProfileState, { state: "refused" | "error" }>;
+export const failedState = (state: PublicProfileState): state is FailedProfileState => state.state === "refused" || state.state === "error";
+export const scopeReplaced = (): Error => new Error("ONBOARDING_SCOPE_REPLACED");
+export const draftRequired = (): Error => new Error("ONBOARDING_DRAFT_REQUIRED");
+
 export function validateOnboarding(step: "login" | "signup", details: OnboardingDetails): OnboardingErrors {
     const errors: OnboardingErrors = {};
     if (step === "signup") {
@@ -49,28 +54,31 @@ export function validateOnboarding(step: "login" | "signup", details: Onboarding
 
 export function createServedOnboardingPort(client: DashboardClient, settled: (state: PublicProfileState) => void, onboarding?: ProfileOnboardingState): ServedOnboardingPort {
   const accept = (result: PublicProfileState, allowActive = false) => {
-    if (result.state === "active" && !allowActive) throw new Error("ONBOARDING_DRAFT_REQUIRED");
+    if (result.state === "active" && !allowActive) throw draftRequired();
     if (onboarding && (result.state === PROFILE_ONBOARDING_STATE && (result.operationId !== onboarding.operationId || result.profileId !== onboarding.profileId)
-      || result.state === "active" && (result.profileId !== onboarding.profileId || result.duoState !== "ready"))) throw new Error("ONBOARDING_SCOPE_REPLACED");
+      || result.state === "active" && (result.profileId !== onboarding.profileId || result.duoState !== "ready"))) throw scopeReplaced();
     settled(result); return result;
   };
+  const drafted = async (send: (request: { operationId: string }, draft: ProfileOnboardingState) => Promise<PublicProfileState>, allowActive?: boolean) => {
+    if (!onboarding) throw draftRequired();
+    return accept(await send({ operationId: onboarding.operationId }, onboarding), allowActive);
+  };
   return Object.freeze<ServedOnboardingPort>({ validate: validateOnboarding, onboarding,
-    async complete() { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); const result = await client.completeProfileOnboarding({ operationId: onboarding.operationId }); return accept(result, true); },
-    async cancel() { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); const result = await client.cancelProfileOnboarding({ operationId: onboarding.operationId }); return accept(result); },
-    async cancelDuo(method, attemptId) { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); return accept(await client.cancelProfileOnboardingDuo({ operationId: onboarding.operationId, method, attemptId })); },
-    async showBrowser() { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); return accept(await client.showProfileOnboardingBrowser({ operationId: onboarding.operationId })); },
-    async reopenBrowser() { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); return accept(await client.reopenProfileOnboardingBrowser({ operationId: onboarding.operationId, generation: onboarding.browser.generation })); },
-    async openPortal() { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); return accept(await client.openProfileOnboardingPortal({ operationId: onboarding.operationId })); },
-    async start(method) { if (!onboarding) throw new Error("ONBOARDING_DRAFT_REQUIRED"); const result = await client.startProfileOnboardingDuo({ operationId: onboarding.operationId, method }); return accept(result); },
+    complete: () => drafted(request => client.completeProfileOnboarding(request), true),
+    cancel: () => drafted(request => client.cancelProfileOnboarding(request)),
+    cancelDuo: (method, attemptId) => drafted(request => client.cancelProfileOnboardingDuo({ ...request, method, attemptId })),
+    showBrowser: () => drafted(request => client.showProfileOnboardingBrowser(request)),
+    reopenBrowser: () => drafted((request, { browser }) => client.reopenProfileOnboardingBrowser({ ...request, generation: browser.generation })),
+    openPortal: () => drafted(request => client.openProfileOnboardingPortal(request)),
+    start: method => drafted(request => client.startProfileOnboardingDuo({ ...request, method })),
     async confirmDuo(scope) {
-      if (!onboarding || scope.operationId !== onboarding.operationId || scope.profileId !== onboarding.profileId) throw new Error("ONBOARDING_SCOPE_REPLACED");
-      const result = await client.confirmProfileOnboardingDuo({ operationId: scope.operationId, method: scope.method, attemptId: scope.attemptId, operatorConfirmed: true });
-      return accept(result);
+      if (!onboarding || scope.operationId !== onboarding.operationId || scope.profileId !== onboarding.profileId) throw scopeReplaced();
+      return accept(await client.confirmProfileOnboardingDuo(confirmRequest(scope)));
     },
     async resume() { return accept(await client.resumeProfile(), true); },
     async submit(step, details) {
       const result = step === "signup" ? await client.signUpProfile({ ...details, ucpathUsername: details.ucpathUsername ?? "", ucpathPassword: details.ucpathPassword ?? "" }) : await client.signInProfile({ email: details.email, password: details.password });
-      if (step === "signup" && result.state !== PROFILE_ONBOARDING_STATE && result.state !== "refused" && result.state !== "error") throw new Error("ONBOARDING_DRAFT_REQUIRED");
+      if (step === "signup" && result.state !== PROFILE_ONBOARDING_STATE && !failedState(result)) throw draftRequired();
       return accept(result, step === "login");
     },
   });
@@ -112,15 +120,16 @@ function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined)
   return `${sentence} Busy with ${work.join(", ")}.`;
 }
 
-export function profileFailureSentence(state: Extract<PublicProfileState, { state: "refused" | "error" }>): string {
+export function profileFailureSentence(state: FailedProfileState): string {
   return withBusyCounts(signInSentence(state.code), state.busyCounts);
 }
 
 export const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: ProfileBusyCounts | undefined): string =>
   withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
-export const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
-export const awaitingLogout = (state: PublicProfileState | undefined): boolean => state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED";
-export const closureUncertain = (state: PublicProfileState | undefined): boolean => (state?.state === "refused" || state?.state === "error") && state.code === "BROWSER_CLOSURE_UNPROVED";
+export const confirmRequest = ({ operationId, method, attemptId }: DuoConfirmationScope): ConfirmProfileOnboardingDuoRequest => ({ operationId, method, attemptId, operatorConfirmed: true });
+export const reenrolFailure = (error: unknown): string =>
+  operatorFailureSentence(error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN");
+export const closureUncertain = (state: PublicProfileState | undefined): boolean => state !== undefined && failedState(state) && state.code === "BROWSER_CLOSURE_UNPROVED";
 
 const NO_PROBLEMS = Object.freeze({ problem: undefined, signInProblem: undefined });
 
@@ -132,7 +141,7 @@ export function signInProblems(state: PublicProfileState | undefined, authorityU
     return { problem: withBusyCounts(operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"), state.busyCounts),
       signInProblem: signInRefusal === undefined ? undefined : profileFailureSentence(signInRefusal) };
   }
-  const failed = state.state === "refused" || state.state === "error";
+  const failed = failedState(state);
   if (failed && closureUncertain(state)) return { problem: signInSentence(state.code), signInProblem: undefined };
   if (state.state === "signed-out" && state.logoutIncomplete) return { problem: operatorFailureSentence("PROFILE_LOGOUT_INCOMPLETE"), signInProblem: undefined };
   if (failed) return { problem: undefined, signInProblem: profileFailureSentence(state) };

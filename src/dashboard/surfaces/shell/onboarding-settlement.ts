@@ -1,13 +1,17 @@
 import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
-import { awaitingLogout, closureUncertain } from "./onboarding-model.js";
+import { closureUncertain, failedState } from "./onboarding-model.js";
 
 const PAGE_REFUSALS = new Set<string>(["DASHBOARD_FRONTEND_NOT_OWNED", "PROFILE_SESSION_STALE"]);
 
 export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean;
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }> };
 type PendingLogout = Extract<PublicProfileState, { state: "cancelling" | "refused" }>;
+
+function heldLogout(state: PublicProfileState | undefined): PendingLogout | undefined {
+  return state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED" ? state : undefined;
+}
 
 function logoutSettlement(current: SessionSettlement, pending: PendingLogout, value: PublicProfileState, client: DashboardClient): SessionSettlement | undefined {
   const step = profilePendingStep("logout", value);
@@ -23,24 +27,19 @@ function logoutSettlement(current: SessionSettlement, pending: PendingLogout, va
   return undefined;
 }
 
-function failedBrowserCode(value: PublicProfileState) {
-  if (value.state !== "refused" && value.state !== "error") return { closureUnproved: false, code: undefined };
-  const parsed = ProfileOnboardingBrowserFailureCodeSchema.safeParse(value.code);
-  const closureUnproved = value.code === "BROWSER_CLOSURE_UNPROVED";
-  return { closureUnproved, code: parsed.success ? parsed.data : closureUnproved ? "DUO_SETUP_STOP_FAILED" as const : undefined };
-}
-
 function retainedSettlement(current: SessionSettlement | undefined, value: PublicProfileState, client: DashboardClient, gate: boolean): SessionSettlement {
-  const retained = current?.client === client && current.state?.state === PROFILE_ONBOARDING_STATE && (value.state === "refused" || value.state === "error");
-  const { closureUnproved, code } = failedBrowserCode(value);
-  const retainedState = retained && current.state?.state === PROFILE_ONBOARDING_STATE && code !== undefined
-    ? { ...current.state, browser: { state: "failed" as const, generation: current.state.browser.generation, code } } : current?.state;
-  return { client, state: retained ? retainedState : value, failure: retained && (closureUnproved || code === undefined), gate: retained ? current?.gate : gate };
+  if (current?.client !== client || current.state?.state !== PROFILE_ONBOARDING_STATE || !failedState(value)) return { client, state: value, failure: false, gate };
+  const draft = current.state;
+  const closureUnproved = value.code === "BROWSER_CLOSURE_UNPROVED";
+  const parsed = ProfileOnboardingBrowserFailureCodeSchema.safeParse(value.code);
+  const code = parsed.success ? parsed.data : closureUnproved ? "DUO_SETUP_STOP_FAILED" as const : undefined;
+  return { client, state: code === undefined ? draft : { ...draft, browser: { state: "failed", generation: draft.browser.generation, code } },
+    failure: closureUnproved || code === undefined, gate: current.gate };
 }
 
 export function nextSettlement(current: SessionSettlement | undefined, value: PublicProfileState, client: DashboardClient, gate: boolean): SessionSettlement {
-  const pending = current?.client === client && awaitingLogout(current.state) ? current.state : undefined;
-  if (current !== undefined && pending !== undefined && (pending.state === "cancelling" || pending.state === "refused")) {
+  const pending = current?.client === client ? heldLogout(current.state) : undefined;
+  if (current !== undefined && pending !== undefined) {
     const kept = logoutSettlement(current, pending, value, client);
     if (kept !== undefined) return kept;
   }
@@ -48,19 +47,18 @@ export function nextSettlement(current: SessionSettlement | undefined, value: Pu
 }
 
 export function sessionView(settlement: SessionSettlement | undefined, client: DashboardClient, enabled: boolean) {
-  const owned = enabled && settlement?.client === client ? settlement : undefined;
-  const state = owned?.state;
+  const owned: Partial<SessionSettlement> = enabled && settlement?.client === client ? settlement : {};
+  const { state, signInRefusal } = owned;
   const active = state?.state === "active" ? state : undefined;
   const onboarding = state?.state === PROFILE_ONBOARDING_STATE ? state : undefined;
-  const gated = settlement?.client === client && settlement.gate === true;
-  const refusal = gated && state?.state === "refused" && PAGE_REFUSALS.has(state.code) ? state.code : undefined;
-  return { state, failure: owned?.failure === true, active, onboarding, refusal, signInRefusal: owned?.signInRefusal };
+  const refusal = owned.gate === true && state?.state === "refused" && PAGE_REFUSALS.has(state.code) ? state.code : undefined;
+  return { state, failure: owned.failure === true, active, onboarding, refusal, signInRefusal };
 }
 
 export function waitFlags(state: PublicProfileState | undefined, failure: boolean) {
-  const loggingOut = awaitingLogout(state);
+  const loggingOut = heldLogout(state) !== undefined;
   const closureUnproved = closureUncertain(state);
   const recovering = failure && state === undefined || closureUnproved;
-  const awaitingSession = recovering || loggingOut || state?.state === "refused" || state?.state === "error" || state?.state === "signed-out" && state.resumable === true;
+  const awaitingSession = recovering || loggingOut || state !== undefined && (failedState(state) || state.state === "signed-out" && state.resumable === true);
   return { closureUnproved, wait: { awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering } };
 }

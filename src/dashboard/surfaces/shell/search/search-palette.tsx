@@ -1,7 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import { ChartNoAxesColumn, Circle, CircleAlert, CircleCheck, Clock, FileSpreadsheet, ListTree, LoaderCircle, Play, Settings, Table2, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
@@ -37,14 +37,6 @@ function watchSelection(root: HTMLElement | null) {
   return () => observer.disconnect();
 }
 
-function PaletteItem({ row, startKey, onChoose }: { row: PaletteRow; startKey?: string | undefined; onChoose: (row: PaletteRow) => void }) {
-  return <Command.Item value={paletteRowValue(row)} disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => onChoose(row)}>
-    <RowIcon row={row} /><span className="search-palette-row-label">{row.label}</span>
-    {row.kind === "action" && row.id === "start" && startKey && <Kbd>{startKey}</Kbd>}
-    {(row.kind === "run" || row.kind === "sheet") && <span className="search-palette-row-tag">{row.tag}</span>}
-  </Command.Item>;
-}
-
 function RunSkeletons() {
   return <div role="status" aria-label="Loading runs" className="search-palette-skeletons">
     <div aria-hidden className="search-palette-label">Runs</div>
@@ -52,16 +44,15 @@ function RunSkeletons() {
   </div>;
 }
 
-function PaletteList({ list, sections, loading, startKey, onMoreRuns, onChoose }: { list: RefObject<HTMLDivElement | null>; sections: readonly PaletteSection[]; loading: boolean; startKey?: string | undefined;
-  onMoreRuns?: (() => void) | undefined; onChoose: (row: PaletteRow) => void }) {
-  return <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-    {sections.length === 0 && !loading && <p role="status" className="search-palette-empty">No matches</p>}
-    {sections.map(section => <Command.Group key={section.id} aria-label={section.label}>
-      <div aria-hidden className="search-palette-label">{section.label}</div>
-      {section.rows.map(row => <PaletteItem key={paletteRowValue(row)} row={row} startKey={startKey} onChoose={onChoose} />)}
-    </Command.Group>)}
-    {loading && <RunSkeletons />}
-  </Command.List>;
+function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection; startKey?: string | undefined; onChoose: (row: PaletteRow) => void }) {
+  return <Command.Group aria-label={section.label}>
+    <div aria-hidden className="search-palette-label">{section.label}</div>
+    {section.rows.map(row => <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)} disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => onChoose(row)}>
+      <RowIcon row={row} /><span className="search-palette-row-label">{row.label}</span>
+      {row.kind === "action" && row.id === "start" && startKey && <Kbd>{startKey}</Kbd>}
+      {(row.kind === "run" || row.kind === "sheet") && <span className="search-palette-row-tag">{row.tag}</span>}
+    </Command.Item>)}
+  </Command.Group>;
 }
 
 export function SearchPalette({ open, onOpenChange, query, onQuery, results, handlers, notice, onCloseAutoFocus }: {
@@ -88,7 +79,11 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, results, han
         <DialogPrimitive.Title className="sr-only">Search Relay</DialogPrimitive.Title>
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
-          <PaletteList list={list} sections={sections} loading={loading} startKey={startKey} onMoreRuns={onMoreRuns} onChoose={choose} />
+          <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
+            {sections.length === 0 && !loading && <p role="status" className="search-palette-empty">No matches</p>}
+            {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
+            {loading && <RunSkeletons />}
+          </Command.List>
           <div className="search-palette-chips" role="group" aria-label="Filter results">
             {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
           </div>

@@ -46,13 +46,8 @@ export function useSelectedWorkflow(workflows: readonly { readonly id: string }[
   return { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId };
 }
 
-function servedCount<Entry>(entries: readonly Entry[], match: (entry: Entry) => boolean): number {
-  const entry = entries.find(match);
-  return entry === undefined ? 0 : (entry as { count: number }).count;
-}
-
 export function statusCount(counts: readonly StatusCountWire[], status: QueueStatus): number {
-  return servedCount(counts, (entry) => entry.status === status);
+  return counts.find((entry) => entry.status === status)?.count ?? 0;
 }
 
 export function workflowStatusCounts(
