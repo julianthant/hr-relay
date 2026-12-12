@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
 import { RunLifecycleSchema } from "../../../src/models/run/record.js";
@@ -5,7 +6,6 @@ import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixture
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { sqliteRunReader } from "../../support/helpers/canonical-run-reader.js";
 import { dashboardRouteRegistrations, publicProfileRouteRegistrations } from "./helpers/dashboard-route-source.js";
-// @vitest-environment jsdom
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -202,7 +202,6 @@ it("requires complete queue and search rows to cross the serving boundary", asyn
   }
 });
 
-/* ── the reachable-section sweep ─────────────────────────────────────────── */
 
 const PARK_INTENT_ID = uuidOf(91);
 const PARK_INSTANT = "2026-07-31T17:00:00.000Z";
@@ -215,7 +214,6 @@ const CLAIM = {
 interface LifecycleCase {
   readonly label: string;
   readonly lifecycle: unknown;
-  /** A claimed/terminal run has been claimed at least once (the record refines it). */
   readonly claimGeneration?: number;
 }
 
@@ -257,7 +255,6 @@ function lifecycleCases(): readonly LifecycleCase[] {
   return cases;
 }
 
-/** Every section any lifecycle can advertise, with and without the trust seam. */
 async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<string>; readonly statesSwept: ReadonlySet<string> }> {
   const world = await makeWorld();
   worlds.push(world);
@@ -287,15 +284,13 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
       } : {}),
     });
     statesSwept.add(record.lifecycle.state);
-    // BOTH compositions: the trust seam is optional, so a section it gates is
-    // reachable only if some real composition supplies it — and one does.
     for (const section of availableSections(true, record)) reachable.add(section);
     for (const section of availableSections(true, record, trust)) reachable.add(section);
   }
 
   const record = runRecordOf({ seed: 1 });
   const ocr = runRecordOf({ seed: 1, workflow: "ocr" });
-  for (const section of availableSections(true, ocr, trust, undefined, true)) reachable.add(section);
+  for (const section of availableSections(true, ocr, trust, { review: true })) reachable.add(section);
   const reference = bindRunWorkbookReference({ typeId: "roster", libraryId: "roster-workbook", sheetId: "roster-sheet", expectedVersion: 1, keys: [], fields: [] }, {
     libraryId: "roster-workbook", version: 1, worksheets: [{ sheetId: "roster-sheet", name: "Roster" }],
     type: { id: "roster", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null }, rows: [],
@@ -352,9 +347,7 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
   return { reachable, statesSwept };
 }
 
-/* ── the kernel-internal command exemptions ──────────────────────────────── */
 
-// Row actions omit commands targeting another scope or requiring a dedicated input surface.
 
 function projectedRowCommands(): ReadonlySet<string> {
   const commands = new Set<string>();
@@ -382,7 +375,6 @@ function projectedRowCommands(): ReadonlySet<string> {
   return commands;
 }
 
-// Generic run Retry requires the Rerun surface.
 const RETAINED_UNPROJECTED_ACTIONS = new Set(["retry"]);
 
 const KERNEL_ONLY_COMMANDS: Readonly<Record<string, string>> = {
@@ -425,7 +417,6 @@ const KERNEL_ONLY_COMMANDS: Readonly<Record<string, string>> = {
   "set-assistant-model-preference": "the assistant surface owns the model choice; no run row can express it",
 };
 
-/* ── the tests ───────────────────────────────────────────────────────────── */
 
 describe("wire connectivity — declared arms, served arms, and the manifest between them", () => {
   let sectionCensus: ReturnType<typeof reachableSections> | undefined;
@@ -436,7 +427,6 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
     assert.ok(arms.length > 0, "the section union introspection found no arms at all");
 
     const { reachable, statesSwept } = await census();
-    // The sweep is only evidence if it covered every state the schema allows.
     assert.deepEqual(
       [...statesSwept].sort(),
       [...RunStateSchema.options].sort(),
@@ -559,13 +549,11 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
     const orphanUnion = RunDetailSectionResponseSchema.options[0]?.extend({});
     assert.ok(orphanUnion !== undefined);
 
-    // (a) an arm the introspection sees but the reachable set does not.
     const arms = [...discriminantValues(RunDetailSectionResponseSchema, "section"), "invented-section"];
     const { reachable } = await census();
     assert.ok(!reachable.has("invented-section"));
     assert.ok(arms.some((arm) => !reachable.has(arm) && arm === "invented-section"));
 
-    // (b) a command key the kernel does not accept.
     const kernelTypes: readonly string[] = Object.values(PHASE1_ACTIVE_COMMAND_ARMS).flat();
     assert.ok(kernelTypes.includes("resolve-write-absent"), "the registry missed a known kernel verb");
     assert.ok(!kernelTypes.includes("recover-run"), "Recover is history-only");
@@ -598,7 +586,6 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
   });
 
   it("keeps every wire mirror of a durable vocabulary member-for-member identical", () => {
-    // Browser-safe mirrors cannot import the server contract; compare schemas to detect drift.
     const mirrors = [
       {
         name: "parked-write park codes",
@@ -611,7 +598,6 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
         wire: ParkedWriteSubjectEvidenceSchema,
       },
       {
-        // The browser-safe scheduling enum must match the server contract without importing its Node dependencies.
         name: "run priority",
         durable: RunPrioritySchema,
         wire: RunPrioritySchema,

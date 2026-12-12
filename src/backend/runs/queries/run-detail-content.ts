@@ -1,0 +1,119 @@
+import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
+import { readStoredRunTitle } from "./stored-run-read.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
+import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
+import { projectTypedSteps } from "./run-detail/typed-values.js";
+import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
+import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
+import { resolveSubjectTitle } from "../projections/run-subject-title.js";
+import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
+import type { RunDetailQueryDeps } from "./run-detail-types.js";
+import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
+import { buildTimelineSteps, replaySourceOf } from "./run-detail-steps.js";
+import type { projectDetailEvents } from "./run-detail-events.js";
+import type { DetailFacts } from "./run-detail.js";
+
+export function detailOutcome({ authority, status }: DetailFacts, omittedSteps: readonly string[]) {
+  const { lifecycle } = authority;
+
+  const rehearsed = lifecycle.state === "terminal"
+    && lifecycle.outcome === "done"
+    && authority.envelope.dryRun;
+
+  const omitted = lifecycle.state === "terminal"
+    && lifecycle.outcome === "done"
+    && omittedSteps.length > 0;
+  const outcome = lifecycle.state === "terminal"
+    ? lifecycle.outcome === "interrupted"
+      ? { state: "absent", reason: "run interrupted; ref write-safety recovery will requeue or settle it" }
+      : {
+        state: "terminal",
+        result: rehearsed || omitted
+          ? "partial"
+          : ({ done: "verified-done", failed: "failed", cancelled: "cancelled", discarded: "cancelled", superseded: "cancelled" } as const)[lifecycle.outcome],
+        completedAt: lifecycle.endedAt,
+        ...(rehearsed ? { rehearsal: true } : {}),
+      }
+    : { state: "absent", reason: `run is ${status}` };
+
+  return outcome;
+}
+
+export function detailCancellation({ deps, authority, runId }: DetailFacts) {
+  const { lifecycle } = authority;
+  const canonical = deps.canonical;
+  let cancellation: RunDetailWire["cancellation"];
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled") {
+    const requestedBy = canonical !== undefined && canonical.database.authority.lifecycleJournal.findCancellation(runId) !== undefined
+      ? readDelegationCancellation(canonical.database.authority, runId).cancelledBy : "unavailable";
+    cancellation = { title: "Run cancelled", at: lifecycle.endedAt, requestedBy,
+      outcome: requestedBy === "parent" ? "This run was cancelled when its parent was stopped."
+        : requestedBy === "operator" ? "You cancelled this run." : "This run was cancelled." };
+  }
+  return cancellation;
+}
+
+export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetailQueryDeps["projection"]["admission"]>) {
+  const { runId, authority, workflowAvailable, storedWorkflow, descriptorView, deps, checkpoints, status } = facts;
+  return {
+    runId,
+    ...(authority.envelope.parent === undefined ? {} : { parentRunId: authority.envelope.parent.runId }),
+    ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
+    traceId: authority.envelope.traceId,
+    ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
+    ...(admission === undefined ? {} : { actorId: admission.actorId }),
+
+    title: readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
+      ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
+      ?? resolveSubjectTitle(
+        descriptorView?.subjectProjection,
+        { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId, runId },
+        checkpoints,
+      )
+      ?? admission?.title ?? authority.envelope.runId),
+    status,
+    attempt: authority.envelope.attempt,
+  };
+}
+
+export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
+  const { row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
+  const { timelineWire, untaken, referenceReviews } = events;
+  return {
+    events: timelineWire,
+    ...(facts.timeline === undefined || row === undefined ? {} : {
+      steps: buildTimelineSteps({
+        timeline: facts.timeline, row,
+        runTerminal: authority.lifecycle.state === "terminal",
+        runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
+        replaySource: (nodeId) => replaySourceOf(checkpoints, authority, nodeId),
+        wait: delegationWait,
+        typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
+        untaken, referenceReviews,
+      }),
+    }),
+  };
+}
+
+export function detailContext({ row, authority, readCheckpoints }: DetailFacts) {
+  return {
+    dataFacts: row?.taskSpans.filter((span) => span.outcome === "done"
+      && readCheckpoints().some(checkpoint => checkpoint.runId === authority.envelope.runId && checkpoint.nodeId === nodeIdOfTaskSpanPath(span.spanPath))).length ?? 0,
+    evidenceFacts: 0,
+    attempts: authority.envelope.attempt,
+  };
+}
+
+export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey?: string; paused: boolean; stalled: boolean; rowActions?: readonly ActionDescriptorWire[] }>): RunDecisionWire | undefined {
+  if (facts.childRetryKey !== undefined) return projectDecision("member-failed", [{ id: "retry", send: { via: "action", actionKey: facts.childRetryKey } }]);
+  if (facts.status === "cancelling") return projectDecision("cancelling", []);
+  if (facts.paused) return projectDecision("paused", [...rowActionOption("resume", "resume", facts.rowActions), ...rowActionOption("cancel-run", "cancel", facts.rowActions)]);
+  if (facts.stalled) {
+    const rerun = facts.rowActions?.find(action => action.kind === "navigation" && action.navigate.kind === "rerun");
+    const options = rowActionOption("cancel-run", "cancel", facts.rowActions);
+    if (rerun !== undefined) options.unshift({ id: "rerun", send: { via: "row-action", actionKey: rerun.key } });
+    return projectDecision("stalled", options);
+  }
+  return undefined;
+}
