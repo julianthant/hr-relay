@@ -59,14 +59,22 @@ function chainFixture() {
   return { database, repository, controller, conversationId, accepted, sessions, history, at, ...typedProposalFixture(history, at) };
 }
 
-it("stops the next lookup when cancellation follows the first completion", async () => {
+it("stops the next lookup when cancellation follows the first completion", () => lookupStop("completion"));
+it("advances the lookup before a nested stop from the tool", () => lookupStop("tool"));
+
+async function lookupStop(timing: "completion" | "tool") {
   const fixture = chainFixture();
   using _database = fixture.database;
   const { repository, controller, conversationId, accepted, sessions, history, clock, owner } = fixture;
+  let statesAtStop: string[] | undefined;
+  function stop() {
+    statesAtStop = repository.latest(conversationId)?.steps.map(step => step.state);
+    controller.abort();
+  }
   const chains = createAssistantChains({
     store: { ...repository, recordProgress(input) {
       const chain = repository.recordProgress(input);
-      if (input.step?.state === "done") queueMicrotask(() => controller.abort());
+      if (timing === "completion" && input.step?.state === "done") queueMicrotask(stop);
       return chain;
     } },
     clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
@@ -74,16 +82,23 @@ it("stops the next lookup when cancellation follows the first completion", async
     attachment: () => undefined, label: () => assert.fail(),
     plugins: () => [{ domain: "people", tools: [{ kind: "read", tier: "read", name: "find_people", description: "Lookup",
       parameters: z.strictObject({ query: z.string() }), output: z.strictObject({ people: z.array(z.never()), morePeople: z.boolean() }),
-      privacy: [], invoke: async () => ({ people: [], morePeople: false }) }] }],
+      privacy: [], invoke: async () => {
+        if (timing === "tool" && repository.latest(conversationId)?.steps[0]?.state === "running") queueMicrotask(() => queueMicrotask(stop));
+        return { people: [], morePeople: false };
+      } }] }],
   });
   const result = await chains.propose({ steps: ["first", "second"].map(query => ({ kind: "lookup", query })) }, accepted,
     { signal: controller.signal, conversationId, operatorText: "Look up both", actorId: LOCAL_OPERATOR_ACTOR_ID,
       references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, () => assert.fail());
+  assert.deepEqual(statesAtStop, ["done", "running"]);
   assert.equal(result.modelText, "Chain stopped.");
   assert.deepEqual(chains.latest(conversationId)?.steps.map(step => step.state), ["done", "stopped"]);
-});
+}
 
-it("finishes the session before a stop queued after its final wait", async () => {
+it("finishes the session before a stop queued after its final wait", () => sessionStop("finished"));
+it("keeps the persisted stop while the session is waiting", () => sessionStop("waiting"));
+
+async function sessionStop(timing: "finished" | "waiting") {
   const fixture = chainFixture();
   using _database = fixture.database;
   const { repository, controller, conversationId, accepted, sessions, history, clock, owner, run, at } = fixture;
@@ -96,7 +111,12 @@ it("finishes the session before a stop queued after its final wait", async () =>
   const chains = createAssistantChains({
     store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
     session: { start: async () => [queued] },
+    onRunChange(runId) {
+      queueMicrotask(() => chains.stopRun(runId));
+      return () => {};
+    },
     runs: { read(runId) {
+      if (timing === "waiting") return { state: "present", run: queued, disposition: "live" };
       queueMicrotask(() => queueMicrotask(() => {
         chains.stopRun(runId);
         stateAtStop = chains.latest(conversationId)?.state;
@@ -108,28 +128,52 @@ it("finishes the session before a stop queued after its final wait", async () =>
   const result = await chains.propose({ steps: [{ kind: "session", workflow: "person-lookup", entry: "Synthetic lookup" }] }, accepted,
     { signal: controller.signal, conversationId, operatorText: "Look up", actorId: LOCAL_OPERATOR_ACTOR_ID,
       references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, workflow => workflow);
+  if (timing === "waiting") {
+    assert.equal(result.modelText, "Chain stopped.");
+    assert.equal(chains.latest(conversationId)?.state, "stopped");
+    assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "stopped"]);
+    return;
+  }
   assert.equal(stateAtStop, "done");
   assert.equal(result.modelText, "Chain finished.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
-});
+}
 
-it("finishes an approved save before cancellation queued after its result", async () => {
+it("finishes an approved save before cancellation queued after its result", () => saveStop("completed"));
+it("enters the approved step before a nested stop from approval", () => saveStop("approval"));
+it("records a successful save when the turn aborts before resumption", () => saveStop("result"));
+
+async function saveStop(timing: "completed" | "approval" | "result") {
   const fixture = chainFixture();
   using _database = fixture.database;
   const { repository, controller, conversationId, accepted, sessions, history, clock, owner, at } = fixture;
   let stateAtStop: string | undefined;
   const chains = createAssistantChains({
     store: repository, clock, readClaim: id => sessions.byAction(id), atomic: history.outer,
-    proposals: { ...owner, hasCurrentChainAnswer: () => true, async runChainStep() {
-      queueMicrotask(() => queueMicrotask(() => {
-        controller.abort();
-        stateAtStop = repository.latest(conversationId)?.state;
-      }));
-      return { runIds: [], duplicateParts: [] };
-    } },
+    proposals: { ...owner, hasCurrentChainAnswer: () => true,
+      answerChain(attempt, signal, check, approve) {
+        if (timing !== "approval") return owner.answerChain(attempt, signal, check, approve);
+        return owner.answerChain(attempt, signal, check, approve).then(failure => {
+          queueMicrotask(() => queueMicrotask(stop));
+          return failure;
+        });
+      },
+      async runChainStep() {
+        if (timing === "completed") queueMicrotask(() => queueMicrotask(stop));
+        if (timing === "result") queueMicrotask(stop);
+        return { runIds: [], duplicateParts: [] };
+      },
+    },
     session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
     attachment: () => undefined, label: () => "Separations", plugins: () => [owner.plugin],
   });
+  let stepAtStop: string | undefined;
+  function stop() {
+    controller.abort();
+    const saved = repository.latest(conversationId);
+    stateAtStop = saved?.state;
+    stepAtStop = saved?.steps[0]?.state;
+  }
   const context = { signal: controller.signal, conversationId, operatorText: "Prepare separations", actorId: LOCAL_OPERATOR_ACTOR_ID,
     references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} } as const;
   const preview: {
@@ -153,7 +197,9 @@ it("finishes an approved save before cancellation queued after its result", asyn
     proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
   assert.ok(yes.state === "accepted");
   const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
-  assert.equal(stateAtStop, "done");
+  assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
+  assert.equal(stepAtStop, stateAtStop);
+  assert.equal(chains.latest(conversationId)?.state, "done");
   assert.equal(result.modelText, "Chain finished.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
-});
+}
