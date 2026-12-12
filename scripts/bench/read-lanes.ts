@@ -1,4 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
+import { awaitBenchReady, benchGit, launchBenchBackend, runBenchShape } from "./profile-launch.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
@@ -6,12 +6,11 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
-import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
@@ -68,22 +67,13 @@ const percentile = (values: readonly number[], fraction: number) => {
 };
 
 async function admitG4Copy(workspace: string) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase },
-    { hostConfigFacts }, { hostAwareResolutionEnvironment }, { probePrimaryDisplay },
-    { upgradeRegisteredPersonStores }, { rebaseCloneSettings }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
-    import("../../src/models/config/host-display.js"),
-    import("../../src/models/config/secrets.js"),
-    import("../../src/backend/app/host/primary-display.js"),
-    import("../../src/backend/app/composition/startup-person-stores.js"),
-    import("../verify/disposable-clone-settings.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-    await upgradeRegisteredPersonStores(workspace, lock, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId, installationId, profiles } = machine.readProfileRegistry();
@@ -102,7 +92,6 @@ async function admitG4Copy(workspace: string) {
         const path = join(person.stateRoot, "state.db");
         const database = openReadOnlyDatabase(path, 250);
         try { assertBenchRunsParked(database); } finally { database.close(); }
-        rebaseCloneSettings({ person, workspace, host, owner: "read-lanes-g4" });
         return row.profileId;
       } finally { person.release(); }
     } finally { machine.release(); }
@@ -152,9 +141,9 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
   const startLoad = loadavg();
-  const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs], {
-    execArgv: ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace }, stdio: ["ignore", "ignore", "inherit", "ipc"],
-  });
+  const launch = launchBenchBackend({ entry: fileURLToPath(import.meta.url), workspace, profile,
+    args: [profile, "--g4-backend", shape, "--cloned-workspace", workspace, ...input.workerArgs] });
+  const { child } = launch;
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, signal) => resolve(code === 0 && signal === null));
     child.once("error", () => resolve(false));
@@ -177,7 +166,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   return await withG4Cleanup(async () => {
-    const { port } = CloneDashboardReadySchema.parse(await receive("hrauto-dashboard-ready", undefined, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS));
+    const { port } = await awaitBenchReady(launch, closed, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS);
     const origin = `http://127.0.0.1:${String(port)}`;
     const auth: { proof?: string; session?: string } = {};
     const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
@@ -418,7 +407,7 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
   if (days[0] === days[1] || days[0].slice(0, 7) !== days[1].slice(0, 7)) throw new Error("read-lanes-g4-requires-two-distinct-days-in-one-month");
   const workflow = WorkflowIdSchema.parse(args.workflow);
   const query = z.string().min(1).max(160).parse(args.query);
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const commit = benchGit();
   const startGate = admitG2Evidence(JSON.parse(readFileSync(z.string().min(1).parse(args.g2), "utf8")), commit, profile);
   const repetitions = z.coerce.number().int().min(5).max(10).parse(args.runs ?? "5");
   const selected = args.shape === undefined ? ["B", "A"] as const : [ShapeSchema.parse(args.shape)];
@@ -482,12 +471,12 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
       if (measureMode === "counts") { process.stdout.write(`${JSON.stringify(await measure("A", workspace, "counts"))}\n`); return; }
       const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
-      const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile }, fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
+      const fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
       const results: Record<Shape, Run[]> = { A: [], B: [] };
       for (let index = 0; index < runs; index++) {
         for (const shape of ShapeSchema.options) {
-          const output = execFileSync(process.execPath,
-            ["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs], { encoding: "utf8", env });
+          const output = runBenchShape(["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs],
+            workspace, profile, values.seeded === true);
           results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
         }
       }
@@ -496,7 +485,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
       const firstRead = summarizeFirstReads({ firstReads: collectFirstReads(results) });
       const limiters = [...new Set(shapes.flatMap(shape => shape.limiters))];
       const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,
-        freshCopy: values.seeded !== true, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+        freshCopy: values.seeded !== true, commit: benchGit(),
         host: { cpus: availableParallelism(), loadavg: loadavg() },
         verdict: limiters.length === 0 ? "pass" : "fail", limiters, firstReadFailures: firstRead.failures,
         shapes, firstReads: firstRead.firstReads, limits: firstRead.limits, runs: results };

@@ -14,11 +14,8 @@ function localDate(year: number, month: number, day: number): Date {
   return new Date(year, month - 1, day);
 }
 
-function range(
-  startYear: number, startMonth: number, startDay: number,
-  endYear: number, endMonth: number, endDay: number,
-): TimecardDateRange {
-  return { start: localDate(startYear, startMonth, startDay), end: localDate(endYear, endMonth, endDay) };
+function range(start: Date, end: Date): TimecardDateRange {
+  return { start, end };
 }
 
 function visible(
@@ -29,48 +26,47 @@ function visible(
 
 describe("formatTimecardDate", () => {
   it("stamps the unique candidate year inside the requested window", () => {
-    assert.equal(formatTimecardDate(3, 16, range(2026, 3, 1, 2026, 3, 31)), "03/16/2026");
+    assert.equal(formatTimecardDate(3, 16, range(localDate(2026, 3, 1), localDate(2026, 3, 31))), "03/16/2026");
   });
 
   it("resolves a December row read from a window that straddles the new year", () => {
-    // Derive December and January years from the requested window, not the wall clock.
-    assert.equal(formatTimecardDate(12, 30, range(2025, 12, 16, 2026, 1, 15)), "12/30/2025");
-    assert.equal(formatTimecardDate(1, 5, range(2025, 12, 16, 2026, 1, 15)), "01/05/2026");
+    assert.equal(formatTimecardDate(12, 30, range(localDate(2025, 12, 16), localDate(2026, 1, 15))), "12/30/2025");
+    assert.equal(formatTimecardDate(1, 5, range(localDate(2025, 12, 16), localDate(2026, 1, 15))), "01/05/2026");
   });
 
   it("throws on an impossible calendar day rather than rolling it forward", () => {
     assert.throws(
-      () => formatTimecardDate(2, 30, range(2026, 1, 1, 2026, 12, 31)),
+      () => formatTimecardDate(2, 30, range(localDate(2026, 1, 1), localDate(2026, 12, 31))),
       /impossible date 2\/30/,
     );
     assert.throws(
-      () => formatTimecardDate(2, 29, range(2026, 1, 1, 2026, 12, 31)),
+      () => formatTimecardDate(2, 29, range(localDate(2026, 1, 1), localDate(2026, 12, 31))),
       /impossible date 2\/29/,
     );
   });
 
   it("accepts a real leap day", () => {
-    assert.equal(formatTimecardDate(2, 29, range(2028, 2, 1, 2028, 3, 1)), "02/29/2028");
+    assert.equal(formatTimecardDate(2, 29, range(localDate(2028, 2, 1), localDate(2028, 3, 1))), "02/29/2028");
   });
 
   it("throws when the day falls outside the window in every candidate year", () => {
     assert.throws(
-      () => formatTimecardDate(7, 4, range(2026, 3, 1, 2026, 3, 31)),
+      () => formatTimecardDate(7, 4, range(localDate(2026, 3, 1), localDate(2026, 3, 31))),
       /falls outside the requested range/,
     );
   });
 
   it("throws when a window wider than a year makes the year ambiguous", () => {
     assert.throws(
-      () => formatTimecardDate(3, 16, range(2025, 1, 1, 2026, 12, 31)),
+      () => formatTimecardDate(3, 16, range(localDate(2025, 1, 1), localDate(2026, 12, 31))),
       /is ambiguous within .* candidate years 2025, 2026/,
     );
   });
 
   it("throws on out-of-bounds month/day and on an inverted range", () => {
-    assert.throws(() => formatTimecardDate(13, 1, range(2026, 1, 1, 2026, 12, 31)), /impossible parsed grid date/);
-    assert.throws(() => formatTimecardDate(1, 0, range(2026, 1, 1, 2026, 12, 31)), /impossible parsed grid date/);
-    assert.throws(() => formatTimecardDate(3, 16, range(2026, 4, 1, 2026, 3, 1)), /inverted date range/);
+    assert.throws(() => formatTimecardDate(13, 1, range(localDate(2026, 1, 1), localDate(2026, 12, 31))), /impossible parsed grid date/);
+    assert.throws(() => formatTimecardDate(1, 0, range(localDate(2026, 1, 1), localDate(2026, 12, 31))), /impossible parsed grid date/);
+    assert.throws(() => formatTimecardDate(3, 16, range(localDate(2026, 4, 1), localDate(2026, 3, 1))), /inverted date range/);
   });
 })
 
@@ -79,7 +75,7 @@ describe("resolveCurrentVisibleTimecardRange", () => {
     const clock = manualClock(localDate(2026, 3, 20));
     assert.deepEqual(
       resolveCurrentVisibleTimecardRange(visible(3, 16, 3, 31), clock),
-      range(2026, 3, 16, 2026, 3, 31),
+      range(localDate(2026, 3, 16), localDate(2026, 3, 31)),
     );
   });
 
@@ -87,7 +83,7 @@ describe("resolveCurrentVisibleTimecardRange", () => {
     const clock = manualClock(localDate(2026, 1, 2));
     assert.deepEqual(
       resolveCurrentVisibleTimecardRange(visible(12, 16, 1, 15), clock),
-      range(2025, 12, 16, 2026, 1, 15),
+      range(localDate(2025, 12, 16), localDate(2026, 1, 15)),
     );
   });
 
@@ -131,34 +127,42 @@ describe("resolveCurrentVisibleTimecardRange", () => {
 describe("resolvePreviousVisibleTimecardRange", () => {
   it("resolves the period immediately before the verified current range", () => {
     assert.deepEqual(
-      resolvePreviousVisibleTimecardRange(visible(3, 1, 3, 15), range(2026, 3, 16, 2026, 3, 31)),
-      range(2026, 3, 1, 2026, 3, 15),
+      resolvePreviousVisibleTimecardRange(visible(3, 1, 3, 15), range(localDate(2026, 3, 16), localDate(2026, 3, 31))),
+      range(localDate(2026, 3, 1), localDate(2026, 3, 15)),
     );
   });
 
   it("steps back across the new year", () => {
     assert.deepEqual(
-      resolvePreviousVisibleTimecardRange(visible(12, 1, 12, 15), range(2025, 12, 16, 2026, 1, 15)),
-      range(2025, 12, 1, 2025, 12, 15),
+      resolvePreviousVisibleTimecardRange(visible(12, 1, 12, 15), range(localDate(2025, 12, 16), localDate(2026, 1, 15))),
+      range(localDate(2025, 12, 1), localDate(2025, 12, 15)),
     );
   });
 
   it("throws when no candidate period sits close enough before the current one", () => {
     assert.throws(
-      () => resolvePreviousVisibleTimecardRange(visible(3, 1, 3, 15), range(2026, 9, 1, 2026, 9, 15)),
+      () => resolvePreviousVisibleTimecardRange(visible(3, 1, 3, 15), range(localDate(2026, 9, 1), localDate(2026, 9, 15))),
       /resolved to 0 candidate periods/,
     );
   });
 
   it("throws on an impossible previous grid pair", () => {
     assert.throws(
-      () => resolvePreviousVisibleTimecardRange(visible(2, 31, 3, 5), range(2026, 3, 16, 2026, 3, 31)),
+      () => resolvePreviousVisibleTimecardRange(visible(2, 31, 3, 5), range(localDate(2026, 3, 16), localDate(2026, 3, 31))),
       /impossible visible previous period/,
     );
   });
 })
 
 describe("didPeriodLabelSwitch", () => {
+  it.each([/current/gi, /current/iy])("checks repeated switches independently with %s", pattern => {
+    assert.equal(didPeriodLabelSwitch("current 1", "current 2", pattern), false);
+    assert.equal(didPeriodLabelSwitch("current 1", "current 2", pattern), false);
+    pattern.lastIndex = 3;
+    assert.equal(didPeriodLabelSwitch("current 1", "current 2", pattern), false);
+    assert.equal(pattern.lastIndex, 3);
+  });
+
   it("confirms a real label change", () => {
     assert.equal(didPeriodLabelSwitch("Current Pay Period", "03/01/2026 - 03/15/2026"), true);
   });
