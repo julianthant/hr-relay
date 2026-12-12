@@ -1,15 +1,17 @@
 import type { MessagePort } from "node:worker_threads";
 import { z } from "zod";
-import { CloseRequestSchema, LaneDataSchema, laneGate, type LaneReply } from "../dashboard-read-protocol.js";
+import { LaneDataSchema, laneGate, RequestSchema, type LaneReply } from "../dashboard-read-protocol.js";
 import { noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
-import { ModelRequestSchema, type ModelFrame } from "./model-protocol.js";
+import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica } from "./model-replica.js";
 
-const ModelLaneMessageSchema = z.union([CloseRequestSchema, ModelRequestSchema]);
+const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
 
-export function parseModelLaneMessage(message: unknown): z.infer<typeof ModelLaneMessageSchema> {
-  return ModelLaneMessageSchema.parse(message);
+export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close" }> | ModelRequest {
+  const request = ModelLaneMessageSchema.parse(message);
+  if (request.kind === "read" || request.kind === "cancel" || request.kind === "checkpoint") throw new Error("read-model-request-unexpected");
+  return request;
 }
 
 export function provedModelStep(input: { readonly withProvedSource: <Result>(read: () => Result) => Result; readonly step: () => boolean;

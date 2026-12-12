@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { runClaim } from "../../../../../src/models/run/record.js";
@@ -139,10 +140,11 @@ function databaseOf(database: Database, replace: { before?: () => void; dashboar
 }
 
 function countingAuthority(authority: Database["authority"], reads: string[]) {
-  return new Proxy(authority, { get(target, family) {
-    const repository: unknown = Reflect.get(target, family, target);
+  return new Proxy({}, { get(_, family) {
+    const repository: unknown = Reflect.get(authority, family, authority);
     if (typeof repository !== "object" || repository === null) return repository;
-    return new Proxy(repository, { get(inner, method) {
+    return new Proxy({}, { get(__, method) {
+      const inner = repository;
       const value: unknown = Reflect.get(inner, method, inner);
       if (typeof value !== "function") return value;
       return (...args: unknown[]): unknown => {
@@ -303,7 +305,8 @@ it("withholds a cached history view whose source moves under a second open until
   expect(settled).not.toHaveBeenCalled();
   expect(host.readModel.body("startup:0")).toBeUndefined();
   settle();
-  expect(JSON.parse(await second)).toMatchObject({ runs: expect.arrayContaining([expect.objectContaining({ envelope: expect.objectContaining({ runId: later.envelope.runId }) })]) });
+  const page = z.object({ runs: z.array(z.object({ envelope: z.object({ runId: z.string() }) })) }).parse(JSON.parse(await second));
+  expect(page.runs.map(({ envelope }) => envelope.runId)).toContain(later.envelope.runId);
   held.abort();
 });
 

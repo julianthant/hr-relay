@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
-import { ModelFrameSchema } from "./read-model/model-protocol.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -105,13 +104,12 @@ export const laneGate = Object.freeze({
   readingAt: (lane: number) => 1 + lane,
 });
 
-export const CloseRequestSchema = z.strictObject({ kind: z.literal("close") });
 export const RequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read"), id: z.number().int().positive(), beginSeq: z.number().int().nonnegative(), module: z.string().min(1), name: z.string().min(1), key: z.string().min(1), args: z.unknown(),
     priority: z.enum(["initial-snapshot", "interactive", "background"]), nowMs: z.number().int(), processRevision: z.number().int().nonnegative().nullable(), processFacts: z.unknown() }),
   z.strictObject({ kind: z.literal("cancel"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive() }),
-  CloseRequestSchema,
+  z.strictObject({ kind: z.literal("close") }),
 ]);
 export type LaneRequest = z.infer<typeof RequestSchema>;
 export type LaneReadMessage = Extract<LaneRequest, { kind: "read" }>;
@@ -125,7 +123,6 @@ type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
 
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
-  z.strictObject({ kind: z.literal("model"), frame: ModelFrameSchema }),
   z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
     beginSeq: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),
