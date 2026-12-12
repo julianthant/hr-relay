@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, relative } from "node:path";
+import ts from "typescript";
 import { describe, it } from "vitest";
 
 import { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-proof-modules.js";
 import { auditWorkflowModuleRoles, type WorkflowRoleView } from "../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
-import { workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
-import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
-import { REPO_ROOT } from "../support/helpers/guard-files.js";
+import { isStepHelperPath, workflowSourceFolder, workflowSourcePath } from "../../../src/workflow-kit/validation/source-layout.js";
+import { collectSourceClosure, declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
+import { gitVisibleFiles, REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 import { cleanFixtureFiles, cleanFixtureModules, FIXTURES, type WorkflowLayoutModule } from "./workflow-layout-fixtures.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
@@ -19,6 +20,8 @@ const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
 type SourceDeclaration = { readonly value: string } | { readonly unreadable: string };
 
 export interface WorkflowLayoutTree {
+  readonly helpers: ReadonlySet<string>;
+  readonly privateImports: readonly string[];
   readonly directories: readonly string[];
   readonly files: readonly string[];
   readonly declaredIds: ReadonlyMap<string, SourceDeclaration>;
@@ -53,7 +56,60 @@ export function collectWorkflowLayoutTree(root: string): WorkflowLayoutTree {
   }
 
   if (existsSync(join(root, WORKFLOWS_ROOT))) walk(WORKFLOWS_ROOT);
-  return { directories, files, declaredIds };
+  const candidates = new Set(files.filter(isStepHelperPath));
+  const helpers = new Set<string>();
+  for (const folder of new Set([...candidates].map(path => dirname(path)))) {
+    const entry = folder + "/step.ts";
+    if (!declaredIds.has(entry)) continue;
+    for (const { path } of collectSourceClosure(root, join(root, entry))) {
+      if (dirname(path) === folder && candidates.has(path)) helpers.add(path);
+    }
+  }
+  return { directories, files, declaredIds, helpers, privateImports: outsideImports(root, candidates) };
+}
+
+function moduleSpecifier(node: ts.Node): ts.Expression | undefined {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  if (ts.isExternalModuleReference(node)) return node.expression;
+  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) return node.argument.literal;
+  if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+    || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) return node.arguments[0];
+  return undefined;
+}
+
+function importPath(path: string, specifier: string): string | undefined {
+  const target = specifier.replace(/[?#].*$/u, "");
+  if (target.startsWith(".")) return posix.join(dirname(path), target);
+  if (target.startsWith("@/")) return posix.join("src/dashboard", target.slice(2));
+  if (target.startsWith("/src/")) return posix.normalize(target.slice(1));
+  return undefined;
+}
+
+function outsideImports(root: string, helpers: ReadonlySet<string>): string[] {
+  if (!helpers.size) return [];
+  const folders = [...new Set([...helpers].map(path => posix.basename(dirname(path))))];
+  const paths = root === REPO_ROOT ? gitVisibleFiles(["."]) : walkFiles(root).map(path => relative(root, path));
+  const violations: string[] = [];
+  for (const path of paths) {
+    if (!/\.[cm]?[jt]sx?$/u.test(path)) continue;
+    const content = readFileSync(join(root, path), "utf8");
+    if (!content.includes("\\") && !folders.some(folder => content.includes("/" + folder))) continue;
+    const source = ts.createSourceFile(path, content, ts.ScriptTarget.Latest);
+    function visit(node: ts.Node): void {
+      const specifier = moduleSpecifier(node);
+      const base = specifier && ts.isStringLiteralLike(specifier) ? importPath(path, specifier.text) : undefined;
+      if (base !== undefined) {
+        const target = base.replace(/\.[jt]s$/u, "") + ".ts";
+        const helper = helpers.has(target) ? target : base + "/index.ts";
+        if (helpers.has(helper) && dirname(helper) !== dirname(path)) {
+          violations.push(`${path} imports private step helper ${helper} from outside its step folder`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return violations;
 }
 
 function depth(path: string): number {
@@ -68,7 +124,7 @@ export function auditWorkflowLayout(
   modules: readonly WorkflowLayoutModule[],
   tree: WorkflowLayoutTree,
 ): readonly string[] {
-  const violations: string[] = [];
+  const violations = [...tree.privateImports];
   const directories = new Set(tree.directories);
   const files = new Set(tree.files);
 
@@ -87,11 +143,12 @@ export function auditWorkflowLayout(
     if (!files.has(entryPath)) violations.push(`workflow ${module.id} must author ${entryPath}, which is missing`);
     for (const name of childrenOf(tree.files, folder)) {
       if (name === (module.role.kind === "chunk-harness" ? "step.ts" : "workflow.ts")) continue;
+      if (tree.helpers.has(folder + "/" + name)) continue;
       if (module.role.kind !== "chunk-harness" && name === "task-registry.ts") continue;
       if (module.role.kind !== "chunk-harness" && name === "index.ts") continue;
       violations.push(
         `workflow ${module.id} authors ${folder}/${name} beside ${entryPath}; a workflow folder holds exactly its `
-        + `one ${module.role.kind === "chunk-harness" ? "step.ts" : "workflow.ts"}`,
+        + `one ${module.role.kind === "chunk-harness" ? "step.ts and its private kebab-case .ts helpers" : "workflow.ts"}`,
       );
     }
     const declared = tree.declaredIds.get(entryPath);
@@ -191,14 +248,18 @@ export function auditPathRuleSingleSource(sources: ReadonlyMap<string, string>):
   return violations;
 }
 
-function writeFixtureTree(files: Record<string, string>): string {
+function fixtureViolations(files: Record<string, string>, modules: readonly WorkflowLayoutModule[] = cleanFixtureModules()) {
   const root = mkdtempSync(join(tmpdir(), "hrauto-workflow-layout-"));
-  for (const [path, content] of Object.entries(files)) {
-    const target = join(root, path);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
+  try {
+    for (const [path, content] of Object.entries(files)) {
+      const target = join(root, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    }
+    return auditWorkflowLayout(modules, collectWorkflowLayoutTree(root));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
-  return root;
 }
 
 function registeredLayoutModules(): readonly WorkflowLayoutModule[] {
@@ -214,14 +275,12 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
   const repositoryTree = collectWorkflowLayoutTree(REPO_ROOT);
 
   it("arms (a) and (b): the real tree and the real registry agree, in both directions", () => {
-
     assert.ok(repositoryTree.directories.length > 0, "collector resolved no workflow folders");
     assert.ok(repositoryTree.declaredIds.size > 0, "collector read no workflow ids");
     assert.deepEqual(auditWorkflowLayout(registeredLayoutModules(), repositoryTree), []);
   });
 
   it("arm (b): the composition's step folders are exactly its harness-carrying declared groups, by name", () => {
-
     const modules = registeredLayoutModules();
     const separations = modules.find(({ id }) => id === "separations");
     assert.ok(separations !== undefined, "separations must stay registered");
@@ -239,13 +298,7 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
   });
 
   it("a declared group with no harness needs no folder", () => {
-
-    const root = writeFixtureTree(cleanFixtureFiles());
-    try {
-      assert.deepEqual(auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root)), []);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.deepEqual(fixtureViolations(cleanFixtureFiles()), []);
   });
 
   const step = "src/workflows/combo/steps/step-one";
@@ -257,26 +310,16 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
   };
 
   it("allows private helpers reached directly and transitively from step.ts", () => {
-    const root = writeFixtureTree(helpers);
-    try {
-      assert.deepEqual(auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root)), []);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.deepEqual(fixtureViolations(helpers), []);
   });
 
   it.each(["BadName", "two--words", "name.test"])("rejects an imported non-kebab helper %s", name => {
-    const root = writeFixtureTree({
+    const violations = fixtureViolations({
       ...helpers,
       [step + "/read-input.ts"]: `import "./${name}.js";`,
       [step + "/" + name + ".ts"]: "export {};",
     });
-    try {
-      const violations = auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root));
-      assert.ok(violations.some(message => message.includes(step + "/" + name + ".ts")));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.ok(violations.some(message => message.includes(step + "/" + name + ".ts")));
   });
 
   it.each([
@@ -284,39 +327,21 @@ describe("workflow-layout — the src/workflows/ tree IS the rail and the timeli
     ["src/workflows/combo/steps/step-two/step.ts", 'export * from "../step-one/parse.js";'],
     ["src/workflows/solo/workflow.ts", 'import type { Input } from "../combo/steps/step-one/read-input.js";'],
     ["src/backend/probe.ts", 'void import("../workflows/combo/steps/step-one/parse.js");'],
+    ["src/dashboard/probe.ts", 'export * from "@/../workflows/combo/steps/step-one/parse.js";'],
     ["tests/probe.ts", 'import "../src/workflows/combo/steps/step-one/parse.js";'],
   ])("names the outside importer %s and the private step helper", (path, source) => {
-    const root = writeFixtureTree({ ...helpers, [path]: source + (cleanFixtureFiles()[path] ?? "") });
-    try {
-      const violations = auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(root));
-      assert.ok(violations.some(message => message.includes(path) && message.includes("private step helper")
+    const violations = fixtureViolations({ ...helpers, [path]: source + (cleanFixtureFiles()[path] ?? "") });
+    assert.ok(violations.some(message => message.includes(path) && message.includes("private step helper")
         && message.includes(step + "/")), violations.join("\n"));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 
   for (const fixture of FIXTURES) {
     it(`arm (${fixture.arm}): refuses ${fixture.name}`, () => {
-      const clean = writeFixtureTree(cleanFixtureFiles());
-      try {
-        assert.deepEqual(
-          auditWorkflowLayout(cleanFixtureModules(), collectWorkflowLayoutTree(clean)),
-          [],
-          "the clean fixture tree must pass, or the violating fixtures prove nothing",
-        );
-      } finally {
-        rmSync(clean, { recursive: true, force: true });
-      }
-
-      const root = writeFixtureTree(fixture.files);
-      try {
-        const violations = auditWorkflowLayout(fixture.modules, collectWorkflowLayoutTree(root));
-        assert.ok(violations.length > 0, `${fixture.name} produced no violation`);
-        assert.match(violations.join("\n"), fixture.expected);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      assert.deepEqual(fixtureViolations(cleanFixtureFiles()), [],
+        "the clean fixture tree must pass, or the violating fixtures prove nothing");
+      const violations = fixtureViolations(fixture.files, fixture.modules);
+      assert.ok(violations.length > 0, `${fixture.name} produced no violation`);
+      assert.match(violations.join("\n"), fixture.expected);
     });
   }
 

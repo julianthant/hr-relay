@@ -58,6 +58,12 @@ Keep definitions browser-safe: use shared models, rules and workflow-kit factori
 backend task implementations, browser drivers, Playwright or credential access into a definition.
 `src/workflow-kit/validation/source-layout.ts` derives source paths from role.
 
+A step can split work into private kebab-case `.ts` files beside `steps/<step>/step.ts`, such as
+`read-input.ts`. Import each helper from `step.ts` directly or through another helper in that folder.
+Only files in the same step folder may import or re-export a helper. Other steps and `workflow.ts`
+import the step through `step.ts`. Each helper follows the same browser-safe import rules and
+300-line Workflows limit as `step.ts`.
+
 For a new operator workflow:
 
 1. Create `src/workflows/<id>/workflow.ts` with one `defineWorkflow` call, workflow-owned `tasks/`
