@@ -17,34 +17,49 @@ const reportSchema = z.strictObject({
 const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
 export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
-function installProofRunner(runner: Vitest, baseRoot: string): void {
-  const path = join(baseRoot, ".red-on-base-runner.mjs");
-  writeFileSync(path, `import { TestRunner } from "vitest";
+const proofRunner = `import { TestRunner } from "vitest";
     import { AsyncLocalStorage } from "node:async_hooks";
     const active = new AsyncLocalStorage();
     globalThis[Symbol.for("relay.proof.handler")] = value => typeof value !== "function" ? value : new Proxy(value, {
       get(target, key, receiver) {
         return key === "toString" ? target.toString.bind(target) : Reflect.get(target, key, receiver);
       },
-      apply(target, receiver, args) {
-        const test = active.getStore();
-        if (test) test.meta.relayEntered = true;
-        return Reflect.apply(target, receiver, args);
+      async apply(target, receiver, args) {
+        const observation = active.getStore();
+        if (!observation) return Reflect.apply(target, receiver, args);
+        observation.entries++;
+        try {
+          return await Reflect.apply(target, receiver, args);
+        } catch (error) {
+          observation.error = error;
+          throw error;
+        }
       },
     });
     export default class ProofRunner extends TestRunner {
+      onBeforeRunTask(test) {
+        test.retry = 0;
+        test.repeats = 0;
+        test.meta.relayCallbackFailed = false;
+        return super.onBeforeRunTask(test);
+      }
       async runTask(test) {
         const callback = TestRunner.getTestFn(test);
         if (!callback) throw new Error("Missing Vitest callback");
-        test.meta.relayCleanStart = !test.result.errors?.length;
-        test.meta.relayEntered = false;
-        await active.run(test, callback);
+        const observation = { entries: 0 };
+        try {
+          await active.run(observation, callback);
+        } catch (error) {
+          test.meta.relayCallbackFailed = observation.entries === 1 && Object.hasOwn(observation, "error")
+            && Object.is(observation.error, error) && !test.result.errors?.length;
+          throw error;
+        }
       }
-      onTaskFinished(test) {
-        test.meta.relayCallbackErrors = test.meta.relayCleanStart && test.meta.relayEntered ? test.result.errors?.length : undefined;
-        test.meta.relayCleanStart = false;
-      }
-    }`, { flag: "wx" });
+    }`;
+
+function installProofRunner(runner: Vitest, baseRoot: string): void {
+  const path = join(baseRoot, ".red-on-base-runner.mjs");
+  writeFileSync(path, proofRunner, { flag: "wx" });
   for (const project of runner.projects) {
     if (project.config.runner) throw new Error(`Cannot observe callbacks in custom runner ${project.config.runner}`);
     project.config.runner = path;
@@ -107,11 +122,10 @@ function observedState(test: TestCase, task: RunnerTask): string {
     if (current.type === "module") break;
     current = current.parent;
   }
-  if (broken.length) return `hook-failed (${broken.join(", ")})`;
-  if (error) return error;
-  if (result.state === "failed") {
-    if (!result.errors.length) return "failed without an error";
-    if (Reflect.get(test.meta(), "relayCallbackErrors") !== result.errors.length) return "hook-failed (setup or teardown)";
+  if (broken.length) return `ambiguous: hook-failed (${broken.join(", ")})`;
+  if (error) return `ambiguous: ${error}`;
+  if (result.state === "failed" && (result.errors.length !== 1 || Reflect.get(test.meta(), "relayCallbackFailed") !== true)) {
+    return "ambiguous";
   }
   return result.state;
 }
