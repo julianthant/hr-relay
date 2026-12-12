@@ -41,11 +41,15 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
     expect(header).toContain(`backend ${shape},`);
     expect(stdout).toContain("| Launch to backend ready | ms |");
     expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
-    expect(stdout).toContain("| OCR review first read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 1000 | not seeded (#2712) |");
-    expect(readdirSync(output)).not.toContain("trace-ocr-review.json");
+    expect(readdirSync(output)).toContain("trace-ocr-review.json");
     const report = z.object({ dataMode: z.string(), runDetailReady: z.string(), seeded: z.object({ runs: z.number(), pausedRuns: z.number() }),
+      measures: z.array(z.object({ name: z.string(), runs: z.number(), p95: z.number().optional() })),
       launches: z.array(z.object({ kind: z.string(), finisherMs: z.number().nonnegative() })) })
       .parse(JSON.parse(readFileSync(join(output, "report.json"), "utf8")));
+    for (const read of ["first", "warm"]) {
+      expect(report.measures.find(row => row.name === `OCR review ${read} read`)).toMatchObject({ runs: 1, p95: expect.any(Number) });
+      expect(stdout).toContain(`| OCR review ${read} read | ms |`);
+    }
     expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
     expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile"]));
     expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
