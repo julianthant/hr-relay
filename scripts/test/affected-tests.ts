@@ -14,11 +14,7 @@ const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().non
 const tsconfigSchema = z.object({ compilerOptions: z.record(z.string(), z.unknown()).optional() });
 const sourcePattern = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const declarationPattern = /\.d\.[cm]?ts$/u;
-const globalInputs = [
-  "vitest.config.ts",
-  "tests/support/duo-ceremony-setup.ts",
-  "tests/support/private-temp-setup.ts",
-];
+const globalInputs = ["vitest.config.ts", "tests/support/duo-ceremony-setup.ts", "tests/support/private-temp-setup.ts"];
 const workflowExplorerTest = /^tests\/backend\/transports\/http\/routes\/explorer\.[^/]+\.integration\.test\.ts$/u;
 const workflowFacts = "src/backend/assistant/plugins/workflows/facts.json";
 const workflowFactsTest = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
@@ -170,8 +166,7 @@ export function planMergeDelta(root: string, base: string, head: string): string
 export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
   const durations = readDurations(root);
   const parsedBlobs = new Map<string, { imports: readonly string[]; references: readonly string[] }>();
-  const git = (args: string[], input?: string) =>
-    execFileSync("git", args, { cwd: root, input, maxBuffer: 128 * 1024 * 1024 });
+  const git = (args: string[], input?: string) => execFileSync("git", args, { cwd: root, input, maxBuffer: 128 * 1024 * 1024 });
   const commit = (ref: string) => git(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).toString().trim();
 
   function tree(sha: string): FileTree {
@@ -204,8 +199,7 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
     }
   }
 
-  function reverseImports(sha: string, files: FileTree): Importers {
-    readNewSpecifiers(files);
+  function resolutionOptions(sha: string, files: FileTree): ts.CompilerOptions {
     const options: ts.CompilerOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true };
     if (files.has("tsconfig.json")) {
       const parsed = ts.parseConfigFileTextToJson("tsconfig.json", git(["show", `${sha}:tsconfig.json`]).toString());
@@ -217,6 +211,12 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       }
       Object.assign(options, converted.options);
     }
+    return options;
+  }
+
+  function reverseImports(sha: string, files: FileTree): Importers {
+    readNewSpecifiers(files);
+    const options = resolutionOptions(sha, files);
     const host = {
       fileExists: (file: string) => files.has(file.slice(1)),
       getCurrentDirectory: () => "/",

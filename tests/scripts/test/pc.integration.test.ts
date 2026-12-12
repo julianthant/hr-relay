@@ -167,7 +167,9 @@ describe("full-suite run command", () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: 'throw new Error("collection failed before registration");' });
     await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
-    expect(f.read().files[0]).toMatchObject({ status: "fail", error: expect.stringContaining("collection failed before registration") });
+    const [result] = f.read().files;
+    expect(result?.status).toBe("fail");
+    expect(result?.error).toContain("collection failed before registration");
   });
 
   it("reports the original error from a real nested Vitest hook failure", async () => {
