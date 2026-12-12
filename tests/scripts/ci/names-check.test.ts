@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MAP_PAGE } from "../../support/fixtures/docs-existence.js";
+import { corrected, linked, linkedText, stale, upgrade } from "../../support/fixtures/docs-existence-impact.js";
 import { nameCases, runNamesCheck } from "../../support/helpers/names-check-cases.js";
 
 function git(cwd: string, args: readonly string[]): string {
@@ -91,5 +93,69 @@ describe("names:check", () => {
     const lines = `${bad.stdout}${bad.stderr}`.split("\n").filter((line) => line !== "");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("feat(ci): add names check");
+  });
+});
+
+describe("names:check draft documentation impact", () => {
+  function prepare(root: string, page: string, withLink = false): void {
+    initRepo(root);
+    mkdirSync(join(root, dirname(upgrade)), { recursive: true });
+    mkdirSync(join(root, "docs/reference"), { recursive: true });
+    writeFileSync(join(root, upgrade), "store(59)\n");
+    writeFileSync(join(root, MAP_PAGE), page);
+    if (withLink) writeFileSync(join(root, linked), linkedText);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "base"]);
+    git(root, ["branch", "origin/development"]);
+    git(root, ["switch", "-qc", "task/docs/check"]);
+  }
+
+  function checkDraft(root: string, body: string) {
+    writeFileSync(join(root, "pr-body.md"), body);
+    return runNamesCheck(["--base", "development", "--draft", "pr-body.md"], root);
+  }
+
+  it("rejects #2593 at 49b967df2d until the workbook migration passage changes", () => {
+    const root = mkdtempSync(join(tmpdir(), "docs-impact-"));
+    try {
+      prepare(root, `${stale} Other files are unchanged.\n`);
+      writeFileSync(join(root, upgrade), "capture(59)\nstore(61)\n");
+      writeFileSync(join(root, MAP_PAGE), `${stale} Other files moved.\n`);
+      git(root, ["commit", "-qam", "move storage to migration 61"]);
+      const rejected = checkDraft(root, "Title: Storage: carry versions");
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain(`${MAP_PAGE}:1`);
+      expect(rejected.stderr).toContain(upgrade);
+      expect(rejected.stderr).toContain("migration 59");
+      writeFileSync(join(root, MAP_PAGE), `${corrected} Other files moved.\n`);
+      git(root, ["commit", "-qam", "correct the map"]);
+      expect(checkDraft(root, "").status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["rename", "delete"])("checks both pages for a %s against the common ancestor", (change) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-links-"));
+    try {
+      prepare(root, stale, true);
+      git(root, ["switch", "-q", "main"]);
+      git(root, ["rm", upgrade]);
+      git(root, ["commit", "-qm", "remove on development too"]);
+      git(root, ["branch", "-f", "origin/development"]);
+      git(root, ["switch", "-q", "task/docs/check"]);
+      git(root, change === "rename" ? ["mv", upgrade, "src/new.ts"] : ["rm", upgrade]);
+      git(root, ["commit", "-qm", change]);
+      const reason = "The documented migration order stays the same.";
+      const first = `Docs unaffected: ${MAP_PAGE} — ${reason}`;
+      const second = `Docs unaffected: ${linked} — `;
+      expect(checkDraft(root, first).stderr).toContain(linked);
+      const rejected = checkDraft(root, `${first}\n${second}   `);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain(linked);
+      expect(checkDraft(root, `${first}\n${second}${reason}`).status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
