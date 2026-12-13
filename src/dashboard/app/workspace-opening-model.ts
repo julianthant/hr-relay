@@ -10,15 +10,15 @@ import { useCommandConfirmation, useRunActions } from "./workspace-run-action-mo
 import { useSearchActions, useWorkspaceSearch } from "./workspace-search-model.js";
 
 export function useWorkspaceOpening(base: WorkspaceBase, queueView: QueueView, recovery: readonly CommandRecoveryEntry[]) {
-  const { catalog, dayView, rows, workflow, launch, navigation, commands } = base, { labelOf } = workflow;
+  const { catalog, dayView, rows, workflow, launch, navigation } = base, { labelOf } = workflow;
   const openRelatedRun = useRelatedRunOpening(base);
   const openAssistantTarget = useAssistantTargetOpening({ ...base, activeWorkflowId: rows.activeWorkflowId, today: dayView.today });
   const confirmation = useCommandConfirmation(base);
   const actions = useRunActions(base, confirmation);
-  const queue = useWorkspaceQueue({ ...base, actions, openRelatedRun, queueView });
+  const queue = useWorkspaceQueue(base, actions, openRelatedRun, queueView);
   const search = useWorkspaceSearch({ ...base, labelOf });
   const bulk = useBulkResults(catalog.harness?.bulkOutcome);
-  const inbox = useWorkspaceInbox({ ...base, labelOf, local: { recovery, commandResults: commands.commandResults, bulk: bulk.latest } });
+  const inbox = useWorkspaceInbox({ ...base, labelOf }, recovery, bulk.latest);
   const openNotification = useNotificationOpening({ ...base, onFilter: queueView.onFilter }, bulk.review);
   const searchActions = useSearchActions(launch, navigation, openNotification);
   return { openRelatedRun, openAssistantTarget, confirmation, actions, queue, search, bulk, inbox, openNotification, searchActions };

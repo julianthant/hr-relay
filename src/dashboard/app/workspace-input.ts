@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
+import type { DashboardClient } from "../client/index.js";
 import type { DemoTheme, useToasts } from "../ds/ui.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import type { RunStartWorkflow } from "../surfaces/run-start/run-start.js";
@@ -11,6 +12,7 @@ import type { RouteSetter } from "./navigation/view-route-model.js";
 import type { QueueView } from "./queue-view-model.js";
 import type { WorkflowComposition } from "./workflow-sources.js";
 
+export type WorkspaceEpoch = Readonly<{ client: DashboardClient; bootstrap: FrontendBootstrapWire }>;
 export type ShowToast = ReturnType<typeof useToasts>["toast"];
 export type ComposeWorkflows = (workflows: readonly RunStartWorkflow[]) => WorkflowComposition;
 

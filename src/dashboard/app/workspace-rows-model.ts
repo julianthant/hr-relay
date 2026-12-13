@@ -1,16 +1,15 @@
 import { useMemo, useRef } from "react";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
-import type { DashboardClient } from "../client/index.js";
 import { queueScopeWorkflow, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { useSelectedWorkflow } from "../surfaces/shell/shell-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
 import { storedRunWorkflowSource, workflowSource } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
+import type { WorkspaceEpoch } from "./workspace-input.js";
 
 const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
 
-type WorkspaceRowsInput = Readonly<{ client: DashboardClient; epoch: object; actorId: string; route: AppRouteState; catalog: WorkspaceCatalog; dayView: WorkspaceDay }>;
 export type WorkspaceRows = ReturnType<typeof useWorkspaceRows>;
 
 function useShownRows({ shown }: WorkspaceDay, { dataSources }: WorkspaceCatalog) {
@@ -22,8 +21,8 @@ function useShownRows({ shown }: WorkspaceDay, { dataSources }: WorkspaceCatalog
   return { runRows, unavailableScopes, shownQueueRows: workflowRows ?? NO_QUEUE_ROWS };
 }
 
-function useLogRow({ client, epoch, actorId, route, dayView }: WorkspaceRowsInput, runRows: readonly QueueSurfaceWire[] | undefined) {
-  const { day, loading } = dayView, stream = dayView.state.stream ?? dayView.state.request;
+function useLogRow(epoch: WorkspaceEpoch, route: AppRouteState, dayView: WorkspaceDay, runRows: readonly QueueSurfaceWire[] | undefined) {
+  const { client } = epoch, actorId = epoch.bootstrap.actor.id, { day, loading } = dayView, stream = dayView.state.stream ?? dayView.state.request;
   const identity = useMemo(() => ({ client, epoch, actorId, day, runId: route.run, stream }), [client, epoch, actorId, day, route.run, stream]);
   const routed = runRows?.find(row => row.runId === route.run);
   const selected = dayView.served === undefined ? undefined : routed;
@@ -35,12 +34,12 @@ function useLogRow({ client, epoch, actorId, route, dayView }: WorkspaceRowsInpu
   return { selectedRow: selected, logRow: selected ?? heldView };
 }
 
-export function useWorkspaceRows(input: WorkspaceRowsInput) {
-  const { route, catalog, dayView } = input, { workflows } = catalog;
+export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, catalog: WorkspaceCatalog, dayView: WorkspaceDay) {
+  const { workflows } = catalog;
   const served = workflows.filter(flow => workflowSource(flow.id, catalog.composition.sources) === "served");
   const { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(served.length > 0 ? served : catalog.workflowCatalog);
   const { runRows, unavailableScopes, shownQueueRows } = useShownRows(dayView, catalog);
-  const { selectedRow, logRow } = useLogRow(input, runRows);
+  const { selectedRow, logRow } = useLogRow(epoch, route, dayView, runRows);
   const requested = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, runRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
   const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
   const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)

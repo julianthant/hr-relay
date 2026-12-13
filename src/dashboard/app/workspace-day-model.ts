@@ -1,8 +1,6 @@
 import { useMemo, useRef } from "react";
-import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
-import type { DashboardClient } from "../client/index.js";
 import { createServedClock, useClockView } from "../state/served-clock.js";
 import { keptDayFrame, useDashboardDay, type DashboardDayState } from "../state/use-dashboard-day.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
@@ -11,9 +9,9 @@ import { resolveDateSelection } from "./navigation/date-state-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
 import type { DashboardHarness } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
+import type { WorkspaceEpoch } from "./workspace-input.js";
 
 type DateSelection = ReturnType<typeof resolveDateSelection>;
-type WorkspaceDayInput = Readonly<{ client: DashboardClient; boot: FrontendBootstrapWire; epoch: object; route: AppRouteState; catalog: WorkspaceCatalog }>;
 export type WorkspaceDay = ReturnType<typeof useWorkspaceDay>;
 
 function dateProblem(selection: DateSelection, today: string): string | undefined {
@@ -43,8 +41,8 @@ function dayFrames(resource: DashboardDayState["day"], day: string): Readonly<{ 
   return resource.state === "loading" && resource.kept?.value.day === day ? { kept: resource.kept.value } : {};
 }
 
-export function useWorkspaceDay({ client, boot, epoch, route, catalog }: WorkspaceDayInput) {
-  const { harness } = catalog, actorId = boot.actor.id;
+export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, catalog: WorkspaceCatalog) {
+  const { client, bootstrap: boot } = epoch, { harness } = catalog, actorId = boot.actor.id;
   const clock = useMemo(() => createServedClock(boot.serverClock.now), [boot.serverClock.now]);
   const today = useClockView(clock, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
   const selection = resolveDateSelection(route.day, today);

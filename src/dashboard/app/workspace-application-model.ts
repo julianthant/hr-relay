@@ -7,7 +7,6 @@ import type { WorkspaceScope } from "./workspace-command-scope-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { WorkspaceCommands } from "./workspace-shell-command-model.js";
 
-type ApplicationInput = Readonly<{ lifecycle: ReturnType<typeof useApplicationLifecycle>; commandScope: WorkspaceScope; commands: WorkspaceCommands; dayView: WorkspaceDay }>;
 
 function changesApplication({ request, scope }: RetainedCommandAttempt, current: CommandExecutionScope): boolean {
   return scope.actorId === current.actorId && scope.authority === current.authority && scope.client === current.client
@@ -18,7 +17,7 @@ function quitHeld(attempt: RetainedCommandAttempt): boolean {
   return attempt.request.type === "pause-all-and-quit" && (attemptUnresolved(attempt) || attempt.outcome?.kind === "confirmed");
 }
 
-export function useWorkspaceApplication({ lifecycle, commandScope: { executor, scope }, commands: { execute }, dayView: { clock } }: ApplicationInput) {
+export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicationLifecycle>, { executor, scope }: WorkspaceScope, execute: WorkspaceCommands["execute"], clock: WorkspaceDay["clock"]) {
   const [quitRequested, setQuitRequested] = useState(false);
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
   const attempts = executor.retainedAttempts().filter(attempt => changesApplication(attempt, scope));

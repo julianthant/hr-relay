@@ -11,9 +11,8 @@ import type { WorkspaceScope } from "./workspace-command-scope-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { WorkspaceRows } from "./workspace-rows-model.js";
 
-type LocalResults = Readonly<{ recovery: readonly CommandRecoveryEntry[]; commandResults: readonly CommandResultFeedEntry[]; bulk: BulkBatchOutcome | null }>;
 type InboxInput = Readonly<{ boot: FrontendBootstrapWire; commandScope: WorkspaceScope; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
-  labelOf: (workflowId: string) => string; local: LocalResults }>;
+  labelOf: (workflowId: string) => string; commands: Readonly<{ commandResults: readonly CommandResultFeedEntry[] }> }>;
 
 const noHarnessInbox = (): undefined => undefined;
 const withId = (ids: ReadonlySet<string>, ...added: readonly string[]): ReadonlySet<string> => new Set([...ids, ...added]);
@@ -30,14 +29,14 @@ function resultNotice(entry: CommandResultFeedEntry): NotificationItem {
     action: conflict ? "Refresh row" : "Open run", destination: { kind: "local-command-result", id: entry.id } };
 }
 
-function localNotices({ recovery, commandResults, bulk }: LocalResults): readonly NotificationItem[] {
+function localNotices(recovery: readonly CommandRecoveryEntry[], commandResults: readonly CommandResultFeedEntry[], bulk: BulkBatchOutcome | null): readonly NotificationItem[] {
   return [...recovery.map(recoveryNotice), ...commandResults.map(resultNotice), ...(bulk === null ? [] : [bulkResultNotice(bulk)])];
 }
 
-function useLocalNotices(inbox: InboxWiring, local: LocalResults): InboxWiring {
+function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryEntry[], commandResults: readonly CommandResultFeedEntry[], bulk: BulkBatchOutcome | null): InboxWiring {
   const [read, setRead] = useState<ReadonlySet<string>>(() => new Set());
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
-  const notices = localNotices(local).filter(notice => !cleared.has(notice.id));
+  const notices = localNotices(recovery, commandResults, bulk).filter(notice => !cleared.has(notice.id));
   const ids = new Set(notices.map(notice => notice.id));
   const mark = (id: string, isRead: boolean): void => setRead(previous => isRead ? withId(previous, id) : new Set([...previous].filter(entry => entry !== id)));
   return { ...inbox,
@@ -64,13 +63,14 @@ function useLocalNotices(inbox: InboxWiring, local: LocalResults): InboxWiring {
     } };
 }
 
-export function useWorkspaceInbox({ boot, commandScope, catalog, dayView, rows, labelOf, local }: InboxInput): InboxWiring {
+export function useWorkspaceInbox(input: InboxInput, recovery: readonly CommandRecoveryEntry[], bulk: BulkBatchOutcome | null): InboxWiring {
+  const { boot, commandScope, catalog, dayView, rows, labelOf } = input;
   const harnessInbox = (catalog.harness?.useInbox ?? noHarnessInbox)({
     day: dayView.day, nowIso: dayView.clock.now(), anchorIso: boot.serverClock.now, rows: !catalog.servesRuns || dayView.served ? rows.queueRows : undefined,
     workflowLabel: labelOf, unavailable: dayView.problem ?? (dayView.failed ? dayView.failureText : undefined),
   });
   const servedInbox = useInboxWiring({ client: commandScope.client, enabled: harnessInbox === undefined, binding: commandScope.inboxBinding });
-  return useLocalNotices(harnessInbox ?? servedInbox, local);
+  return useLocalNotices(harnessInbox ?? servedInbox, recovery, input.commands.commandResults, bulk);
 }
 
 export function priorityUnread({ state }: InboxWiring): number {

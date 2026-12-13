@@ -11,10 +11,10 @@ import type { WorkspaceRows } from "./workspace-rows-model.js";
 import type { useRunActions } from "./workspace-run-action-model.js";
 import { queueFilterScope } from "./workspace-workflow-model.js";
 
-type QueueInput = Readonly<{ route: AppRouteState; dayView: WorkspaceDay; rows: WorkspaceRows; navigation: WorkspaceNavigation; launch: WorkspaceLaunch;
-  actions: ReturnType<typeof useRunActions>; openRelatedRun: ReturnType<typeof useRelatedRunOpening>; queueView: QueueView }>;
+type QueueBase = Readonly<{ route: AppRouteState; dayView: WorkspaceDay; rows: WorkspaceRows; navigation: WorkspaceNavigation; launch: WorkspaceLaunch }>;
 
-export function useWorkspaceQueue({ route, dayView, rows, navigation, launch, actions, openRelatedRun, queueView }: QueueInput) {
+export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: QueueBase, actions: ReturnType<typeof useRunActions>,
+  openRelatedRun: ReturnType<typeof useRelatedRunOpening>, queueView: QueueView) {
   const { selectRun, openQueueMember } = navigation, { filter, openWells, onWells, sort, order } = queueView;
   const queueMember = route.view?.queueMember;
   const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({

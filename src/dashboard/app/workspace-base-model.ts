@@ -20,8 +20,8 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget: profile.target }), [client, boot, profile.target]);
   const lifecycle = useApplicationLifecycle(client, epoch);
   const catalog = useWorkspaceCatalog(boot, workflowComposition);
-  const dayView = useWorkspaceDay({ client, boot, epoch, route, catalog });
-  const rows = useWorkspaceRows({ client, epoch, actorId: boot.actor.id, route, catalog, dayView });
+  const dayView = useWorkspaceDay(epoch, route, catalog);
+  const rows = useWorkspaceRows(epoch, route, catalog, dayView);
   const workflow = useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast });
   const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId);
   const routeRef = useRef(route);
@@ -30,7 +30,7 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
     authority: { epoch, catalog: catalog.workflowCatalog, profileTarget: profile.target, route, workflowId: rows.activeWorkflowId } });
   const { confirmCloseDuringRun } = usePreferenceConnection(preferences, commandScope, dayView, toast);
   const commands = useWorkspaceCommands({ commandScope, dayView, rows, workflow, routeRef, setRoute, toast, initialResults: catalog.harness?.commandResults ?? [] });
-  const application = useWorkspaceApplication({ lifecycle, commandScope, commands, dayView });
+  const application = useWorkspaceApplication(lifecycle, commandScope, commands.execute, dayView.clock);
   useConfirmCloseDuringRun(confirmCloseDuringRun, application.runsActive);
   const navigation = useWorkspaceNavigation(routing, dayView);
   return { boot, toast, route, setRoute, routeRef, catalog, dayView, rows, workflow, launch, commandScope, commands, application, navigation };
