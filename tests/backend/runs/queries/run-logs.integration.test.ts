@@ -145,7 +145,7 @@ describe("person-lookup full walk", () => {
       projection: { runLogSnapshot: () => ({ entries: [] }) },
       descriptors: { resolve: () => undefined },
     } as unknown as RunDetailQueryDeps;
-    const firstPage = buildRunLogsSection(queryDeps, RUN_ID, undefined, terminal);
+    const firstPage = buildRunLogsSection(queryDeps, RUN_ID, undefined, { authority: terminal });
     if (firstPage.section !== "logs") throw new Error("expected bounded log page");
     assert.equal(firstPage.payload.rows?.length, 200);
     assert.equal(firstPage.payload.nextCursor.state, "present");
@@ -157,17 +157,17 @@ describe("person-lookup full walk", () => {
       level: "step",
       message: "arrived after page one",
     });
-    const oldContinuation = buildRunLogsSection(queryDeps, RUN_ID, undefined, terminal, firstPage.payload.nextCursor.value);
+    const oldContinuation = buildRunLogsSection(queryDeps, RUN_ID, undefined, { authority: terminal, cursorInput: firstPage.payload.nextCursor.value });
     if (oldContinuation.section !== "logs") throw new Error("expected old snapshot continuation");
     assert.equal(oldContinuation.payload.rows?.length, 65);
     assert.equal(oldContinuation.payload.rows?.some((row) => row.kind === "note" && row.note.message === "arrived after page one"), false);
 
-    const freshFirst = buildRunLogsSection(queryDeps, RUN_ID, undefined, terminal);
+    const freshFirst = buildRunLogsSection(queryDeps, RUN_ID, undefined, { authority: terminal });
     if (freshFirst.section !== "logs" || freshFirst.payload.nextCursor.state !== "present") {
       throw new Error("expected a new snapshot after an appended note");
     }
     assert.notEqual(freshFirst.payload.nextCursor.value, firstPage.payload.nextCursor.value);
-    const freshContinuation = buildRunLogsSection(queryDeps, RUN_ID, undefined, terminal, freshFirst.payload.nextCursor.value);
+    const freshContinuation = buildRunLogsSection(queryDeps, RUN_ID, undefined, { authority: terminal, cursorInput: freshFirst.payload.nextCursor.value });
     if (freshContinuation.section !== "logs") throw new Error("expected refreshed continuation");
     assert.equal(freshContinuation.payload.rows?.length, 66);
     assert.equal(freshContinuation.payload.rows?.at(-1)?.sequence, 265);
@@ -186,7 +186,7 @@ it("retains a task screenshot association and native node without exposing raw a
   notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action: { kind: "screenshot", targetId: "ucpath.task-capture",
     value: `${UUID_4}:${UUID_5}`, physicalSessionId: sessionId, at: clock.now().toISOString() } }, claimed.run);
   const deps = { timeline: { ...database.authority.timelineEvents, ...logFiles.reader }, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
-  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
+  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, { authority: claimed.run });
   assert.ok(section.section === "logs");
   const row = section.payload.rows?.find(row => row.kind === "note");
   assert.ok(row?.kind === "note");
@@ -210,7 +210,7 @@ it("leaves a lease-end browser capture out of Logs, so a saved screenshot never 
       value: `${UUID_4}:${UUID_5}`, physicalSessionId: UUID_5, at: clock.now().toISOString() } }, claimed.run);
   }
   const deps = { timeline: { ...database.authority.timelineEvents, ...logFiles.reader }, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
-  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
+  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, { authority: claimed.run });
   assert.ok(section.section === "logs");
   const screenshots = section.payload.rows?.flatMap(row => row.kind === "note" && row.note.operatorAction?.kind === "screenshot" ? [row.note] : []);
   assert.equal(screenshots?.length, 1);
@@ -231,7 +231,7 @@ it("serves registered operator labels for the normal legacy Person Lookup action
     notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action: { ...action, at: clock.now().toISOString() } }, claimed.run);
   }
   const deps = { timeline: { ...database.authority.timelineEvents, ...logFiles.reader }, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
-  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
+  const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, { authority: claimed.run });
   assert.ok(section.section === "logs");
   const rows = section.payload.rows?.filter(row => row.kind === "note") ?? [];
   assert.equal(rows.length, 3);

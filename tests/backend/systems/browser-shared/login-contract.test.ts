@@ -15,7 +15,7 @@ it("maps the UCPath maintenance page to its own code and leaves discovery, SSO a
   const maintenance = "https://ucpath-notifications.universityofcalifornia.edu/ucpath-maintenance.html";
   assert.equal(ucpathMaintenanceFailureCode(maintenance), "UCPATH_MAINTENANCE");
   assert.equal(ucpathMaintenanceFailureCode(`${maintenance}?notice=1#later`), "UCPATH_MAINTENANCE");
-  const error = new BrowserLoginError("ucpath", "navigate-login-entry", "private diagnostic", maintenance, undefined, "UCPATH_MAINTENANCE");
+  const error = new BrowserLoginError("ucpath", "navigate-login-entry", "private diagnostic", { observedUrl: maintenance, code: "UCPATH_MAINTENANCE" });
   assert.equal(error.code, "UCPATH_MAINTENANCE");
   assert.equal(error.message, ERROR_CATALOG.UCPATH_MAINTENANCE.text);
   assert.equal(error.message, "UCPath is down for maintenance. Try again later.");
@@ -34,7 +34,7 @@ it("maps the UCPath maintenance page to its own code and leaves discovery, SSO a
 it("maps every browser system to its own fixed sign-in failure and retains diagnostic metadata", () => {
   const cause = new Error("original diagnostic");
   for (const system of BrowserSystemIdSchema.options) {
-    const error = new BrowserLoginError(system, "sso-submit", "private diagnostic", "https://example.invalid/login", { cause });
+    const error = new BrowserLoginError(system, "sso-submit", "private diagnostic", { observedUrl: "https://example.invalid/login", options: { cause } });
     assert.equal(error.code, `${system.replaceAll("-", "_").toUpperCase()}_SIGN_IN_FAILED`);
     assert.equal(error.message, ERROR_CATALOG[error.code].text);
     assert.equal(error.system, system);
@@ -68,7 +68,7 @@ it("uses catalog text for every landing refusal and preserves specialized recove
   assert.equal(queried.host, "a5.ucsd.edu");
   assert.equal(queried.path, "/sso");
   assert.equal(queried.observedUrl.includes("10456712"), false);
-  const duo = new DuoTerminalRefusalError("crm", "private diagnostic", "https://login.example.invalid/sso", { cause });
+  const duo = new DuoTerminalRefusalError("crm", "private diagnostic", "https://login.example.invalid/sso", { options: { cause } });
   assert.equal(duo.code, "DUO_TERMINAL_REFUSAL");
   assert.equal(duo.message, ERROR_CATALOG.DUO_TERMINAL_REFUSAL.text);
   assert.equal(duo.refusal, "duo-terminal-refusal");

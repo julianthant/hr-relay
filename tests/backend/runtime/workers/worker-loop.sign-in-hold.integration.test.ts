@@ -41,8 +41,8 @@ async function twoMemberLoop(overrides: (deps: WorkerLoopDependencies) => Partia
 
 describe("a worker whose member fails sign-in", () => {
   it.each([
-    { code: "UCPATH_SIGN_IN_FAILED", refusal: () => new BrowserLoginError("ucpath", "verify-landing", "synthetic refusal", "https://ucpath.example/") },
-    { code: "DUO_PROMPT_STALLED", refusal: () => new BrowserLoginError("ucpath", "duo-clearance", "synthetic stall", "https://duo.example/", undefined, "DUO_PROMPT_STALLED") },
+    { code: "UCPATH_SIGN_IN_FAILED", refusal: () => new BrowserLoginError("ucpath", "verify-landing", "synthetic refusal", { observedUrl: "https://ucpath.example/" }) },
+    { code: "DUO_PROMPT_STALLED", refusal: () => new BrowserLoginError("ucpath", "duo-clearance", "synthetic stall", { observedUrl: "https://duo.example/", code: "DUO_PROMPT_STALLED" }) },
   ] as const)("stops claiming after a $code failure", async ({ code, refusal }) => {
     const { database, loop } = await twoMemberLoop(deps => ({ sessionFactory: refusingFactory(deps.sessionFactory, refusal) }));
     await assert.rejects(loop, error => error instanceof WorkerSignInHoldError && error.code === code && error.runId === RUN_ID);

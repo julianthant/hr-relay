@@ -141,7 +141,7 @@ describe("explain run under step omission", () => {
 });
 
 function refusedFailure(detail: string, observedUrl: string, check?: "application-route") {
-  const login = new BrowserLoginError("ucpath", "verify-landing", detail, observedUrl, undefined, undefined, check);
+  const login = new BrowserLoginError("ucpath", "verify-landing", detail, { observedUrl, check });
   const taskId = TaskIdSchema.parse("ucpath/search-person-org");
   return buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
     failureId: "10000000-0000-4000-8000-000000000007", nodeId: NodeIdSchema.parse("searching"), taskId,

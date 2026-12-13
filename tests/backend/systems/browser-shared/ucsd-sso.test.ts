@@ -56,7 +56,7 @@ async function reminderWorld(repeated: boolean, host = "a5.ucsd.edu", signal = n
   };
   const run = () => context.duoCeremony.withCeremony(token => waitForAuthenticatedLanding(
     "ucpath", { ...context, acquisitionRemainingMs: () => 600 }, token,
-    url => url === APPLICATION, 60_000,
+    { landed: url => url === APPLICATION, timeoutMs: 60_000 },
   ));
   const cleanup = () => {
     clearTimeout(deadline);
@@ -179,7 +179,7 @@ it("refuses a same-URL reminder replacement even when the control never appears 
   try {
     await assert.rejects(context.duoCeremony.withCeremony(token => waitForAuthenticatedLanding(
       "ucpath", { ...context, acquisitionRemainingMs: () => 600 }, token,
-      url => url === APPLICATION, 60_000,
+      { landed: url => url === APPLICATION, timeoutMs: 60_000 },
     )), error => error instanceof BrowserLandingStallError && error.code === "TRAINING_REMINDER_REPEATED");
     assert.deepEqual(harness.actions(), ["click:training-reminder"]);
   } finally { clearTimeout(deadline); }
