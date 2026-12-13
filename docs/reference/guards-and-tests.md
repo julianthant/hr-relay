@@ -551,8 +551,9 @@ Review still checks changes to assertion helpers, computed titles and expected v
 Record an operator-approved exception in
 [`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
 using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
-`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
-violation leaves the comparison, because unused entries fail the check.
+`ruling`. Each entry applies to one violation in the current comparison. An unused entry fails
+the check only when its test file appears in the diff against the base. Follow the
+[cleanup rule](../../tests/architecture/AGENTS.md#baselines) for consumed entries.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
@@ -599,8 +600,10 @@ including references to deleted files and both names of a renamed file. Each ref
 one path. The check searches for paths under the section or row owner in both revisions before
 falling back to the repository root. A shortened path can identify a file or
 directory when its suffix is unique. Moving or removing the directory flags its reference.
-Editing a file inside the directory keeps the directory reference valid. Update each
-reported passage.
+Editing a file inside the directory keeps the directory reference valid.
+The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
+`scripts/ci/names-check.ts`. A change to any other file named in the same passage still
+flags it. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for
@@ -798,6 +801,14 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+Startup checks scan stored runs, failures and receipts once per inspection. Each nonempty page
+executes one failure query and one receipt query, reusing both statements on the same connection.
+Each returned receipt still requires a settlement check. Lifecycle snapshots load each requested
+run or manifest once and exclude commands that mention it only in unrelated nested fields.
+The guard counts one projection decode per candidate. Only selected commands and their required
+pause and audit rows may incur full payload decodes. The fixture pins SQLite reads per table, prepares and
+executions per normalized statement, JSON parses per column and Zod validations per row schema.
+An unexpected statement, schema or unattributed JSON parse fails the comparison.
 
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner

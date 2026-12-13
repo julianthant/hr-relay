@@ -191,6 +191,18 @@ async function checkDeclarations(request: Request): Promise<void> {
   if (problems.length) reject(problems.map(problem => report("PR_BODY", problem)).join("\n"));
 }
 
+const DOCS_IMPACT_EXEMPT = new Set([
+  "docs/reference/codebase-structure.md",
+  "tests/architecture/tooling/helpers/module-interfaces.json",
+  "tests/architecture/tooling/helpers/source-size-ceilings.json",
+  "tests/architecture/tooling/helpers/shape-baseline.json",
+  "docs/guard-inventory.json",
+]);
+
+export function isDocsImpactTrigger(path: string): boolean {
+  return !DOCS_IMPACT_EXEMPT.has(path);
+}
+
 function checkDocsImpact(request: Request): void {
   if (!request.closingLine && request.draft === undefined) return;
   const body = readFileSync(request.draft ?? 0, "utf8");

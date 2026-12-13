@@ -41,7 +41,7 @@ it('describes the lifecycle done count as completed without claiming receipt ver
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   const selected: string[] = [];
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true })));
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true } })));
     assert.match(host.textContent ?? '', /Finished today\s*1\s*Today:\s*1 completed/u);
     assert.doesNotMatch(host.textContent ?? '', /1 verified/u);
     assert.equal(host.querySelectorAll('[data-demo-row-id]').length, 1);
@@ -55,7 +55,7 @@ it('updates an outcome-only QueuePanel change and preserves partial warning fact
   const parent = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(parent);
   const surface = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(parent, '2026-08-03T16:10:00.000Z'), status: 'partial', warnings: { state: 'present', count: 3, first: 'Three observations need review' } });
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-  const props = { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panelLabel: 'Person Lookup', day: '2026-08-03' };
+  const props = { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03' } };
   try {
     await act(async () => root.render(createElement(QueuePanel, { ...props, outcomes: new Map([[String(surface.runId), { label: 'Active', tone: 'success' as const }]]) })));
     assert(host.textContent?.includes('Active'));
@@ -71,12 +71,27 @@ it('says one thing on an empty day: a title and a Start run button, with no fini
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   let started = 0;
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true, onStartRun: () => { started += 1; } })));
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true, onStartRun: () => { started += 1; } } })));
     assert.match(host.textContent ?? '', /No runs on this day/u);
     assert.doesNotMatch(host.textContent ?? '', /simply nothing|Today:/u);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Start run')?.click());
     assert.equal(started, 1);
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+it('names a past day plainly and totals finished runs only without a filter', () => {
+  const run = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(run);
+  const surface = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
+  const draw = (listing?: { filter: { kind: 'status'; word: string } }) => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-04T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', listing, panel: { panelLabel: 'Person Lookup', day: '2026-08-03' } }));
+    return host;
+  };
+  const all = draw();
+  assert.match(all.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Finished\s*1$/u);
+  assert.equal(all.querySelectorAll('[data-queue-digest]').length, 1);
+  const filtered = draw({ filter: { kind: 'status', word: 'done' } });
+  assert.equal(filtered.querySelectorAll('[data-queue-band="finished"]').length, 1);
+  assert.equal(filtered.querySelectorAll('[data-queue-digest]').length, 0);
 });
 it('omits the member table and member count on a plain run card', () => {
   const run = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(run);

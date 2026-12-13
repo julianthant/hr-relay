@@ -22,6 +22,32 @@ const installedPorts = new Set<number>(Object.values(runtimeProfiles).flatMap(
   ({ backendPort, lockPort, launcherLockPort, frontendPort }) => [backendPort, lockPort, launcherLockPort, frontendPort],
 ));
 
+export const branchProfilePorts = Object.freeze({ first: 18000, last: 18999 });
+
+export const BranchNameSchema = z.string().min(1).refine(name =>
+  !["main", "production", "development", "staging", "HEAD", "@"].includes(name)
+  && !name.startsWith("-") && !name.endsWith(".") && !name.includes("..") && !name.includes("@{")
+  && !/[ ~^:?*\\[]/u.test(name) && !Array.from(name).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  && name.split("/").every(part => part !== "" && !part.startsWith(".") && !part.endsWith(".lock")));
+
+export function branchFolder(branch: string): string {
+  return `branch-${branch.normalize("NFKC").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").slice(0, 96)}`;
+}
+
+export const BranchProfileSchema = z.strictObject({
+  branch: BranchNameSchema,
+  profile: z.literal("development"),
+  folder: z.string(),
+  backendPort: PreviewPortSchema,
+  lockPort: PreviewPortSchema,
+  launcherLockPort: PreviewPortSchema,
+  frontendPort: PreviewPortSchema,
+}).refine(({ branch, folder, backendPort, lockPort, launcherLockPort, frontendPort }) =>
+  folder === branchFolder(branch) && backendPort >= branchProfilePorts.first && frontendPort <= branchProfilePorts.last
+  && (backendPort - branchProfilePorts.first) % 4 === 0 && lockPort === backendPort + 1
+  && launcherLockPort === backendPort + 2 && frontendPort === backendPort + 3
+  && ![backendPort, lockPort, launcherLockPort, frontendPort].some(port => installedPorts.has(port)));
+
 export type PreviewRuntime = z.infer<typeof PreviewRuntimeSchema>;
 
 export class PreviewRuntimeRefusedError extends Error {
