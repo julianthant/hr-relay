@@ -146,24 +146,27 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
       assert.equal(matches.length, 1, `${String(pattern)} in ${entries.join(", ")}`);
       return join(directories[location], matches[0]);
     });
-    if (stage === "backup complete") {
-      const finished = entries.find(name => name.endsWith(".sqlite"));
-      assert.ok(finished);
-      const finishedPath = join(directories.backups, finished);
-      retain(finishedPath);
-      retain(`${finishedPath}.manifest.json`);
-      for (const log of backupLogPaths(finishedPath)) retain(log);
-    } else if (stage === "artifact publish") {
-      const final = entries.find(name => name.endsWith(".artifact"));
-      assert.ok(final);
-      retain(join(directories.artifacts, final));
-    }
-    if (stage.startsWith("restore")) {
-      const suspects = join(profile.stateRoot, "backups", "suspects");
-      const suspect = readdirSync(suspects).find(name => name.endsWith(".sqlite"));
-      assert.ok(suspect);
-      retain(join(suspects, suspect));
-    }
+    const retainPublishedFiles = () => {
+      if (stage === "backup complete") {
+        const finished = entries.find(name => name.endsWith(".sqlite"));
+        assert.ok(finished);
+        const finishedPath = join(directories.backups, finished);
+        retain(finishedPath);
+        retain(`${finishedPath}.manifest.json`);
+        for (const log of backupLogPaths(finishedPath)) retain(log);
+      } else if (stage === "artifact publish") {
+        const final = entries.find(name => name.endsWith(".artifact"));
+        assert.ok(final);
+        retain(join(directories.artifacts, final));
+      }
+      if (stage.startsWith("restore")) {
+        const suspects = join(profile.stateRoot, "backups", "suspects");
+        const suspect = readdirSync(suspects).find(name => name.endsWith(".sqlite"));
+        assert.ok(suspect);
+        retain(join(suspects, suspect));
+      }
+    };
+    retainPublishedFiles();
     let unsafeLink: string | undefined;
     if (stage === "artifact stage") {
       const live = join(directories.artifacts, `${artifact.sha256}.${process.pid}.${randomUUID()}.tmp`);

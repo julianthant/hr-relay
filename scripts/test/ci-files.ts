@@ -150,7 +150,9 @@ function windowsFiles(listed: string[], native: string[], project: CiProject, jo
   return files;
 }
 
-export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner, job: number, jobs: number, durations: CiDurations): string[] {
+type CiSlice = Readonly<{ job: number; jobs: number; durations: CiDurations }>;
+
+export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner, { job, jobs, durations }: CiSlice): string[] {
   if (!Number.isSafeInteger(job) || !Number.isSafeInteger(jobs) || job < 1 || job > jobs) {
     throw new Error(`Invalid CI slice: ${job}/${jobs}`);
   }
@@ -218,7 +220,7 @@ if (isDirectExecution(import.meta.url)) {
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
     const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
-    const files = selectCiFiles(listed, project, runner, job, jobs, durations);
+    const files = selectCiFiles(listed, project, runner, { job, jobs, durations });
     process.stdout.write(files.map(file => file + "\0").join(""));
   } else {
     throw new Error(`Unknown CI file command: ${command}`);

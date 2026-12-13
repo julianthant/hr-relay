@@ -61,18 +61,18 @@ describe_m0("frontend timeline and sessions", () => {
   });
   it_m0("adds the selected local count without mutating fixtures or accepting invalid input", () => {
     const empty = sessionsSample_m0("empty");
-    const added = previewSessionAdd_m0(empty, catalog, "separations", 2, 1);
+    const added = previewSessionAdd_m0(empty, catalog, { workflow: "separations", count: 2, ordinal: 1 });
     if (empty.state !== "ready" || added.state !== "ready") throw new Error("ready sample required");
     assert_m0.equal(empty.workers.length, 0);
     assert_m0.deepEqual(added.workers.map(worker => [worker.id, worker.workflow, worker.state]), [["sample-added-1", "Separations", "starting"], ["sample-added-2", "Separations", "starting"]]);
-    const many = previewSessionAdd_m0(empty, catalog, "person-lookup", 12, 3);
+    const many = previewSessionAdd_m0(empty, catalog, { workflow: "person-lookup", count: 12, ordinal: 3 });
     if (many.state !== "ready") throw new Error("ready result required");
     assert_m0.equal(many.workers.length, 12);
     assert_m0.equal(new Set(many.workers.map(worker => worker.id)).size, 12);
     assert_m0.ok(many.workers.every(worker => worker.workflow === "Person Lookup"));
     assert_m0.equal(empty.workers.length, 0);
-    for (const count of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) assert_m0.throws(() => previewSessionAdd_m0(empty, catalog, "separations", count, 1), /sessions-preview-add-invalid/);
-    assert_m0.throws(() => previewSessionAdd_m0(empty, catalog, "missing", 1, 1), /sessions-preview-add-invalid/);
+    for (const count of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) assert_m0.throws(() => previewSessionAdd_m0(empty, catalog, { workflow: "separations", count, ordinal: 1 }), /sessions-preview-add-invalid/);
+    assert_m0.throws(() => previewSessionAdd_m0(empty, catalog, { workflow: "missing", count: 1, ordinal: 1 }), /sessions-preview-add-invalid/);
   });
   it_m0("distinguishes unknown state from empty workers and rejects false progress", () => {
     const active = sessionsSample_m0("active");
@@ -92,14 +92,14 @@ const catalog = SERVED_CATALOG;
 describe_m1("frontend workflow catalog", () => {
   it_m1("adds local workers for every registration without inventing a UCPath browser or a claimed run", () => {
     for (const entry of catalog) {
-      const result = previewSessionAdd_m1({ state: "ready", workers: [] }, catalog, entry.id, 2, 10);
+      const result = previewSessionAdd_m1({ state: "ready", workers: [] }, catalog, { workflow: entry.id, count: 2, ordinal: 10 });
       if (result.state !== "ready") throw new Error("ready expected");
       expect_m1(result.workers.map(worker => worker.workflow)).toEqual([entry.label, entry.label]);
       expect_m1(result.workers.map(worker => worker.id)).toEqual(["sample-added-10", "sample-added-11"]);
       expect_m1(result.workers.every(worker => worker.timeline === undefined && worker.subject === undefined)).toBe(true);
       expect_m1(result.workers[0].browsers.map(browser => browser.label)).toEqual([]);
     }
-    expect_m1(() => previewSessionAdd_m1({ state: "ready", workers: [] }, catalog, "unregistered", 1, 10)).toThrow("sessions-preview-add-invalid");
+    expect_m1(() => previewSessionAdd_m1({ state: "ready", workers: [] }, catalog, { workflow: "unregistered", count: 1, ordinal: 10 })).toThrow("sessions-preview-add-invalid");
   });
 });
 }

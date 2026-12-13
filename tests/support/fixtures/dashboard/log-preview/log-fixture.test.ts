@@ -4,13 +4,12 @@ import { describe as describe_m0,describe as describe_m1,it as it_m0,it as it_m1
 import { visualLogSteps as visualLogSteps_m0,visualLogSteps as visualLogSteps_m1 } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { decisionScenarios as decisionScenarios_m1,previewScenarios as previewScenarios_m1,separationLogs as separationLogs_m0,separationLogs as separationLogs_m1 } from "./log-fixture.js";
 
-
 {
 
 describe_m0("frontend presentation producers", () => {
   it_m0("binds classified captures to the filled fields, submission and matching person", () => {
-    for (const step of visualLogSteps_m0(separationLogs_m0)) for (const entry of step.entries) {
-      if (entry.kind === "note") continue;
+    for (const step of visualLogSteps_m0(separationLogs_m0)) step.entries.forEach(entry => {
+      if (entry.kind === "note") return;
       if (entry.kind === "fields" && entry.fields.some(field => field.kind === "fill")) assert_m0.ok(entry.screenshots?.some(shot => shot.kind === "fields"), `missing filled fields capture: ${entry.id}`);
       if (entry.kind === "click" && ["Save", "Save and Submit"].includes(entry.label)) assert_m0.ok(entry.screenshots?.some(shot => shot.kind === "form" && shot.height > shot.width && shot.time >= entry.time));
       for (const shot of (entry.kind === "decision" ? entry.decision.screenshots : entry.screenshots) ?? []) {
@@ -19,7 +18,7 @@ describe_m0("frontend presentation producers", () => {
         assert_m0.match(svg, new RegExp(`width="${shot.width}" height="${shot.height}"`));
         assert_m0.match(svg, /FICTIONAL/);
       }
-    }
+    });
     const candidate = separationLogs_m0.find(step => step.id === "search-person")?.entries.find(entry => entry.id === "person-match");
     assert_m0.ok(candidate?.kind === "fields" && candidate.screenshots?.some(shot => shot.kind === "person"));
   });
@@ -27,7 +26,6 @@ describe_m0("frontend presentation producers", () => {
 }
 
 {
-
 
 describe_m1("frontend timeline and sessions", () => {
   it_m1("every available timeline jump targets a displayed confirmed-action step", () => {
@@ -55,7 +53,7 @@ describe_m1("frontend timeline and sessions", () => {
       return end - start;
     });
     assert_m1.equal(durations.reduce((sum, duration) => sum + duration, 0), 156);
-    for (const scenario of previewScenarios_m1) for (const stage of scenario.timeline) for (const substep of stage.substeps) {
+    for (const scenario of previewScenarios_m1) for (const substep of scenario.timeline.flatMap(stage => stage.substeps)) {
       if (substep.state !== "completed") assert_m1.equal(substep.durationLabel, undefined, `${scenario.id}: ${substep.id}`);
     }
     assert_m1.equal(previewScenarios_m1.find(item => item.id === "failed")?.timeline.at(-1)?.substeps.at(-1)?.state, "failed");

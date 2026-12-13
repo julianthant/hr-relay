@@ -27,11 +27,12 @@ interface ImportOptions {
   readonly sourceProfile: string;
 }
 
-export async function importProfileLibrary(options: ImportOptions, lock: RuntimeLifetimeLock) {
-  const { targetWorkspace, sourceWorkspace } = options;
-  const sourceProfile = z.uuid().parse(options.sourceProfile);
-  const { applicationDataWorkspace, rebuildRuntimeIsolation } = await import("../../src/backend/app/config/runtime-isolation.js");
-  const production = applicationDataWorkspace(undefined, "production");
+function reconcileLogs(open: typeof import("../../src/backend/storage/sqlite/profile-local-databases.js").openLogDatabases, stateRoot: string) {
+  const logs = open(join(stateRoot, "state.db"), stateRoot);
+  try { logs.reconcile(); } finally { logs.close(); }
+}
+
+function assertDestination(targetWorkspace: string, sourceWorkspace: string, production: string, lock: RuntimeLifetimeLock) {
   const offset = relative(production, targetWorkspace);
   if (overlapsBranchProfiles(targetWorkspace, currentApplicationDataHostFacts())
     || lock.port === runtimeProfiles.production.lockPort || targetWorkspace === sourceWorkspace
@@ -42,6 +43,14 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
   if (!existsSync(join(targetWorkspace, ".tracker", "control", "installation.json"))) {
     throw new ProfileCopyRefusedError("destination-signup-required", "Start the copy, finish its own Duo signup, stop it, then rerun.");
   }
+}
+
+export async function importProfileLibrary(options: ImportOptions, lock: RuntimeLifetimeLock) {
+  const { targetWorkspace, sourceWorkspace } = options;
+  const sourceProfile = z.uuid().parse(options.sourceProfile);
+  const { applicationDataWorkspace, rebuildRuntimeIsolation } = await import("../../src/backend/app/config/runtime-isolation.js");
+  const production = applicationDataWorkspace(undefined, "production");
+  assertDestination(targetWorkspace, sourceWorkspace, production, lock);
   const { importIsolatedProfileData, parseIsolatedImportBackupManifest } = await import("../../src/backend/storage/maintenance/isolated-library-import.js");
   const directory = join(sourceWorkspace, rebuildRuntimeIsolation.stateRoot, "profiles", sourceProfile, "backups", "authority");
   const backups = (existsSync(directory) ? readdirSync(directory) : []).filter(name => name.endsWith(".sqlite.manifest.json"))
@@ -75,8 +84,7 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
         const report = await importIsolatedProfileData(admission, database, {
           source: { manifestPath: join(directory, newest.name), binding }, destination: admission.profileBinding,
         });
-        const logs = openLogDatabases(join(admission.stateRoot, "state.db"), admission.stateRoot);
-        try { logs.reconcile(); } finally { logs.close(); }
+        reconcileLogs(openLogDatabases, admission.stateRoot);
         return report;
       } finally { database.close(); }
     } finally { admission.release(); }
