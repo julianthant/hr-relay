@@ -20,4 +20,4 @@ process.once("disconnect", stop);
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 process.exitCode = await done;
-if (process.connected) process.disconnect();
+if (process.connected) process.disconnect?.();
