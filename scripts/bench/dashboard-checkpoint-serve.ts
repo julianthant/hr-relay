@@ -177,6 +177,13 @@ function isReadyMessage(message: unknown): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === "hrauto-dashboard-ready";
 }
 
+function observePeak(heap: ReturnType<typeof createHeapProbe>, previous: number) {
+  const sample = process.memoryUsage();
+  const reading = heap.rss(sample);
+  if (sample.rss > previous && reading === undefined) void heap.peak(sample);
+  return Math.max(previous, sample.rss);
+}
+
 function startCheckpointProbe(directory: string, onReady?: () => void): void {
   const profiled = checkpointProbeMode(directory) === "profiled";
   const captures = launchLedger(directory);
@@ -197,9 +204,7 @@ function startCheckpointProbe(directory: string, onReady?: () => void): void {
     timer = setInterval(() => {
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       if (++samples % rssEverySamples !== 0) return;
-      const sample = process.memoryUsage();
-      peak = Math.max(peak, sample.rss);
-      void heap.rss(sample);
+      peak = observePeak(heap, peak);
     }, sampleMs).unref();
   };
   Object.defineProperty(process, "send", { configurable: true, value(...args: unknown[]): unknown {
@@ -211,7 +216,9 @@ function startCheckpointProbe(directory: string, onReady?: () => void): void {
       profile?.stopLanes();
       clearInterval(timer);
       ready?.sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
-      quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
+      const memory = process.memoryUsage();
+      quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: memory.rss };
+      if (quit.rss > peak) void heap.peak(memory);
       heap.quit(quit.rss);
     }
     if (process.listenerCount("SIGTERM") === 1) process.exit(1);

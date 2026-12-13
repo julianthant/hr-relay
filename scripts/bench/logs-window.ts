@@ -8,7 +8,7 @@ import { assertHeadlessCopySettings } from "./idle-three-tab.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { RunLogSearchResponseSchema } from "../../src/models/dashboard/run-detail.js";
 import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } from "./clone-browser.js";
-import { withBenchProfileClone } from "./profile-clone.js";
+import { withBenchClone } from "./profile-clone.js";
 import { summarizeLogWindow, type LogWindowTrial } from "./logs-window-samples.js";
 
 const FullSha = z.string().regex(/^[0-9a-f]{40}$/u);
@@ -58,8 +58,8 @@ const fixture = Fixture.parse(JSON.parse(readFileSync(z.string().parse(values.fi
 const output = z.string().parse(values.output);
 const repetitions = z.coerce.number().int().min(5).max(20).parse(values.runs);
 process.env[RUNTIME_PROFILE_ENV] = "development";
-const [{ openReadOnlyDatabase }, { readAppSettings }] = await Promise.all([
-  import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"), import("../../src/backend/storage/sqlite/settings-storage.js"),
+const [{ benchReader }, { readAppSettings }] = await Promise.all([
+  import("./bench-store.js"), import("../../src/backend/storage/sqlite/settings-storage.js"),
 ]);
 const stop = new AbortController();
 const interrupt = () => stop.abort(new Error("log-window-bench-interrupted"));
@@ -72,8 +72,8 @@ async function sample(sha: string, expectIndex: boolean) {
   const trials: LogWindowTrial[] = [];
   let phase: Extract<LogWindowTrial, { state: "error" }>["phase"] = "setup";
   try {
-    await withBenchmarkCheckout(sha, checkout => withBenchProfileClone("development", async (workspace, retainClone, { stateRoot, activeProfileId }) => {
-      const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
+    await withBenchmarkCheckout(sha, checkout => withBenchClone("development", async (workspace, retainClone, { stateRoot, activeProfileId }) => {
+      const state = benchReader(join(stateRoot, "state.db"), 250);
       try {
         const settings = readAppSettings(state);
         assertHeadlessCopySettings(settings?.saved?.settings ?? settings?.initialization.settings.settings);

@@ -37,11 +37,11 @@ export function assertSeededCounts(databases: Readonly<{ state: Reader; archive:
 }
 
 export async function readCheckpointTargets(stateRoot: string, seeded?: CheckpointSize): Promise<CheckpointTargets> {
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-  const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
+  const { benchReader } = await import("./bench-store.js");
+  const state = benchReader(join(stateRoot, "state.db"), 250);
   try {
     if (seeded === undefined) return checkpointTargets([state], "copy");
-    const archive = openReadOnlyDatabase(join(stateRoot, "files", "imported-history.sqlite"), 250);
+    const archive = benchReader(join(stateRoot, "files", "imported-history.sqlite"), 250);
     try {
       assertSeededCounts({ state, archive }, seeded);
       return checkpointTargets([state, archive], "seeded");
