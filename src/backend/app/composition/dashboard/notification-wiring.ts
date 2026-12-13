@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readStoredNotificationSummary } from "../../../runs/queries/stored-run-read.js";
+import { readStoredNotificationSummary } from "../../../runs/queries/stored-notification.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
