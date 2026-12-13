@@ -2,7 +2,8 @@ import type { WorkflowSourcePolicy } from "./workflow-sources.js";
 import "../surfaces/shared/codex-text.css";
 import type { WorkflowCatalogEntry } from "../surfaces/workflows/workflow-catalog-model.js";
 import { Suspense,useEffect,type ComponentProps,type ReactNode } from "react";
-import { CodeLoading, preloadable } from "../lib/preloadable.js";
+import { CodeLoading } from "../lib/code-loading.js";
+import { preloadable } from "../lib/preloadable.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
 import {
 type FrontendBootstrapWire

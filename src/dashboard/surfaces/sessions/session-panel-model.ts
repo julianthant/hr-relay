@@ -5,7 +5,7 @@ WorkerPoolWireSchema
 } from "../../../models/dashboard/projection.js";
 import type { SubscriptionState } from "../../client/subscriptions/subscription.js";
 import { dsClip,dsRadius,dsText } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
 import { stepInterruptLabel } from "../shared/status/status-model.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
