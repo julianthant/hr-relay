@@ -46,7 +46,8 @@ import { afterEach, it, vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createBoundProfileFixture, boundProfileCredentials, syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
-import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import { completeKeyOnboarding, sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import { notificationFirstPasses } from "../../../support/helpers/dashboard/notification-first-passes.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
@@ -413,30 +414,27 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, onboardingDuo: syntheticOnboardingDuo(), preflightRunnerFactory: healthyRuntimePreflightRunners });
   const { tabA, tabB } = sharedProfileCookieTabs(`http://127.0.0.1:${application.port}`);
+  const nextFirstPass = notificationFirstPasses(), oldPass = nextFirstPass();
   try {
     const old = PublicProfileStateSchema.parse(await (await tabA.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).json());
     assert.ok(old.state === "active");
+    assert.equal(await oldPass, "completed");
     const confirmation = { confirmed: true, expectedProfileId: old.profileId, expectedEpoch: old.epoch };
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.post("logout", {})).json()), { state: "signed-out", signUpRequired: false });
+    const nextPass = nextFirstPass();
     if (replacement === "other-profile") {
       const draft = PublicProfileStateSchema.parse(await (await tabB.post("sign-up", {
         firstName: "Other", lastName: "Fixture", email: "other@ucsd.edu", password: "disposable-fixture-password",
         ucpathUsername: "other@ucsd.edu", ucpathPassword: "disposable-fixture-password",
       })).json());
       assert.ok(draft.state === "onboarding");
-      const started = PublicProfileStateSchema.parse(await (await tabB.post("onboarding/duo/start", { operationId: draft.operationId, method: "key" })).json());
-      assert.ok(started.state === "onboarding");
-      if (started.methods.key.state !== "complete") {
-        const confirmed = await tabB.post("onboarding/duo/confirm", { operationId: draft.operationId, method: "key",
-          attemptId: started.methods.key.attemptId, operatorConfirmed: true });
-        assert.equal(confirmed.status, 200);
-      }
-      assert.equal((await tabB.post("onboarding/complete", { operationId: draft.operationId })).status, 200);
+      await completeKeyOnboarding(tabB, draft.operationId);
     } else assert.equal((await tabB.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).status, 200);
     const next = PublicProfileStateSchema.parse(await (await tabB.read()).json()); assert.ok(next.state === "active");
     if (replacement === "other-profile") assert.notEqual(next.profileId, old.profileId);
     else { assert.equal(next.profileId, old.profileId); assert.notEqual(next.epoch, old.epoch); }
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabA.read()).json()), next);
+    assert.equal(await nextPass, "completed");
     const snapshot = () => ({ registry: f.machine.readProfileRegistry(),
       files: Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) => path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm"))),
       keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
