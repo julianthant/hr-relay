@@ -26,6 +26,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile and V8-shaped trace events whose negative timeDeltas record samples out of order and whose trace nodes omit unknown positions |
 | `fixtures/child-execution-workflows.ts` | canonical child workflow definitions for lifecycle and crash tests |
 | `fixtures/child-execution-write-workflow.ts` | child write workflow with durable attempting and UNKNOWN controls |
 | `helpers/assistant-function-fixtures.ts` | synthetic assistant function descriptors and recording call owners |
@@ -112,6 +113,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
+| `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |

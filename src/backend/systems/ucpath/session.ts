@@ -97,10 +97,10 @@ function throwUcpathLoginFailure(step: BrowserLoginStep, detail: string, observe
   const options = cause === undefined ? undefined : { cause };
   if (maintenance !== undefined) {
     throw new BrowserLoginError(
-      SYSTEM, step, "UCPath redirected to its maintenance page", observedUrl, options, maintenance,
+      SYSTEM, step, "UCPath redirected to its maintenance page", { observedUrl, options, code: maintenance },
     );
   }
-  throw new BrowserLoginError(SYSTEM, step, detail, observedUrl, options);
+  throw new BrowserLoginError(SYSTEM, step, detail, { observedUrl, options });
 }
 
 function campusLink(page: SystemLoginContext["page"]): ReturnType<SystemLoginContext["page"]["getByRole"]> {
@@ -303,6 +303,14 @@ async function navigateUcpathLoginEntry(context: SystemLoginContext): Promise<vo
   }
 }
 
+function waitForUcpathLanding(
+  context: SystemLoginContext,
+  token: DuoCeremonyLeaseToken,
+  options: Parameters<typeof waitForAuthenticatedLanding>[3],
+): Promise<void> {
+  return waitForAuthenticatedLanding(SYSTEM, context, token, options);
+}
+
 async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCeremonyLeaseToken): Promise<void> {
   context.assertCurrent();
   const { page, config } = context;
@@ -327,13 +335,10 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
     context.assertCurrent();
     await submitSsoForm(SYSTEM, context, token);
     context.assertCurrent();
-    await waitForAuthenticatedLanding(
-      SYSTEM,
-      context,
-      token,
-      (url) => isUcpathPostSsoLanding(url) || url.toLowerCase().includes(CAMPUS_DISCOVERY_MARKER),
-      config.timeouts.duoApprovalSeconds * 1_000,
-    );
+    await waitForUcpathLanding(context, token, {
+      landed: (url) => isUcpathPostSsoLanding(url) || url.toLowerCase().includes(CAMPUS_DISCOVERY_MARKER),
+      timeoutMs: config.timeouts.duoApprovalSeconds * 1_000,
+    });
     context.assertCurrent();
   }
 
@@ -343,13 +348,10 @@ async function completeUcpathCeremony(context: SystemLoginContext, token: DuoCer
     context.assertCurrent();
     await selectUcSanDiego(context);
     context.assertCurrent();
-    await waitForAuthenticatedLanding(
-      SYSTEM,
-      context,
-      token,
-      isUcpathPostSsoLanding,
-      config.timeouts.navigationMs,
-    );
+    await waitForUcpathLanding(context, token, {
+      landed: isUcpathPostSsoLanding,
+      timeoutMs: config.timeouts.navigationMs,
+    });
     context.assertCurrent();
   }
 

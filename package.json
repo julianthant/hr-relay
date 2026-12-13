@@ -11,6 +11,7 @@
     "cli": "tsx scripts/dev/secure-env-bootstrap.ts cli",
     "profile": "tsx scripts/profiles/profile-copy.ts",
     "preview": "node --import tsx scripts/dev/preview.ts",
+    "speed:profile": "node --import tsx scripts/bench/speed-profile.ts",
     "dashboard": "tsx scripts/dev/dashboard.ts",
     "backend": "tsx scripts/dev/dashboard.ts --backend-only",
     "dashboard:prod": "node scripts/dev/relay-start.ts serve",

@@ -1,4 +1,3 @@
-// Terminal authorization retains the exact pre-terminal CAS and claim separately from settled facts.
 import { z } from "zod";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { runClaim, RunRecordSchema } from "../../../models/run/record.js";
@@ -27,7 +26,6 @@ const TerminalConsequenceSchema = z.discriminatedUnion("kind", [
 type TerminalConsequence = z.infer<typeof TerminalConsequenceSchema>;
 
 export interface TerminalAuthorizationInput {
-  /** The CURRENT run record, read inside the worker's own execution. */
   readonly run: unknown;
   readonly authorizedAt: unknown;
   readonly consequence: TerminalConsequence;
@@ -39,29 +37,7 @@ export function buildTerminalAuthorization(
   const run = RunRecordSchema.parse(input.run);
   const authorizedAt = IsoInstantSchema.parse(input.authorizedAt);
   const consequence = TerminalConsequenceSchema.parse(input.consequence);
-  const claim = runClaim(run);
-  if (claim === undefined) {
-    throw new Error(
-      `run ${run.envelope.runId} is ${run.lifecycle.state} and holds no claim; `
-      + "only the claim-holding worker may authorize a terminal settlement",
-    );
-  }
-  if (Date.parse(authorizedAt) < Date.parse(run.envelope.enqueuedAt)) {
-    throw new Error(`run ${run.envelope.runId} terminal authorization predates its enqueue`);
-  }
-
-  const identity = {
-    runId: run.envelope.runId,
-    workflowId: run.envelope.workflow,
-    attempt: run.envelope.attempt,
-    descriptorVersion: run.envelope.descriptorVersion,
-    contractFingerprint: run.envelope.contractFingerprint,
-    /** The pre-terminal CAS: the version the atomic composite must observe. */
-    expectedVersion: run.version,
-    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
-    authorizedAt,
-  } as const;
-
+  const identity = terminalIdentity(run, authorizedAt);
   if (consequence.kind === "failed") {
     const { failure } = consequence;
     if (failure.runId !== run.envelope.runId
@@ -98,4 +74,28 @@ export function buildTerminalAuthorization(
     ...identity,
     resultDigest: result.resultDigest,
   });
+}
+
+function terminalIdentity(run: z.infer<typeof RunRecordSchema>, authorizedAt: z.infer<typeof IsoInstantSchema>) {
+  const claim = runClaim(run);
+  if (claim === undefined) {
+    throw new Error(
+      `run ${run.envelope.runId} is ${run.lifecycle.state} and holds no claim; `
+      + "only the claim-holding worker may authorize a terminal settlement",
+    );
+  }
+  if (Date.parse(authorizedAt) < Date.parse(run.envelope.enqueuedAt)) {
+    throw new Error(`run ${run.envelope.runId} terminal authorization predates its enqueue`);
+  }
+
+  return {
+    runId: run.envelope.runId,
+    workflowId: run.envelope.workflow,
+    attempt: run.envelope.attempt,
+    descriptorVersion: run.envelope.descriptorVersion,
+    contractFingerprint: run.envelope.contractFingerprint,
+    expectedVersion: run.version,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
+    authorizedAt,
+  } as const;
 }

@@ -8,7 +8,9 @@ import { operatorFailureSentence } from "../../models/failures/error-catalog.js"
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { useStartupGate } from "./startup/startup-gate.js";
 import { startupDeadlineClient, type StartupDeadline } from "./startup/first-screen.js";
-import { signInProblems, useDuoReenrol, usePublicProfileSession } from "../surfaces/shell/onboarding-model.js";
+import { signInProblems } from "../surfaces/shell/onboarding-model.js";
+import { useDuoReenrol } from "../surfaces/shell/onboarding-reenrol-model.js";
+import { usePublicProfileSession } from "../surfaces/shell/onboarding-session-model.js";
 import { sameSessionAccount } from "../surfaces/settings/account/account-session.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
@@ -24,7 +26,7 @@ import {useCallback,useContext,useEffect,useMemo,useRef,useState } from "react";
 
 
 import { Button,FailureNotice,EmptyState,ToastProvider,TooltipProvider,useDemoTheme } from "../ds/ui.js";
-import { useDashboardClient } from "../state/client-context.js";
+import { useDashboardClient } from "../state/client-context-model.js";
 import { useBootstrap } from "../state/use-bootstrap.js";
 
 

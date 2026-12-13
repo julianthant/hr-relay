@@ -926,6 +926,13 @@ closure and unavailable maintenance or browser custody still stop startup.
 
 ### Fixed application-data startup
 
+Before taking the launcher lock or building, production starts through `relay.cmd`,
+`npm run dashboard:prod` and `scripts/dev/relay-start.ts` require a clean
+[production worktree](../../scripts/release/README.md#move-production-to-its-own-checkout).
+HEAD must be detached at a dated release tag reachable from the local `origin/main` ref.
+`ProductionCheckoutError` identifies the checkout and HEAD. The check leaves stop commands,
+other profiles, the `Relay` data directory, credentials and ports unchanged.
+
 Bootstrap holds the lifetime listener before the supported forward conversion. The finite source
 reader admits only the known default pair at generation zero. Existing stopped machine-control and
 flat-store conversion run through their current owners. Supported registered schemas 8–14 then receive
@@ -947,6 +954,8 @@ Configuring startup issues only exact-person layout admissions. One SQLite trans
 planned active configuration, rewrites retained browser-session paths and binds them to equivalent
 new configuration snapshots, and records any saved
 browser-root/default-output changes through ordinary command, audit, and settings repositories.
+The signed store witness and control pin may advance together by one generation for the planned person.
+Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external
