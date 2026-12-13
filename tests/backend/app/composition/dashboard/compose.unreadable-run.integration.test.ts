@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { parse } from "csv-parse/sync";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
@@ -28,6 +29,7 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
 const AT = "2026-10-21T12:00:00.000Z";
 const DAY = searchPartitionDay(new Date(AT));
@@ -63,11 +65,16 @@ async function attachArchive(fixture: Fixture, clock: ReturnType<typeof manualCl
   } finally { await source.close(); }
 }
 
-function seedRunReferences(writer: AuthorityDatabase, runIds: readonly string[]) {
+function seedRunReferences(writer: AuthorityDatabase, runIds: readonly [string, string]) {
   for (const [index, runId] of runIds.entries()) writer.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator",
     dedupeFingerprint: (index === 0 ? "c" : "d").repeat(64), trigger: "failed", channel: "ping", status: "unread", snooze: { state: "not-snoozed" },
     title: "Fixture notice", summary: "Fixture run notice", links: [{ kind: "run", runId }], count: 1, lastSeenAt: AT, version: 1, createdAt: AT, updatedAt: AT });
   writer.bindAssistantEpoch(() => 1);
+  seedSession(writer, runIds[0], separationsDescriptor.id);
+  seedSession(writer, runIds[1], "person-lookup");
+}
+
+function seedSession(writer: AuthorityDatabase, runId: string, workflowId: string) {
   const history = writer.authority.assistantHistory, conversationId = randomUUID(), actionId = randomUUID(), fingerprint = "a".repeat(64);
   history.apply({ operation: "create", conversationId, title: "Fixture chat" }, AT);
   const accepted = history.accept({ conversationId, messageId: randomUUID(), text: "Fixture question", modelText: "Fixture question", now: AT,
@@ -76,10 +83,10 @@ function seedRunReferences(writer: AuthorityDatabase, runIds: readonly string[])
   const sessions = writer.authority.assistantProposals.sessions;
   expect(sessions.claim({ actionId, acceptedTurn: accepted.acceptedTurn, approvalMode: "ask", dryRun: false, contractFingerprint: fingerprint,
     requestDigest: fingerprint, claimedAt: AT, command: { commandId: randomUUID(), requestedAt: AT, requestedBy: "local-operator", source: "assistant",
-      family: "start", type: "start-run", target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
+      family: "start", type: "start-run", target: { workflowId, startPlanId: randomUUID(), expectedVersion: 1 },
       payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
         canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } } })).toBe(true);
-  sessions.settle(actionId, { state: "started", runIds: [...runIds] });
+  sessions.settle(actionId, { state: "started", runIds: [runId] });
 }
 
 function seedDueDiagnostic(writer: AuthorityDatabase, run: ReturnType<typeof runRecordOf>) {
@@ -92,7 +99,9 @@ function seedDueDiagnostic(writer: AuthorityDatabase, run: ReturnType<typeof run
 
 async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
   const snapshot = profileSnapshot(fixture, clock);
-  const damaged = runRecordOf({ seed: 931, enqueuedAt: AT, claimGeneration: 1 });
+  const { id, version, subjectProjection } = separationsDescriptor;
+  if (subjectProjection === undefined) throw new Error("Separations subject projection missing");
+  const damaged = runRecordOf({ seed: 931, workflow: id, descriptor: separationsDescriptor, enqueuedAt: AT, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 932, enqueuedAt: AT });
   const finished = runRecordOf({ seed: 933, enqueuedAt: AT });
   let bundles: { readonly damaged: string; readonly finished: string } | undefined;
@@ -103,6 +112,7 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
     for (const run of [damaged, healthy, finished]) run.envelope.configFingerprint = snapshot.fingerprint;
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
     expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
+    writer.dashboard.registerRunSearchDeclarations([{ workflow: id, version, contractFingerprint: separationsDescriptor.contractFingerprint, subjectProjection }]);
     writer.authority.runs.enqueue(healthy);
     const timeline = createTimelineEmitter({ repository: writer.authority.timelineEvents, clock });
     for (const run of [damaged, finished]) {
@@ -113,8 +123,9 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
     }
     bundles = { damaged: seedDueDiagnostic(writer, damaged), finished: seedDueDiagnostic(writer, finished) };
     const { runId, workflow, itemId, attempt, descriptorVersion, contractFingerprint } = damaged.envelope;
-    expect(writer.authority.runCheckpoints.insert({ workflowId: workflow, itemId, nodeId: "crm-dates", attempt, claimGeneration: damaged.claimGeneration,
-      runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) }, descriptorVersion, contractFingerprint, implFingerprint: HASH_A,
+    expect(writer.authority.runCheckpoints.insert({ workflowId: workflow, itemId, nodeId: subjectProjection.nodeId, attempt, claimGeneration: damaged.claimGeneration,
+      runId, output: { schemaHash: HASH_A, value: { displayedName: "Fixture Subject", emplId: "10873698", padding: "Z".repeat(300_000) } },
+      descriptorVersion, contractFingerprint, implFingerprint: HASH_A,
       provenance: [], writtenAt: AT }).state).toBe("inserted");
     seedRunReferences(writer, [runId, healthy.envelope.runId]);
   }
@@ -176,9 +187,25 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
     expect(statuses.get(`${baseUrl}/api/v1/runs/${id}`)).toBe(200);
   }
   const query = { q: "", scope: "all" as const, facets: {}, limit: 50 };
-  const page = await client.searchRuns(query);
-  await expect(client.exportSearchMetadata({ format: "csv", selection: { kind: "search", query,
-    snapshot: { ...page.snapshot, generatedAt: page.generatedAt } } }, page.generatedAt)).resolves.toBeDefined();
+  const search = client.searchRuns(query);
+  await expect(search).resolves.toHaveProperty("results");
+  const page = await search;
+  const expected = [runs.damaged, ...runs.healthy].sort();
+  expect(page.results.map(row => row.runId).sort()).toEqual(expected);
+  expect(["Fixture run", runs.damaged]).toContain(page.results.find(row => row.runId === runs.damaged)?.displayTitle);
+  const selection = { kind: "search" as const, query, snapshot: { ...page.snapshot, generatedAt: page.generatedAt } };
+  const csv = await client.exportSearchMetadata({ format: "csv", selection }, page.generatedAt);
+  const rows = z.array(z.array(z.string())).parse(parse(new TextDecoder().decode(csv.bytes), { bom: true, relax_column_count: true }));
+  const header = rows.findIndex(row => row[0] === "Run number");
+  expect(header).toBeGreaterThanOrEqual(0);
+  const column = rows[header].indexOf("Run id");
+  expect(column).toBeGreaterThanOrEqual(0);
+  expect(rows.slice(header + 1).map(row => row[column]).sort()).toEqual(expected);
+  const diagnostic = await client.exportSearchMetadata({ format: "diagnostic", selection }, page.generatedAt);
+  const exported = z.object({ rows: z.array(z.object({ runId: z.string(), displayTitle: z.string().optional() })) })
+    .parse(JSON.parse(new TextDecoder().decode(diagnostic.bytes)));
+  expect(exported.rows.map(row => row.runId).sort()).toEqual(expected);
+  expect(["Fixture run", runs.damaged]).toContain(exported.rows.find(row => row.runId === runs.damaged)?.displayTitle);
   const notices = await client.notificationSnapshot();
   expect(notices).toHaveLength(2);
   expect(notices.filter(notice => notice.kind === "notification" && notice.context.state === "unavailable")).toHaveLength(1);
