@@ -4,7 +4,7 @@ import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../mod
 import { defineRuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
-import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
+import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
@@ -56,6 +56,7 @@ function validateDisposableProfileWorkspace(workspace: string): string {
     const host = currentApplicationDataHostFacts();
     const overlapsWorkspace = (path: string) => within(path, workspace) || within(workspace, path);
     const installedRoots = (["production", "staging", "development"] as const).map(profile => installedApplicationDataWorkspace(host, profile));
+    installedRoots.push(branchProfilesRoot(host));
     if (installedRoots.some(overlapsWorkspace)) throw new Error("disposable-profile-overlaps-installed-profile");
     if (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) throw new Error("disposable-profile-directory-refused");
     assertSeparateWorkspace(workspace, installedRoots, overlapsWorkspace);
