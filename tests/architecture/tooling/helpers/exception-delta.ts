@@ -31,11 +31,6 @@ function prefetchChangedBlobs(base: string, readGit: typeof git) {
 
 export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
   const helpers = "tests/architecture/tooling/helpers/";
-  let mark = performance.now();
-  function phase(name: string) {
-    if (base.startsWith("73601595b6")) process.stdout.write("PHASE3175 " + name + " " + (performance.now() - mark) + "\n");
-    mark = performance.now();
-  }
   prefetchChangedBlobs(base, readGit);
   const changes = changedTypeScriptFiles(readGit, base);
   const violations: string[] = [];
@@ -54,15 +49,10 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
     if (!path.startsWith("tests/architecture/")) continue;
     lists.push({ path, source, added: addedLines(base, path, readGit) });
   }
-  phase("sources");
   for (const change of delta.filter(item => item.after && item.path.startsWith("tests/architecture/") && item.path.endsWith("/reviewed-catch-defaults.ts"))) {
     violations.push(...auditCatchGrowth(change.path, { ...change, delta }, permits));
   }
-  phase("catch");
-  violations.push(...auditShapeDelta(delta));
-  phase("shape");
-  violations.push(...listViolations(lists));
-  phase("lists");
+  violations.push(...auditShapeDelta(delta), ...listViolations(lists));
   const json = readGit(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
     .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
   for (const path of json) {
@@ -71,7 +61,6 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
       ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base, readGit), delta }, permits)
       : auditGrowth(path, old, read(path), permits);
     violations.push(...errors);
-    phase(path);
   }
   const audited = new Set([...json, ...changes.map(change => change.path).filter(path => path.endsWith("/reviewed-catch-defaults.ts"))]);
   for (const row of permits) {

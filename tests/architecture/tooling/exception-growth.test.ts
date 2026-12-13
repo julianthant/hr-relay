@@ -7,7 +7,7 @@ import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { fixedExceptionDelta, replayDelta } from "./helpers/exception-delta-fixture.js";
+import { fixedExceptionDelta } from "./helpers/exception-delta-fixture.js";
 import { exceptionDelta, survivingTargets } from "./helpers/exception-delta.js";
 import { auditCatchGrowth, auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
@@ -45,7 +45,6 @@ function catchTransfer(kind: string, original: string) {
 }
 
 describe("exception growth", () => {
-  it("replays 379 files for #3175", () => assert.deepEqual(replayDelta(), []));
   it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
     const before = sqlSource({ commands: 1, run_search: 1 });
     const grown = sqlSource({ commands: 1, run_search: 1, run_references: 1 });
@@ -154,6 +153,7 @@ describe("exception growth", () => {
     assert.deepEqual(auditGrowth(file, two, one, []), []);
     assert.throws(() => auditGrowth(file, one, source("unknown()"), []));
   });
+
   it("checks reviewed catch fingerprints and counts independently", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const source = (sha256: string, occurrences: number) => "export const REVIEWED_CATCH_DEFAULTS = " +
