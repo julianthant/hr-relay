@@ -49,8 +49,8 @@ const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
   ["src/models/dashboard/assistant/attachments.ts", [
     "Object.keys(ASSISTANT_ATTACHMENT_TYPES) as [AssistantAttachmentMediaType, ...AssistantAttachmentMediaType[]]",
   ]],
-  ["src/models/dashboard/assistant/shared.ts", ["Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]"]],
-  ["src/models/dashboard/notification-wire.ts", [
+  ["src/models/dashboard/assistant/vocabulary.ts", ["Object.keys(ASSISTANT_FAILURES) as [AssistantFailureCode, ...AssistantFailureCode[]]"]],
+  ["src/models/dashboard/notification-row.ts", [
     "NotificationTriggerEventSchema.options.map(option => option.shape.kind.value) as [string, ...string[]]",
   ]],
   ["src/models/dashboard/assistant/messages.ts", [

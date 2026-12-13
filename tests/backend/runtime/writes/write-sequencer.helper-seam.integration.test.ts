@@ -4,13 +4,13 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { lifecycleCommandId, RunLifecycleRefusedError, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
-import { createWriteSequencer, type TransactionSessionHost, type WriteSequencerRepositories } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { type WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -33,6 +33,7 @@ import {
   COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, COMPOSITION_WORKER_ID,
   compositionClaimRunning, compositionContext, compositionHarness, compositionQueuedRun, TERMINATION_NODE, type CompositionHarness,
 } from "../../../support/helpers/separations-composition-fixtures.js";
+import { overlay, staleAuthority } from "./write-sequencer.stale-authority.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
 const compositions: CompositionHarness[] = [];
@@ -74,44 +75,6 @@ function authoritySnapshot(h: Harness, runId: string) {
     checkpoint: h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID),
     events: h.database.authority.timelineEvents.page({ runId, limit: 500 }),
   };
-}
-
-const overlay = <T extends object>(base: T, members: Partial<T>): T =>
-  Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
-
-interface StaleView {
-  readonly run: RunRecord;
-  readonly intent: WriteIntentRecord;
-  readonly runInSettlement: boolean;
-}
-
-function staleAuthority() {
-  const state: { view?: StaleView; refusals: unknown[] } = { refusals: [] };
-  const authority = (database: Harness["database"]) => {
-    const viewed = (repositories: WriteSequencerRepositories, settlement: boolean): WriteSequencerRepositories => {
-      const view = state.view;
-      if (view === undefined) return repositories;
-      return overlay(repositories, {
-        writeIntents: overlay(repositories.writeIntents, { findByPermanentKey: (system, key) =>
-          key === view.intent.idempotencyKey ? view.intent : repositories.writeIntents.findByPermanentKey(system, key) }),
-        runCheckpoints: overlay(repositories.runCheckpoints, { latest: () => undefined }),
-        runStateFacts: overlay(repositories.runStateFacts, { step: () => undefined }),
-        ...(settlement && view.runInSettlement ? { runs: overlay(repositories.runs, { get: runId =>
-          runId === view.run.envelope.runId ? view.run : repositories.runs.get(runId) }) } : {}),
-      });
-    };
-    const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories => {
-      try { return work(viewed(repositories, true) as typeof repositories); }
-      catch (error) { if (state.view !== undefined) state.refusals.push(error); throw error; }
-    });
-    return new Proxy(database, { get: (target, key) => {
-      if (key === "withAuthorityTransaction") return withAuthorityTransaction;
-      if (key === "authority") return viewed(target.authority, false);
-      const value: unknown = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) as unknown : value;
-    } });
-  };
-  return { state, authority };
 }
 
 describe("bounded task through the sequencer", () => {
@@ -234,7 +197,6 @@ describe("idempotency probe verdicts through the sequencer", () => {
     assert.equal(intentByKey(h.database), undefined);
   });
 });
-
 
 const TYPED_ID = "T002209631";
 const TYPED_RECEIPT = { kind: "ucpath-termination", emplId: COMPOSITION_EID, effectiveDate: COMPOSITION_EFFECTIVE_DATE,
@@ -381,7 +343,6 @@ describe("parked-write recheck of a typed transaction ID through the sequencer",
     assert.equal(parked.authorityReason?.code, "inline-recovery-probe-exception");
   });
 });
-
 
 async function settleProtectedDocument(documentNumber: string, transactionId: string, keySource: "document" | "eid" = "document") {
   const h = await harness();
@@ -564,7 +525,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
@@ -592,7 +553,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);

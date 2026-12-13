@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { projectStartRows, projectStartSteps, resolveStartStepOmissions, startRowWire, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
 import { restoreRerunDraft, selectedStepKeys } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
-import { stoppedStepOmissions, toggleStepSelection } from "../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { stoppedStepOmissions, toggleStepSelection } from "../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { pdfRunRequiresOcr } from "../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
 import { rowFieldsOpen, rowIncluded, rowOpenFold, startRowsOf, stepEntries } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import type { RunStartWorkflow } from "../../../src/dashboard/surfaces/run-start/run-start.js";

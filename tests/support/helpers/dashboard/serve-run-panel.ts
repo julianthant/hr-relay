@@ -25,7 +25,9 @@ export async function readRunPanel(client: PanelReads, runId: string): Promise<E
   return { state: "available", detail, logs, sections };
 }
 
-export async function serveRunPanel(rows: RowStoreWriter, client: PanelReads, runId: string, panel?: RunPanel, rowRevision?: (runId: string) => number | undefined): Promise<void> {
+export async function serveRunPanel(rows: RowStoreWriter, client: PanelReads, runId: string, {
+  panel, rowRevision,
+}: { panel?: RunPanel | undefined; rowRevision?: (runId: string) => number | undefined } = {}): Promise<void> {
   rows.open(runId);
   rows.apply([{ model: "run-panel", key: runId as never, value: panel ?? await readRunPanel(client, runId) }], rowRevision);
 }

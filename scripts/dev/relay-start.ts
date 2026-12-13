@@ -42,6 +42,10 @@ function bind(port: number, answer: (socket: Socket) => void): Promise<Server | 
 
 export const GENERATION = /^[a-f0-9]{64}$/u;
 
+export function backendBundle(checkout: string, outdir = join(checkout, "dist", "backend")) {
+  return { outdir, entry: (generation: string) => join(outdir, generation, "relay-backend.js") };
+}
+
 export function publishedGeneration(outdir: string): string | undefined {
   try { const id = readFileSync(join(outdir, "current"), "utf8").split("\n")[0] ?? ""; return GENERATION.test(id) ? join(outdir, id) : undefined; }
   catch { return undefined; }
@@ -89,7 +93,7 @@ function ownerGeneration(port: number, timeout: number): Promise<string | undefi
 }
 
 export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
-  const outdir = options.outdir ?? join(ROOT, "dist", "backend");
+  const { outdir, entry } = backendBundle(ROOT, options.outdir);
   const lockPort = options.lockPort ?? profileLauncherPort();
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
@@ -109,7 +113,8 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
       catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
       const bundled = await launcher(join(outdir, generation));
       publish(generation);
-      return await bundled.runRelayCommand(args, { ...launcherOptions, outdir: join(outdir, generation), bind: lock });
+      const backendArguments = options.backendArguments ?? [entry(generation)];
+      return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock });
     }
     const generation = await ownerGeneration(lockPort, Math.max(1, deadline - Date.now()));
     const bundled = generation === undefined ? undefined : await launcher(join(outdir, generation)).catch(() => undefined);

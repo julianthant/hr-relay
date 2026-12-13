@@ -252,7 +252,8 @@ Full workflow preflight remains required at start and worker claim; explicit sto
 its fail-loud mixed-authority-snapshot check.
 Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
-summary. The selected run's Logs name the timeout and point to Settings › Preflight while the run
+summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
+worker debug event whose code is the underlying cause's error code, without its message or stack. The selected run's Logs name the timeout and point to Settings › Preflight while the run
 is still queued. Consecutive identical refusals from one worker share one run note. Standing
 workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser

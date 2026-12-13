@@ -24,7 +24,7 @@ import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { PersonLookupInput } from "../../../src/models/workflows/person-lookup/input.js";
-import { previewRunInput } from "../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { previewRunInput } from "../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
 import { CrmDiscoveredRecordSchema } from "../../../src/models/systems/crm/search-onboarding-records.js";

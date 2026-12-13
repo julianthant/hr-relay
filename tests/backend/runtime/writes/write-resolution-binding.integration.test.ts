@@ -110,7 +110,7 @@ afterEach(async () => {
 
 
 async function repositories() {
-  const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), undefined, undefined, undefined, undefined, profileFixtures.create);
+  const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), { profileFixture: profileFixtures.create });
   disposers.push(async () => await opened.close());
   return opened.database.authority;
 }
