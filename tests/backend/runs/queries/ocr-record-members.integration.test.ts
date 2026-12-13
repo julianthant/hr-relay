@@ -511,7 +511,7 @@ it("reads a completed host's member links from the retained approval field", asy
   const f = await world.fixture({ record: true, parent });
   const repositories = f.database.authority;
   const host = repositories.runs.get(f.parentRun.envelope.runId); assert.ok(host);
-  const read = (value: { approvedSnapshot: null } | Record<string, never>) => readQueueRecordMembers({
+  const read = (value: { approvedSnapshot: null } | Record<string, never>) => readQueueRecordMembers({ repositories: {
     ...repositories, dependencies: { ...repositories.dependencies, groups: (id, selection) => {
       const groups = repositories.dependencies.groups(id, selection);
       return id !== host.envelope.runId ? groups : groups.map(entry => ({ ...entry, group: { ...entry.group,
@@ -521,7 +521,7 @@ it("reads a completed host's member links from the retained approval field", asy
           return { ...member, terminal: { ...terminal, result: { ...terminal.result, result: { ...terminal.result.result, value } } } };
         }) } }));
     } },
-  }, f.canonical.lifecycle, host, [f.run], f.resolve);
+  }, reader: f.canonical.lifecycle }, host, [f.run], f.resolve);
   const expected = readOcrQueueMembers(repositories, f.canonical.lifecycle, f.run.envelope.runId, f.resolve);
   assert.ok(expected?.members.some(member => member.kind === "record"));
   assert.deepEqual(read({ approvedSnapshot: null }), expected);

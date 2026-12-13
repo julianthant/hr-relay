@@ -69,7 +69,7 @@ it("uses the existing stopped upgrade maintenance door without changing authorit
   const stateRoot = admission.stateRoot, artifactRoot = admission.artifactRoot;
   const input = { stateRoot, processLockRoot: join(root, rebuildRuntimeIsolation.processLockRoot), plan: false };
   try {
-    const noWork = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade"], clock, root, admission);
+    const noWork = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade"], clock, { admission });
     assert.deepEqual(noWork, { output: `storage upgrade: already-upgraded (v${CURRENT_AUTHORITY_SCHEMA_VERSION} → v${CURRENT_AUTHORITY_SCHEMA_VERSION})
 credentials: unchanged`, exitCode: 0 });
     const writer = createContentAddressedArtifactWriter({ admission });
@@ -89,7 +89,7 @@ credentials: unchanged`, exitCode: 0 });
     assert.equal(existsSync(join(artifactRoot, `${ordinary.ref.sha256}.artifact`)), false);
     assert.equal(existsSync(join(artifactRoot, `${pinned.ref.sha256}.artifact`)), true);
     assert.deepEqual(pendingDiagnosticArtifacts(admission), [pinned.ref]);
-    const cli = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade"], clock, root, admission);
+    const cli = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade"], clock, { admission });
     assert.deepEqual(cli, { output: `storage upgrade: already-upgraded (v${CURRENT_AUTHORITY_SCHEMA_VERSION} → v${CURRENT_AUTHORITY_SCHEMA_VERSION})
 credentials: unchanged
 diagnostic stages: 0 reclaimed, 1 retained; retained evidence remains budget-accounted`, exitCode: 0 });

@@ -38,6 +38,20 @@ export interface QueueHandlers {
 
 export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: string };
 
+interface QueueListing {
+  sort?: QueueSortKey;
+  order?: QueueOrder;
+  sortNowIso?: string;
+  filter?: QueueFilterScope;
+}
+
+interface QueuePanelDay {
+  panelLabel: string;
+  day: string;
+  isToday?: boolean;
+  onStartRun?: () => void;
+}
+
 function queueEmpty(filter: QueueFilterScope | undefined, panelLabel: string, onStartRun: (() => void) | undefined) {
   return (
     <EmptyState
@@ -61,15 +75,8 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  panelLabel,
-  day,
-  isToday = false,
-  onStartRun,
-  filter,
-  sort = "attention",
-  order,
-  sortNowIso = state.nowIso,
-  header,
+  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter } = {},
+  panel: { panelLabel, day, isToday = false, onStartRun },
   renderBody,
 }: {
   outcomes?: ReadonlyMap<string, QueueBusinessOutcome>;
@@ -78,15 +85,8 @@ export const QueuePanel = memo(function QueuePanel({
   handlers: QueueHandlers;
   actionsOf?: QueueActionsOf;
   workflowLabelOf: (workflowId: string) => string;
-  panelLabel: string;
-  day: string;
-  onStartRun?: () => void;
-  isToday?: boolean;
-  filter?: QueueFilterScope;
-  sort?: QueueSortKey;
-  order?: QueueOrder;
-  sortNowIso?: string;
-  header?: ReactNode;
+  listing?: QueueListing;
+  panel: QueuePanelDay;
   renderBody?: (body: ReactNode) => ReactNode;
 }) {
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
@@ -110,6 +110,6 @@ export const QueuePanel = memo(function QueuePanel({
     </div>
   );
   return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
-    {renderBody ? renderBody(body) : <>{header ?? <div className={cn("flex shrink-0 items-center border-b px-3", dsSize.hBar, dsBorder.subtle)}><h2 className={cn(dsText.title, "truncate font-medium")}>{panelLabel}</h2></div>}{body}</>}
+    {renderBody ? renderBody(body) : <><div className={cn("flex shrink-0 items-center border-b px-3", dsSize.hBar, dsBorder.subtle)}><h2 className={cn(dsText.title, "truncate font-medium")}>{panelLabel}</h2></div>{body}</>}
   </section>;
 });

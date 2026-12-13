@@ -1,109 +1,23 @@
 import { afterAll, afterEach, describe, it, vi } from "vitest";
-import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
-import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
-
-import { createRunQueueProjection } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
-import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
-import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runningWorkerView } from "../../../../support/helpers/backend/fake-worker-port.js";
-import type { WorkerMemberView } from "../../../../../src/backend/runtime/workers/worker-pool.js";
-
-import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
-
 import assert from "node:assert/strict";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { createDashboardStreamHub,type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { applyDashboardDayPatch, createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { WorkerBrowserObservationSchema } from "../../../../../src/models/run/worker-control.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
-import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
+import { claimEventOf, claimRunOf, DAY, makeWorld, queuedEventOf, runRecordOf, taskEventsOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import {
-claimEventOf, claimRunOf,
-DAY,
-makeWorld,
-queuedEventOf,
-runRecordOf,
-taskEventsOf,
-uuidOf,
-type DashboardWorld,
-} from "../../../../support/helpers/backend/dashboard-harness.js";
+  admitOwnedWorker, applyEnvelope, disposeReplayResources, drain, gapNotification, harness, hubs,
+  observedGapHarness, profileFixtures, VALIDATING_BACKFILL_GAPS, worlds,
+} from "./dashboard-stream.replay-harness.js";
 
-const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
-const worlds: DashboardWorld[] = [];
-const hubs: DashboardStreamHub[] = [];
-const workers = new Map<DashboardWorld["database"], Map<string, WorkerMemberView>>();
-
-const VALIDATING_BACKFILL_GAPS = {
-  detected: (input: unknown) => Promise.resolve({
-    published: false as const,
-    gap: BackfillGapObservationSchema.parse(input),
-  }),
-};
-
-async function harness(nativeWorkers = false): Promise<{ w: DashboardWorld; hub: DashboardStreamHub }> {
-  const original = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
-  const projection = nativeWorkers ? createRunQueueProjection({
-    timeline: original.timeline, reader: original.runReader, stateRoot: original.stateRoot, clock: original.clock,
-    appVersion: "0.1.0", descriptorSetHash: original.projection.descriptorSetHash(),
-    ledger: createTransactionHistory(original.database.authority),
-    authority: { ...original.authority,
-      listWorkerSlots: () => original.database.authority.workerSlots.list(),
-      listWorkerRuns: workerId => original.database.authority.runs.listByWorker(workerId),
-      workerMembers: () => [...workers.get(original.database)?.values() ?? []],
-      listWorkerPools: () => original.database.authority.workerPools.list(),
-    }, descriptors: { resolve: workflow => workflow === personLookupDescriptor.id ? personLookupDescriptor : undefined },
-  }) : original.projection;
-  const w: DashboardWorld = nativeWorkers ? { ...original, projection, writer: { emit: event => {
-    original.writer.emit(event); projection.ingestFromTimeline(); projection.ingestAuthority();
-  } } } : original;
-  worlds.push(w);
-  const hub = createDashboardStreamHub({
-    projection: w.projection,
-    maxPending: 4,
-    backfillGaps: VALIDATING_BACKFILL_GAPS,
-  });
-  hubs.push(hub);
-  return { w, hub };
-}
-
-afterEach(async () => {
-  for (const hub of hubs.splice(0)) hub.close();
-  workers.clear();
-  for (const w of worlds.splice(0)) await w.dispose();
-});
-
-function admitOwnedWorker(w: DashboardWorld) {
-  const slot = w.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, personLookupDescriptor.id, 1, w.clock.now().toISOString()));
-  const owned = workers.get(w.database) ?? new Map<string, WorkerMemberView>();
-  owned.set(slot.workerId, runningWorkerView(slot)); workers.set(w.database, owned);
-  return { slot, owned };
-}
-
-/** Pull every envelope the hub has queued for this connection, in order. */
-async function drain(connection: { readonly pending: number; next(): Promise<DashboardStreamEnvelope | undefined> }): Promise<DashboardStreamEnvelope[]> {
-  const out: DashboardStreamEnvelope[] = [];
-  while (connection.pending > 0) {
-    const envelope = await connection.next();
-    if (envelope === undefined) break;
-    out.push(envelope);
-  }
-  return out;
-}
-
-function applyEnvelope(day: DashboardDayWire | undefined, envelope: DashboardStreamEnvelope): DashboardDayWire | undefined {
-  if (envelope.type === "snapshot" && envelope.topic === "dashboard-day") return envelope.payload;
-  if (envelope.type === "change" && envelope.day !== undefined) {
-    if (day === undefined) assert.fail("change arrived before any snapshot");
-    return applyDashboardDayPatch(day, envelope.day);
-  }
-  return day;
-}
+afterEach(disposeReplayResources);
 
 describe("dashboard stream hub", () => {
   it("delivers a buffered multi-run timeline page to the real client without a reconnect or dropped row", async () => {
@@ -189,14 +103,10 @@ describe("dashboard stream hub", () => {
     const connection = await hub.connect({ day: DAY });
     let local: DashboardDayWire | undefined;
     for (const envelope of connection.initial) local = applyEnvelope(local, envelope);
-    // A live consumer drains as it goes; draining only at the end would trip
-    // the harness's 4-envelope bound, which is the separate overflow test.
     const take = async (): Promise<void> => {
       for (const envelope of await drain(connection)) local = applyEnvelope(local, envelope);
     };
 
-    // A count-bearing change (new run), a status transition, count-neutral
-    // task progress, and a mid-stream member update.
     queuedEventOf(w, { seed: 2 });
     await take();
     claimEventOf(w, 2);
@@ -260,7 +170,6 @@ describe("dashboard stream hub", () => {
       sessionId: uuidOf(50), system: "ucpath", instance: "prod", configFingerprint: runtime.configFingerprint,
       signInFingerprint: runtime.configFingerprint, browserMode: "headless", acceptDownloads: false, exclusive: false,
       health: "unknown", openedAt: w.clock.now().toISOString(), observedAt: w.clock.now().toISOString(), profileRevision: 1 })] }));
-    // The supervisor reports the member change; the browser span only feeds Logs.
     w.projection.reconcileWorkerAuthority();
     w.writer.emit({
       t: "span.started",
@@ -294,7 +203,6 @@ describe("dashboard stream hub", () => {
     if (initial?.topic !== "dashboard-day") assert.fail("expected a dashboard-day snapshot");
     assert.deepEqual(initial.payload.workerCards, []);
 
-    // A pool member started and has not emitted its first span yet.
     admitOwnedWorker(w);
     w.projection.reconcileWorkerAuthority();
 
@@ -326,7 +234,7 @@ describe("dashboard stream hub", () => {
     assert.deepEqual(atHead.initial.map(({ type }) => type), ["hello", "health", "change"], "at head: only the connection's own cursor-only handoff");
     atHead.close();
 
-    taskEventsOf(w, 1, "searching"); // count-neutral -> retained change
+    taskEventsOf(w, 1, "searching");
     const resumed = await hub.connect({
       day: DAY,
       lastEventId: cursorAt,
@@ -339,19 +247,7 @@ describe("dashboard stream hub", () => {
   });
 
   it("reports the exact historical cursor transition when a retained snapshot forces replacement", async () => {
-    const w = await makeWorld({ profileFixture: profileFixtures.create });
-    worlds.push(w);
-    const observed: unknown[] = [];
-    const hub = createDashboardStreamHub({
-      projection: w.projection,
-      backfillGaps: {
-        detected: (input: unknown) => {
-          observed.push(input);
-          return Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) });
-        },
-      },
-    });
-    hubs.push(hub);
+    const { w, hub, observed } = await observedGapHarness();
     queuedEventOf(w, { seed: 1 });
     const heldCursor = w.projection.cursor();
     const heldGeneration = w.projection.generation();
@@ -393,19 +289,7 @@ describe("dashboard stream hub", () => {
   });
 
   it("resnapshots a cursor from an earlier projection generation without reporting missed history", async () => {
-    const w = await makeWorld({ profileFixture: profileFixtures.create });
-    worlds.push(w);
-    const observed: unknown[] = [];
-    const hub = createDashboardStreamHub({
-      projection: w.projection,
-      backfillGaps: {
-        detected: (input: unknown) => {
-          observed.push(input);
-          return Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) });
-        },
-      },
-    });
-    hubs.push(hub);
+    const { w, hub, observed } = await observedGapHarness();
     queuedEventOf(w, { seed: 1 });
     const heldCursor = w.projection.cursor();
     const heldGeneration = w.projection.generation();
@@ -423,19 +307,7 @@ describe("dashboard stream hub", () => {
   });
 
   it("resnapshots a historical cursor without generation evidence without reporting missed history", async () => {
-    const w = await makeWorld({ profileFixture: profileFixtures.create });
-    worlds.push(w);
-    const observed: unknown[] = [];
-    const hub = createDashboardStreamHub({
-      projection: w.projection,
-      backfillGaps: {
-        detected: (input: unknown) => {
-          observed.push(input);
-          return Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) });
-        },
-      },
-    });
-    hubs.push(hub);
+    const { w, hub, observed } = await observedGapHarness();
     queuedEventOf(w, { seed: 1 });
     const heldCursor = w.projection.cursor();
     queuedEventOf(w, { seed: 2 });
@@ -497,23 +369,7 @@ describe("dashboard stream hub", () => {
           const cursor = w.projection.cursor();
           const generation = w.projection.generation();
           counts.beforePublication = w.authority.notifications.length;
-          const notification = NotificationRecordSchema.parse({
-            notificationId: uuidOf(7001),
-            actorId: "local-operator",
-            dedupeFingerprint: "a".repeat(64),
-            trigger: "backfill-gap",
-            channel: "ping",
-            status: "unread",
-            snooze: { state: "not-snoozed" },
-            title: "Notification history is incomplete",
-            summary: "event-stream history gap",
-            links: [],
-            count: 1,
-            lastSeenAt: w.clock.now().toISOString(),
-            version: 1,
-            createdAt: w.clock.now().toISOString(),
-            updatedAt: w.clock.now().toISOString(),
-          });
+          const notification = gapNotification(w);
           w.authority.notifications.push(notification);
           counts.afterPublication = w.authority.notifications.length;
           assert.equal(w.projection.cursor(), cursor);
@@ -611,7 +467,6 @@ describe("dashboard stream hub", () => {
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
     const connection = await hub.connect({ day: DAY });
-    // No next() in flight: the pending queue absorbs patches until the bound.
     for (let step = 0; step < 8; step += 1) taskEventsOf(w, 1, `node-${String(step)}`);
     assert.equal(connection.pending, 1, "the overflow collapses to exactly one queued envelope");
     const delivered = await drain(connection);
@@ -623,7 +478,6 @@ describe("dashboard stream hub", () => {
   });
 
   it("greets a degraded projection with health degraded instead of a fabricated snapshot", async () => {
-    // collectRebuilds holds the rebuild, so the projection stays degraded.
     const degradedWorld = await makeWorld({ profileFixture: profileFixtures.create, collectRebuilds: true });
     worlds.push(degradedWorld);
     const degradedHub = createDashboardStreamHub({
@@ -631,7 +485,6 @@ describe("dashboard stream hub", () => {
       backfillGaps: VALIDATING_BACKFILL_GAPS,
     });
     hubs.push(degradedHub);
-    // Counts come from authority, so an unreadable authority source is what degrades them.
     degradedWorld.authority.workerMembers = () => {
       throw new Error("pool unreadable");
     };
@@ -662,7 +515,6 @@ describe("dashboard stream hub", () => {
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
     const connection = await hub.connect({ day: DAY });
-    // Take two, then stop asking — exactly what a socket that stopped draining does.
     taskEventsOf(w, 1, "a");
     taskEventsOf(w, 1, "b");
     assert.equal((await connection.next())?.type, "change");
@@ -711,8 +563,6 @@ describe("dashboard stream hub", () => {
     const w = await makeWorld({ profileFixture: profileFixtures.create });
     worlds.push(w);
     const builds: string[] = [];
-    // A bound Proxy rather than a patched method: the projection keeps private
-    // fields, so every call must reach the real instance as its receiver.
     const counting = new Proxy(w.projection, {
       get(target, property, receiver) {
         if (property === "requestDashboardDay") {
@@ -731,7 +581,7 @@ describe("dashboard stream hub", () => {
     const sameDayA = await hub.connect({ day: DAY });
     const sameDayB = await hub.connect({ day: DAY });
     builds.length = 0;
-    queuedEventOf(w, { seed: 2 }); // count-bearing → snapshot for every subscriber
+    queuedEventOf(w, { seed: 2 });
     assert.deepEqual(builds, [DAY]);
     const [a, b] = await Promise.all([drain(sameDayA), drain(sameDayB)]);
     assert.equal(a[0]?.type, "snapshot");

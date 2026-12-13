@@ -143,7 +143,7 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
   const scoped = input.sharedPipe === undefined ? undefined : createSharedCdpPipe(transport);
   if (scoped !== undefined) input.sharedPipe?.(scoped);
   let pending = "";
-  const disconnect = () => { transport.onclose?.("DUO_SETUP_TRANSPORT_CLOSED"); };
+  const disconnect = () => { setImmediate(() => transport.onclose?.("DUO_SETUP_TRANSPORT_CLOSED")); };
   writePipe.on("error", disconnect); readPipe.on("error", disconnect); readPipe.on("close", disconnect);
   readPipe.on("data", (data: Buffer) => {
     pending += decoder.write(data);
@@ -154,7 +154,8 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
       catch { transport.close(); disconnect(); return; }
       if (typeof value !== "object" || value === null || Array.isArray(value)) { transport.close(); disconnect(); return; }
       if ("id" in value && value.id === BROWSER_CLOSE_MESSAGE_ID) { if ("error" in value) closeRefused?.(new Error("DUO_SETUP_STOP_FAILED")); continue; }
-      transport.onmessage?.(value);
+      const message = value;
+      setImmediate(() => transport.onmessage?.(message));
     }
   });
   startup.connecting = (async () => {

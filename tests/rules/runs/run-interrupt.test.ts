@@ -7,7 +7,6 @@ import { applicationPauseOf, applicationStateOf, interruptTransition, pendingInt
 const RUN_STATES = RunStateSchema.options;
 const PAUSES = ["absent", "requested", "paused"] as const;
 
-// Columns: pause absent, requested, paused; first row without a stop request, second with one.
 const PENDING: Record<RunState, readonly [readonly PendingInterrupt[], readonly PendingInterrupt[]]> = {
   queued: [["none", "pause-requested", "paused"], ["stop-requested", "stop-requested", "stop-requested"]],
   claimed: [["none", "pause-requested", "paused"], ["stop-requested", "stop-requested", "stop-requested"]],
@@ -35,7 +34,6 @@ type Expected = PendingInterrupt | `!${InterruptRefusal}`;
 type Row = readonly [none: Expected, pauseRequested: Expected, paused: Expected, stopRequested: Expected];
 const CLAIMED_ROW = (row: Row) => ({ claimed: row, validating: row, running: row });
 
-// Columns follow INTERRUPTS: the pending interrupt before the event.
 const OPERATOR_EVENTS: Record<"pause" | "resume" | "stop" | "acknowledge-pause", Record<RunState, Row>> = {
   pause: {
     queued: ["paused", "pause-requested", "paused", "!stop-pending"],
@@ -44,7 +42,6 @@ const OPERATOR_EVENTS: Record<"pause" | "resume" | "stop" | "acknowledge-pause",
     "parked-write": ["!write-parked", "!write-parked", "!write-parked", "!write-parked"],
     terminal: ["!settled", "!settled", "!settled", "!settled"],
   },
-  // Resume before a requested pause takes effect withdraws it.
   resume: {
     queued: ["!not-paused", "none", "none", "!stop-pending"],
     ...CLAIMED_ROW(["!not-paused", "none", "none", "!stop-pending"]),
@@ -61,7 +58,6 @@ const OPERATOR_EVENTS: Record<"pause" | "resume" | "stop" | "acknowledge-pause",
   },
   "acknowledge-pause": {
     queued: ["!not-pause-requested", "!no-worker", "!not-pause-requested", "!stop-pending"],
-    // A worker that stopped for a pause Resume has since withdrawn releases the run with nothing pending.
     ...CLAIMED_ROW(["none", "paused", "!not-pause-requested", "!stop-pending"]),
     "parked-gate": ["!not-pause-requested", "!no-worker", "!not-pause-requested", "!stop-pending"],
     "parked-write": ["!write-parked", "!write-parked", "!write-parked", "!write-parked"],
@@ -76,13 +72,15 @@ const factsOf = (state: RunState, interrupt: PendingInterrupt) => ({
 });
 const answerOf = (transition: InterruptTransition): Expected => transition.state === "applied" ? transition.interrupt : `!${transition.reason}`;
 
+function reachableInterrupts(state: RunState) {
+  return state === "terminal" ? INTERRUPTS.filter(value => value === "none") : INTERRUPTS;
+}
+
 it("walks every operator and worker event over every lifecycle and pending interrupt", () => {
   for (const [kind, table] of Object.entries(OPERATOR_EVENTS) as [keyof typeof OPERATOR_EVENTS, Record<RunState, Row>][]) {
     assert.deepEqual(Object.keys(table).sort(), [...RUN_STATES].sort());
     for (const state of RUN_STATES) {
-      // A settled run carries no pending interrupt, so only its first column is reachable.
-      for (const [column, interrupt] of INTERRUPTS.entries()) {
-        if (state === "terminal" && interrupt !== "none") continue;
+      for (const [column, interrupt] of reachableInterrupts(state).entries()) {
         assert.equal(answerOf(interruptTransition(factsOf(state, interrupt), { kind })), table[state][column], `${kind} on ${state} with ${interrupt}`);
       }
     }
@@ -96,13 +94,11 @@ it("refuses pause on a terminal run whatever its stale pause and stop fields say
   }
 });
 
-// Lifecycle edges that change or refuse the interrupt; every other edge keeps it.
 const LIFECYCLE_EXCEPTIONS: readonly (readonly [from: RunState, to: RunState, interrupt: PendingInterrupt, answer: Expected])[] = [
   ...(["claimed", "validating", "running"] as const).flatMap(from => [
     [from, "queued", "pause-requested", "paused"] as const,
     [from, "parked-gate", "pause-requested", "paused"] as const,
   ]),
-  // A new claim, not an in-place update of a claimed run such as a heartbeat.
   ...(["queued", "parked-gate", "parked-write"] as const).flatMap(from => [
     [from, "claimed", "pause-requested", "!pause-pending"] as const,
     [from, "claimed", "paused", "!pause-pending"] as const,
@@ -110,8 +106,7 @@ const LIFECYCLE_EXCEPTIONS: readonly (readonly [from: RunState, to: RunState, in
 ];
 
 it("walks every lifecycle change over every pending interrupt", () => {
-  for (const from of RUN_STATES) for (const to of RUN_STATES) for (const interrupt of INTERRUPTS) {
-    if (from === "terminal" && interrupt !== "none") continue;
+  for (const from of RUN_STATES) for (const to of RUN_STATES) for (const interrupt of reachableInterrupts(from)) {
     const exception = LIFECYCLE_EXCEPTIONS.find(([f, t, i]) => f === from && t === to && i === interrupt);
     const expected = to === "terminal" ? "none" : exception?.[3] ?? interrupt;
     assert.equal(answerOf(interruptTransition(factsOf(from, interrupt), { kind: "lifecycle", to })), expected, `${from} -> ${to} with ${interrupt}`);
@@ -139,7 +134,6 @@ it("serves one application pause from the runs that can still pause", () => {
     [[run("running", "pause-requested"), run("queued", "paused")], "pause-pending"],
     [[run("running", "pause-requested"), run("queued", "none")], "running"],
     [[run("running", "paused"), run("parked-gate", "paused")], "paused"],
-    // A run that cannot take a pause (a parked write, a pending stop) neither holds nor completes it.
     [[run("parked-write", "none"), run("running", "stop-requested"), run("queued", "paused")], "paused"],
     [[run("parked-write", "none"), run("running", "pause-requested")], "pause-pending"],
     [[run("parked-write", "paused"), run("running", "stop-requested")], "running"],

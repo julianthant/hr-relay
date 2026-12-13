@@ -20,13 +20,36 @@ export function deterministicContactOperations(port?: UcpathContactPagePort, sav
   };
 }
 
-export function createDeterministicUcpathContactPage(options: Readonly<{
+function demotedPage(page: UcpathContactPageSnapshot, rowIndex: number,
+  expected: Parameters<UcpathContactPagePort["demotePrimary"]>[1]): UcpathContactPageSnapshot {
+  const set = interpretContactPage(page, { emplId: EidSchema.parse(page.displayedEid), expectedName: page.displayedName });
+  const row = set.rows.find(row => row.rowIndex === rowIndex);
+  if (!expected.primary || row?.kind !== "contact" || JSON.stringify(row.effect) !== JSON.stringify(expected)
+    || set.rows.filter(row => row.kind === "contact" && JSON.stringify(row.effect) === JSON.stringify(expected)).length !== 1) {
+    throw new UcpathContactRefusedError("contact-set-changed");
+  }
+  return { ...page, observation: "staged", rows: page.rows.map(row => row.rowIndex === rowIndex ? { ...row, primary: false } : row) };
+}
+
+function withBlankRow(page: UcpathContactPageSnapshot): UcpathContactPageSnapshot {
+  return {
+    ...page, observation: "staged", totalRows: page.totalRows + 1,
+    rows: [
+      { rowIndex: 0, name: "", relationship: "", phone: "", primary: false, sameAddressAsEmployee: false, address: null },
+      ...page.rows.map(row => ({ ...row, rowIndex: row.rowIndex + 1 })),
+    ],
+  };
+}
+
+type ContactSnapshots = Readonly<{
   initial: UcpathContactPageSnapshot;
   expanded?: UcpathContactPageSnapshot;
   afterAdd?: UcpathContactPageSnapshot;
   afterFields?: UcpathContactPageSnapshot;
   afterName?: UcpathContactPageSnapshot;
-}>): UcpathContactPagePort & { readonly actions: string[] } {
+}>;
+
+export function createDeterministicUcpathContactPage(options: ContactSnapshots): UcpathContactPagePort & { readonly actions: string[] } {
   let page = UcpathContactPageSnapshotSchema.parse(options.initial);
   const actions: string[] = [];
   return {
@@ -43,23 +66,11 @@ export function createDeterministicUcpathContactPage(options: Readonly<{
     },
     async demotePrimary(rowIndex, expected) {
       actions.push(`demote-primary:${rowIndex}`);
-      const set = interpretContactPage(page, { emplId: EidSchema.parse(page.displayedEid), expectedName: page.displayedName });
-      const row = set.rows.find(row => row.rowIndex === rowIndex);
-      if (!expected.primary || row?.kind !== "contact" || JSON.stringify(row.effect) !== JSON.stringify(expected)
-        || set.rows.filter(row => row.kind === "contact" && JSON.stringify(row.effect) === JSON.stringify(expected)).length !== 1) {
-        throw new UcpathContactRefusedError("contact-set-changed");
-      }
-      page = { ...page, observation: "staged", rows: page.rows.map(row => row.rowIndex === rowIndex ? { ...row, primary: false } : row) };
+      page = demotedPage(page, rowIndex, expected);
     },
     async addBlankRow() {
       actions.push("add-row");
-      page = options.afterAdd === undefined ? {
-        ...page, observation: "staged", totalRows: page.totalRows + 1,
-        rows: [
-          { rowIndex: 0, name: "", relationship: "", phone: "", primary: false, sameAddressAsEmployee: false, address: null },
-          ...page.rows.map(row => ({ ...row, rowIndex: row.rowIndex + 1 })),
-        ],
-      } : UcpathContactPageSnapshotSchema.parse(options.afterAdd);
+      page = options.afterAdd === undefined ? withBlankRow(page) : UcpathContactPageSnapshotSchema.parse(options.afterAdd);
     },
     async fillFields(rowIndex, effect) {
       actions.push(`fill-fields:${rowIndex}`);
@@ -85,8 +96,6 @@ export function createDeterministicUcpathContactPage(options: Readonly<{
   };
 }
 
-
-/** Persistence belongs to the external fixture, independently of browser sessions. */
 export function createDeterministicContactPersistence(initial: UcpathContactPageSnapshot, now: () => string) {
   let persisted = UcpathContactPageSnapshotSchema.parse(initial);
   const submissions: UcpathContactPageSnapshot[] = [];

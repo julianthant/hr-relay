@@ -12,7 +12,6 @@ import {
   PositiveIntSchema,
   RunIdSchema,
 } from "../identity/ids.js";
-/** Preserve one delegation vocabulary; validate policy JSON rather than narrowing it to a SQL enum. */
 import { DelegationPolicySchema, DelegationJoinSchema, DelegationCardinalitySchema } from "../../models/workflow/delegation-policy.js";
 
 export const RefreshedRunSettlementSchema = z.strictObject({
@@ -52,7 +51,6 @@ const DelegatedChildManifestEntrySchema = z.strictObject({
   canonicalInputFingerprint: FingerprintSchema,
 });
 
-/** Three shapes the manifest record needs: `policy` recorded, `join` with all four arms, and `children` allowed to be empty for a zero-child fan-out. */
 export const DelegationManifestSchema = z.strictObject({
   revision: z.strictObject({ previousInvocationCommandId: CommandIdSchema, previousManifestId: DelegationManifestIdSchema, refreshCommandId: CommandIdSchema, settlementCommandId: CommandIdSchema }).optional(),
   manifestId: DelegationManifestIdSchema,
@@ -76,8 +74,6 @@ export const DelegationManifestSchema = z.strictObject({
   if (manifest.cardinality === "one" && manifest.children.length !== 1) {
     context.addIssue({ code: "custom", path: ["children"], message: "one-cardinality manifests require exactly one child" });
   }
-  // `none` is the un-awaited arm and is legal at either cardinality; the awaited
-  // joins are not interchangeable.
   if (manifest.join === "one" && manifest.cardinality !== "one") {
     context.addIssue({ code: "custom", path: ["join"], message: "join \"one\" requires cardinality \"one\"" });
   }
@@ -102,11 +98,7 @@ export function delegationJoinDisposition(plan: Pick<DelegationManifest, "join" 
   return plan.policy.onChildFailed === "block-parent" ? "blocked" : "failed";
 }
 
-export function delegationReadiness(manifest: DelegationManifest, children: readonly Readonly<{
-  dependency: DependencyRecord;
-  attempt: "original" | "retry";
-  resumed?: boolean;
-}>[], intent: "join" | "cancel"): DelegationReadiness {
+function assertMembership(manifest: DelegationManifest, children: readonly { dependency: DependencyRecord }[]) {
   if (children.length !== manifest.children.length) throw new Error("delegation-membership-mismatch");
   for (const [index, entry] of manifest.children.entries()) {
     const dependency = children[index]?.dependency;
@@ -114,6 +106,14 @@ export function delegationReadiness(manifest: DelegationManifest, children: read
       || dependency.parentRunId !== manifest.parentRunId || dependency.childRunId !== entry.childRunId || dependency.childItemId !== entry.childItemId
       || dependency.edgeId !== manifest.edgeId || canonicalJsonStringify(dependency.policy) !== canonicalJsonStringify(manifest.policy)) throw new Error("delegation-membership-mismatch");
   }
+}
+
+export function delegationReadiness(manifest: DelegationManifest, children: readonly Readonly<{
+  dependency: DependencyRecord;
+  attempt: "original" | "retry";
+  resumed?: boolean;
+}>[], intent: "join" | "cancel"): DelegationReadiness {
+  assertMembership(manifest, children);
   if (intent === "cancel" ? manifest.policy.cascadeCancel === "independent" : manifest.join === "none") return { state: "ready" };
   const failed = children.find(child => child.dependency.state !== "active" && child.dependency.state !== "satisfied");
   const blocked = failed !== undefined && delegationJoinDisposition(manifest, children.map(child => child.dependency.state === "satisfied" ? "done" : child.dependency.state)) === "blocked";

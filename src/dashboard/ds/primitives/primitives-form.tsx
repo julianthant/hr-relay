@@ -23,8 +23,6 @@ import { Select as BaseSelect, SelectTrigger, SelectValue, SelectContent, Select
 import { Button, IconButton } from "./primitives-core.js";
 import { dsBorder, dsFocus, dsFocusWithin, dsIcon, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
-/** Form primitives.
- * This product types EIDs, names and dates that become real HR transactions */
 
 interface FieldContextValue {
   inputId: string;
@@ -36,7 +34,6 @@ interface FieldContextValue {
 
 const FieldContext = createContext<FieldContextValue | null>(null);
 
-/** The props a control needs to be correctly described by its `Field`. */
 export function useFieldControl(): {
   id?: string;
   "aria-describedby"?: string;
@@ -54,8 +51,6 @@ export function useFieldControl(): {
   };
 }
 
-/** <Field label="Employee ID" description="9 digits, no dashes" error={err}>
- * <Input placeholder="100844120" /> */
 export function Field({
   label,
   description,
@@ -71,16 +66,12 @@ export function Field({
 }: {
   label: ReactNode;
   description?: ReactNode;
-  /** a string turns the field invalid and announces the message */
   error?: string | null;
   required?: boolean;
-  /** right-aligned helper beside the label (a unit, a shortcut, a count) */
   hint?: ReactNode;
   disabled?: boolean;
   className?: string;
-  /** Horizontal rows place the label and description beside the control. */
   orientation?: "vertical" | "horizontal";
-  /** Preferred control column for horizontal body rows; ignored outside DsBodyScope. */
   controlWidth?: "standard" | "medium" | "wide";
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
@@ -183,7 +174,6 @@ const controlShell = cn(
 );
 
 export type DsInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & {
-  /** `md` 28px (default) or `lg` 32px for a dialog or sign-in form. */
   size?: "md" | "lg";
 };
 
@@ -210,7 +200,6 @@ export const Input = forwardRef<HTMLInputElement, DsInputProps>(
   },
 );
 
-/** A long path keeps its start and its end and drops the middle. */
 export function middleTruncatePath(path: string, max = 30): string {
   return path.length <= max ? path : `${path.slice(0, 13)}…${path.slice(-(max - 16))}`;
 }
@@ -230,11 +219,9 @@ export function PathControl({ value, label, onChange, disabled = false, busy = f
 export type UnitFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "aria-describedby" | "size"> & {
   unit: string;
   "aria-describedby"?: string;
-  /** Body-scope width. Use `stretch` for a unit control inside a paired wide field. */
   bodyWidth?: "compact" | "stretch";
 };
 
-/** A text or numeric control with a fixed, announced unit inside its shell. */
 export const UnitField = forwardRef<HTMLInputElement, UnitFieldProps>(function UnitField(
   { unit, bodyWidth = "compact", className, id, "aria-describedby": describedBy, ...props },
   ref,
@@ -257,18 +244,13 @@ export const UnitField = forwardRef<HTMLInputElement, UnitFieldProps>(function U
 });
 
 export type SecretFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "size"> & {
-  /** `md` 28px (default) or `lg` 32px, the same as `Input`. */
   size?: "md" | "lg";
-  /** Accessible name when the control is used without a surrounding Field. */
   label: string;
-  /** Stable credential identity. Changing it immediately hides a revealed value. */
   identity?: string;
-  /** A distinct trailing removal action. It is omitted when removal is unavailable. */
   onRemove?: () => void;
   removeLabel?: string;
 };
 
-/** A masked value with an in-control reveal action and a separate remove action. */
 export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(function SecretField(
   { label, identity: explicitIdentity, onRemove, removeLabel, onChange, size = "md", className, "aria-describedby": describedBy, ...props },
   ref,
@@ -347,7 +329,6 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   },
 );
 
-/** Base UI Select with the shared field and toolbar sizes; option children keep existing callers explicit. */
 export const Select = forwardRef<HTMLButtonElement,
   Omit<SelectHTMLAttributes<HTMLSelectElement>, keyof DOMAttributes<HTMLSelectElement>> & Omit<DOMAttributes<HTMLButtonElement>, "onChange" | "children"> & {
     children: ReactNode; variant?: "field" | "toolbar"; icon?: ReactNode;
@@ -388,7 +369,6 @@ export function Checkbox({
   ...props
 }: CheckboxPrimitive.CheckboxProps & { label: ReactNode; description?: ReactNode }) {
   const id = useId();
-  // Name Radix’s checkbox button with the visible label; label-for does not name its subtree.
   const labelId = `${id}-label`;
   return (
     <div data-disabled={props.disabled || undefined} className={cn("ds-checkbox-row flex items-start gap-[var(--ds-space-base)]", className)}>
@@ -427,7 +407,6 @@ export function Checkbox({
   );
 }
 
-/** Radio group with library-owned selection and arrow-key navigation. */
 export function RadioGroup<T extends string>({
   label,
   name,
@@ -489,7 +468,6 @@ export function RadioGroup<T extends string>({
   );
 }
 
-/** Switches apply immediately; changes requiring Save use checkboxes. */
 export function Switch({
   name,
   checked,
@@ -503,7 +481,6 @@ export function Switch({
 }: {
   name?: string;
   hideLabel?: boolean;
-  /** A required choice held on: the knob shows a lock. Pass it with `checked` and `disabled`. */
   locked?: boolean;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
@@ -533,8 +510,18 @@ export function Switch({
   );
 }
 
-/** The one search field, with its icon, an optional shortcut hint and a clear × while it has text.
- * One look everywhere (the Settings sidebar search); callers set only its width. */
+function bindClearKey(button: HTMLButtonElement | null) {
+  if (!button) return;
+  const activate = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) button.click();
+  };
+  button.addEventListener("keydown", activate);
+  return () => button.removeEventListener("keydown", activate);
+}
+
 export const SearchInput = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { onClear?: () => void; shortcut?: ReactNode; trailing?: ReactNode }
@@ -551,8 +538,7 @@ export const SearchInput = forwardRef<
         {...field}
         {...props}
       />
-      {/* `trailing` brings its own controls, including the one that clears. */}
-      {trailing ?? <HeroSearchField.ClearButton aria-label="Clear search" excludeFromTabOrder={false} className="ds-search-clear"><X aria-hidden /></HeroSearchField.ClearButton>}
+      {trailing ?? <HeroSearchField.ClearButton ref={bindClearKey} aria-label="Clear search" excludeFromTabOrder={false} className="ds-search-clear"><X aria-hidden /></HeroSearchField.ClearButton>}
       {!value && shortcut && <span className="ds-search-shortcut">{shortcut}</span>}
       </HeroSearchField.Group>
     </HeroSearchField>
@@ -561,7 +547,6 @@ export const SearchInput = forwardRef<
 
 
 
-/** Editable values need a visible affordance before hover; label once and pair dirty color with words. */
 export function ValueField({
   id,
   ariaLabel,
@@ -571,18 +556,14 @@ export function ValueField({
   title,
   className,
 }: {
-  /** pair with your own `<label htmlFor>` when the label is visible */
   id?: string;
-  /** the accessible name when there is no label element to pair with */
   ariaLabel?: string;
   value: string;
   onChange: (next: string) => void;
-  /** typed over and not yet committed — a fill and a border, never ink */
   dirty?: boolean;
   title?: string;
   className?: string;
 }) {
-  /** Select recorded values on entry; preserve later drag selection for partial corrections. */
   const selectOnRelease = useRef(false);
   return (
     <span className={cn("relative flex min-w-0 items-center", className)}>
@@ -602,7 +583,6 @@ export function ValueField({
           e.preventDefault();
         }}
         className={cn(
-          // Reserve pencil space so narrow value columns cannot overlap the edit affordance.
           "ds-value-field-input w-full min-w-0 border pl-[var(--ds-space-snug)] pr-[calc(var(--ds-space-loose)+var(--ds-space-tight))]",
           "h-[var(--ds-h-sm)] rounded-[var(--ds-radius-md)]",
           dsText.body,
@@ -618,7 +598,6 @@ export function ValueField({
               ),
         )}
       />
-      {/* Place the edit cue inside the value field; dense columns cannot spare another track. */}
       <Pencil
         aria-hidden
         className={cn(dsIcon.sm, "pointer-events-none absolute right-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)]")}
@@ -627,7 +606,6 @@ export function ValueField({
   );
 }
 
-/** Locked values must look distinct from editable fields and explain why correction is refused. */
 export function LockedValue({
   value,
   reason,
@@ -635,7 +613,6 @@ export function LockedValue({
   className,
 }: {
   value: ReactNode;
-  /** why it cannot be corrected — shown, never left to be guessed */
   reason?: string;
   tone?: "default" | "warning";
   className?: string;
@@ -643,7 +620,6 @@ export function LockedValue({
   return (
     <span title={reason} className={cn("flex min-w-0 items-start gap-[var(--ds-space-tight)]", className)}>
       <Lock aria-hidden className={cn(dsIcon.sm, "mt-[var(--ds-space-hair)] shrink-0 text-[color:var(--ds-fg-muted)]")} />
-      {/* Wrap recorded values; truncation would hide facts with no recovery route. */}
       <span
         className={cn(
           dsText.body,
@@ -660,7 +636,6 @@ export function LockedValue({
 
 
 
-/** Pass dropped files unchanged for named server refusal; disable duplicates and count nested drag events. */
 export function Dropzone({
   label,
   accept,
@@ -671,9 +646,7 @@ export function Dropzone({
   className,
 }: {
   label: ReactNode;
-  /** the picker hint, e.g. `.csv,.xlsx` — never used to drop a file */
   accept?: string;
-  /** what is accepted and how large, in the product's own words */
   hint?: ReactNode;
   busy?: boolean;
   busyLabel?: string;
@@ -685,8 +658,6 @@ export function Dropzone({
 
   const take = (list: FileList | null): void => {
     const file = list?.item(0);
-    // No file is a real outcome (a cancelled picker, a drag of something that
-    // is not a file); it is not an error and it is not a reason to guess.
     if (file === null || file === undefined) return;
     onFile(file);
   };
@@ -726,8 +697,6 @@ export function Dropzone({
         className="sr-only"
         onChange={(event) => {
           take(event.currentTarget.files);
-          // Clearing lets the SAME file be chosen again after a refusal —
-          // otherwise `change` never fires and the zone looks dead.
           event.currentTarget.value = "";
         }}
       />

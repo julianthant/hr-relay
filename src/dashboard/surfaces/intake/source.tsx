@@ -20,8 +20,6 @@ import { cn } from "../../lib/utils.js";
 import { plural, pluralize, shortHash } from "../shared/status/format.js";
 import { headerCandidateOptionLabel, headerReasonSentence, lockReason, sourceLabel } from "./intake-model.js";
 
-/** Wraps something that has just MOUNTED so it arrives rather than blinks.
- * It is a WRAPPER rather than props spread onto `Banner`, because `Banner` */
 function Arriving({ children }: { children: ReactNode }) {
   const entering = useDsEnterTransition();
   return (
@@ -37,9 +35,6 @@ function Arriving({ children }: { children: ReactNode }) {
   );
 }
 
-/* ── source band ──────────────────────────────────────────────────────────── */
-
-/** Sheet or header changes erase layout-bound decisions; confirm the exact affected counts first. */
 export function SourceBand({
   session,
   busy,
@@ -67,7 +62,6 @@ export function SourceBand({
 
   return (
     <section aria-label="Source file" className="flex flex-col gap-[var(--ds-space-base)]">
-      {/* A region’s accessible name does not replace its visible heading. */}
       <SectionLabel>Source file</SectionLabel>
       <div className="flex flex-wrap items-center gap-[var(--ds-space-base)]">
         <FileSpreadsheet aria-hidden className={cn(dsIcon.lg, "text-[color:var(--ds-fg-muted)]")} />
@@ -75,12 +69,11 @@ export function SourceBand({
           <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>
             {sourceLabel(session)}
           </span>
-          {}
           <MetaLine
             items={[
               `sha ${shortHash(session.artifact.sha256)}`,
               `${plural(session.rowCount, "row")} read`,
-              `${String(session.columns.length)} columns`,
+              plural(session.columns.length, "column"),
               `uploaded ${formatTime(session.createdAt)}`,
             ]}
           />

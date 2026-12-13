@@ -1,6 +1,6 @@
 import { useMemo, type KeyboardEvent } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
 import { Badge, Button, dsFocus, Notice, FailureNotice } from "../../../ds/ui.js";

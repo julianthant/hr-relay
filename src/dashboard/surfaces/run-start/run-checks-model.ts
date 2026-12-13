@@ -7,7 +7,7 @@ import { BOUNDED_READ_BUDGET_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, PREFLIGHT_RER
 import type { PreflightQueries } from "../../client/queries/preflight-queries.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account-queries.js";
-import { useDashboardCommandBinding } from "../../state/client-context.js";
+import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";

@@ -62,8 +62,6 @@ function indeterminateSearchPage(
 describe("SS Smart HR transaction scan", () => {
   it("settles visible rows, auto-detail and empty states after tsx browser serialization, but rejects hidden signals", async () => {
     const root = fileURLToPath(new URL("../../../../..", import.meta.url));
-    // Import through the real CLI compiler, capture its actual callback, then
-    // exercise it in a fresh browser-like realm with no __name helper.
     const browserPredicateSource = JSON.parse(execFileSync(process.execPath, [
       "--import", "tsx", "--input-type=module", "-e", `
         import { scanTerminationTransactionsOnPage } from "./src/backend/systems/ucpath/driver/smart-hr-operation.ts";
@@ -82,14 +80,10 @@ describe("SS Smart HR transaction scan", () => {
       `,
     ], { cwd: root, encoding: "utf8" })) as string;
     for (const [label, page, expected] of [
-      ["detail", singleResultAutoDrillPage(undefined, 1, undefined, "none", "none", undefined, undefined,
-        undefined, { browserPredicateSource }), "read"],
-      ["rows", singleResultAutoDrillPage(undefined, 0, undefined, "row", "none", undefined, undefined,
-        undefined, { browserPredicateSource }), "read"],
-      ["empty", singleResultAutoDrillPage(undefined, 0, undefined, "empty", "none", undefined, undefined,
-        undefined, { browserPredicateSource }), "read"],
-      ["hidden detail", singleResultAutoDrillPage(undefined, 1, undefined, "none", "none", undefined, undefined,
-        undefined, { browserPredicateSource, autoReceiptVisible: false }), "unreadable"],
+      ["detail", singleResultAutoDrillPage({ browserPredicateSource }), "read"],
+      ["rows", singleResultAutoDrillPage({ receiptCount: 0, coPresent: "row", browserPredicateSource }), "read"],
+      ["empty", singleResultAutoDrillPage({ receiptCount: 0, coPresent: "empty", browserPredicateSource }), "read"],
+      ["hidden detail", singleResultAutoDrillPage({ browserPredicateSource, autoReceiptVisible: false }), "unreadable"],
     ] as const) {
       const scan = await scanTerminationTransactionsOnPage(() => undefined, page, { emplId: EID }, OBSERVED_AT);
       assert.equal(scan.state, expected, scan.state === "unreadable" ? `${label}: ${scan.reason}` : label);
@@ -114,7 +108,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses an auto-drilled detail page without one stable transaction id", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("not-a-transaction"),
+      singleResultAutoDrillPage({ transactionId: "not-a-transaction" }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -127,7 +121,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses ambiguous transaction-id controls on an auto-drilled detail page", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("T009000001", 2),
+      singleResultAutoDrillPage({ transactionId: "T009000001", receiptCount: 2 }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -142,7 +136,7 @@ describe("SS Smart HR transaction scan", () => {
     const requestedId = "T009000001";
     const renderedId = "T009000999";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(requestedId, 1, renderedId),
+      singleResultAutoDrillPage({ transactionId: requestedId, rereadTransactionId: renderedId }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -157,7 +151,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses a co-present result row and auto-drilled detail as an ambiguous settlement", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("T009000001", 1, "T009000001", "row"),
+      singleResultAutoDrillPage({ transactionId: "T009000001", coPresent: "row" }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -169,7 +163,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses a co-present no-results marker and detail rather than manufacturing absence", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("T009000001", 1, "T009000001", "empty"),
+      singleResultAutoDrillPage({ transactionId: "T009000001", coPresent: "empty" }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -181,7 +175,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("returns an empty read only for one visible current no-results marker", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("", 0, "", "empty"),
+      singleResultAutoDrillPage({ transactionId: "", receiptCount: 0, coPresent: "empty" }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -197,17 +191,15 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses duplicate no-results markers", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        "",
-        0,
-        "",
-        "empty",
-        "none",
-        [""],
-        "",
-        [true],
-        { noResultsCount: 2 },
-      ),
+      singleResultAutoDrillPage({
+        transactionId: "",
+        receiptCount: 0,
+        coPresent: "empty",
+        resultRowTexts: [""],
+        bodyText: "",
+        resultRowVisibilities: [true],
+        noResultsCount: 2,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -219,17 +211,15 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses a hidden no-results marker rather than manufacturing absence", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        "",
-        0,
-        "",
-        "empty",
-        "none",
-        [""],
-        "",
-        [true],
-        { noResultsVisible: false },
-      ),
+      singleResultAutoDrillPage({
+        transactionId: "",
+        receiptCount: 0,
+        coPresent: "empty",
+        resultRowTexts: [""],
+        bodyText: "",
+        resultRowVisibilities: [true],
+        noResultsVisible: false,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -241,7 +231,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("refuses a populated result grid whose rows expose no stable transaction id", async () => {
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage("", 0, "", "row"),
+      singleResultAutoDrillPage({ transactionId: "", receiptCount: 0, coPresent: "row" }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -255,13 +245,7 @@ describe("SS Smart HR transaction scan", () => {
     it(`refuses a stale ${staleState} marker present before the current search`, async () => {
       const transactionId = staleState === "detail" ? "T009000001" : "";
       const scan = await scanTerminationTransactionsOnPage(() => undefined,
-        singleResultAutoDrillPage(
-          transactionId,
-          staleState === "detail" ? 1 : 0,
-          transactionId,
-          "none",
-          staleState,
-        ),
+        singleResultAutoDrillPage({ transactionId, receiptCount: staleState === "detail" ? 1 : 0, preExisting: staleState }),
         { emplId: EID },
         OBSERVED_AT,
       );
@@ -288,17 +272,15 @@ describe("SS Smart HR transaction scan", () => {
       displayedName: "Person, Second",
     } as const;
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        firstId,
-        0,
-        firstId,
-        "row",
-        "none",
-        [`Transaction ${firstId}`, `Transaction ${secondId}`],
-        `${firstId} ${secondId}`,
-        [true, true],
-        { detailFacts: { [firstId]: firstFacts, [secondId]: secondFacts } },
-      ),
+      singleResultAutoDrillPage({
+        transactionId: firstId,
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: [`Transaction ${firstId}`, `Transaction ${secondId}`],
+        bodyText: `${firstId} ${secondId}`,
+        resultRowVisibilities: [true, true],
+        detailFacts: { [firstId]: firstFacts, [secondId]: secondFacts },
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -320,7 +302,7 @@ describe("SS Smart HR transaction scan", () => {
   it("filters a requested transaction only after reading every exact result detail", async () => {
     const firstId = "T009000001", secondId = "T009000002";
     const events: string[] = [];
-    const page = singleResultAutoDrillPage(firstId, 0, firstId, "row", "none", [firstId, secondId], undefined, undefined, { events });
+    const page = singleResultAutoDrillPage({ transactionId: firstId, receiptCount: 0, coPresent: "row", resultRowTexts: [firstId, secondId], events });
     const opened = vi.spyOn(page, "goto");
     const scan = await scanTerminationTransactionsOnPage(() => undefined, page, { emplId: EID, transactionId: secondId }, OBSERVED_AT);
     assert.equal(scan.state, "read"); if (scan.state !== "read") throw new Error("read required");
@@ -333,7 +315,7 @@ describe("SS Smart HR transaction scan", () => {
 
   it("returns no requested row when the complete population contains a different transaction", async () => {
     const firstId = "T009000001";
-    const page = singleResultAutoDrillPage(firstId);
+    const page = singleResultAutoDrillPage({ transactionId: firstId });
     const opened = vi.spyOn(page, "goto");
     const scan = await scanTerminationTransactionsOnPage(() => undefined, page, { emplId: EID, transactionId: "T999999999" }, OBSERVED_AT);
     assert.equal(scan.state, "read"); if (scan.state !== "read") throw new Error("read required");
@@ -344,17 +326,15 @@ describe("SS Smart HR transaction scan", () => {
   it("refuses a keyed result-row reread whose receipt is absent", async () => {
     const transactionId = "T009000001";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
+      singleResultAutoDrillPage({
         transactionId,
-        0,
-        transactionId,
-        "row",
-        "none",
-        [transactionId],
-        transactionId,
-        [true],
-        { keyedReceiptPresent: false },
-      ),
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: [transactionId],
+        bodyText: transactionId,
+        resultRowVisibilities: [true],
+        keyedReceiptPresent: false,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -367,17 +347,15 @@ describe("SS Smart HR transaction scan", () => {
   it("refuses a keyed result-row reread whose receipt is present but hidden", async () => {
     const transactionId = "T009000001";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
+      singleResultAutoDrillPage({
         transactionId,
-        0,
-        transactionId,
-        "row",
-        "none",
-        [transactionId],
-        transactionId,
-        [true],
-        { keyedReceiptVisible: false },
-      ),
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: [transactionId],
+        bodyText: transactionId,
+        resultRowVisibilities: [true],
+        keyedReceiptVisible: false,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -390,15 +368,13 @@ describe("SS Smart HR transaction scan", () => {
   it("refuses a row with no id even when an unrelated body id masks the count", async () => {
     const unrelatedId = "T009000002";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        unrelatedId,
-        0,
-        unrelatedId,
-        "row",
-        "none",
-        ["Transaction identity unavailable"],
-        unrelatedId,
-      ),
+      singleResultAutoDrillPage({
+        transactionId: unrelatedId,
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: ["Transaction identity unavailable"],
+        bodyText: unrelatedId,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -411,15 +387,13 @@ describe("SS Smart HR transaction scan", () => {
   it("refuses duplicate transaction ids across distinct result rows", async () => {
     const duplicateId = "T009000001";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        duplicateId,
-        0,
-        duplicateId,
-        "row",
-        "none",
-        [duplicateId, duplicateId],
-        `${duplicateId} T009000002`,
-      ),
+      singleResultAutoDrillPage({
+        transactionId: duplicateId,
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: [duplicateId, duplicateId],
+        bodyText: `${duplicateId} T009000002`,
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );
@@ -433,16 +407,14 @@ describe("SS Smart HR transaction scan", () => {
     const firstId = "T009000001";
     const secondId = "T009000002";
     const scan = await scanTerminationTransactionsOnPage(() => undefined,
-      singleResultAutoDrillPage(
-        firstId,
-        0,
-        firstId,
-        "row",
-        "none",
-        [firstId, secondId],
-        `${firstId} ${secondId}`,
-        [true, false],
-      ),
+      singleResultAutoDrillPage({
+        transactionId: firstId,
+        receiptCount: 0,
+        coPresent: "row",
+        resultRowTexts: [firstId, secondId],
+        bodyText: `${firstId} ${secondId}`,
+        resultRowVisibilities: [true, false],
+      }),
       { emplId: EID },
       OBSERVED_AT,
     );

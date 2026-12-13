@@ -394,7 +394,8 @@ describe("retained confirmed history and shared retry deletion", () => {
 afterEach(_afterEachFixture0);
 
   async function committed() {
-    return openConfirmedRetentionDatabase((await profileFixture()).path, ts, ATOMIC_WRITE_COMMIT, WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT);
+    return openConfirmedRetentionDatabase({ path: (await profileFixture()).path, ts,
+      commit: ATOMIC_WRITE_COMMIT, intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
   }
   it("reconstructs every current confirmation field and retains authenticated proof beyond pruning and deletion", async () => {
     const { database, run } = await committed();

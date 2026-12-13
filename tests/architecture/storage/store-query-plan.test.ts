@@ -1,13 +1,28 @@
+import { createReadPreparer } from "../../support/helpers/backend/sqlite-read-audit.js";
+import { trustWorld } from "../../support/helpers/backend/trust-authority-fixture.js";
+import { auditBatchReads as batch, auditStartupReads as startup, reopenForAudit } from "./helpers/query-plan-audit-budgets.js";
 import assert from "node:assert/strict";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../src/backend/storage/sqlite/migrations.js";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { seedStorageReadFixture } from "../../perf/storage-read-fixture.js";
 import { traceSqliteStatements } from "../../perf/sqlite-statement-counter.js";
 import { auditPlans, auditStoreQueryPlans, literalStatements, normalizeSql, tracedStatements, WHOLE_TABLE_READS, type PlanAudit } from "./helpers/query-plan-audit.js";
 
+const validations = await vi.hoisted(async () => {
+  vi.resetModules();
+  const { z } = await vi.importActual<typeof import("zod")>("zod");
+  const { installRowValidations } = await import("../../support/helpers/backend/sqlite-row-validations.js");
+  return installRowValidations(z);
+});
+afterAll(() => validations.restore());
+
+function auditBatchReads(database: Parameters<typeof batch>[1], pages: readonly string[][], repeat = false, extra?: () => void) {
+  batch(validations, database, pages, extra ? { repeat, extra } : { repeat });
+}
+const auditStartupReads = startup.bind(undefined, validations);
 const probe = (statements: readonly string[]) => new Map(statements.map(sql => [sql, new Set(["probe"])]));
 
 describe("store query plans", () => {
@@ -176,4 +191,170 @@ describe("list index plans", () => {
       }
     } finally { database.close(); }
   }, 120_000);
+});
+
+function checkExtraPageReads(fixture: Awaited<ReturnType<typeof trustWorld>>, pages: string[][]) {
+  using tagged = new DatabaseSync(fixture.profile.path, { readOnly: true });
+  const store = tagged.createTagStore();
+  const earlier = tagged.prepare("SELECT id FROM run_failures ORDER BY id");
+  const preloaded = reopenForAudit(fixture);
+  try {
+    assert.throws(() => auditBatchReads(preloaded, pages, false, () => {
+      assert.ok(earlier.get());
+    }), /page counters/u);
+  } finally { preloaded.close(); }
+  const batchControl = reopenForAudit(fixture);
+  try {
+    assert.throws(() => auditBatchReads(batchControl, pages, false, () => {
+      assert.equal(store.get`SELECT id FROM run_receipts WHERE run_id = ${"missing"}`, undefined);
+    }), /run_receipts page budget/u);
+  } finally { batchControl.close(); }
+  for (const table of ["run_failures", "run_receipts"]) {
+    for (const sql of [`SELECT id FROM main.${table}`, `SELECT f.id FROM runs AS r JOIN ${table} AS f ON f.run_id=r.id`]) {
+      const batch = reopenForAudit(fixture);
+      try {
+        using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+        assert.throws(() => auditBatchReads(batch, pages, false, () => {
+          raw.prepare(sql).all();
+        }), new RegExp(table + " page budget", "u"));
+      } finally { batch.close(); }
+    }
+  }
+}
+
+it("rejects per-page failure and receipt prepares and accepts connection reuse across pages and reopen", async () => {
+  const fixture = await trustWorld();
+  try {
+    const ids: string[] = [];
+    auditStartupReads(fixture.profile.path, 0);
+    for (const seed of [10, 20, 30]) {
+      const { runId } = fixture.fail(fixture.create(seed), seed + 1).envelope;
+      fixture.receipts.ensureReceipt(runId);
+      ids.push(runId);
+      if (ids.length === 1) auditStartupReads(fixture.profile.path, 1);
+    }
+    auditStartupReads(fixture.profile.path, ids.length);
+    for (const schema of ["run", "native"]) {
+      assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, () => validations.repeatNormalized(schema)), /startup counters/u);
+    }
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, "decode-run-row"),
+      /startup counters/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
+      raw.exec("SELECT payload_json FROM run_failures");
+    }), /run_failures scan budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, raw => {
+      assert.equal(raw.createTagStore().all`SELECT id FROM runs`.length, ids.length);
+    }), /runs scan budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      sql: "SELECT r.id FROM runs AS r ORDER BY r.id",
+    }), /runs scan budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      name: "extra-run-count", sql: "SELECT count(*) AS count FROM runs",
+    }), /runs invariant budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      replace: "run-owner-exclusivity", sql: " AND (SELECT count(*) FROM runs WHERE outcome IS NOT NULL) >= 0",
+    }), /runs invariant budget/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      scan: "run_failures", sql: " WHERE (SELECT count(*) FROM run_failures AS again WHERE length(again.payload_json) > 0) >= 0",
+    }), /run_failures scan reads/u);
+    assert.throws(() => auditStartupReads(fixture.profile.path, ids.length, {
+      coverage: true, sql: " AND (SELECT count(*) FROM runs AS again WHERE length(again.lifecycle_json) > 0) >= 0",
+    }), /startup counters/u);
+    const pages = [[], ids.slice(0, 1), ids.slice(1), []];
+    checkExtraPageReads(fixture, pages);
+    const repeated = reopenForAudit(fixture);
+    try {
+      assert.throws(() => auditBatchReads(repeated, pages, true), /expected one prepare per connection, got failures=2 receipts=2/u);
+    } finally { repeated.close(); }
+    auditBatchReads(fixture.database, pages);
+    const reopened = reopenForAudit(fixture);
+    try { auditBatchReads(reopened, pages); }
+    finally { reopened.close(); }
+  } finally { await fixture.dispose(); }
+});
+
+describe("SQLite authorizer reads on synthetic tables", () => {
+  const expected: Record<string, Record<string, number>> = {
+    "fts-config": { run_search_fts_config: 2 },
+    "fts": { run_search_fts: 8, run_search: 7 },
+    "fts-repeat": { run_search_fts: 8, run_search: 7 },
+    "coverage": { run_search: 2, runs: 1 },
+    "reverse": { runs: 2, run_search: 1 },
+    "ordered": { runs: 3 },
+    "owner": { runs: 4 },
+    "failure-page": { run_failures: 9, json_each: 1 },
+    "schema": { sqlite_master: 8 },
+    "tables": { sqlite_master: 4 },
+    "native-audit": { command_audits: 6 },
+    "native-pause": { commands: 12 },
+    "native-run": { commands: 36, run_references: 3 },
+    "native-manifest": { commands: 36, run_references: 3 },
+    "archive-audit": { command_audits: 16 },
+    "archive-pause": { commands: 34 },
+    "archive-run": { commands: 118, run_references: 18, history_command_order: 4 },
+    "archive-manifest": { commands: 162, run_references: 18, history_command_order: 4 },
+  };
+  const prepare = createReadPreparer({ DatabaseSync, constants });
+  const db = new DatabaseSync(":memory:");
+  afterAll(() => db.close());
+  const cases: { name: string; reads: Record<string, number> }[] = [];
+  function measure(name: string, sql: string) {
+    const reads = Object.fromEntries(prepare(db, sql).tables);
+    cases.push({ name, reads });
+  }
+  db.exec(`ATTACH ':memory:' AS history;
+    CREATE TABLE runs(id TEXT PRIMARY KEY, lifecycle_json, data);
+    CREATE TABLE run_search(run_id TEXT PRIMARY KEY,trace,workflow,subject,actor_id,ocr_subject_terms);
+    CREATE VIRTUAL TABLE run_search_fts USING fts5(run_id,trace,workflow,subject,actor,ocr_subject_terms,tokenize='trigram case_sensitive 1');
+    CREATE TABLE run_failures(id TEXT PRIMARY KEY,run_id,fingerprint,code,payload_json,resolution_json,resolution_version,created_at);`);
+  measure("fts-config", "SELECT v FROM run_search_fts_config WHERE k='secure-delete'");
+  const differences = ["run_id", "trace", "workflow", "subject", "actor", "ocr_subject_terms"]
+    .map(key => "f." + key + " IS NOT " + (key === "actor" ? "lower(s.actor_id)" : "s." + key));
+  const fts = `SELECT 1 FROM run_search_fts f LEFT JOIN run_search s USING(run_id) WHERE ${differences.join(" OR ")}
+    UNION ALL SELECT 1 FROM run_search_fts GROUP BY run_id HAVING count(*) != 1
+    UNION ALL SELECT 1 WHERE (SELECT count(*) FROM run_search_fts) != (SELECT count(*) FROM run_search) LIMIT 1`;
+  measure("fts", fts);
+  measure("fts-repeat", fts);
+  measure("coverage", "SELECT 1 FROM runs a LEFT JOIN run_search b ON a.id=b.run_id WHERE b.run_id IS NULL LIMIT 1");
+  measure("reverse", "SELECT 1 FROM run_search b LEFT JOIN runs a ON a.id=b.run_id WHERE a.id IS NULL LIMIT 1");
+  measure("ordered", "SELECT * FROM runs ORDER BY id");
+  measure("owner", "SELECT * FROM runs WHERE id=?");
+  measure("failure-page", "SELECT * FROM run_failures WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at,id");
+  measure("schema", "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name");
+  measure("tables", "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  const definitions = {
+    commands: "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at",
+    command_audits: "id,command_id,code,payload_json,created_at",
+    run_references: "run_id,table_name,row_key",
+  };
+  for (const [name, columns] of Object.entries(definitions)) {
+    for (const schema of ["main", "history"]) db.exec(`CREATE TABLE ${schema}.${name}(${columns})`);
+  }
+  for (const mode of ["native", "archive"]) {
+    if (mode === "archive") {
+      for (const [name, columns] of Object.entries(definitions)) {
+        db.exec(`CREATE TEMP VIEW ${name} AS SELECT ${columns} FROM main.${name} UNION ALL SELECT ${columns} FROM history.${name}`);
+      }
+      db.exec(`CREATE TEMP VIEW history_command_order AS SELECT id AS k,0 AS src,rowid AS n FROM history.commands
+        UNION ALL SELECT id,1,rowid FROM main.commands`);
+    }
+    measure(mode + "-audit", "SELECT * FROM command_audits WHERE command_id=? ORDER BY id");
+    measure(mode + "-pause", "SELECT * FROM commands WHERE id=?");
+    const fields = ["id", "request_json", "target_id", "request_json", "outcome_json", "outcome_json", "outcome_json",
+      "outcome_json", "request_json", "request_json", "request_json", "request_json", "request_json", "request_json",
+      "request_json", "request_json", "request_json"];
+    const clauses = {
+      run: `+family='a' AND id IN (SELECT json_extract(row_key,'$[0]') FROM run_references WHERE +table_name='x' AND run_id=?)
+        AND ? IN (target_id,request_json,outcome_json,request_json)`,
+      manifest: `family='a' AND request_json=? AND id IN (SELECT json_extract(row_key,'$[0]') FROM run_references
+        WHERE table_name='x' AND row_key IN (SELECT json_array(id) FROM commands WHERE family='a' AND request_json=?))`,
+    };
+    for (const [shape, clause] of Object.entries(clauses)) {
+      const project = `SELECT commands.*,json_array(${fields.join(",")}) AS data FROM commands WHERE ${clause} AND request_json IN ('a','b')`;
+      measure(mode + "-" + shape, mode === "native" ? project + " ORDER BY commands.rowid"
+        : `WITH c AS MATERIALIZED (${project}) SELECT c.* FROM history_command_order o CROSS JOIN c ON c.id=o.k
+          WHERE o.k IN (SELECT id FROM c) ORDER BY o.src,o.n`);
+    }
+  }
+  it.each(cases)("pins the $name read counts", ({ name, reads }) => assert.deepEqual(reads, expected[name]));
 });

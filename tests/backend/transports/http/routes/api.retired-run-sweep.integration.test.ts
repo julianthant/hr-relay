@@ -412,7 +412,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
-  for (const path of paths) {
+  const sweepPath = async (path: string) => {
     let expanded = [path];
     for (const [, name] of path.matchAll(/:([A-Za-z]+)/gu)) {
       const values = name === undefined ? undefined : parameters[name];
@@ -429,58 +429,66 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
         answers.set(path, [...answers.get(path) ?? [], `${String(response.status)} ${body.slice(0, 160)}`]);
       }
     }
-  }
-
-  const searchPage = CrossDateSearchPageSchema.parse(JSON.parse(served.get("GET /api/v1/search?q=")?.body ?? "{}"));
-  const selection = { kind: "search", query: { q: "", facets: {} }, snapshot: { ...searchPage.snapshot, generatedAt: searchPage.generatedAt } };
-  for (const format of ["csv", "diagnostic"]) {
-    const response = await fetch(`${origin}/api/v1/exports/search`, { method: "POST", headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ format, selection }) });
-    const body = await response.text();
-    inspect(`POST /api/v1/exports/search ${format}`, response.status, body);
-    assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
-  }
-  const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
-  for (const download of ["/selected", ".csv"]) {
-    const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;
-    const response = await fetch(`${origin}${where.slice(4)}`);
-    const body = await response.text();
-    inspect(where, response.status, body);
-    assert.equal(response.status, 200, `${where} answers with the population snapshot: ${body.slice(0, 300)}`);
-  }
-  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
-  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
-  const attachment = "/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId";
-  assert.deepEqual(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/attachments/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
-  reached.add(attachment);
-  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/attachments/${sharedArtifactId}`)?.status, 404);
-  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_OPERATION_BUNDLE}/attachments/${retiredArtifactId}`)?.status, 404);
-  assert.deepEqual(served.get(`GET /artifacts/v1/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
-  assert.equal(served.get(`GET /artifacts/v1/${retiredArtifactId}`)?.status, 404);
-
-  const capturesFor = (runId: string) => {
-    const response = served.get(`GET /api/v1/runs/${runId}/captures`);
-    assert.ok(response?.status === 200);
-    const section = RunDetailSectionResponseSchema.parse(JSON.parse(response.body));
-    assert.equal(section.section, "captures");
-    return section;
   };
-  const retiredCaptures = capturesFor(retiredRunId);
-  assert.deepEqual(Object.fromEntries(retiredCaptures.payload.artifacts.map(({ artifact, origins }) => [artifact.artifactId, origins])), {
-    [sharedArtifactId]: [{ bundleId: RETIRED_BUNDLE, originKind: "operator-request" }],
-    [retiredArtifactId]: [{ bundleId: RETIRED_OPERATION_BUNDLE, originKind: "operator-request" }],
-  });
-  assert.deepEqual(capturesFor(registered.envelope.runId).payload.artifacts[0]?.origins, [{ bundleId: REGISTERED_BUNDLE, originKind: "operator-request",
-    capturedAt: NOW, browserCapture: { nodeId: "searching", attempt: 1, sessionId: CAPTURE_SESSION } }]);
-  const retiredStreamCaptures = envelopesOf(streamBody).flatMap(frame => {
-    if (frame.type !== "snapshot" && frame.type !== "change") return [];
-    const message = DashboardStreamEnvelopeSchema.parse(JSON.parse(frame.text));
-    assert.ok(message.type === "snapshot" || message.type === "change");
-    return message.rows.flatMap(row => row.model === "run-panel" && row.key === retiredRunId && row.value.state === "available"
-      ? row.value.sections.filter(section => section.section === "captures") : []);
-  });
-  assert.ok(retiredStreamCaptures.length > 0, "SSE serves the retired run's capture section");
-  for (const section of retiredStreamCaptures) assert.deepEqual(section, retiredCaptures);
+  for (const path of paths) await sweepPath(path);
+
+  const inspectExports = async () => {
+    const searchPage = CrossDateSearchPageSchema.parse(JSON.parse(served.get("GET /api/v1/search?q=")?.body ?? "{}"));
+    const selection = { kind: "search", query: { q: "", facets: {} }, snapshot: { ...searchPage.snapshot, generatedAt: searchPage.generatedAt } };
+    for (const format of ["csv", "diagnostic"]) {
+      const response = await fetch(`${origin}/api/v1/exports/search`, { method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ format, selection }) });
+      const body = await response.text();
+      inspect(`POST /api/v1/exports/search ${format}`, response.status, body);
+      assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
+    }
+    const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
+    for (const download of ["/selected", ".csv"]) {
+      const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;
+      const response = await fetch(`${origin}${where.slice(4)}`);
+      const body = await response.text();
+      inspect(where, response.status, body);
+      assert.equal(response.status, 200, `${where} answers with the population snapshot: ${body.slice(0, 300)}`);
+    }
+  };
+  await inspectExports();
+
+  const assertCaptureResponses = () => {
+    assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
+    assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
+    const attachment = "/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId";
+    assert.deepEqual(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/attachments/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
+    reached.add(attachment);
+    assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/attachments/${sharedArtifactId}`)?.status, 404);
+    assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_OPERATION_BUNDLE}/attachments/${retiredArtifactId}`)?.status, 404);
+    assert.deepEqual(served.get(`GET /artifacts/v1/${sharedArtifactId}`), { status: 200, body: SCREENSHOT.toString() });
+    assert.equal(served.get(`GET /artifacts/v1/${retiredArtifactId}`)?.status, 404);
+
+    const capturesFor = (runId: string) => {
+      const response = served.get(`GET /api/v1/runs/${runId}/captures`);
+      assert.ok(response?.status === 200);
+      const section = RunDetailSectionResponseSchema.parse(JSON.parse(response.body));
+      assert.equal(section.section, "captures");
+      return section;
+    };
+    const retiredCaptures = capturesFor(retiredRunId);
+    assert.deepEqual(Object.fromEntries(retiredCaptures.payload.artifacts.map(({ artifact, origins }) => [artifact.artifactId, origins])), {
+      [sharedArtifactId]: [{ bundleId: RETIRED_BUNDLE, originKind: "operator-request" }],
+      [retiredArtifactId]: [{ bundleId: RETIRED_OPERATION_BUNDLE, originKind: "operator-request" }],
+    });
+    assert.deepEqual(capturesFor(registered.envelope.runId).payload.artifacts[0]?.origins, [{ bundleId: REGISTERED_BUNDLE, originKind: "operator-request",
+      capturedAt: NOW, browserCapture: { nodeId: "searching", attempt: 1, sessionId: CAPTURE_SESSION } }]);
+    const retiredStreamCaptures = envelopesOf(streamBody).flatMap(frame => {
+      if (frame.type !== "snapshot" && frame.type !== "change") return [];
+      const message = DashboardStreamEnvelopeSchema.parse(JSON.parse(frame.text));
+      assert.ok(message.type === "snapshot" || message.type === "change");
+      return message.rows.flatMap(row => row.model === "run-panel" && row.key === retiredRunId && row.value.state === "available"
+        ? row.value.sections.filter(section => section.section === "captures") : []);
+    });
+    assert.ok(retiredStreamCaptures.length > 0, "SSE serves the retired run's capture section");
+    for (const section of retiredStreamCaptures) assert.deepEqual(section, retiredCaptures);
+  };
+  assertCaptureResponses();
 
   assertBulkNotice(streamBody, served, registered.envelope.runId, retiredRunId);
   assert.deepEqual(leaks, [], "a retired run's stored values never reach a served body");

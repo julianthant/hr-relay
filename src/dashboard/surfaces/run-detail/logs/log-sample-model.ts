@@ -3,7 +3,7 @@ import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-cont
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";

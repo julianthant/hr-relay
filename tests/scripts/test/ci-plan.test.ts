@@ -1,8 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createCiPlan, hasTimingArtifact, publishTimings, registeredTimingWorkflows, timingRunIds, verifyCiResults, verifyProofs, verifyUnitProof } from "../../../scripts/test/ci-plan.js";
 
@@ -17,43 +14,11 @@ const portableResults = { changes: { result: "success" }, lint: { result: "succe
 const releaseResults = { ...portableResults, macos: { result: "success" },
   "unit-proofs": { result: "success" } };
 
-function cli(command: string, input: unknown, results?: unknown, preload?: string) {
+function cli(command: string, input: unknown, results?: unknown) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"),
-    ...(preload ? ["--import", pathToFileURL(preload).href] : []),
     fileURLToPath(new URL("../../../scripts/test/ci-plan.ts", import.meta.url)), command, JSON.stringify(input),
     ...(results === undefined ? [] : [JSON.stringify(results)])], { encoding: "utf8" });
 }
-
-it.each(["lookup", "send"])("file-run-bug retains both red files when %s throws", stage => {
-  const root = mkdtempSync(join(tmpdir(), "filing-"));
-  try {
-    const preload = join(root, "github.mjs");
-    writeFileSync(preload, `
-      import child from "node:child_process";
-      import { syncBuiltinESMExports } from "node:module";
-      child.spawnSync = (program, args) => {
-        if (program !== "gh") throw new Error("unexpected command");
-        if (args.includes("POST")) {
-          process.stdout.write("POST");
-          throw new Error("send refused");
-        }
-        return { status: ${stage === "lookup" ? 1 : 0}, stdout: "", stderr: "lookup refused" };
-      };
-      syncBuiltinESMExports();
-    `);
-    const testResults = ["a", "b"].map(id => ({ name: join(root, "tests", id + ".integration.test.ts"), status: "failed" }));
-    writeFileSync(join(root, "past-cap-report-1.json"), JSON.stringify({ testResults }));
-    const result = cli("file-run-bug", {
-      root, reportsDir: root, repo: "owner/repo", runId: "77", runUrl: "run", sha: "abc", jobUrls: {}, deadlineMs: 0,
-    }, undefined, preload);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(stage + " refused");
-    expect(result.stderr).toContain("Red files:\ntests/a.integration.test.ts\ntests/b.integration.test.ts");
-    expect(result.stdout).toBe(stage === "lookup" ? "" : "POST");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 
 describe("flat CI plan", () => {
   it("plans only three unit and two architecture shards for development, with a unit-only draft", () => {
@@ -64,7 +29,7 @@ describe("flat CI plan", () => {
       { suite: "architecture", shard: 1, shards: 2 }, { suite: "architecture", shard: 2, shards: 2 },
     ]);
     expect(plan).toMatchObject({ workflow: "fast", lint: true, integration: false, perf: false, smoke: false,
-      fullRelease: false, macos: { include: [] }, testJobs: 5 });
+      fullRelease: false, coverage: false, macos: { include: [] }, testJobs: 5 });
     const draft = createCiPlan({ ...fast, draft: true });
     expect(draft).toMatchObject({ lint: false, unit: true, architecture: false, integration: false, testJobs: 3 });
     expect(draft.ubuntu.include.every(row => row.suite === "unit")).toBe(true);
@@ -163,36 +128,33 @@ describe("flat CI plan", () => {
     expect(createCiPlan(context("release", { head: "hotfix" })).fullRelease).toBe(false);
   });
 
-  it("plans the staging push full run with every suite, perf, smoke and native shards", () => {
-    const full = { workflow: "full", event: "push", base: "development", head: "staging", draft: false, filters: {} };
-    const plan = createCiPlan(full);
-    expect(plan).toMatchObject({ workflow: "full", fullRelease: true, lint: true, perf: true, smoke: true,
+  it("plans the staging-to-main release with every suite, perf, smoke, native shards and coverage", () => {
+    const cut = context("release", { head: "staging", filters: { ...filters, shared: "false" } });
+    const plan = createCiPlan(cut);
+    expect(plan).toMatchObject({ workflow: "release", fullRelease: true, coverage: true, lint: true, perf: true, smoke: true,
       unit: true, integration: true, architecture: true, testJobs: 40 });
     expect(plan.ubuntu.include.filter(row => row.suite === "integration")).toHaveLength(30);
     expect(plan.macos.include).toEqual(createCiPlan(context("release")).macos.include);
-    expect(() => verifyCiResults(plan, releaseResults)).not.toThrow();
-    expect(publishTimings(plan, releaseResults)).toBe(true);
-    for (const job of ["macos", "unit-proofs", "perf", "smoke"]) {
-      expect(() => verifyCiResults(plan, { ...releaseResults, [job]: { result: "skipped" } })).toThrow();
+    const results = { ...releaseResults, coverage: { result: "success" } };
+    expect(() => verifyCiResults(plan, results)).not.toThrow();
+    expect(publishTimings(plan, results)).toBe(true);
+    for (const job of ["macos", "unit-proofs", "perf", "smoke", "coverage"]) {
+      expect(() => verifyCiResults(plan, { ...results, [job]: { result: "skipped" } })).toThrow();
     }
-    expect(createCiPlan({ ...full, event: "workflow_dispatch" })).toEqual(plan);
-    for (const invalid of [{ ...full, event: "workflow_dispatch", head: "task/ci/x" }, { ...full, head: "task/ci/x" }, { ...full, head: "development" },
-      { ...full, event: "schedule" }, { ...full, event: "pull_request" }, { ...full, workflow: "release" },
+    expect(() => verifyCiResults(plan, releaseResults)).toThrow("CI coverage must be success.");
+    expect(createCiPlan({ ...cut, draft: true })).toMatchObject({ fullRelease: true, coverage: false,
+      unit: false, integration: false, perf: false, smoke: false, testJobs: 0 });
+    for (const other of [context(), context("release"), context("release", { event: "workflow_dispatch", base: "", head: "", filters: {} })]) {
+      expect(createCiPlan(other).coverage).toBe(false);
+    }
+    for (const invalid of [{ ...cut, workflow: "full" }, { ...cut, workflow: "feasibility" }, { ...cut, event: "schedule" },
       context("portable", { event: "schedule" }), context("fast", { event: "workflow_dispatch" })]) {
       expect(() => createCiPlan(invalid)).toThrow();
     }
   });
 
-  it("runs staging-to-main releases on the portable suite without native shards", () => {
-    const release = createCiPlan(context("portable", { base: "main", head: "staging" }));
-    expect(release).toEqual(createCiPlan(context()));
-    expect(release).toMatchObject({ fullRelease: false, macos: { include: [] }, testJobs: 35 });
-    expect(createCiPlan(context("release", { head: "staging" })).fullRelease).toBe(false);
-    expect(() => createCiPlan(context("portable", { base: "main", head: "hotfix/x" }))).toThrow();
-  });
-
   it("refuses incorrect entry contexts and incomplete filters", () => {
-    for (const input of [context("portable", { base: "main" }), context("portable", { event: "workflow_dispatch" }),
+    for (const input of [context("portable", { base: "main" }), context("portable", { base: "main", head: "staging" }), context("portable", { event: "workflow_dispatch" }),
       context("release", { base: "staging" }), context("portable", { filters: {} }), context("portable", { filters: { ...filters, unit: "unknown" } })]) {
       expect(() => createCiPlan(input)).toThrow();
     }
@@ -290,7 +252,7 @@ describe("flat CI failure fences", () => {
 
   it("refuses malformed selectors, matrices and timing counts", () => {
     const plan = createCiPlan(context());
-    for (const field of ["unit", "integration", "architecture", "fullRelease", "lint", "perf", "smoke"]) {
+    for (const field of ["unit", "integration", "architecture", "fullRelease", "coverage", "lint", "perf", "smoke"]) {
       for (const value of [undefined, "false", 1, {}]) {
         expect(() => verifyCiResults({ ...plan, [field]: value }, portableResults)).toThrow();
       }

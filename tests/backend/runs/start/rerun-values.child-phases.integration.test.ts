@@ -87,7 +87,13 @@ const stagedChild = compileWorkflow(defineWorkflow({ ...common, id: "child-phase
       [{ key: "later", label: "Later" }, [third]]], result: result(Pair, [first, second, third], ({ input }) => ({ eid: input.eid })) };
   } })).descriptor;
 
-function parentOver(child: AnyWorkflowDescriptor, result: z.ZodType, rows: readonly StartRowDeclaration[], binds: readonly string[], awaited = true, version = 1) {
+type ParentOptions = Readonly<{
+  rows: readonly StartRowDeclaration[];
+  awaited?: boolean;
+  version?: number;
+}>;
+
+function parentOver(child: AnyWorkflowDescriptor, result: z.ZodType, binds: readonly string[], { rows, awaited = true, version = 1 }: ParentOptions) {
   return compileWorkflow(defineWorkflow({ ...common, version, id: `${child.id}-parent`, code: "cpr", label: "Child phases parent", rows, scenarios: ["write-fixture/happy"],
     steps: ({ delegate, result: derived }) => {
       const members = delegate({ id: "members", target: { id: child.id, input: Input, result }, edgeId: "members",
@@ -104,8 +110,8 @@ const writeRows: readonly StartRowDeclaration[] = [members,
   { key: "prepare", label: "Prepare", members: [{ workflow: writeChild.id, step: "write", nodes: ["write"], phase: "prepare" }] },
   { key: "commit", label: "Commit", members: [{ workflow: writeChild.id, step: "write", nodes: ["write"], phase: "commit" }] }];
 
-async function harness(child: AnyWorkflowDescriptor, result: z.ZodType, binds: readonly string[], rows: readonly StartRowDeclaration[], awaited = true) {
-  const parent = parentOver(child, result, rows, binds, awaited);
+async function harness(child: AnyWorkflowDescriptor, result: z.ZodType, binds: readonly string[], options: ParentOptions) {
+  const parent = parentOver(child, result, binds, options);
   const h = await sourceBoundHarness(parent, (world) => {
     const write = buildWriteFixtureRegistry(world), stores = [...plan1Stores.stores, ...write.stores];
     return defineTaskStoreRegistry(stores, { scenarioIds: [...new Set([...plan1Stores.corpus.scenarioIds, ...write.corpus.scenarioIds])],
@@ -122,6 +128,7 @@ async function runThrough(h: Harness, dryRun: boolean, stepOmissions?: readonly 
   const root = h.start(plan);
   await h.execute(root);
   for (const child of h.database.authority.runs.listChildren(root.envelope.runId)) {
+
     const { configFingerprint, browserMode, contractFingerprint } = child.envelope;
     await withBoundRunConfigFingerprint(h.manager, configFingerprint, () => h.execute(child), browserMode, { runId: child.envelope.runId, descriptorFingerprint: contractFingerprint });
   }
@@ -133,11 +140,13 @@ function children(h: Harness, run: RunRecord) {
   assert.equal(response.state, "available", JSON.stringify(response));
   return response.snapshot.children;
 }
+
 function startWorkflow(descriptor: AnyWorkflowDescriptor): RunStartWorkflow {
   return { workflowId: descriptor.id, version: descriptor.version, label: descriptor.label, categoryId: descriptor.category, role: { kind: "standalone" },
     icon: descriptor.icon, enqueue: descriptor.enqueue, spreadsheetIntake: false, requiredWorkbookFields: [],
     inputRun: { state: "absent", reason: "upload" }, steps: projectWorkflowStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) };
 }
+
 const restartKeys = (snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow) => {
   const draft = restoreRerunDraft(snapshot, workflow);
   return { steps: selectedStepKeys(draft, workflow), off: draft.manualRows };
@@ -148,7 +157,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   it("keeps a delegated Import done outside Relay off when Rerun opens", async () => {
     const target = { workflow: manualImportChild.id, step: "write" };
     const row: StartRowDeclaration = { key: "import", label: "Import", members: [target], target };
-    const h = await harness(manualImportChild, ManualImportOutput, [WRITE_FIXTURE_EID], [members, row]);
+    const h = await harness(manualImportChild, ManualImportOutput, [WRITE_FIXTURE_EID], { rows: [members, row] });
     const run = await runThrough(h, false, [{ ...target, facts: {} }]);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
     const [child] = h.database.authority.runs.listChildren(run.envelope.runId);
@@ -177,7 +186,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   it("shows a dry-run child's transaction prepared by preview and its commit unfinished", async () => {
-    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], writeRows);
+    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], { rows: writeRows });
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const run = await runThrough(h, true);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
@@ -188,7 +197,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   it("shows a dry-run child whose write is already present as both phases already present, not as a prepared page", async () => {
-    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], writeRows);
+    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], { rows: writeRows });
     h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
     const run = await runThrough(h, true);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
@@ -198,7 +207,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   it("shows a child whose prepare threw as prepare failed and commit unfinished", async () => {
-    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], writeRows);
+    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], { rows: writeRows });
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     h.world.onPrepare = () => { throw new Error("synthetic prepare failure"); };
     const run = await runThrough(h, false);
@@ -209,7 +218,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   it("keeps a prepare that finished before the probe-to-fence budget expired completed, and its commit not completed", async () => {
-    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], writeRows);
+    const h = await harness(writeChild, Output, [WRITE_FIXTURE_EID], { rows: writeRows });
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     h.world.onPrepare = () => h.clock.advanceMonotonic(30_001);
     const run = await runThrough(h, false);
@@ -236,10 +245,10 @@ describe("child step facts over a transaction's phases and several child runs", 
           [{ key: "stop", label: "Read" }, [stop]], [{ key: "second", label: "Second write" }, [second]]],
         result: result(Output, [second], ({ outputs }) => outputs.second.output) };
       } })).descriptor;
-    const h = await harness(child, Output, [WRITE_FIXTURE_EID], [members,
+    const h = await harness(child, Output, [WRITE_FIXTURE_EID], { rows: [members,
       { key: "first", label: "First write", members: [{ workflow: child.id, step: "first" }] },
       { key: "stop", label: "Read", members: [{ workflow: child.id, step: "stop" }] },
-      { key: "second", label: "Second write", members: [{ workflow: child.id, step: "second" }] }]);
+      { key: "second", label: "Second write", members: [{ workflow: child.id, step: "second" }] }] });
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const run = await runThrough(h, false);
     const [member] = h.database.authority.runs.listChildren(run.envelope.runId);
@@ -256,7 +265,7 @@ describe("child step facts over a transaction's phases and several child runs", 
 
   it("takes each node from the least advanced child run, not the step from the least advanced run", async () => {
     const rows: readonly StartRowDeclaration[] = [members, { key: "pair", label: "Pair", members: [{ workflow: pairChild.id, step: "pair" }] }];
-    const h = await harness(pairChild, Pair, [EID_A, EID_B], rows);
+    const h = await harness(pairChild, Pair, [EID_A, EID_B], { rows });
     const run = await runThrough(h, false);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed", JSON.stringify(run.lifecycle));
     const runs = h.database.authority.runs.listChildren(run.envelope.runId);
@@ -267,9 +276,10 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   const pairMembers: StartRowDeclaration = { key: "pair", label: "Pair", members: [{ workflow: pairChild.id, step: "pair" }] };
+
   async function cancelledParent(binds: readonly string[], child = pairChild, rows: readonly StartRowDeclaration[] = [members, pairMembers],
     stepOmissions?: readonly StepOmissionEntry[]) {
-    const h = await harness(child, Pair, binds, rows);
+    const h = await harness(child, Pair, binds, { rows });
     const root = h.start(h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: WRITE_FIXTURE_EID }], dryRun: false,
       selectedStepKeys: ["members"], ...(stepOmissions === undefined ? {} : { stepOmissions }) }));
     await h.execute(root);
@@ -289,6 +299,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   it("reads a cancelled parent's child from the child's own executions: skipped finished, an opened gate begun", async () => {
     const { h, run, members: [member] } = await cancelledParent([EID_A]);
     assert.ok(member !== undefined);
+
     const executions = (runId: string) => runId !== member.envelope.runId ? [] : [
       { nodeId: "first", attempt: 1, startedAt: "2026-11-25T12:00:00.000Z", endedAt: "2026-11-25T12:00:01.000Z", outcome: "skipped" as const },
       { nodeId: "second", attempt: 1, startedAt: "2026-11-25T12:00:02.000Z" }];
@@ -313,6 +324,7 @@ describe("child step facts over a transaction's phases and several child runs", 
   });
 
   const skipped = (nodeId: string) => [{ nodeId, attempt: 1, startedAt: "2026-11-25T12:00:00.000Z", endedAt: "2026-11-25T12:00:01.000Z", outcome: "skipped" as const }];
+
   function readStaged(h: Harness, run: RunRecord, change: Readonly<{ checkpoints: (member: RunRecord) => readonly string[]; failed?: Readonly<{ member: RunRecord; nodeId: string }>;
     executions: (runId: string) => ReturnType<typeof skipped> }>, order: (runs: RunRecord[]) => RunRecord[]) {
     const authority = h.database.authority, failureId = "00000000-0000-4000-8000-0000000fa11d";
@@ -334,13 +346,16 @@ describe("child step facts over a transaction's phases and several child runs", 
   const forwardOrder = (runs: RunRecord[]) => runs, reversedOrder = (runs: RunRecord[]) => runs.reverse();
 
   it("folds a node one member checkpointed and another condition-skipped the same way in either member order, and Rerun restarts there both ways", async () => {
+
     const { h, run, members: [skipping, ran] } = await cancelledParent([EID_A, EID_B], stagedChild, [stagedPair, stagedLater, members]);
     assert.ok(skipping !== undefined && ran !== undefined);
+
     const mixed = { checkpoints: (member: RunRecord) => member.envelope.runId === ran.envelope.runId ? ["first", "second"] : ["second"],
       executions: (runId: string) => runId === skipping.envelope.runId ? skipped("first") : [] };
     const forward = readStaged(h, run, mixed, forwardOrder), reversed = readStaged(h, run, mixed, reversedOrder);
     assert.deepEqual(forward.children?.[0]?.steps[0]?.nodes, [{ nodeId: "first", state: "completed", reason: "condition-skipped" }, { nodeId: "second", state: "completed", reason: "checkpoint" }]);
     assert.deepEqual(reversed.children, forward.children);
+
     const workflow = startWorkflow(h.descriptor), on = { steps: ["members"], off: [] };
     assert.deepEqual(restartKeys(forward, workflow), on);
     assert.deepEqual(restartKeys(reversed, workflow), on);
@@ -350,11 +365,13 @@ describe("child step facts over a transaction's phases and several child runs", 
   it("folds a node one member failed and another condition-skipped as not run, so Rerun restarts where it did before the badges", async () => {
     const { h, run, members: [failing, skipping] } = await cancelledParent([EID_A, EID_B], stagedChild, [members, stagedPair, stagedLater]);
     assert.ok(failing !== undefined && skipping !== undefined);
+
     const mixed = { checkpoints: () => ["first", "second"], failed: { member: failing, nodeId: "third" },
       executions: (runId: string) => runId === skipping.envelope.runId ? skipped("third") : [] };
     const forward = readStaged(h, run, mixed, forwardOrder), reversed = readStaged(h, run, mixed, reversedOrder);
     assert.deepEqual(forward.children?.[0]?.steps[1]?.nodes, [{ nodeId: "third", state: "completed", reason: "condition-skipped" }]);
     assert.deepEqual(reversed.children, forward.children);
+
     const workflow = startWorkflow(h.descriptor), on = { steps: ["members"], off: [] };
     assert.deepEqual(restartKeys(forward, workflow), on);
     assert.deepEqual(restartKeys(reversed, workflow), on);
@@ -362,8 +379,9 @@ describe("child step facts over a transaction's phases and several child runs", 
 
   describe("the failed members of a finished batch", () => {
     const rows: readonly StartRowDeclaration[] = [members, { key: "pair", label: "Pair", members: [{ workflow: pairChild.id, step: "pair" }] }];
+
     async function mixedBatch() {
-      const h = await harness(pairChild, Pair, [EID_A, EID_B], rows, false);
+      const h = await harness(pairChild, Pair, [EID_A, EID_B], { rows, awaited: false });
       const root = h.start(h.proposal(undefined, undefined, false));
       await h.execute(root);
       const [failing, unfinished] = h.database.authority.runs.listChildren(root.envelope.runId);
@@ -391,7 +409,7 @@ describe("child step facts over a transaction's phases and several child runs", 
 
     it("are served though the batch ran under an older descriptor", async () => {
       const { h, run, failed } = await mixedBatch();
-      const evolved = parentOver(pairChild, Pair, rows, [EID_A, EID_B], false, 2);
+      const evolved = parentOver(pairChild, Pair, [EID_A, EID_B], { rows, awaited: false, version: 2 });
       bindWorkflowDelegationTargets([evolved, pairChild]);
       const snapshot = read(h, run, { descriptors: { resolve: () => evolved } });
       assert.deepEqual(snapshot.children?.[0]?.steps.map(({ state }) => state), ["unfinished"]);
@@ -438,6 +456,7 @@ describe("child step facts over a transaction's phases and several child runs", 
         descriptors: { resolve: id => DESCRIPTORS.find(entry => entry.id === id) } }, { runId: run.envelope.runId, expectedVersion: run.version });
       assert.ok(response.state === "available", JSON.stringify(response));
       assert.equal(response.snapshot.source.outcome, "cancelled");
+
       assert.deepEqual(response.snapshot.steps[0]?.nodes[0], { nodeId: "read-documents", state: "completed", reason: "delegation-settled" });
       assert.deepEqual(restartKeys(response.snapshot, startWorkflow(descriptor)), { steps: ["documents", "roster-reference", "retention", "publication"], off: [] });
     });

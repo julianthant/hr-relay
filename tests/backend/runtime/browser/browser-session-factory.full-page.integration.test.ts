@@ -1,58 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
-import { afterAll, beforeAll, describe, it } from "vitest";
-import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
-import { content, hiddenPasswordForm, html, pixel, readCapturePng } from "../../../support/helpers/browser/full-page-capture.js";
-import { fixtureDuoCeremonyGate } from "../../../support/helpers/duo-ceremony-fixtures.js";
-import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { describe, it } from "vitest";
+import { content, hiddenPasswordForm, html, pixel } from "../../../support/helpers/browser/full-page-capture.js";
 import { FullPageCaptureRestoreError } from "../../../../src/backend/runtime/browser/full-page-capture.js";
-import { PlaywrightWorkerSessionFactory, type BrowserSessionFactoryOptions } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
-import type { WorkerBrowserResource } from "../../../../src/workflow-kit/session.js";
-
-const clock = manualClock(new Date("2026-10-17T09:00:00Z"));
-const workerId = WorkerIdSchema.parse("person-lookup-worker-1");
-const fixtures = createBrowserSessionFactoryFixtures(clock, "00000000-0000-4000-8000-000000000001", { schedule: () => ({ cancel: () => undefined }) });
-
-let browser: Browser;
-beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
-afterAll(async () => { await browser?.close(); });
-
-async function withPage(body: string, check: (page: Page, resource: WorkerBrowserResource, retries: readonly string[]) => Promise<void>, authenticated = true) {
-  await fixtures.withTempRuntime(async ({ config, root }) => {
-    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
-    const page = await context.newPage();
-    await page.setContent(html(body));
-    const harness = { ...fixtures.fakeLauncher(), launcher: {
-      launch: async (input: { profileDirectory: string }) => { mkdirSync(input.profileDirectory, { recursive: true, mode: 0o700 }); return context; },
-    } };
-    const retries: string[] = [];
-    class ObservedFactory extends PlaywrightWorkerSessionFactory {
-      constructor(options: BrowserSessionFactoryOptions) {
-        super({ ...options, onDebug: (_worker, event) => {
-          if (event.reason === "capture-band-retry" && event.message !== undefined) retries.push(event.message);
-        } });
-      }
-    }
-    const factory = fixtures.factoryFor(
-      { ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } },
-      harness, fixtures.recordingBindings({ verify: fixtures.verifierFor({ authenticated }).verify }), undefined, undefined, ObservedFactory,
-    );
-    const resource = await factory.open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod", configFingerprint: FingerprintSchema.parse("ab".repeat(32)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: await fixtureDuoCeremonyGate("ucpath", workerId, clock) });
-    try { await check(page, resource, retries); }
-    finally { await resource.close({ reason: "worker-stop" }); }
-  });
-}
-
-async function image(resource: WorkerBrowserResource) {
-  const evidence = await resource.screenshot?.();
-  assert.equal(evidence?.state, "available");
-  assert.ok(evidence?.state === "available");
-  return readCapturePng(evidence);
-}
+import { image, withPage } from "./full-page-browser.js";
 
 describe("whole-page factory screenshots", () => {
   it("adds a visible dry-run sample banner without hiding any form pixels and removes the temporary label", async () => {
@@ -163,7 +114,6 @@ describe("whole-page factory screenshots", () => {
       for (const y of [220, 1220, 2220]) assert.deepEqual(pixel(png, 30, y), [255, 0, 255]);
     });
   });
-  // The I-9 creation form, the I-9 search dialog and the UCPath Hire wizard each label their SSN control on the top-level page.
   const recipeForms = [{ label: "U.S. Social Security Number", wrap: (fields: string) => fields },
     { label: "Social Security Number", wrap: (fields: string) => `<div role="dialog" aria-label="Search for Existing Employee">${fields}</div>` },
     { label: "National ID", wrap: (fields: string) => fields }];
@@ -609,7 +559,6 @@ describe("whole-page factory screenshots", () => {
       const screenshot = page.screenshot.bind(page);
       let shots = 0;
       page.screenshot = async options => {
-        // A 600px viewport with 120px overlap needs all 30 bands at this height.
         if (++shots === 1) await page.locator("main").evaluate(form => { form.style.height = "14520px"; });
         return screenshot(options);
       };

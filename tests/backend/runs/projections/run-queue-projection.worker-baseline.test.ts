@@ -114,7 +114,7 @@ it.each([
   assert.deepEqual(passing, files);
 });
 
-it("rebuilds the dashboard's queue projection in turns before its first worker-authority decision", () => {
+it("adopts the model lane's baseline before rebuilding the timeline", () => {
   const timeline = readFileSync(new URL("../../../../src/backend/app/composition/dashboard/timeline.ts", import.meta.url), "utf8");
-  assert.match(timeline, /await projection\.rebuildFromAuthority\(yieldToTimersAndRequests\)/u);
+  assert.match(timeline, /await initializeDashboardReadModel\(readLanes\.model, projection\)[\s\S]*?projection\.rebuildFromTimeline\(\)/u);
 });
