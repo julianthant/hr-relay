@@ -625,7 +625,8 @@ Missing context is refused, not replaced with an empty object or contract exampl
 
 ### 5.5 Freshness and provenance
 
-`src/models/workflow/checkpoint.ts` owns `reachableCommits`, `auditCheckpointFreshness`, and
+`src/models/workflow/checkpoint.ts` re-exports three checks from `checkpoint-freshness.ts`
+called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.

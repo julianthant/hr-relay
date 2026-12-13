@@ -17,11 +17,8 @@ import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } fro
 import { serveCloneDashboard } from "./clone-dashboard.js";
 import { withBenchClone } from "./profile-clone.js";
 
-const windowMs = 10 * 60 * 1000;
-const sampleMs = 20;
-const stallMs = 100;
-const busyLimit = 2;
-const rssFlatBytes = 16 * 1024 * 1024;
+const windowMs = 10 * 60 * 1000, sampleMs = 20, stallMs = 100;
+const busyLimit = 2, rssFlatBytes = 16 * 1024 * 1024;
 const StallsSchema = z.strictObject({ count: z.int().nonnegative(), longestMs: z.number().nonnegative(), totalMs: z.number().nonnegative() });
 const ProbeSchema = z.strictObject({ pid: z.int().positive(), start: z.iso.datetime(), end: z.iso.datetime(),
   elapsedMs: z.number().positive(), stalls: StallsSchema, busyPercent: z.number().nonnegative(),

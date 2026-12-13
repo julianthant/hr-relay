@@ -141,8 +141,7 @@ async function sequencerHarness(options: SequencerOptions, disposers: (() => voi
     const { profile, database, admitWorker, world, registry, sessions, clock } = await openSequencer(options, held, disposers);
     const manager = await writeFixtureSessionManager(sessions, registry, clock, {
       duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)),
-      browserScreenshotCapture: {
-      capture: async context => {
+      browserScreenshotCapture: { capture: async context => {
         if (context.trigger.kind === "lease-end") options.onLeaseEndCapture?.(context.trigger.outcome);
         if (context.trigger.kind !== "task-point") return;
         await options.onCapture?.(context.trigger.boundary);

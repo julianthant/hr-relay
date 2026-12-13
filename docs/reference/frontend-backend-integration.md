@@ -535,7 +535,7 @@ The broker record is written and flushed to a unique private stage before public
 uses same-directory `MoveFileExW` without replacement; POSIX uses exclusive link publication and
 removes the stage, admitting its two-link transition only for this ephemeral control record.
 An interrupted stage cannot become a partial `broker.json`, and a second publisher cannot replace
-an existing owner. The launcher record is written and read by `scripts/dev/relay.ts`.
+an existing owner. `scripts/dev/relay-broker.ts` writes and reads the launcher record.
 
 Dashboard bootstrap upgrades supported registered READY person databases before shared runtime
 admission, HTTP listeners, notification producers or account providers. The same lifetime listener

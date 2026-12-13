@@ -749,8 +749,10 @@ The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 
-`tests/architecture/tooling/helpers/ratchet-arms.ts` owns the nine scanners named in
-`rebuildRatchetActivation.requiredGuardNames`. `guard-manifest.test.ts` runs each over the real tree
+`tests/architecture/tooling/helpers/ratchet-arms.ts` dispatches the nine scanners named in
+`rebuildRatchetActivation.requiredGuardNames`. In the same folder, `ratchet-specs.ts` selects files
+and supplies fixtures. `ratchet-imports.ts` checks cycles and layering, and `ratchet-source.ts`
+parses source files. `guard-manifest.test.ts` runs each scanner over the real tree
 and its own violating scratch fixture. The scanners are not separate inventory guard files.
 
 | Scanner | Current scope | Refusal |
