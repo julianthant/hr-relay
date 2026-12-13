@@ -60,7 +60,7 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
     await lanes.close();
     const firstReads = await measureLaneFirstReads({ openHost, shape, history });
     return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
-      addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes, rebuild?.rssAfterRebuildBytes ?? 0) - rssBeforeBytes,
+      addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes, ...rebuild === undefined ? [] : [rebuild.rssAfterRebuildBytes]) - rssBeforeBytes,
       historyArchive: true, cursorOffset, timelineHighWater,
       ...(rebuild === undefined ? {} : { model: { coldLoadMs: readyMs, coldStalls: cold.result(), rebuild } }) });
   } finally { cold.stop(); await lanes.close(); }
