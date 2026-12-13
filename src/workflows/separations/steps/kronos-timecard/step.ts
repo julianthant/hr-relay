@@ -15,7 +15,7 @@ import {
   timecardSearchNode,
 } from "./kronos-timecard-nodes.js";
 import { KRONOS_TIMECARD_OMISSION } from "./kronos-timecard-omission.js";
-import { buildKronosTimecardProof } from "./kronos-timecard-proof.js";
+import { buildKronosTimecardProof, type KronosTimecardProof } from "./kronos-timecard-proof.js";
 
 export {
   DATES_NODE,
@@ -61,5 +61,18 @@ export function buildTimecard({ task, group }: Author, extraction: Extraction, r
 
 export const separationsKronosTimecardDefinition = defineStep({
   group: KRONOS_TIMECARD_STEP, build: buildTimecard,
-  proof: { id: "separations-kronos-timecard", order: 0, build: buildKronosTimecardProof },
+  proof: {
+    id: "separations-kronos-timecard", order: 0,
+    build: (): KronosTimecardProof => ({
+      ...buildKronosTimecardProof(),
+      identity: {
+        matchKey: (input) =>
+          `kronos-timecard:${input.emplId}:${input.rangeStart}:${input.rangeEnd}`,
+      },
+      presentation: {
+        title: (input) => `EID ${input.emplId}`,
+        subtitle: (input) => `${input.rangeStart} – ${input.rangeEnd}`,
+      },
+    }),
+  },
 });

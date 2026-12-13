@@ -1,7 +1,7 @@
 import { defineStep } from "../../../../workflow-kit/workflow-definition.js";
 import { buildIdentity, readJobs, resolveSubject } from "./identity-check-build.js";
 import { IDENTITY_CHECK_STEP } from "./identity-check-keys.js";
-import { buildIdentityCheckProof } from "./identity-check-proof.js";
+import { buildIdentityCheckProof, type IdentityCheckProof } from "./identity-check-proof.js";
 
 export { buildIdentity, readJobs, resolveSubject } from "./identity-check-build.js";
 export { SeparationsIdentityCheckCanonicalInput } from "./identity-check-input.js";
@@ -22,5 +22,15 @@ export const separationsIdentityCheckDefinition = defineStep({
   build: buildIdentity,
   resolveSubject,
   readJobs,
-  proof: { id: "separations-identity-check", order: 2, build: buildIdentityCheckProof },
+  proof: {
+    id: "separations-identity-check", order: 2,
+    build: (): IdentityCheckProof => ({
+      ...buildIdentityCheckProof(),
+      identity: { matchKey: (input) => `separations-identity:${input.documentNumber}:${input.emplId}` },
+      presentation: {
+        title: (input) => `${input.employeeName} (${input.emplId})`,
+        subtitle: (input) => `Separation document ${input.documentNumber}`,
+      },
+    }),
+  },
 });

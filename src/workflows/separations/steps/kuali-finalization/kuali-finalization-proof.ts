@@ -21,7 +21,7 @@ import {
 } from "./kuali-finalization-nodes.js";
 
 type FinalizationInput = typeof SeparationsKualiFinalizationInput;
-type FinalizationProof = StepProofSpec<FinalizationInput, typeof SeparationsKualiFinalizationResultSchema>;
+export type FinalizationProof = StepProofSpec<FinalizationInput, typeof SeparationsKualiFinalizationResultSchema>;
 
 const NO_WRITE_PLAN_REASON =
   "this chunk finalizes the Kuali document alone; the composed `separations` graph is where the whole write plan — the UCPath termination included — exists to show";
@@ -211,7 +211,7 @@ function finalizationProofSteps(author: WorkflowAuthor<FinalizationInput>): Retu
   };
 }
 
-export function buildKualiFinalizationProof(): FinalizationProof {
+export function buildKualiFinalizationProof(): Omit<FinalizationProof, "identity" | "presentation"> {
   return {
     version: 1,
     code: "sf",
@@ -229,11 +229,6 @@ export function buildKualiFinalizationProof(): FinalizationProof {
     surfaces: {},
     verdicts: FINALIZATION_VERDICTS,
     details: FINALIZATION_DETAILS,
-    identity: { matchKey: (input) => `separations-kuali-finalization:${input.documentNumber}:${input.transactionNumber}` },
-    presentation: {
-      title: (input) => `Kuali ${input.documentNumber} finalization`,
-      subtitle: (input) => `${input.employeeName} — ${input.transactionNumber}`,
-    },
     nodePurposes: FINALIZATION_NODE_PURPOSES,
     scenarios: FINALIZATION_SCENARIOS,
     input: SeparationsKualiFinalizationInput,

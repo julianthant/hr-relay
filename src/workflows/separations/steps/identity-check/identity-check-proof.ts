@@ -14,7 +14,7 @@ import {
 import { approvalNode, comparisonNode, employeeIdSearchNode, identityApprovalGate, jobSummaryNode } from "./identity-check-nodes.js";
 
 type IdentityCheckInput = typeof SeparationsIdentityCheckInput;
-type IdentityCheckProof = StepProofSpec<IdentityCheckInput, typeof SeparationsIdentityCheckResultSchema>;
+export type IdentityCheckProof = StepProofSpec<IdentityCheckInput, typeof SeparationsIdentityCheckResultSchema>;
 
 const NO_WRITE_PLAN_REASON =
   "this chunk resolves an identity and files nothing; the composed `separations` graph is where a write plan exists to show";
@@ -107,7 +107,7 @@ function identityCheckProofSteps(author: WorkflowAuthor<IdentityCheckInput>): Re
   };
 }
 
-export function buildIdentityCheckProof(): IdentityCheckProof {
+export function buildIdentityCheckProof(): Omit<IdentityCheckProof, "identity" | "presentation"> {
   return {
     version: 1,
     code: "si",
@@ -126,11 +126,6 @@ export function buildIdentityCheckProof(): IdentityCheckProof {
     verdicts: IDENTITY_CHECK_VERDICTS,
     details: IDENTITY_CHECK_DETAILS,
     subjectProjection: { nodeId: "job-summary", fieldPath: "displayedName" },
-    identity: { matchKey: (input) => `separations-identity:${input.documentNumber}:${input.emplId}` },
-    presentation: {
-      title: (input) => `${input.employeeName} (${input.emplId})`,
-      subtitle: (input) => `Separation document ${input.documentNumber}`,
-    },
     nodePurposes: IDENTITY_CHECK_NODE_PURPOSES,
     scenarios: IDENTITY_CHECK_SCENARIOS,
     input: SeparationsIdentityCheckInput,

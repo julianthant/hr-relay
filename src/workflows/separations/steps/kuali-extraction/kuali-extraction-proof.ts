@@ -98,7 +98,7 @@ const SCENARIOS: KualiReadProof["scenarios"] = [
   "separations-kuali-read/unparseable-separation-date",
 ];
 
-function kualiReadSteps(author: WorkflowAuthor<typeof SeparationsKualiReadInput>) {
+function kualiReadSteps(author: WorkflowAuthor<typeof SeparationsKualiReadInput>): ReturnType<KualiReadProof["steps"]> {
   const { task, result } = author;
   const document = task(documentNode, [], ({ input }) => ({
     actionId: input.actionId,

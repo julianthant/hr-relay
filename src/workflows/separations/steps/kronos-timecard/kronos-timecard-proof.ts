@@ -6,7 +6,7 @@ import { SeparationsKronosTimecardCanonicalInput, SeparationsKronosTimecardInput
 import { KRONOS_TIMECARD_STEP, timecardNode } from "./kronos-timecard-nodes.js";
 import { buildKronosTimecardResult, SeparationsKronosTimecardResultSchema } from "./kronos-timecard-result.js";
 
-type KronosTimecardProof = StepProofSpec<typeof SeparationsKronosTimecardInput, typeof SeparationsKronosTimecardResultSchema>;
+export type KronosTimecardProof = StepProofSpec<typeof SeparationsKronosTimecardInput, typeof SeparationsKronosTimecardResultSchema>;
 
 const VERDICTS: KronosTimecardProof["verdicts"] = [
   { key: "no-punches", label: "No punches", tone: "warning", tag: true },
@@ -64,7 +64,7 @@ const SCENARIOS: KronosTimecardProof["scenarios"] = [
   "separations-kronos-timecard/wrong-employee-timecard",
 ];
 
-function kronosTimecardSteps(author: WorkflowAuthor<typeof SeparationsKronosTimecardInput>) {
+function kronosTimecardSteps(author: WorkflowAuthor<typeof SeparationsKronosTimecardInput>): ReturnType<KronosTimecardProof["steps"]> {
   const { task, result } = author;
   const search = task(
     {
@@ -97,7 +97,7 @@ function kronosTimecardSteps(author: WorkflowAuthor<typeof SeparationsKronosTime
   };
 }
 
-export function buildKronosTimecardProof(): KronosTimecardProof {
+export function buildKronosTimecardProof(): Omit<KronosTimecardProof, "identity" | "presentation"> {
   return {
     version: 1,
     code: "sk",
@@ -118,14 +118,6 @@ export function buildKronosTimecardProof(): KronosTimecardProof {
     subjectProjection: {
       nodeId: "timecard",
       fieldPath: "subject.observedDisplayName",
-    },
-    identity: {
-      matchKey: (input) =>
-        `kronos-timecard:${input.emplId}:${input.rangeStart}:${input.rangeEnd}`,
-    },
-    presentation: {
-      title: (input) => `EID ${input.emplId}`,
-      subtitle: (input) => `${input.rangeStart} – ${input.rangeEnd}`,
     },
     nodePurposes: NODE_PURPOSES,
     scenarios: SCENARIOS,
