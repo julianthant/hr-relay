@@ -1,12 +1,10 @@
 import { z } from "zod";
-import type { HeapBreakdown } from "./dashboard-checkpoint-heap.js";
-import { outsideHeaps } from "./dashboard-checkpoint-measures.js";
 import type { DayStreamTiming, ScreenRead } from "./dashboard-checkpoint-screens.js";
 import type { CheckpointProbe } from "./dashboard-checkpoint-serve.js";
 export { checkpointMeasures, checkpointTable, SEEDED_BUNDLE_RSS_TARGETS, summarizeMeasure } from "./dashboard-checkpoint-measures.js";
 
 const frameFields = { functionName: z.string(), url: z.string(), lineNumber: z.int(), columnNumber: z.int() };
-const CallFrameSchema = z.strictObject({ ...frameFields, scriptId: z.string().optional() });
+export const CallFrameSchema = z.strictObject({ ...frameFields, scriptId: z.string().optional() });
 const CpuProfileSchema = z.strictObject({
   nodes: z.array(z.strictObject({
     id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional(), hitCount: z.int().optional(), deoptReason: z.string().optional(),
@@ -191,16 +189,11 @@ export function frameLabel(frame: CallFrame, checkout: string): string | undefin
   return `${name} (${frame.url.slice(frame.url.lastIndexOf("/") + 1)}${position})`;
 }
 
-function addSample(totals: Map<string, number>, label: string, amount: number): void {
-  const prior = totals.get(label);
-  totals.set(label, prior === undefined ? amount : prior + amount);
-}
-
 export function topInclusive(profile: SampledProfile, options: {
   checkout: string; window?: { fromUs: number; toUs: number }; own?: (url: string) => boolean; limit?: number;
 }): InclusiveFunction[] {
   const { checkout, window, own = () => true, limit = 8 } = options;
-  const totals = new Map<string, number>();
+  const totals = new Map<string, { name: string; micros: number }>();
   profile.samples.forEach(({ stack, atUs, delta }) => {
     if (window !== undefined && (atUs < window.fromUs || atUs > window.toUs)) return;
     const seen = new Set<string>();
@@ -208,10 +201,10 @@ export function topInclusive(profile: SampledProfile, options: {
       const label = own(node.callFrame.url) ? frameLabel(node.callFrame, checkout) : undefined;
       if (label === undefined || seen.has(label)) continue;
       seen.add(label);
-      addSample(totals, label, delta);
+      totals.set(label, { name: label, micros: (totals.get(label)?.micros ?? 0) + delta });
     }
   });
-  return [...totals].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, micros]) => ({ name, ms: Math.round(micros / 100) / 10 }));
+  return [...totals.values()].sort((a, b) => b.micros - a.micros).slice(0, limit).map(({ name, micros }) => ({ name, ms: Math.round(micros / 100) / 10 }));
 }
 
 export function inclusiveList(title: string, functions: readonly InclusiveFunction[]): string {
@@ -229,7 +222,7 @@ export function backendWindows(launch: CheckpointLaunch): { title: string; fromE
   ];
 }
 
-const ownCode = (checkout: string) => (url: string) => url.startsWith(`file://${checkout}/`) && !url.includes("/node_modules/");
+export const ownCode = (checkout: string) => (url: string) => url.startsWith(`file://${checkout}/`) && !url.includes("/node_modules/");
 
 export function backendAttribution(launch: CheckpointLaunch, profile: SampledProfile, checkout: string): string {
   const start = launch.probe.profileStartEpochMs;
@@ -259,42 +252,4 @@ export function laneAttribution(launch: CheckpointLaunch, lane: { name: string; 
   else sections.push(section(request, atUs(stream.requestEpochMs), atUs(stream.responseEpochMs)),
     section(response, atUs(stream.responseEpochMs), atUs(queue.endEpochMs)));
   return sections.join("\n\n");
-}
-
-type HeapNode = { callFrame: CallFrame; selfSize: number; children: HeapNode[] };
-const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.object({ callFrame: CallFrameSchema, selfSize: z.number(), children: z.array(HeapNodeSchema) }));
-export const HeapProfileSchema = z.object({ head: HeapNodeSchema });
-const MiB = 1024 * 1024;
-const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
-
-export function heapSites(value: unknown, checkout: string, limit = 6) {
-  const own = ownCode(checkout), inclusive = new Map<string, number>(), self = new Map<string, number>();
-  let totalBytes = 0;
-  const visit = (node: HeapNode, stack: readonly string[]): void => {
-    const label = frameLabel(node.callFrame, checkout);
-    const next = label !== undefined && own(node.callFrame.url) && !stack.includes(label) ? [...stack, label] : stack;
-    totalBytes += node.selfSize;
-    addSample(self, label ?? "(root)", node.selfSize);
-    for (const entry of next) addSample(inclusive, entry, node.selfSize);
-    for (const child of node.children) visit(child, next);
-  };
-  visit(HeapProfileSchema.parse(value).head, []);
-  const top = (sizes: Map<string, number>) => [...sizes].filter(entry => entry[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, limit)
-    .map(([name, size]) => `- ${mib(size)} \`${name}\``);
-  return { totalBytes, inclusive: top(inclusive), self: top(self) };
-}
-
-export function heapBreakdownList(title: string, heap: HeapBreakdown): string {
-  return [`**${title}: RSS ${mib(heap.rssBytes)}**`,
-    `- main thread: heap ${mib(heap.heapUsedBytes)} used of ${mib(heap.heapTotalBytes)} committed, external ${mib(heap.externalBytes)}, of which array buffers ${mib(heap.arrayBuffersBytes)}`,
-    ...heap.workers.map(worker => `- ${worker.name}: heap ${mib(worker.heapUsedBytes)} used of ${mib(worker.heapTotalBytes)} committed, external ${mib(worker.externalBytes)}`),
-    `- outside the V8 heaps: ${mib(outsideHeaps(heap))}`].join("\n");
-}
-
-export function heapAttribution(profiles: readonly { moment: string; thread: string; profile: unknown }[], checkout: string): string {
-  return profiles.map(({ moment, thread, profile }) => {
-    const sites = heapSites(profile, checkout);
-    return [`**Live heap at ${moment}, ${thread}: ${mib(sites.totalBytes)} sampled**`, "Own code, inclusive:", ...sites.inclusive,
-      "Allocating function, self:", ...sites.self].join("\n");
-  }).join("\n\n");
 }

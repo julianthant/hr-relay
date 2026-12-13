@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import { comparisonTable } from "../../../scripts/bench/dashboard-checkpoint-compare.js";
 import {
-  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
+  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { heapBreakdownList } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 import { outOfOrderCpuProfile, v8TraceEvents, v8TraceWithTextLine } from "../../support/fixtures/bench/out-of-order-cpu-profile.js";
 
 const checkout = "/checkout";
@@ -284,24 +285,6 @@ it.each([
   expect(measure).toMatchObject({ unit: "MiB", samples: [mebibytes] });
 });
 
-const heapProfile = { head: { callFrame: frame("(root)"), selfSize: 0, children: [
-  { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
-    { callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
-      { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
-    ] },
-  ] },
-  { callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
-] } };
-
-it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
-  expect(heapSites(heapProfile, checkout)).toEqual({
-    totalBytes: 12 * MiB,
-    inclusive: ["- 9.0 MiB `load (src/backend/store.ts:10:5)`"],
-    self: ["- 6.0 MiB `parse (node_modules/zod/index.js:10:5)`", "- 3.0 MiB `load (src/backend/store.ts:10:5)`", "- 3.0 MiB `compile (node:internal/vm:10:5)`"],
-  });
-  expect(() => heapSites({ head: { callFrame: frame("(root)") } }, checkout)).toThrow();
-});
-
 it("lists the heap of every thread and the remainder outside the V8 heaps", () => {
   expect(heapBreakdownList("Backend memory at peak RSS", heapPeak).split("\n")).toEqual([
     "**Backend memory at peak RSS: RSS 164.0 MiB**",
@@ -309,13 +292,6 @@ it("lists the heap of every thread and the remainder outside the V8 heaps", () =
     "- relay-dashboard-read-queue: heap 8.0 MiB used of 10.0 MiB committed, external 1.0 MiB",
     "- relay-dashboard-read-detail: heap 12.0 MiB used of 20.0 MiB committed, external 0.0 MiB",
     "- outside the V8 heaps: 64.0 MiB",
-  ]);
-});
-
-it("titles each heap profile with its moment, thread and sampled size", () => {
-  const text = heapAttribution([{ moment: "ready", thread: "main", profile: heapProfile }], checkout);
-  expect(text.split("\n").slice(0, 3)).toEqual([
-    "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
   ]);
 });
 
