@@ -2,10 +2,27 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { z } from "zod";
-import { assertBooleanSelectionField, assertSchemaOwnsPath, assertSchemaOffersPath, contractCollectionFieldLeaves, contractCollectionFieldOptions, contractSchemaLeaves, contractSchemaLeavesForModes } from "../../../src/models/validation/contract-boundary.js";
+import { auditContractBoundarySchema, assertBooleanSelectionField, assertSchemaOwnsPath, assertSchemaOffersPath, contractCollectionFieldLeaves, contractCollectionFieldOptions, contractSchemaLeaves, contractSchemaLeavesForModes } from "../../../src/models/validation/contract-boundary.js";
 
 const paths = (schema: z.core.$ZodType): readonly string[] =>
   contractSchemaLeaves(schema).map((leaf) => leaf.path);
+
+it("reports tuple members, rest and both pipe ends in traversal order only once per schema", () => {
+  const shared = z.unknown();
+  const schema = z.strictObject({
+    entries: z.tuple([shared, z.object({ nested: z.any() })]).rest(z.unknown()),
+    conversion: z.any().pipe(z.unknown()),
+    repeated: shared,
+  });
+  assert.deepEqual(auditContractBoundarySchema(schema, "input"), [
+    "input.entries[0] cannot contain z.unknown",
+    "input.entries[1] must use z.strictObject",
+    "input.entries[1].nested cannot contain z.any",
+    "input.entries[...] cannot contain z.unknown",
+    "input.conversion<in> cannot contain z.any",
+    "input.conversion<out> cannot contain z.unknown",
+  ]);
+});
 
 it("accepts composite source paths without inventing scalar options or accepting missing fields", () => {
   const cell = z.discriminatedUnion("state", [
