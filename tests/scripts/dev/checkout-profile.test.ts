@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { launchOptionsFromArguments } from "../../../scripts/dev/dashboard.js";
-import { recordCheckoutBranch } from "../../../scripts/dev/checkout-profile.js";
+import { recordCheckoutBranch, resolveCheckoutProfile } from "../../../scripts/dev/checkout-profile.js";
 import { gitInCheckout, initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const roots: string[] = [];
@@ -53,6 +53,20 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
   if (refState === "missing ref") git(["branch", "-D", "staging"]);
   recordCheckoutBranch(git, "staging");
   assertProfileRefusal(path, "CheckoutBranchMismatchError", `staging does not contain HEAD in checkout ${path}`);
+});
+
+it.each(["main", "task/example/branch"])("lets a named profile select the copy on %s", branch => {
+  expect(resolveCheckoutProfile(checkout(branch), "development")).toBe("development");
+});
+
+it.each(["staging", "development"] as const)("keeps the %s branch over a named profile", branch => {
+  expect(resolveCheckoutProfile(checkout(branch), branch === "staging" ? "development" : "staging")).toBe(branch);
+});
+
+it("keeps refusing a detached unrecorded checkout when a profile is named", () => {
+  const path = checkout("development");
+  gitInCheckout(path, ["checkout", "--detach"]);
+  expect(() => resolveCheckoutProfile(path, "development")).toThrow(`Checkout ${path} is detached`);
 });
 
 it.each(["main", "task/example/branch"])("refuses the copy launcher on %s", branch => {

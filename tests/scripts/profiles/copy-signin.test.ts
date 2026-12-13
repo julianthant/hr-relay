@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
-import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, CopySigninError, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
@@ -73,6 +73,15 @@ it("derives the copy sign-in profile and rejects an explicit mismatch", () => {
   expect(parseCopySigninLaunch([], directory).profile).toBe("development");
   expect(parseCopySigninLaunch(["development"], directory).profile).toBe("development");
   expect(() => parseCopySigninLaunch(["staging"], directory)).toThrow("copy-signin-profile-mismatch");
+});
+
+it("admits a named profile from a task branch checkout and refuses an unnamed one with a copy-signin code", () => {
+  gitInCheckout(directory, ["init", "-b", "task/profiles/development-signin"]);
+  expect(parseCopySigninLaunch(["development"], directory).profile).toBe("development");
+  expect(parseCopySigninLaunch(["staging"], directory).profile).toBe("staging");
+  expect(() => parseCopySigninLaunch([], directory)).toThrow(CopySigninError);
+  expect(() => parseCopySigninLaunch([], directory)).toThrow(/^copy-signin-checkout-refused: Branch task\/profiles\/development-signin /u);
+  expect(() => parseCopySigninLaunch(["production"], directory)).toThrow(/^Usage: /u);
 });
 
 it.each([
