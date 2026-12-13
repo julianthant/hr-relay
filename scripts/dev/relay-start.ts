@@ -124,8 +124,8 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
 }
 
 function requireProductionRelease(): void {
-  const git = (...args: string[]) => execFileSync("git", ["-C", ROOT, ...args], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   let head = "unknown";
   try {

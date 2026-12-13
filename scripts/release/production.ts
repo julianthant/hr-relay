@@ -53,25 +53,26 @@ function runsBundledBackend(pid: string, checkout: string): boolean {
   return /^[a-f0-9]{64}$/u.test(generation ?? "") && entry === "relay-backend.js" && rest.length === 0;
 }
 
+function cleanCheckout(checkout: string, git: (...args: string[]) => string): void {
+  try {
+    if (realpathSync(checkout) !== checkout || git("rev-parse", "--show-toplevel") !== checkout || git("remote", "get-url", "origin") !== remote) {
+      throw new Error("Expected a worktree with the canonical HR Relay origin.");
+    }
+  } catch (cause) {
+    const error = new Error(`Missing or invalid HR Relay production worktree at ${checkout}.`, { cause });
+    error.name = "ProductionCheckoutError";
+    throw error;
+  }
+  if (git("status", "--porcelain", "--untracked-files=all") !== "") {
+    throw new Error("The production checkout has local changes. Preserve them before releasing.");
+  }
+}
+
 export function productionRelease(report: (message: string) => void) {
   let checkout: string;
   let lock: RuntimeLifetimeLock | undefined;
   const git = (...args: string[]) => execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const npm = (...args: string[]) => execFileSync("npm", args, { cwd: checkout, stdio: "inherit" });
-  const cleanCheckout = () => {
-    try {
-      if (realpathSync(checkout) !== checkout || git("rev-parse", "--show-toplevel") !== checkout || git("remote", "get-url", "origin") !== remote) {
-        throw new Error("Expected a worktree with the canonical HR Relay origin.");
-      }
-    } catch (cause) {
-      const error = new Error(`Missing or invalid HR Relay production worktree at ${checkout}.`, { cause });
-      error.name = "ProductionCheckoutError";
-      throw error;
-    }
-    if (git("status", "--porcelain", "--untracked-files=all") !== "") {
-      throw new Error("The production checkout has local changes. Preserve them before releasing.");
-    }
-  };
   const listener = () => {
     const result = spawnSync("lsof", ["-nP", "-tiTCP:" + backendPort, "-sTCP:LISTEN"], { encoding: "utf8" });
     if (result.error !== undefined) throw result.error;
@@ -149,7 +150,7 @@ export function productionRelease(report: (message: string) => void) {
   const prepareCheckout = ({ tag, commit }: ProductionReleaseTarget) => {
     if (lock === undefined) throw new Error("Stopped dashboard custody is required before deployment.");
     lock.assertHeld();
-    cleanCheckout();
+    cleanCheckout(checkout, git);
     git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main", `refs/tags/${tag}:refs/tags/${tag}`);
     if (git("rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the verified release commit.");
     git("switch", "--detach", `refs/tags/${tag}`);
@@ -162,7 +163,7 @@ export function productionRelease(report: (message: string) => void) {
     async stopIdleDashboard() {
       if (process.platform !== "darwin") throw new Error("Production deployment is supported on the release Mac.");
       checkout = join(realpathSync(homedir()), "Projects", "hr-relay-production");
-      cleanCheckout();
+      cleanCheckout(checkout, git);
       const pid = listener();
       if (pid !== undefined) {
         await signIn();
