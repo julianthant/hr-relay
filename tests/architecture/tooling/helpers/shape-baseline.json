@@ -133,6 +133,7 @@
     "src/dashboard/surfaces/run-start/run-checks-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-dialog-model.ts": 5,
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 1,
+    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1,
     "src/dashboard/surfaces/sessions/sessions-view-model.ts": 1,
     "src/dashboard/surfaces/sessions/sessions-view.tsx": 1,
     "src/dashboard/surfaces/sessions/use-sessions.ts": 1,
