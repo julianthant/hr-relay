@@ -11,9 +11,9 @@ import { SettingsSaveFeedback } from "./settings-feedback.js";
 import { ProtectedSettingField } from "../providers/settings-protected-field.js";
 import { ProtectedPencilRow } from "../providers/protected-pencil-row.js";
 import { formatSetting } from "./settings-draft-model.js";
+import type { EditorValue } from "../../../../models/dashboard/settings-editor.js";
 import { groupDeploymentFacts, settingsFactLabel, PROFILE_WORKFLOW_FACTS } from "./ui-settings-records-labels.js";
 import { useSettingsFormFocus } from "./settings-autosave-model.js";
-
 
 type Editor = ReturnType<typeof useEditableSettings>;
 const PROTECTED_DESCRIPTION: Readonly<Record<string, string>> = {
@@ -55,6 +55,13 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   </Root>;
 }
 
+function DeploymentFactValue({ value }: { value: EditorValue }) {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return <dl>{Object.entries(value).map(([property, endpoint]) => <div key={property}><dt>{settingsFactLabel(property)}</dt><dd>{formatSetting(endpoint)}</dd></div>)}</dl>;
+  }
+  return <span className="break-all [overflow-wrap:anywhere]">{formatSetting(value)}</span>;
+}
+
 export function SettingsAuthoritySection({ editor, sectionId, profileName, embedded = false }: { editor: Editor; sectionId: string; profileName: string; embedded?: boolean }) {
   if (sectionId === "protected-store" || sectionId === "credentials") return <CredentialsSection editor={editor} profileName={profileName} embedded={embedded} />;
   if (editor.editor.state !== "loaded") return <Spinner label="Reading settings authorities" />;
@@ -65,9 +72,7 @@ export function SettingsAuthoritySection({ editor, sectionId, profileName, embed
       <p className={cn(dsText.body, "mb-[var(--ds-space-section)] text-[color:var(--ds-fg-muted)]")}>These paths change through config/runtime-isolation.json and runtime-paths.ts.</p>
       <div className="settings-section-stack">
         {groupDeploymentFacts(document.deployment).map(group => <section key={group.label} className="settings-group"><h3 className={cn(dsText.title, "mb-[var(--ds-space-cozy)] font-medium")}>{group.label}</h3><div className="settings-group-rows">
-          {group.entries.map(({ key, value }) => <ResultRow key={key} label={settingsFactLabel(key)} value={typeof value === "object" && value !== null && !Array.isArray(value)
-            ? <dl>{Object.entries(value).map(([property, endpoint]) => <div key={property}><dt>{settingsFactLabel(property)}</dt><dd>{formatSetting(endpoint)}</dd></div>)}</dl>
-            : <span className="break-all [overflow-wrap:anywhere]">{formatSetting(value)}</span>} />)}
+          {group.entries.map(({ key, value }) => <ResultRow key={key} label={settingsFactLabel(key)} value={<DeploymentFactValue value={value} />} />)}
         </div></section>)}
       </div>
     </PanelBody></Panel>;

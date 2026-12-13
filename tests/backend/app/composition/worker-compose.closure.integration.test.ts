@@ -65,7 +65,7 @@ for (const { mode: failure, name } of [
   let failedWorkerId: string | undefined, injectedLoggingFailures = 0;
   const createWriter = debugEvents.createDebugEventWriter;
   const emitted: { event: Record<string, unknown>; scope: unknown }[] = [];
-  if (failure === "close" || failure === "close-log" || failure === "runtime-log") vi.spyOn(debugEvents, "createDebugEventWriter").mockImplementation(options => {
+  if (failure !== "launch") vi.spyOn(debugEvents, "createDebugEventWriter").mockImplementation(options => {
     const writer = createWriter(options);
     return { emit(...args: Parameters<typeof writer.emit>) {
       const input = args[0];
@@ -121,6 +121,58 @@ for (const { mode: failure, name } of [
       launches += 1; launchedDirectory = directory; launchFailure = Promise.reject(new Error("uncertain launch failure")); return launchFailure;
     });
   }
+
+  function assertClosureDiagnostics() {
+    assert.ok(failedWorkerId);
+    const expectedScope = { kind: "worker", workerId: failedWorkerId };
+    const fault = emitted.find(({ event }) => event.code === "WORKER_SESSION_CLOSURE_UNPROVED" && event.area === "browser-session");
+    assert.ok(fault);
+    assert.deepEqual(fault.scope, expectedScope);
+    assert.equal("scope" in fault.event, false);
+    assert.equal(typeof fault.event.correlationId, "string");
+    const causes = emitted.filter(row => row !== fault && row.event.correlationId === fault.event.correlationId);
+    assert.ok(causes.length >= 2, JSON.stringify(causes));
+    for (const { event: cause, scope } of causes) {
+      assert.deepEqual(scope, expectedScope);
+      assert.equal("scope" in cause, false);
+      assert.equal(cause.area, "browser-session"); assert.equal(typeof cause.message, "string");
+      assert.doesNotMatch(JSON.stringify(cause), /fixture cleanup failed/u);
+    }
+  }
+
+  async function assertFailureReport() {
+    if (failure === "close" || failure === "close-log") {
+      assert.ok(report); assert.equal(report.closure, "unproved"); assert.deepEqual(report.outcomes, []);
+      if (failure === "close") assertClosureDiagnostics();
+    }
+    else if (failure === "runtime-log") {
+      assert.equal(report, undefined); assert.ok(failedWorkerId);
+    }
+    else await assertLaunchCustody();
+    if (failure === "close-log" || failure === "runtime-log") assert.equal(injectedLoggingFailures, 1);
+  }
+
+  async function assertLaunchCustody() {
+    assert.equal(report, undefined); assert.ok(launchReport); assert.ok(beforeLaunch);
+    assert.deepEqual(launchReport.report, { state: "launch-uncertain", custody: "held", workerId: beforeLaunch.workerId, workflowId: "person-lookup" });
+    assert.equal(hasUnprovedSourceClosure(launchReport), true);
+    const expectedSlot = beforeLaunch;
+    assert.deepEqual(context.database.authority.workerSlots.get(expectedSlot.workerId), expectedSlot);
+    assert.ok(probes > 0); assert.equal(launches, 1); assert.ok(launchedDirectory);
+    const registry = BrowserRootsSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));
+    const owned = registry.roots.filter(row => row.owner.kind === "worker" && row.owner.workerId === expectedSlot.workerId);
+    assert.deepEqual(owned.map(row => basename(row.directory)).sort(), [...workflowProjections(personLookupDescriptor).systems].sort());
+    const uncertain = owned.find(row => join(machineRoot, row.directory) === launchedDirectory);
+    assert.ok(uncertain); assert.equal(uncertain.launch.state, "unknown");
+    for (const row of owned) {
+      assert.equal(row.native, undefined);
+      if (row !== uncertain) assert.equal(row.launch.state, "closed");
+    }
+    assert.ok(profileRoot); const contained = relative(profileRoot, launchedDirectory);
+    assert.ok(contained.length > 0 && !contained.startsWith("..") && !isAbsolute(contained));
+    assert.ok(launchFailure); await assert.rejects(launchFailure);
+  }
+
   try {
     await assert.rejects(composeWorkerRuntime({ lifetimeLock, admission: f.machine, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
       args: ["person-lookup", "--pool-index", "1", "--drain"], clock, env: {},
@@ -145,50 +197,7 @@ for (const { mode: failure, name } of [
       if (failure === "launch") { assert.ok(error instanceof WorkerLaunchUncertainError); launchReport = error; }
       return true;
     });
-    if (failure === "close" || failure === "close-log") {
-      assert.ok(report); assert.equal(report.closure, "unproved"); assert.deepEqual(report.outcomes, []);
-      if (failure === "close") {
-        assert.ok(failedWorkerId);
-        const expectedScope = { kind: "worker", workerId: failedWorkerId };
-        const fault = emitted.find(({ event }) => event.code === "WORKER_SESSION_CLOSURE_UNPROVED" && event.area === "browser-session");
-        assert.ok(fault);
-        assert.deepEqual(fault.scope, expectedScope);
-        assert.equal("scope" in fault.event, false);
-        assert.equal(typeof fault.event.correlationId, "string");
-        const causes = emitted.filter(row => row !== fault && row.event.correlationId === fault.event.correlationId);
-        assert.ok(causes.length >= 2, JSON.stringify(causes));
-        for (const { event: cause, scope } of causes) {
-          assert.deepEqual(scope, expectedScope);
-          assert.equal("scope" in cause, false);
-          assert.equal(cause.area, "browser-session"); assert.equal(typeof cause.message, "string");
-          assert.doesNotMatch(JSON.stringify(cause), /fixture cleanup failed/u);
-        }
-      }
-    }
-    else if (failure === "runtime-log") {
-      assert.equal(report, undefined); assert.ok(failedWorkerId);
-    }
-    else {
-      assert.equal(report, undefined); assert.ok(launchReport); assert.ok(beforeLaunch);
-      assert.deepEqual(launchReport.report, { state: "launch-uncertain", custody: "held", workerId: beforeLaunch.workerId, workflowId: "person-lookup" });
-      assert.equal(hasUnprovedSourceClosure(launchReport), true);
-      const expectedSlot = beforeLaunch;
-      assert.deepEqual(context.database.authority.workerSlots.get(expectedSlot.workerId), expectedSlot);
-      assert.ok(probes > 0); assert.equal(launches, 1); assert.ok(launchedDirectory);
-      const registry = BrowserRootsSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));
-      const owned = registry.roots.filter(row => row.owner.kind === "worker" && row.owner.workerId === expectedSlot.workerId);
-      assert.deepEqual(owned.map(row => basename(row.directory)).sort(), [...workflowProjections(personLookupDescriptor).systems].sort());
-      const uncertain = owned.find(row => join(machineRoot, row.directory) === launchedDirectory);
-      assert.ok(uncertain); assert.equal(uncertain.launch.state, "unknown");
-      for (const row of owned) {
-        assert.equal(row.native, undefined);
-        if (row !== uncertain) assert.equal(row.launch.state, "closed");
-      }
-      assert.ok(profileRoot); const contained = relative(profileRoot, launchedDirectory);
-      assert.ok(contained.length > 0 && !contained.startsWith("..") && !isAbsolute(contained));
-      assert.ok(launchFailure); await assert.rejects(launchFailure);
-    }
-    if (failure === "close-log" || failure === "runtime-log") assert.equal(injectedLoggingFailures, 1);
+    await assertFailureReport();
     assert.ok(issued); issued.assertLive(); lifetimeLock.assertHeld();
     assert.ok(closedWorkerDatabase);
     const closed = closedWorkerDatabase;
