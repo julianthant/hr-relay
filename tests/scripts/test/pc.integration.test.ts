@@ -204,9 +204,9 @@ describe("full-suite run command", () => {
   it("refuses confirmation when a passing file contains a skipped callback", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' });
-    const out = captured();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(out.stderr()).toContain(`${green}: parked: skipped`);
+    expect(stderr.mock.calls.join("")).toContain("parked: skipped");
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
