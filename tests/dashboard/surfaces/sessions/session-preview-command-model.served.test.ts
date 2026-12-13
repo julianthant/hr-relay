@@ -2,7 +2,9 @@
 import { IdleSessionSchedule, IDLE_REFRESH_MS } from "../../../../src/dashboard/surfaces/sessions/session-idle-model.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { createSessionPreviewPort, sessionCommandEffect, type SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { createSessionPreviewPort } from "../../../../src/dashboard/surfaces/sessions/session-preview-port.js";
+import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-command-effect.js";
+import type { SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import { sessionsFromDay, sessionWorkerAuthorityKey } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { DashboardDayWireSchema, type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";

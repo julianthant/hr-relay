@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { createSessionPreviewPort, useSessionAddFeedback, useSessionPreviewCommands, type SessionCommandBinding, type SessionPreviewCommandPort } from "./session-preview-command-model.js";
+import { createSessionPreviewPort } from "./session-preview-port.js";
+import { useSessionAddFeedback, useSessionPreviewCommands } from "./session-preview-command-model.js";
+import type { SessionCommandBinding, SessionPreviewCommandPort } from "./session-preview-contract.js";
 import { sessionsFromDay, sessionsUnavailable, type SessionsViewState } from "./sessions-view-model.js";
 import { useToasts } from "../../ds/ui.js";
 

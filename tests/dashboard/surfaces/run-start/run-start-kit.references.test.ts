@@ -16,7 +16,7 @@ async function openFound(worksheets: string[]) {
   await act(async () => {
     root.render(createElement(RunSpreadsheets, { busy: false, catalogError: null, onRefresh: () => undefined, reference: {
       requiredLabel: "Email", sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
-      worksheets: [], worksheetsState: "ready", worksheetsError: null, onPick, onWorksheets: () => undefined, onRemove: () => undefined } }));
+      worksheets: [], onPick, onWorksheets: () => undefined, onRemove: () => undefined } }));
   });
   const trigger = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Add spreadsheet"));
   assert.ok(trigger);
