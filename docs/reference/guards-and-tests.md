@@ -576,8 +576,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `fix/<kebab>-<kebab>`, `chore/<kebab>-<kebab>`, `hotfix/<kebab>-<kebab>`, and `design/<kebab>`. A development pull request head must be `fix/*`, `chore/*`,
-`dependabot/*`, or `task/<kebab>/<kebab>`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -673,6 +673,20 @@ frozen entry that no longer matches fails. Architecture shards for development c
 to the manifest against development: a frozen re-export-only file must already only re-export there,
 and a frozen pair must already be an import there; a pair whose target development already listed as
 private is refused, so those lists only shrink.
+
+### Branch prefix scope
+
+`branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
+development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+
+| Prefix | Rule |
+| --- | --- |
+| `ci/` | The pull request carries the `needs-human` label. |
+| `docs/` | Every changed file is Markdown or sits under `docs/`. |
+| `test/` | No file under `src/` changes. |
+| `refactor/` | Every line with `expect` or `assert` in a changed test file survives unchanged. A line may move between test files. |
+
+The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 

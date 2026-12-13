@@ -113,8 +113,11 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Thing | Name |
 | --- | --- |
 | Ticket branch | `task/<feature>/<lane>`: from `origin/development`, one PR straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
+| Standalone feature | `feat/<area>-<deliverable>`: product behaviour outside a Fleet ticket; from `origin/development`, one issue, one PR into `development` |
 | Standalone fix | `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
-| Chore | `chore/<area>-<change>`: tooling, tests or docs with no product change; from `origin/development`, one PR into `development` |
+| Typed change | `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, one PR into `development`; `PR metadata` enforces the prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope) |
+| Chore | `chore/<area>-<change>`: maintenance with no product change that no typed prefix covers; from `origin/development`, one PR into `development` |
+| Spike | `spike/<area>-<question>`: throwaway proof, never opened as a PR and deleted after use |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
