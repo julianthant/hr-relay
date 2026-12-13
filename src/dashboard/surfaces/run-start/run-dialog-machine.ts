@@ -20,47 +20,41 @@ type Machine = {
 
 const messageOf = (caught: unknown) => caught instanceof Error ? caught.message : String(caught);
 
-function emit(machine: Machine, event: RunDialogEvent): void {
-  dispatch(machine, event);
-}
-
 function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSnapshot): void {
   const now = machine.live.source;
   if (now.kind !== "rerun" || now.load.state !== "loading" || now.load.request !== request) return;
   if (snapshot.source.runId === now.request.runId && snapshot.source.version === now.request.expectedVersion) {
-    try { machine.latest.effects.restoreSource(snapshot); } catch (caught) { emit(machine, { type: "source-failed", request, ...sourceFailure(caught) }); return; }
+    try { machine.latest.effects.restoreSource(snapshot); } catch (caught) { dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) }); return; }
   }
-  emit(machine, { type: "source-loaded", request, snapshot });
-}
-
-function loadSource(machine: Machine, fx: RunDialogEffects, request: number): void {
-  const source = machine.live.source;
-  if (source.kind !== "rerun") return;
-  void fx.loadSource(source.request).then(snapshot => sourceLoaded(machine, request, snapshot),
-    (caught: unknown) => emit(machine, { type: "source-failed", request, ...sourceFailure(caught) }));
+  dispatch(machine, { type: "source-loaded", request, snapshot });
 }
 
 function retainAndSubmit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "retain-and-submit" }>): void {
   const { request, command } = effect;
-  const threw = () => emit(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") });
+  const threw = () => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") });
   let verification: LaunchVerificationPlan | undefined;
   try { verification = fx.retain(command, effect.plan); } catch { threw(); return; }
-  emit(machine, { type: "retained", request });
+  dispatch(machine, { type: "retained", request });
   void fx.submit(command, verification).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
     machine.outcome = settled;
-    try { emit(machine, { type: "submit-settled", request, view: commandAttemptView(settled), ...(reply === undefined ? {} : { reply }) }); }
+    try { dispatch(machine, { type: "submit-settled", request, view: commandAttemptView(settled), ...(reply === undefined ? {} : { reply }) }); }
     finally { machine.outcome = undefined; }
   }).catch(threw);
 }
 
 function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffect): void {
   switch (effect.kind) {
-    case "load-source": loadSource(machine, fx, effect.request); break;
+    case "load-source": {
+      const { request } = effect, source = machine.live.source;
+      if (source.kind === "rerun") void fx.loadSource(source.request).then(snapshot => sourceLoaded(machine, request, snapshot),
+        (caught: unknown) => dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) }));
+      break;
+    }
     case "request-plan": {
       const { request, planRequest } = effect;
-      void fx.requestPlan(planRequest).then(plan => emit(machine, { type: "plan-settled", request, plan, planRequest }),
-        (caught: unknown) => emit(machine, { type: "plan-failed", request, message: messageOf(caught) }));
+      void fx.requestPlan(planRequest).then(plan => dispatch(machine, { type: "plan-settled", request, plan, planRequest }),
+        (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught) }));
       break;
     }
     case "retain-and-submit": retainAndSubmit(machine, fx, effect); break;
@@ -71,8 +65,8 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
     case "refusal-toast": fx.refusalToast(); break;
     case "check-warnings": {
       const { request } = effect;
-      void fx.checkWarnings().then(warning => emit(machine, { type: "warnings-settled", request, warning }),
-        (caught: unknown) => emit(machine, { type: "warnings-failed", request, message: messageOf(caught) }));
+      void fx.checkWarnings().then(warning => dispatch(machine, { type: "warnings-settled", request, warning }),
+        (caught: unknown) => dispatch(machine, { type: "warnings-failed", request, message: messageOf(caught) }));
       break;
     }
     case "auto-start": machine.autoStart = true; break;

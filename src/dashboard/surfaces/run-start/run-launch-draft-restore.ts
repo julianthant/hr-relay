@@ -6,15 +6,7 @@ import { rowInputDriven, toggleManual, toggleRow } from "./run-launch-draft-rows
 import type { RunStartWorkflow } from "./run-start.js";
 import { defaultRerunSteps, initialRerunValueDrafts, partialRerunTypedInput, plainRerunInputText, rerunsInOneClick } from "./run-start-rerun-model.js";
 import { foldStepOmissionFacts, initialStepOmissionDraft, restoreTypedInput, stoppedStepOmissions, typedInputText } from "./run-start-model.js";
-import { includedRowCount, preselectionBadge, rowFieldsOpen, rowIncluded, startRowsOf, type StepRow } from "./run-steps-model.js";
-
-type Preselection = Readonly<{
-  workflow: RunStartWorkflow;
-  snapshot: RerunValuesSnapshot;
-  rows: readonly StepRow[];
-  badges: readonly ReturnType<typeof preselectionBadge>[];
-  leavesOut: (index: number) => boolean;
-}>;
+import { includedRowCount, preselectionBadge, rowFieldsOpen, rowIncluded, startRowsOf } from "./run-steps-model.js";
 
 const refusal = (code: Parameters<typeof createErrorCatalogFailure>[0]): Error =>
   new Error(formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text);
@@ -36,19 +28,6 @@ function includedSteps(choice: LaunchDraft, workflow: RunStartWorkflow): readonl
   return requested.filter(key => !stopped.has(key));
 }
 
-function acceptsLeaveOut(ctx: Preselection, next: LaunchDraft, candidate: LaunchDraft): boolean {
-  const before = includedSteps(next, ctx.workflow), after = includedSteps(candidate, ctx.workflow);
-  const losesLater = ctx.rows.some((other, position) => !ctx.leavesOut(position) && rowIncluded(other, before, next.manualRows) && !rowIncluded(other, after, candidate.manualRows));
-  const complete = ctx.rows.every(other => other.form === undefined || !rowFieldsOpen(other, after, candidate.manualRows)
-    || foldStepOmissionFacts(other.form, candidate.stepDrafts[other.key] ?? initialStepOmissionDraft(other.form)).state === "facts");
-  return !losesLater && complete && includedRowCount(ctx.rows, after, candidate.manualRows) > 0;
-}
-
-function leaveOutCandidate(ctx: Preselection, next: LaunchDraft, index: number, row: StepRow): LaunchDraft {
-  if (row.kind === "switch") return toggleRow(next, { workflow: ctx.workflow, snapshot: ctx.snapshot }, row, false);
-  return ctx.badges[index] === "skipped" ? toggleManual(next, ctx.snapshot, row, true) : next;
-}
-
 function preselectRerunSteps(draft: LaunchDraft, snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): LaunchDraft {
   if (snapshot.retainedSteps !== undefined) {
     const retained = new Set(snapshot.retainedSteps.map(step => step.key));
@@ -57,12 +36,18 @@ function preselectRerunSteps(draft: LaunchDraft, snapshot: RerunValuesSnapshot, 
   const rows = startRowsOf(workflow), badges = rows.map(row => preselectionBadge(row, snapshot));
   const failed = badges.indexOf("failed"), restart = failed >= 0 ? failed : rerunsInOneClick(snapshot) ? 0 : Math.max(0, badges.indexOf("not-started"));
   const leavesOut = (index: number) => badges[index] === "skipped" || badges[index] === "completed" && index < restart;
-  const ctx: Preselection = { workflow, snapshot, rows, badges, leavesOut };
+  const accepts = (current: LaunchDraft, candidate: LaunchDraft): boolean => {
+    const before = includedSteps(current, workflow), after = includedSteps(candidate, workflow);
+    const losesLater = rows.some((other, position) => !leavesOut(position) && rowIncluded(other, before, current.manualRows) && !rowIncluded(other, after, candidate.manualRows));
+    const complete = rows.every(other => other.form === undefined || !rowFieldsOpen(other, after, candidate.manualRows)
+      || foldStepOmissionFacts(other.form, candidate.stepDrafts[other.key] ?? initialStepOmissionDraft(other.form)).state === "facts");
+    return !losesLater && complete && includedRowCount(rows, after, candidate.manualRows) > 0;
+  };
   let next = draft;
   for (const [index, row] of rows.entries()) {
     if (!leavesOut(index) || rowInputDriven(workflow, typedDraftOf(next, workflow.workflowId, workflow), row)) continue;
-    const candidate = leaveOutCandidate(ctx, next, index, row);
-    if (acceptsLeaveOut(ctx, next, candidate)) next = candidate;
+    const candidate = row.kind === "switch" ? toggleRow(next, { workflow, snapshot }, row, false) : badges[index] === "skipped" ? toggleManual(next, snapshot, row, true) : next;
+    if (accepts(next, candidate)) next = candidate;
   }
   return next;
 }

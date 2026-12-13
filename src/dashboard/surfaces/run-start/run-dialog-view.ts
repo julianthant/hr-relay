@@ -64,12 +64,12 @@ type RunDialogViewInput = Readonly<{
 
 export type RunDialogView = ReturnType<typeof runDialogView>;
 
-type Reasons = Readonly<{ blocked: string | null; steps: string | null; options: string | null; plan: string | null }>;
+type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null, plan: string | null];
 
-function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, reasons: Reasons, hideInput: boolean): string | null {
-  if (stage === "Input") return hideInput ? null : reasons.blocked;
-  if (stage === "Steps") return reasons.steps ?? (onLastStage ? reasons.plan : null);
-  return reasons.options ?? (onLastStage ? reasons.steps ?? reasons.plan : null);
+function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options, plan]: Reasons, hideInput: boolean): string | null {
+  if (stage === "Input") return hideInput ? null : blocked;
+  if (stage === "Steps") return steps ?? (onLastStage ? plan : null);
+  return options ?? (onLastStage ? steps ?? plan : null);
 }
 
 function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogViewInput, "input" | "isRerun" | "customizeSteps" | "stepsView">) {
@@ -77,11 +77,6 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   const showSteps = stage === "Steps" && (isRerun ? stepsView.snapshot !== null : customizeSteps);
   const showInput = isRerun ? showSteps && Object.keys(input.draft.referenceSelections).length > 0 : stage === "Input";
   return { showSteps, showInput, showChecks: stage === "Start" };
-}
-
-function footerView(hint: string | null, primary: { readonly loading: boolean }, checks: RunChecksState, inFooter: boolean) {
-  return { stageHint: hint, failedChecks: inFooter ? failedCheckSentence(checks) : undefined,
-    loading: primary.loading || inFooter && checks.state === "checking" };
 }
 
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
@@ -94,13 +89,14 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const plan = view.shown?.plan ?? null;
   const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
   const nothingEntered = input.preview.entries.length === 0 && input.preview.problem === null && !input.pdfInput.loading;
-  const reasons = { blocked: blockedReason, steps: stepsBlockedReason, options: optionsBlockedReason, plan: planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null };
+  const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
   const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered);
   const { primary } = runDialogControls(view, gates, fingerprint);
+  const inFooter = onLastStage || stages.showChecks;
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, primary,
-    footer: footerView(hint, primary, checks, onLastStage || stages.showChecks),
+    footer: { stageHint: hint, failedChecks: inFooter ? failedCheckSentence(checks) : undefined, loading: primary.loading || inFooter && checks.state === "checking" },
   };
 }

@@ -12,16 +12,16 @@ export const initialRunDialogState: RunDialogState = { nextRequest: 1, stage: "I
 const requests = (state: RunDialogState): readonly DetachedRequest[] =>
   state.activity.kind === "idle" ? state.detached : [state.activity, ...state.detached];
 
-export const sendingExists = (state: RunDialogState) => requests(state).some(r => r.kind === "submitting" || r.kind === "replanning");
+const sending = (request: DetachedRequest) => request.kind === "submitting" || request.kind === "replanning";
+
+export const sendingExists = (state: RunDialogState) => requests(state).some(sending);
 
 export function heldFingerprint(state: RunDialogState, fingerprint: string): string {
-  return requests(state).find(r => r.kind === "submitting" || r.kind === "replanning")?.for ?? fingerprint;
+  return requests(state).find(sending)?.for ?? fingerprint;
 }
 
 export const withoutAnswer = (recovery: LaunchRecovery): LaunchRecovery =>
   recovery.state === "retained" && recovery.answer !== undefined ? { state: "retained", command: recovery.command } : recovery;
-
-export const currentShown = (state: RunDialogState, fingerprint: string) => state.shown?.for === fingerprint ? state.shown : undefined;
 
 export function shownRepeatWarning(state: RunDialogState, fingerprint: string): RerunWarningWire | undefined {
   if (state.source.kind !== "rerun" || state.source.load.state !== "ready") return undefined;

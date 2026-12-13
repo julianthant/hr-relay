@@ -8,13 +8,10 @@ function recoveryBlocksStart(state: RunDialogState, current: Planned | undefined
   return state.recovery.state === "retained" && current?.plan.startPlanId !== state.recovery.command.target.startPlanId;
 }
 
-const planBlocksStart = (gates: LaunchGates, current: Planned | undefined): boolean =>
-  current !== undefined && (current.plan.refused.length > 0 || gates.omissionMismatch || gates.plannedCount === 0);
-
 function startBlocked(state: RunDialogState, gates: LaunchGates, current: Planned | undefined): boolean {
   if (gates.checksBlocked || recoveryBlocksStart(state, current) || sourceNotReady(state)) return true;
   if (gates.stepsBlocked || gates.optionsBlocked) return true;
-  return (state.source.kind === "start" ? gates.inputBlocked : gates.rerunInputBlocked) || planBlocksStart(gates, current);
+  return (state.source.kind === "start" ? gates.inputBlocked : gates.rerunInputBlocked) || (current !== undefined && (current.plan.refused.length > 0 || gates.omissionMismatch || gates.plannedCount === 0));
 }
 
 export function startRefusal(state: RunDialogState, gates: LaunchGates, current: Planned | undefined): RunDialogRefusal | undefined {

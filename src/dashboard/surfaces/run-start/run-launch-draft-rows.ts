@@ -36,9 +36,7 @@ function prefillRow(draft: LaunchDraft, snapshot: RerunValuesSnapshot | null, ro
   return next;
 }
 
-function toggleRetainedRow(draft: LaunchDraft, source: Readonly<{ workflow: RunStartWorkflow; snapshot: RerunValuesSnapshot }>, row: StepRow, next: boolean): LaunchDraft {
-  const { workflow, snapshot } = source;
-  const retained = retainedRowSteps(row, snapshot);
+function toggleRetainedRow(draft: LaunchDraft, workflow: RunStartWorkflow, retained: ReturnType<typeof retainedRowSteps>, next: boolean): LaunchDraft {
   if (!retained.length || retained.some(step => !step.repeatable)) return draft;
   const keys = new Set(selectedStepKeys(draft, workflow));
   for (const { key } of retained) if (next) keys.add(key); else keys.delete(key);
@@ -47,7 +45,7 @@ function toggleRetainedRow(draft: LaunchDraft, source: Readonly<{ workflow: RunS
 
 export function toggleRow(draft: LaunchDraft, source: RowSource, row: StepRow, next: boolean): LaunchDraft {
   const { workflow, snapshot } = source;
-  if (snapshot?.retainedSteps !== undefined) return toggleRetainedRow(draft, { workflow, snapshot }, row, next);
+  if (snapshot?.retainedSteps !== undefined) return toggleRetainedRow(draft, workflow, retainedRowSteps(row, snapshot), next);
   if (row.kind !== "switch") return draft;
   let changed: LaunchDraft;
   if (row.stepKey !== undefined) changed = withSteps(draft, workflow.workflowId, toggleStepSelection(workflow.steps, selectedStepKeys(draft, workflow), row.stepKey, next));

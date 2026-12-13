@@ -45,11 +45,6 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
 export const runChecksBlocked = (state: RunChecksState): boolean =>
   state.state !== "ready" || state.rows.some(row => row.verdict === "fail");
 
-function isInvalidResponse(cause: DashboardClientError): boolean {
-  if (cause.kind === "schema") return cause.code === undefined;
-  return cause.kind === "http" && cause.status !== undefined && cause.status >= 200 && cause.status < 300;
-}
-
 function httpStatusFailure(cause: DashboardClientError): string | undefined {
   if (cause.kind !== "http" || cause.status === undefined || cause.status < 400) return undefined;
   if ((cause.status === 409 || cause.status === 429) && cause.code?.startsWith("PREFLIGHT_")) return cause.message;
@@ -58,7 +53,7 @@ function httpStatusFailure(cause: DashboardClientError): string | undefined {
 
 function clientFailure(cause: DashboardClientError): string | undefined {
   if (cause.code === "COMMAND_RESULT_IDENTITY_MISMATCH") return ERROR_CATALOG.COMMAND_RESULT_IDENTITY_MISMATCH.text;
-  if (isInvalidResponse(cause)) return "Relay received an invalid readiness response.";
+  if ((cause.kind === "schema" && cause.code === undefined) || (cause.kind === "http" && cause.status !== undefined && cause.status >= 200 && cause.status < 300)) return "Relay received an invalid readiness response.";
   if (cause.kind === "network") return "Relay lost the connection while checking readiness.";
   return httpStatusFailure(cause);
 }
@@ -91,16 +86,13 @@ interface ReadInput {
   readonly posting: boolean;
   readonly asked: Set<string>;
   readonly prepareNow: { readonly current: boolean };
-  readonly setState: (state: RunChecksState) => void;
   readonly hold: (workflowId: string | undefined) => void;
 }
 
-type ReadRequest = ReadInput & { readonly signal: AbortSignal };
-
 const scopeUnavailable = (): PreflightReadinessWire => ({ state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text });
 
-async function prepareAndReread(input: ReadRequest, selection: Selection, failure: { message: string }): Promise<PreflightReadinessWire | undefined> {
-  const { client, workflowId, actorId, signal } = input;
+async function prepareAndReread(input: ReadInput, selection: Selection, failure: { message: string }, signal: AbortSignal): Promise<PreflightReadinessWire | undefined> {
+  const { client, workflowId, actorId } = input;
   if (actorId === undefined) return scopeUnavailable();
   failure.message = ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text;
   const [settings, workflows] = await readWithDeadline(() => Promise.all([client.editableSettings({ retry: true }), client.preflightScopes()]),
@@ -123,42 +115,36 @@ async function prepareAndReread(input: ReadRequest, selection: Selection, failur
   return client.readPreflight(selection);
 }
 
-const readIsFinal = (input: ReadRequest, wire: PreflightReadinessWire): boolean =>
-  input.signal.aborted || wire.state === "present" || wire.code === "PREFLIGHT_READ_FAILED" || input.asked.has(input.workflowId);
-
-async function checkReadiness(input: ReadRequest, failure: { message: string }): Promise<PreflightReadinessWire | undefined> {
+async function checkReadiness(input: ReadInput, failure: { message: string }, signal: AbortSignal): Promise<PreflightReadinessWire | undefined> {
   const selection = PreflightSelectionSchema.parse({ workflowId: input.workflowId });
   if (!input.posting) {
     const wire = await input.client.readPreflight(selection);
-    if (readIsFinal(input, wire)) return wire;
+    if (signal.aborted || wire.state === "present" || wire.code === "PREFLIGHT_READ_FAILED" || input.asked.has(input.workflowId)) return wire;
     if (!input.prepareNow.current) { input.hold(input.workflowId); return; }
   }
-  return prepareAndReread(input, selection, failure);
+  return prepareAndReread(input, selection, failure, signal);
 }
 
-function readOcrAvailable({ client, requiresOcr, signal }: ReadRequest): Promise<boolean> {
-  if (!requiresOcr) return Promise.resolve(true);
-  return readWithDeadline(abort => client.checkChatGptAccount(abort, { fresh: true }), "PROVIDER_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal)
-    .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false);
-}
-
-async function readRunChecks(input: ReadRequest): Promise<RunChecksState | undefined> {
+async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<RunChecksState | undefined> {
   const failure: { message: string } = { message: ERROR_CATALOG.PREFLIGHT_READ_FAILED.text };
-  const provider = readOcrAvailable(input);
+  const provider = input.requiresOcr
+    ? readWithDeadline(abort => input.client.checkChatGptAccount(abort, { fresh: true }), "PROVIDER_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal)
+      .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false)
+    : Promise.resolve(true);
   try {
-    const [wire, ready] = await Promise.all([checkReadiness(input, failure), provider]);
+    const [wire, ready] = await Promise.all([checkReadiness(input, failure, signal), provider]);
     return wire === undefined ? undefined : runCheckRows(wire, ready);
   } catch (error: unknown) {
     return { state: "unavailable", message: runCheckFailure(error, failure.message) };
   }
 }
 
-function beginRead(input: ReadInput): () => void {
+function beginRead(input: ReadInput, setState: (state: RunChecksState) => void): () => void {
   const controller = new AbortController();
-  input.setState({ state: "checking" });
+  setState({ state: "checking" });
   input.hold(undefined);
-  void readRunChecks({ ...input, signal: controller.signal }).then(next => {
-    if (next !== undefined && !controller.signal.aborted) input.setState(next);
+  void readRunChecks(input, controller.signal).then(next => {
+    if (next !== undefined && !controller.signal.aborted) setState(next);
   });
   return () => controller.abort();
 }
@@ -186,8 +172,8 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
     if (!active || workflowId === undefined) return;
     const posting = rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
-    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow,
-      setState: next => setRead({ workflowId, requiresOcr, state: next }), hold: setHeld });
+    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, hold: setHeld },
+      next => setRead({ workflowId, requiresOcr, state: next }));
   }, [client, workflowId, active, rerun, actorId, authority, requiresOcr]);
   const recheck = useCallback(() => { if (workflowId !== undefined) ask(workflowId); }, [ask, workflowId]);
   return { state, recheck, prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
