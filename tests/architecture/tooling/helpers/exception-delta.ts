@@ -3,8 +3,8 @@ import { rulings } from "./exception-entries.js";
 import { auditCatchGrowth, auditGrowth, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./exception-growth.js";
 import { changedTypeScriptFiles } from "./touched-file-comments.js";
 
-function addedLines(base: string, path: string) {
-  const diff = git(["diff", "--no-renames", "-U0", base, "HEAD", "--", path]).toString();
+function addedLines(base: string, path: string, readGit: typeof git) {
+  const diff = readGit(["diff", "--no-renames", "-U0", base, "HEAD", "--", path]).toString();
   return [...diff.matchAll(/^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@/gmu)].flatMap(match =>
     Array.from({ length: Number(match[2] ?? 1) }, (_, offset) => Number(match[1]) + offset));
 }
@@ -24,35 +24,35 @@ function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
   return [];
 }
 
-export function exceptionDelta(base: string, read: (path: string) => string) {
+export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
   const helpers = "tests/architecture/tooling/helpers/";
-  const changes = changedTypeScriptFiles(git, base);
+  const changes = changedTypeScriptFiles(readGit, base);
   const violations: string[] = [];
   const lists: { path: string; source: string; added: number[] }[] = [];
-  const before = (path: string) => git(["show", `${base}:${path}`]).toString();
-  const deleted = git(["diff", "--no-renames", "--name-only", "-z", "--diff-filter=D", base, "HEAD",
+  const before = (path: string) => readGit(["show", `${base}:${path}`]).toString();
+  const deleted = readGit(["diff", "--no-renames", "--name-only", "-z", "--diff-filter=D", base, "HEAD",
     "--", "src/", "scripts/", "tests/", "electron/"]).toString().split("\0").filter(path => /\.tsx?$/u.test(path));
   const delta = deleted.map(path => ({ path, before: before(path), after: "" }));
   const ledger = helpers + "exception-rulings.json";
-  const prior = git(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
+  const prior = readGit(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
   const permits = rulings.parse(JSON.parse(read(ledger))).filter(row => !prior.some(old => old.ruling === row.ruling));
   for (const { path, status } of changes) {
     const old = status === "A" ? "" : before(path);
     const source = read(path);
     delta.push({ path, before: old, after: source });
     if (!path.startsWith("tests/architecture/")) continue;
-    lists.push({ path, source, added: addedLines(base, path) });
+    lists.push({ path, source, added: addedLines(base, path, readGit) });
   }
   for (const change of delta.filter(item => item.after && item.path.startsWith("tests/architecture/") && item.path.endsWith("/reviewed-catch-defaults.ts"))) {
     violations.push(...auditCatchGrowth(change.path, { ...change, delta }, permits));
   }
   violations.push(...auditShapeDelta(delta), ...listViolations(lists));
-  const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
+  const json = readGit(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
     .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
   for (const path of json) {
-    const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
+    const old = readGit(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
     const errors = path === helpers + "module-interfaces.json"
-      ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base), delta }, permits)
+      ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base, readGit), delta }, permits)
       : auditGrowth(path, old, read(path), permits);
     violations.push(...errors);
   }
