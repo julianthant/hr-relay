@@ -6,7 +6,6 @@ import { captureFullPage } from "../../../../src/backend/runtime/browser/full-pa
 export const content = '<div style="height:1000px;background:rgb(210,20,30)"></div><div style="height:1000px;background:rgb(20,210,30)"></div><div style="height:1000px;background:rgb(20,30,210)"></div>';
 export const html = (body: string) => `<style>html,body{margin:0}*{box-sizing:border-box}</style>${body}`;
 export const pixel = (png: PNG, x: number, y: number) => [...png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3)];
-// The I-9 app keeps a closed change-password form in every page (live probe, onboarding-served-switch-05).
 export const hiddenPasswordForm = '<div id="change-password" style="display:none"><input type="password" id="OldPassword"><input type="password" id="WebPassword"><input type="password" id="ConfirmWebPassword"></div>';
 
 export function readCapturePng(capture: Readonly<{ bytes: Uint8Array; width: number; height: number }>): PNG {
@@ -46,6 +45,7 @@ export async function assertChildFrameCaptureMasks(page: Page): Promise<void> {
   })).bytes));
   const masked = await capture(true);
   const restored = await capture(false);
+  const remasked = await capture(true);
   const pixel = (png: PNG, x: number, y: number) => {
     const scale = png.width / 1280;
     const offset = (Math.round(y * scale) * png.width + Math.round(x * scale)) * 4;
@@ -53,6 +53,7 @@ export async function assertChildFrameCaptureMasks(page: Page): Promise<void> {
   };
   for (const { name, left } of frames) {
     assert.deepEqual(pixel(masked, left + 40, 100), [255, 0, 255], `${name} mask`);
+    assert.deepEqual(pixel(remasked, left + 40, 100), [255, 0, 255], `${name} reapplied mask`);
     assert.deepEqual(pixel(masked, left + 100, 100), [171, 205, 239], `${name} neighboring pixel`);
     assert.deepEqual(pixel(restored, left + 40, 100), [18, 52, 86], `${name} restored pixel`);
   }
