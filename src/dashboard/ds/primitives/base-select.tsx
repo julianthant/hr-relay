@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
-import { cn } from "../../lib/utils.js"
+import { cn } from "../../lib/class-names.js"
 
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { OverlayLayerPresence } from "./primitives-overlay.js"

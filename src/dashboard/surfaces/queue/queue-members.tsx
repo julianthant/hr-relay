@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";

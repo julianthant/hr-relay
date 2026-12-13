@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   BodySection, Button, Checkbox, ChoicePicker, DateInput, DateRangeInput, Dialog, DialogBody, DialogContent,
   DialogFooter, Field, FormGroup, Input, LockedValue, PathControl, RadioGroup, RankedList, ResultRow,

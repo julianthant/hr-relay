@@ -33,7 +33,7 @@ import { createSyntheticVerifier, emailKey, passwordMatches } from "../../../../
 import { deriveProfileNames, advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { createBoundProfileFixture, boundProfileCredentials } from "../../helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture, boundProfileCredentials } from "../../helpers/admission-fixture.js";
 
 export async function createHistoricalRegisteredProfileFixture(options: { sourceVersion: 8 | 9 | 10 | 11 | 12 | 13 | 14 | 19; workspace?: string; lifetime?: RuntimeLifetimeLock }) {
   assert.equal(Entry, FakeKeyringEntry, "historical fixture requires the actual fake keychain before backend imports");
@@ -71,6 +71,7 @@ export async function createHistoricalRegisteredProfileFixture(options: { source
   const storage = composeSelectedProfileStorage({ machineAdmission: fixture.machine, admission: fixture.admission,
     credentials: boundProfileCredentials(fixture.admission), clock: systemClock, hostFacts: { primaryDisplay: null } });
   await storage.account.close(); storage.database.close();
+  prepareUnenrolledPredecessor(fixture.machine, binding.profileId);
   await fixture.closeController();
   assertClosedWorkspace(fixture.workspace);
   const database = new DatabaseSync(fixture.path);
@@ -270,14 +271,12 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
     profiles: [{ profileId: draft.profileId, ...deriveProfileNames(fields.firstName, fields.lastName),
       registration: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId, credentialRevision: original.record.revision },
       createdAt: operation.createdAt, lastSignedInAt: operation.createdAt, credentialState: options.wiped === true ? "wiped" : "saved", duoState: "not-set-up", lifecycle: "ready" }] });
-  // The marker 5 predecessor kept a version 3 registry, whose rows had no timekeeper initials.
   const priorFormatRegistry = { ...registry, schemaVersion: 3, profiles: registry.profiles.map(({ timekeeperInitials: _seeded, ...row }) => row) };
   const verifier = createSyntheticVerifier(readFileSync(join(machineRoot, "profile-pepper")), fields.email, fields.password);
   fixtureJson(verifierPath, { schemaVersion: 1, profiles: [{ profileId: draft.profileId, ...verifier, consecutiveFailures: 0 }] });
   fixtureJson(registryPath, priorFormatRegistry);
   assert.equal(SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))).operationId, operation.operationId);
   unlinkSync(operationPath);
-  // Construct the complete settled predecessor only after the fresh unused fixture is closed.
   const keyDocument = options.keyFormat === "inline" ? { schemaVersion: 1, installationId, profileId: draft.profileId, keyId: head.key.keyId, key: secret } : head.key;
   fixtureJson(keyPath, keyDocument);
   const keyBytes = readFileSync(keyPath);
