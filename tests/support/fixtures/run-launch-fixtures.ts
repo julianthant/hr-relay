@@ -86,7 +86,11 @@ export function launchDescriptor(enqueue: EnqueuePolicy = "reject-active", curre
     : defineWorkflowDescriptor({ ...descriptor, flow: graphWithoutGate });
 }
 export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", initializeRuntime?: Parameters<typeof sourceBoundHarness>[2], selection?: Readonly<{ descriptor: AnyWorkflowDescriptor; protectedSecrets: ProtectedSecretSource }>,
-  profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"], createPreflight?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["createPreflight"], durableSpans = false) {
+  { profileFixture, createPreflight, durableSpans = false }: {
+    profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"];
+    createPreflight?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["createPreflight"];
+    durableSpans?: boolean;
+  } = {}) {
   const h = await sourceBoundHarness(selection?.descriptor ?? launchDescriptor(enqueue), (world) => {
     const reads = sourceBoundReadStores(world); const writes = buildWriteFixtureRegistry(world);
     return defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
@@ -103,6 +107,37 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     inputRun: { state: "present", surface: descriptor.surfaces.inputRun },
     steps: projectStartSteps(descriptor).map((step) => ({ ...step, control: startStepWireControl(step.control) })) };
   }
+  const app = launchApp(h);
+  const { client, submissions, finalCommands, loseResponse } = launchClient(app);
+  const { launch, binding } = launchBinding(h, client, descriptor);
+  return { ...h, get queueRoots() { return h.queueRoots; }, get descriptor() { return h.descriptor; }, get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse,
+    async completeSource(dryRun = false) {
+      await h.planner.prepare?.({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun }, new AbortController().signal);
+      const run = h.start(h.proposal(undefined, undefined, dryRun)); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+      const result = await h.execute(run); if (result.state !== "done") throw new Error(`source did not complete: ${result.state}`); return h.fresh(run); },
+    async failedSource() {
+      const run = h.start(h.proposal());
+      h.world.onPrepare = () => { throw new Error("synthetic prepare failure"); };
+      try { const result = await h.execute(run); if (result.state !== "failed") throw new Error(`source did not fail: ${result.state}`); }
+      finally { delete h.world.onPrepare; }
+      return h.fresh(run); },
+    cancelledSource() {
+      const run = h.start(h.proposal());
+      const result = h.kernel.execute({ commandId: h.ids.uuid(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: h.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
+      if (result.state !== "applied") throw new Error(`source was not cancelled: ${result.state}`);
+      const cancelled = h.fresh(run);
+      if (cancelled.lifecycle.state !== "terminal" || cancelled.lifecycle.outcome !== "cancelled") throw new Error("source did not end cancelled");
+      return cancelled; },
+    authoritySnapshot() { return JSON.stringify({ generation: h.database.getMeta(), roots: h.queueRoots,
+      plans: h.planIds.minted(), ids: h.ids.minted(), lifecycleIds: h.lifecycleIds.minted() }); },
+  };
+}
+
+type LaunchRuntime = Awaited<ReturnType<typeof sourceBoundHarness>>;
+
+function launchApp(h: LaunchRuntime) {
+  const descriptor = h.descriptor;
   const app: DashboardApp = new Hono();
   app.onError((error, c) => { const failure = failureStatus(error); return c.json(failure.body, failure.status); });
   app.use("/api/v1/start-plans", operatorMutationIngressGuard);
@@ -131,6 +166,10 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     const request = CommandRequestSchema.parse(await c.req.json());
     return c.json(request.family === "start" ? await h.kernel.executeStart(request) : h.kernel.execute(request));
   });
+  return app;
+}
+
+function launchClient(app: DashboardApp) {
   const submissions: unknown[] = []; const finalCommands: unknown[] = [];
   let loseResponse = false;
   const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async (url, init) => {
@@ -142,6 +181,10 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     if (loseResponse && new URL(url).pathname === "/api/v1/commands") { loseResponse = false; throw new Error("lost response after commit"); }
     return result;
   } });
+  return { client, submissions, finalCommands, loseResponse: () => { loseResponse = true; } };
+}
+
+function launchBinding(h: LaunchRuntime, client: ReturnType<typeof createDashboardClient>, descriptor: LaunchRuntime["descriptor"]) {
   const launch = createRunLaunchService(client, "local-operator", { uuid: () => h.ids.uuid(), now: () => h.clock.now().toISOString() });
   const bootstrap = FrontendBootstrapWireSchema.parse({ ...FIXTURE_BOOTSTRAP, serverClock: { ...FIXTURE_BOOTSTRAP.serverClock, now: h.clock.now().toISOString(), zone: "America/Los_Angeles" } });
   const epoch = Object.freeze({ client, bootstrap });
@@ -154,26 +197,5 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     dayState: { rows: createRowStore(), queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => { throw new Error("fixture publications are not served"); }, request, day: { state: "loaded", value: dayWire }, connection: { state: "connecting" }, refresh: () => undefined },
     selection: { route: { start: false }, workflowId: descriptor.id } };
   const binding: DashboardCommandBinding = { authority, executor, scope, feedback: () => undefined };
-  return { ...h, get queueRoots() { return h.queueRoots; }, get descriptor() { return h.descriptor; }, get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse: () => { loseResponse = true; },
-    async completeSource(dryRun = false) {
-      await h.planner.prepare?.({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun }, new AbortController().signal);
-      const run = h.start(h.proposal(undefined, undefined, dryRun)); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-      const result = await h.execute(run); if (result.state !== "done") throw new Error(`source did not complete: ${result.state}`); return h.fresh(run); },
-    async failedSource() {
-      const run = h.start(h.proposal());
-      h.world.onPrepare = () => { throw new Error("synthetic prepare failure"); };
-      try { const result = await h.execute(run); if (result.state !== "failed") throw new Error(`source did not fail: ${result.state}`); }
-      finally { delete h.world.onPrepare; }
-      return h.fresh(run); },
-    cancelledSource() {
-      const run = h.start(h.proposal());
-      const result = h.kernel.execute({ commandId: h.ids.uuid(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
-        requestedAt: h.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
-      if (result.state !== "applied") throw new Error(`source was not cancelled: ${result.state}`);
-      const cancelled = h.fresh(run);
-      if (cancelled.lifecycle.state !== "terminal" || cancelled.lifecycle.outcome !== "cancelled") throw new Error("source did not end cancelled");
-      return cancelled; },
-    authoritySnapshot() { return JSON.stringify({ generation: h.database.getMeta(), roots: h.queueRoots,
-      plans: h.planIds.minted(), ids: h.ids.minted(), lifecycleIds: h.lifecycleIds.minted() }); },
-  };
+  return { launch, binding };
 }

@@ -204,9 +204,6 @@
     "tests/backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 1,
     "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1,
-    "tests/support/fixtures/preflight/corpus.ts": 1,
-    "tests/support/fixtures/storage/historical-flat-profile-fixture.ts": 1,
-    "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 3,
     "tests/support/helpers/backend/retained-delegated-preview-evidence.ts": 1,
     "tests/support/helpers/backend/storage-restore-world.ts": 1,
     "tests/support/helpers/backend/write-sequencer-world.ts": 1,
@@ -218,9 +215,7 @@
     "tests/support/helpers/dashboard/smoke/state-rules.ts": 7,
     "tests/support/helpers/dashboard/smoke/stories/sign-in-stories.tsx": 1,
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 1,
-    "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
-    "tests/support/processes/browser-root-retention.ts": 1,
-    "tests/support/processes/credential-source-retention-worker.ts": 1
+    "tests/support/helpers/storage/ready-bound-upgrade.ts": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 1,
@@ -320,11 +315,7 @@
     "tests/backend/storage/sqlite/readonly-authority-snapshot.snapshot-behaviour.integration.test.ts": 1,
     "tests/backend/storage/sqlite/run-summaries.integration.test.ts": 2,
     "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 3,
-    "tests/support/fixtures/preflight/corpus.ts": 5,
-    "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 3,
-    "tests/support/helpers/dashboard/smoke/state-rules.ts": 9,
-    "tests/support/private-temp.integration.test.ts": 3,
-    "tests/support/processes/browser-root-retention.ts": 3
+    "tests/support/helpers/dashboard/smoke/state-rules.ts": 9
   },
   "eslint/max-lines-per-function": {
     "src/backend/storage/admission/copy-verifier.ts": 1,
@@ -432,17 +423,6 @@
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 3,
     "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 1,
     "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 2,
-    "tests/support/fixtures/person-lookup-log-snapshots.ts": 1,
-    "tests/support/fixtures/preflight/corpus.ts": 1,
-    "tests/support/fixtures/run-launch-fixtures.ts": 1,
-    "tests/support/fixtures/run-operations.ts": 1,
-    "tests/support/fixtures/start-step-omission-fixtures.ts": 1,
-    "tests/support/fixtures/storage/check-closure-store.ts": 1,
-    "tests/support/fixtures/storage/historical-flat-profile-fixture.ts": 1,
-    "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 3,
-    "tests/support/fixtures/storage/retained-historical-data.ts": 1,
-    "tests/support/fixtures/workflow-definition-fixtures.ts": 1,
-    "tests/support/fixtures/write-sequencer-fixtures.ts": 2,
     "tests/support/helpers/backend/retained-delegated-preview-evidence.ts": 1,
     "tests/support/helpers/backend/retired-separations-run.ts": 1,
     "tests/support/helpers/backend/run-detail-world.ts": 1,
@@ -474,9 +454,7 @@
     "tests/support/helpers/separation-task-fixtures.ts": 1,
     "tests/support/helpers/separations-composition-fixtures.ts": 1,
     "tests/support/helpers/storage/backup-fixtures.ts": 1,
-    "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
-    "tests/support/processes/browser-root-retention.ts": 2,
-    "tests/support/processes/credential-source-retention-worker.ts": 2
+    "tests/support/helpers/storage/ready-bound-upgrade.ts": 1
   },
   "eslint/max-nested-callbacks": {
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3,
@@ -553,18 +531,12 @@
     "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 1,
     "tests/backend/storage/sqlite/worker-custody-migration.test.ts": 1,
-    "tests/support/fixtures/person-lookup-log-snapshots.ts": 1,
-    "tests/support/fixtures/run-launch-fixtures.ts": 1,
-    "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts": 1,
-    "tests/support/fixtures/storage/retained-workbook-merge.ts": 1,
-    "tests/support/fixtures/write-sequencer-fixtures.ts": 1,
     "tests/support/helpers/backend/run-claim-fixtures.ts": 1,
     "tests/support/helpers/browser/fake-onbase-page.ts": 1,
     "tests/support/helpers/browser/session-factory-fixtures.ts": 1,
     "tests/support/helpers/dashboard/smoke/stories/shell-stories.tsx": 2,
     "tests/support/helpers/phase1f-executor-harness.ts": 1,
-    "tests/support/helpers/separations-composition-fixtures.ts": 1,
-    "tests/support/processes/credential-source-retention-worker.ts": 1
+    "tests/support/helpers/separations-composition-fixtures.ts": 1
   },
   "import/max-dependencies": {
     "src/backend/storage/admission/installation.ts": 1,

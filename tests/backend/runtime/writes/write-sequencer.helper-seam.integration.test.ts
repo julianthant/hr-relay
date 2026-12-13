@@ -363,7 +363,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
   } else {
     const registry = buildProtectedDocumentWriteFixtureRegistry(world);
     const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
-      duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
+      { duoCeremony: duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)) });
     const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
       sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
       scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });

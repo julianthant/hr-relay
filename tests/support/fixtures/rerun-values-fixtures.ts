@@ -130,7 +130,7 @@ type RerunFixtureScope = {
 };
 
 function launchWithProfile(profiles: RerunFixtureScope["profiles"], ...args: Parameters<typeof createLaunchHarness>) {
-  return createLaunchHarness(args[0], args[1], args[2], profiles.create);
+  return createLaunchHarness(args[0], args[1], args[2], { profileFixture: profiles.create });
 }
 
 async function startHarness({ profiles, disposers }: RerunFixtureScope, writes = false, attribution = false, dependency = false) {

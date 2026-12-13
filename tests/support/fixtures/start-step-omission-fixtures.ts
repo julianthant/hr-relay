@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 import { flow } from "../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
@@ -10,13 +9,12 @@ import { FixtureReadReceipt } from "./descriptor-fixtures.js";
 import { HASH_A } from "./phase1c-contract-fixtures.js";
 
 const OmissionInput = z.strictObject({ eid: EidSchema });
-export const OmissionCanonicalInput = defineCanonicalInput(
+const OmissionCanonicalInput = defineCanonicalInput(
   OmissionInput,
   z.strictObject({ eid: EidSchema }),
   [{ eid: "10873698" }],
 );
 
-/** Two kinds on purpose: `us-date` refuses a shape `text` would accept. */
 export const READING_FORM: StepOmissionForm = {
   fields: [
     { key: "eid", label: "Employee id", kind: "eid" },
@@ -66,27 +64,7 @@ function omissionDescriptor(
         : { key: "folding", label: "Folding", nodes: ["fold"], manual: folding },
       { key: "auditing", label: "Auditing", nodes: ["audit"], manual: BARE_AUDITING },
     ],
-    flow: flow(OmissionInput)
-      .step("read", FixtureReadReceipt, {
-        dependsOn: [],
-        replay: "checkpoint",
-        bind: ({ input }) => ({ eid: input.eid }),
-      })
-      .step("fold", FixtureReadReceipt, {
-        dependsOn: ["read"],
-        replay: "checkpoint",
-        bind: ({ outputs }) => ({ eid: outputs.read.eid }),
-      })
-      .step("audit", FixtureReadReceipt, {
-        dependsOn: [],
-        replay: "checkpoint",
-        bind: ({ input }) => ({ eid: input.eid }),
-      })
-      .build({
-        schema: z.strictObject({ eid: EidSchema }),
-        dependsOn: ["fold"],
-        derive: ({ outputs }) => ({ eid: outputs.fold.eid }),
-      }),
+    flow: omissionFlow(),
   });
 }
 
@@ -102,3 +80,27 @@ export const omissionAssertingDescriptor = omissionDescriptor(
   "oaf",
   ASSERTING_READING,
 );
+
+function omissionFlow() {
+  return flow(OmissionInput)
+    .step("read", FixtureReadReceipt, {
+      dependsOn: [],
+      replay: "checkpoint",
+      bind: ({ input }) => ({ eid: input.eid }),
+    })
+    .step("fold", FixtureReadReceipt, {
+      dependsOn: ["read"],
+      replay: "checkpoint",
+      bind: ({ outputs }) => ({ eid: outputs.read.eid }),
+    })
+    .step("audit", FixtureReadReceipt, {
+      dependsOn: [],
+      replay: "checkpoint",
+      bind: ({ input }) => ({ eid: input.eid }),
+    })
+    .build({
+      schema: z.strictObject({ eid: EidSchema }),
+      dependsOn: ["fold"],
+      derive: ({ outputs }) => ({ eid: outputs.fold.eid }),
+    });
+}

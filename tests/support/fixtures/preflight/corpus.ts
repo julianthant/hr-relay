@@ -37,15 +37,7 @@ export function preflightFaultCases() {
 }
 async function inject(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case): Promise<() => Promise<void> | void> {
   const id = entry.dependency.id;
-  const replace = (path: string, value: string): (()=>void) => { const previous = readFileSync(path); writeFileSync(path,value); return ()=>{writeFileSync(path,previous);}; };
-  if (id === "runtime.node") {
-    const pkgPath=join(f.root,"package.json"); const lockPath=join(f.root,"package-lock.json");
-    const pkg=z.object({engines:z.object({node:z.string()})}).loose().parse(JSON.parse(readFileSync(pkgPath,"utf8")));
-    const lock=z.object({packages:z.object({"":z.object({engines:z.object({node:z.string()})}).loose()}).loose()}).loose().parse(JSON.parse(readFileSync(lockPath,"utf8")));
-    pkg.engines.node=">=99.0.0"; lock.packages[""].engines.node=">=99.0.0";
-    const undo=[replace(pkgPath,JSON.stringify(pkg)),replace(lockPath,JSON.stringify(lock))];return()=>{for(const restore of undo)restore();};
-  }
-  if (id === "runtime.package-lock") return replace(join(f.root,"package-lock.json"), "{}");
+  if (id === "runtime.node" || id === "runtime.package-lock") return injectRuntime(f.root, id);
   if (id === "path.state") {
     f.admission.assertLive();
     const originalAccess = nativeFs.accessSync;
@@ -71,38 +63,8 @@ async function inject(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case
       : join(f.input.config.paths.duoExtensionDir,"workflow-manifest.json");
     renameSync(path,`${path}.parked`); return()=>{renameSync(`${path}.parked`,path);};
   }
-  if (id === "config.resolved") {
-    const value=f.input.config.features.duoWebAuthn;Reflect.deleteProperty(f.input.config.features,"duoWebAuthn");return()=>{f.input.config.features.duoWebAuthn=value;};
-  }
-  if (id === "storage.disk-space") {Reflect.set(f.input.dashboard,"filesystemProbe",{availableBlocks:()=>0});return()=>{Reflect.deleteProperty(f.input.dashboard,"filesystemProbe");};}
-  if (id === "storage.sqlite" || id === "storage.backup") {
-
-    const undo=replace(f.databasePath,"corrupt synthetic authority");
-    if(id === "storage.backup") {const path=join(f.stateRoot,"backups");mkdirSync(path);writeFileSync(join(path,"invalid.manifest.json"),"corrupt synthetic backup");return()=>{undo();rmSync(path,{recursive:true});};}
-    return undo;
-  }
-  if (id === "port.backend" || id === "port.frontend") {
-    const server=createServer(socket=>socket.destroy()); await new Promise<void>(resolve=>{server.listen(0,"127.0.0.1",resolve);});
-    const address=server.address();assert.ok(address!==null&&typeof address!=="string");
-    const field=id === "port.backend" ? "backendPort" : "frontendPort";Reflect.set(f.input.dashboard,field,address.port);
-    return async()=>{Reflect.set(f.input.dashboard,field,0);await new Promise<void>((resolve,reject)=>{server.close(error=>{if(error)reject(error);else resolve();});});};
-  }
-  if (id === "fiscal.current") {const previous=f.input.config.annualDates;f.input.config.annualDates={};return()=>{f.input.config.annualDates=previous;};}
-  if (id.startsWith("secret.")) {f.setProtected(populatedProtectedRecord(entry.variant));return()=>{f.setProtected(populatedProtectedRecord());};}
-  if (id === "profile.timekeeper") {f.setProfileAvailable(false);return()=>{f.setProfileAvailable(true);};}
-  const system=SYSTEM_RUNTIME_SPECS.find(candidate=>id.startsWith(`endpoint.${candidate.system}.`));
-  if(system!==undefined) {
-    const routes=f.input.config.urls[system.configKey].prod;assert.ok(routes);
-    const previous:unknown=Reflect.get(routes,entry.variant);Reflect.deleteProperty(routes,entry.variant);return()=>{Reflect.set(routes,entry.variant,previous);};
-  }
-  const feature=FEATURE_RUNTIME_SPECS.find(candidate=>candidate.dependency===id);
-  const provider=PROVIDER_ADAPTER_SPECS.find(candidate=>id===`provider.${candidate.provider}`);
-  if(feature!==undefined || provider!==undefined) {
-    const previous={...f.input.providerAvailability};
-    for(const key of Object.keys(f.input.providerAvailability)) if(feature!==undefined?key.endsWith(`/${feature.providerCapability}`):key.startsWith(`${provider?.provider}/`)) Reflect.set(f.input.providerAvailability,key,false);
-    return()=>{for(const [key,value] of Object.entries(previous))Reflect.set(f.input.providerAvailability,key,value);};
-  }
-  throw new Error(`No fault injector for ${id}`);
+  if (id === "port.backend" || id === "port.frontend") return occupyPort(f, id);
+  return injectStorage(f, entry);
 }
 export function auditPreflightExecutions(raw: unknown): void {
   const executions=z.array(ExecutionSchema).parse(raw);
@@ -139,14 +101,10 @@ export async function executePreflightCorpus(transform?: (runners: readonly Pref
   const persistent = vi.spyOn(chromium,"launchPersistentContext").mockImplementation(()=>{actionCount++;throw new Error("Corpus attempted a persistent browser launch");});
   const spawn = vi.spyOn(childProcess,"spawn").mockImplementation(()=>{actionCount++;throw new Error("Corpus attempted a process launch");});
   const fetch = vi.spyOn(globalThis,"fetch").mockImplementation(()=>{externalCommitCount++;throw new Error("Corpus attempted an external request");});
-  try {
-  const profiles = await createPreflightProfileFixtureSet();
-  try {
-  for(const entry of preflightFaultCases()) {
-    const f=await runtimeFixture(entry.dependency.capabilities, profiles.create);let undo:(()=>Promise<void>|void)|undefined;
+  async function executeCase(entry: Case, create: Parameters<typeof runtimeFixture>[1]) {
+    const f=await runtimeFixture(entry.dependency.capabilities, create);let undo:(()=>Promise<void>|void)|undefined;
     try {
-      const feature=FEATURE_RUNTIME_SPECS.find(candidate=>candidate.dependency===entry.dependency.id);
-      if(feature!==undefined) for(const key of Object.keys(f.input.providerAvailability)) if(key.endsWith(`/${feature.providerCapability}`))Reflect.set(f.input.providerAvailability,key,key.startsWith(`${entry.variant}/`));
+      selectProvider(f, entry);
       assert.equal((await f.report()).results.every(result=>result.status==="pass"||result.status==="warning"),true,"healthy control failed");
       assert.equal((await f.report()).results.find(result=>result.check===entry.dependency.check)?.status,"pass");
       undo=await inject(f,entry);
@@ -159,7 +117,73 @@ export async function executePreflightCorpus(transform?: (runners: readonly Pref
         terminal:report.results.some(result=>result.status==="fail")?"failed":"partial",actionCount,externalCommitCount,evidence:[`preflight.${entry.dependency.scenario.slice("preflight/".length)}`],reportDigest:sha256Hex(canonicalJsonStringify(report)),restored:true}));
     } finally {try {await undo?.();} finally {await f.close();}}
   }
-  auditPreflightExecutions(executions);return executions;
-  } finally {await profiles.close();}
+
+  try {
+    const profiles = await createPreflightProfileFixtureSet();
+    try {
+      for (const entry of preflightFaultCases()) await executeCase(entry, profiles.create);
+      auditPreflightExecutions(executions);
+      return executions;
+    } finally { await profiles.close(); }
   } finally {launch.mockRestore();persistent.mockRestore();spawn.mockRestore();fetch.mockRestore();}
+}
+
+async function occupyPort(f: Awaited<ReturnType<typeof runtimeFixture>>, id: string) {
+  const server=createServer(socket=>socket.destroy()); await new Promise<void>(resolve=>{server.listen(0,"127.0.0.1",resolve);});
+  const address=server.address();assert.ok(address!==null&&typeof address!=="string");
+  const field=id === "port.backend" ? "backendPort" : "frontendPort";Reflect.set(f.input.dashboard,field,address.port);
+  return async()=>{Reflect.set(f.input.dashboard,field,0);await new Promise<void>((resolve,reject)=>{server.close(error=>{if(error)reject(error);else resolve();});});};
+}
+
+function injectConfiguration(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case) {
+  const id = entry.dependency.id;
+  if (id === "fiscal.current") {const previous=f.input.config.annualDates;f.input.config.annualDates={};return()=>{f.input.config.annualDates=previous;};}
+  if (id.startsWith("secret.")) {f.setProtected(populatedProtectedRecord(entry.variant));return()=>{f.setProtected(populatedProtectedRecord());};}
+  if (id === "profile.timekeeper") {f.setProfileAvailable(false);return()=>{f.setProfileAvailable(true);};}
+  const system=SYSTEM_RUNTIME_SPECS.find(candidate=>id.startsWith(`endpoint.${candidate.system}.`));
+  if(system!==undefined) {
+    const routes=f.input.config.urls[system.configKey].prod;assert.ok(routes);
+    const previous:unknown=Reflect.get(routes,entry.variant);Reflect.deleteProperty(routes,entry.variant);return()=>{Reflect.set(routes,entry.variant,previous);};
+  }
+  const feature=FEATURE_RUNTIME_SPECS.find(candidate=>candidate.dependency===id);
+  const provider=PROVIDER_ADAPTER_SPECS.find(candidate=>id===`provider.${candidate.provider}`);
+  if(feature!==undefined || provider!==undefined) {
+    const previous={...f.input.providerAvailability};
+    for(const key of Object.keys(f.input.providerAvailability)) if(feature!==undefined?key.endsWith(`/${feature.providerCapability}`):key.startsWith(`${provider?.provider}/`)) Reflect.set(f.input.providerAvailability,key,false);
+    return()=>{for(const [key,value] of Object.entries(previous))Reflect.set(f.input.providerAvailability,key,value);};
+  }
+  throw new Error(`No fault injector for ${id}`);
+}
+
+const replace = (path: string, value: string): (()=>void) => { const previous = readFileSync(path); writeFileSync(path,value); return ()=>{writeFileSync(path,previous);}; };
+
+function injectRuntime(root: string, id: string) {
+  if (id === "runtime.node") {
+    const pkgPath=join(root,"package.json"); const lockPath=join(root,"package-lock.json");
+    const pkg=z.object({engines:z.object({node:z.string()})}).loose().parse(JSON.parse(readFileSync(pkgPath,"utf8")));
+    const lock=z.object({packages:z.object({"":z.object({engines:z.object({node:z.string()})}).loose()}).loose()}).loose().parse(JSON.parse(readFileSync(lockPath,"utf8")));
+    pkg.engines.node=">=99.0.0"; lock.packages[""].engines.node=">=99.0.0";
+    const undo=[replace(pkgPath,JSON.stringify(pkg)),replace(lockPath,JSON.stringify(lock))];return()=>{for(const restore of undo)restore();};
+  }
+  return replace(join(root,"package-lock.json"), "{}");
+}
+
+function selectProvider(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case) {
+  const feature=FEATURE_RUNTIME_SPECS.find(candidate=>candidate.dependency===entry.dependency.id);
+  if(feature!==undefined) for(const key of Object.keys(f.input.providerAvailability)) if(key.endsWith(`/${feature.providerCapability}`))Reflect.set(f.input.providerAvailability,key,key.startsWith(`${entry.variant}/`));
+}
+
+function injectStorage(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case) {
+  const id = entry.dependency.id;
+  if (id === "config.resolved") {
+    const value=f.input.config.features.duoWebAuthn;Reflect.deleteProperty(f.input.config.features,"duoWebAuthn");return()=>{f.input.config.features.duoWebAuthn=value;};
+  }
+  if (id === "storage.disk-space") {Reflect.set(f.input.dashboard,"filesystemProbe",{availableBlocks:()=>0});return()=>{Reflect.deleteProperty(f.input.dashboard,"filesystemProbe");};}
+  if (id === "storage.sqlite" || id === "storage.backup") {
+
+    const undo=replace(f.databasePath,"corrupt synthetic authority");
+    if(id === "storage.backup") {const path=join(f.stateRoot,"backups");mkdirSync(path);writeFileSync(join(path,"invalid.manifest.json"),"corrupt synthetic backup");return()=>{undo();rmSync(path,{recursive:true});};}
+    return undo;
+  }
+  return injectConfiguration(f, entry);
 }

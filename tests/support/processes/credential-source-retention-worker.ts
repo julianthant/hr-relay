@@ -38,14 +38,13 @@ if (scenario.startsWith("logout-")) {
 const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => { process.exit(91); });
 const clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
 function frameRevision(path: string): number {
-  const value: unknown = JSON.parse(fs.readFileSync(path, "utf8"));
-  return z.object({ revision: z.number().int().nonnegative() }).parse(value).revision;
+  return z.object({ revision: z.number().int().nonnegative() }).parse(JSON.parse(fs.readFileSync(path, "utf8"))).revision;
 }
 function caught(work: () => unknown): unknown {
   try { work(); } catch (error) { return error; }
   assert.fail("expected retained source failure");
 }
-async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, owner: { assertHeld(): void; close?: () => Promise<void>; assertRuntimeAvailable(): void }, failure: unknown, source: unknown, stateRoot: string) {
+async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, owner: { assertHeld(): void; close?: () => Promise<void>; assertRuntimeAvailable(): void }, { failure, source, stateRoot }: { failure: unknown; source: unknown; stateRoot: string }) {
   assert.equal(hasUnprovedSourceClosure(failure), true);
   for (let attempt = 0; attempt < 2; attempt++) {
     assert.equal(hasUnprovedSourceClosure(caught(() => admission.release())), true);
@@ -74,56 +73,60 @@ async function runCurrent() {
     store.apply(input);
     assert.fail("publication crash boundary did not terminate the child");
   }
-  if (scenario === "readonly-native-close") {
-    const { DatabaseSync } = await import("node:sqlite");
-    const { withAuthorityDatabaseReadOnly } = await import("../../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-    const stateRoot = admission.stateRoot, path = join(stateRoot, "state.db"), before = fs.readFileSync(path);
-    const primary = new Error("read-callback-refused"), cleanup = new Error("native-copy-close-refused");
-    const close = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).close.value;
-    assert.ok(close);
-    const owner: { database?: InstanceType<typeof DatabaseSync> } = {};
-    let directory: string | undefined, closes = 0, failure: unknown;
-    DatabaseSync.prototype.close = function (this: InstanceType<typeof DatabaseSync>) {
-      const location = this.location(); assert.ok(location); assert.equal(location.endsWith(`${sep}authority.sqlite`), true);
-      directory = dirname(location); owner.database = this; closes++; throw cleanup;
-    };
-    syncBuiltinESMExports();
-    try { withAuthorityDatabaseReadOnly(admission, path, () => { throw primary; }); }
-    catch (error) { failure = error; }
-    finally { DatabaseSync.prototype.close = close; syncBuiltinESMExports(); }
-    assert.ok(failure instanceof AuthoritySourceClosureUnprovedError);
-    assert.deepEqual(failure.errors, [primary, cleanup]); assert.equal(failure.cause, primary);
-    const database = owner.database;
-    assert.equal(closes, 1); assert.ok(database); assert.ok(directory);
-    assert.equal(database.prepare("SELECT 1 AS live").get()?.live, 1);
-    assert.equal(fs.lstatSync(directory).isDirectory(), true); assert.deepEqual(fs.readFileSync(path), before);
-    await assertRetained(admission, machine, lifetime, failure, cleanup, stateRoot);
-    assert.equal(database.prepare("SELECT 1 AS live").get()?.live, 1);
-    assert.equal(fs.existsSync(directory), true); assert.deepEqual(fs.readFileSync(path), before);
-    process.send?.({ ownedSnapshot: directory }); return;
+  if (scenario === "readonly-native-close") return runReadonlyClose(admission, machine);
+  if (scenario === "protected-source" || scenario === "chatgpt-source") return runCredentialSource(admission, machine, path);
+  return runNativeClose(admission, machine, owner, path);
+}
+async function runReadonlyClose(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { withAuthorityDatabaseReadOnly } = await import("../../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
+  const stateRoot = admission.stateRoot, path = join(stateRoot, "state.db"), before = fs.readFileSync(path);
+  const primary = new Error("read-callback-refused"), cleanup = new Error("native-copy-close-refused");
+  const close = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).close.value;
+  assert.ok(close);
+  const owner: { database?: InstanceType<typeof DatabaseSync> } = {};
+  let directory: string | undefined, closes = 0, failure: unknown;
+  DatabaseSync.prototype.close = function (this: InstanceType<typeof DatabaseSync>) {
+    const location = this.location(); assert.ok(location); assert.equal(location.endsWith(`${sep}authority.sqlite`), true);
+    directory = dirname(location); owner.database = this; closes++; throw cleanup;
+  };
+  syncBuiltinESMExports();
+  try { withAuthorityDatabaseReadOnly(admission, path, () => { throw primary; }); }
+  catch (error) { failure = error; }
+  finally { DatabaseSync.prototype.close = close; syncBuiltinESMExports(); }
+  assert.ok(failure instanceof AuthoritySourceClosureUnprovedError);
+  assert.deepEqual(failure.errors, [primary, cleanup]); assert.equal(failure.cause, primary);
+  const database = owner.database;
+  assert.equal(closes, 1); assert.ok(database); assert.ok(directory);
+  assert.equal(database.prepare("SELECT 1 AS live").get()?.live, 1);
+  assert.equal(fs.lstatSync(directory).isDirectory(), true); assert.deepEqual(fs.readFileSync(path), before);
+  await assertRetained(admission, machine, lifetime, { failure, source: cleanup, stateRoot });
+  assert.equal(database.prepare("SELECT 1 AS live").get()?.live, 1);
+  assert.equal(fs.existsSync(directory), true); assert.deepEqual(fs.readFileSync(path), before);
+  process.send?.({ ownedSnapshot: directory });
+}
+async function runCredentialSource(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, path: string) {
+  const source = retainAuthoritySourceClosure([new Error("synthetic private source closure")], {});
+  if (scenario === "protected-source") {
+    const store = createCredentialStore({ admission, stateRoot: admission.stateRoot, hooks: { afterRename() { throw source; } } });
+    const before = store.read();
+    const input = ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), commandFingerprint: "a".repeat(64),
+      expectedRevision: before.revision, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: clock.now().toISOString(), entries: {} });
+    const error = caught(() => store.apply(input)); assert.ok(error instanceof CredentialStoreCommitUncertainError); assert.ok(contains(error, source));
+    assert.equal(frameRevision(path), before.revision + 1);
+    await assertRetained(admission, machine, lifetime, { failure: error, source, stateRoot: admission.stateRoot });
+  } else {
+    const repository = createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot, afterRename() { throw source; } });
+    let error: unknown;
+    try { await repository.withLock(async tx => tx.replace({ schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null }, null)); }
+    catch (failure) { error = failure; }
+    assert.ok(error instanceof ChatGptCredentialError); assert.equal(error.code, "CHATGPT_CREDENTIAL_UNCERTAIN");
+    assert.equal(error.message.includes("synthetic private"), false); assert.ok(contains(error, source));
+    assert.equal(frameRevision(join(admission.stateRoot, "credentials", "chatgpt-account.json")), 1);
+    await assertRetained(admission, machine, lifetime, { failure: error, source, stateRoot: admission.stateRoot });
   }
-  if (scenario === "protected-source" || scenario === "chatgpt-source") {
-    const source = retainAuthoritySourceClosure([new Error("synthetic private source closure")], {});
-    if (scenario === "protected-source") {
-      const store = createCredentialStore({ admission, stateRoot: admission.stateRoot, hooks: { afterRename() { throw source; } } });
-      const before = store.read();
-      const input = ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), commandFingerprint: "a".repeat(64),
-        expectedRevision: before.revision, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: clock.now().toISOString(), entries: {} });
-      const error = caught(() => store.apply(input)); assert.ok(error instanceof CredentialStoreCommitUncertainError); assert.ok(contains(error, source));
-      assert.equal(frameRevision(path), before.revision + 1);
-      await assertRetained(admission, machine, lifetime, error, source, admission.stateRoot);
-    } else {
-      const repository = createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot, afterRename() { throw source; } });
-      let error: unknown;
-      try { await repository.withLock(async tx => tx.replace({ schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null }, null)); }
-      catch (failure) { error = failure; }
-      assert.ok(error instanceof ChatGptCredentialError); assert.equal(error.code, "CHATGPT_CREDENTIAL_UNCERTAIN");
-      assert.equal(error.message.includes("synthetic private"), false); assert.ok(contains(error, source));
-      assert.equal(frameRevision(join(admission.stateRoot, "credentials", "chatgpt-account.json")), 1);
-      await assertRetained(admission, machine, lifetime, error, source, admission.stateRoot);
-    }
-    return;
-  }
+}
+async function runNativeClose(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, owner: ReturnType<typeof createCanonicalCredentials>, path: string) {
   const targetPath = scenario === "writer-close" ? join(machine.stateRoot, "machine", "credential-keys", `.${profileId}.writer.lock`)
     : scenario === "account-projection" ? join(admission.stateRoot, "credentials", "chatgpt-account.json")
       : join(machine.stateRoot, "machine", "duo-credentials", `${profileId}.json`);
@@ -161,7 +164,7 @@ async function runCurrent() {
   const target = fs.lstatSync(targetPath); assert.equal(stat(descriptor).ino, target.ino); assert.equal(stat(descriptor).dev, target.dev);
   if (scenario === "writer-close") { assert.equal(target.nlink, 1); assert.notDeepEqual(fs.readFileSync(path), before); }
   else assert.deepEqual(fs.readFileSync(targetPath), before);
-  await assertRetained(admission, machine, lifetime, failure, source, admission.stateRoot);
+  await assertRetained(admission, machine, lifetime, { failure, source, stateRoot: admission.stateRoot });
   assert.equal(stat(descriptor).ino, target.ino);
 }
 async function runWorkerNativeOpening() {
@@ -171,7 +174,6 @@ async function runWorkerNativeOpening() {
   const { composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/profile-runtime.js");
   const { RuntimeCustodyUncertainError } = await import("../../../src/backend/storage/maintenance/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../src/backend/storage/sqlite/authority-database.js");
-  const { AuthoritySourceClosureUnprovedError } = await import("../../../src/backend/storage/source-closure.js");
   const { rebuildRuntimeIsolation } = await import("../../../src/backend/app/config/runtime-isolation.js");
   const root = join(workspace, `.worker-native-open-${z.uuid().parse(crashNonce)}`);
   const f = await createBoundProfileFixture({ workspace: root });
@@ -200,6 +202,18 @@ async function runWorkerNativeOpening() {
       sessionFactory: { probeProfile: async () => undefined, open: async () => { browsers++; throw new Error("unrequested browser effect"); } } }); }
     catch (error) { failure = error; }
   } finally { AuthorityDatabase.open = open; DatabaseSync.prototype.close = nativeClose; fs.openSync = fileOpen; syncBuiltinESMExports(); }
+  assertOpeningFailure(failure, source, RuntimeCustodyUncertainError);
+  const native = owner.native;
+  assert.equal(credentialReads, 0); assert.equal(browsers, 0); assert.ok(native); assert.ok(issued);
+  assert.equal(native.prepare("SELECT 1 AS value").get()?.value, 1);
+  assert.deepEqual(fs.readFileSync(f.path), before);
+  assert.deepEqual(native.prepare("SELECT * FROM worker_slots").all(), []);
+  issued.assertLive();
+  await assertRetained(issued, f.machine, f.lifetime, { failure, source, stateRoot: f.stateRoot });
+  assert.equal(native.prepare("SELECT 1 AS value").get()?.value, 1);
+}
+function assertOpeningFailure(failure: unknown, source: Error,
+  RuntimeCustodyUncertainError: typeof import("../../../src/backend/storage/maintenance/startup-person-stores.js").RuntimeCustodyUncertainError) {
   assert.ok(failure instanceof RuntimeCustodyUncertainError); assert.equal(failure.errors.length, 1);
   const closure: unknown = failure.errors[0];
   assert.ok(closure instanceof AuthoritySourceClosureUnprovedError); assert.equal(failure.cause, closure);
@@ -207,16 +221,7 @@ async function runWorkerNativeOpening() {
   assert.equal(causes.length, 2); assert.ok(causes[0] instanceof Error);
   assert.match(causes[0].message, /authority-native-schema-shape-mismatch/u);
   assert.equal(closure.cause, causes[0]); assert.equal(causes[1], source);
-  const native = owner.native;
-  assert.equal(credentialReads, 0); assert.equal(browsers, 0); assert.ok(native); assert.ok(issued);
-  assert.equal(native.prepare("SELECT 1 AS value").get()?.value, 1);
-  assert.deepEqual(fs.readFileSync(f.path), before);
-  assert.deepEqual(native.prepare("SELECT * FROM worker_slots").all(), []);
-  issued.assertLive();
-  await assertRetained(issued, f.machine, f.lifetime, failure, source, f.stateRoot);
-  assert.equal(native.prepare("SELECT 1 AS value").get()?.value, 1);
 }
-
 async function runStoppedHead() {
   const { createBoundProfileFixture } = await import("../helpers/admission-fixture.js");
   const ownedWorkspace = join(workspace, "retention-stopped-head"); fs.mkdirSync(ownedWorkspace, { mode: 0o700 });
@@ -232,7 +237,7 @@ async function runStoppedHead() {
   assert.ok(descriptor !== undefined); assert.equal(stat(descriptor).ino, target.ino);
   assert.throws(() => operation.assertHeld(), error => contains(error, source)); assert.throws(() => f.machine.machine.beginOfflineMaintenance());
   assert.deepEqual(fs.readFileSync(path), before);
-  await assertRetained(stopped, f.machine, f.lifetime, failure, source, f.stateRoot);
+  await assertRetained(stopped, f.machine, f.lifetime, { failure, source, stateRoot: f.stateRoot });
   assert.equal(stat(descriptor).dev, target.dev); assert.equal(stat(descriptor).ino, target.ino);
 }
 async function runStoppedSnapshot() {

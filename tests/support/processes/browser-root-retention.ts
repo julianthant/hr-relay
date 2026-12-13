@@ -33,137 +33,18 @@ function contains(error: unknown, expected: unknown): boolean {
 
 export async function runBrowserRootRetentionCase(input: Readonly<{ scenario: string; workspace: string; nonce: string }>): Promise<void> {
   if (input.scenario === "browser-root-unknown-seed" || input.scenario === "browser-root-unknown-resume") return runUnknownHandoff(input);
-  const workspace = join(input.workspace, `.${input.scenario}-${input.nonce}`);
-  assert.equal(fs.realpathSync(workspace), workspace);
-  const f = await createBoundProfileFixture({ workspace });
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-retention" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
-  const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
-  const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
-  const owner: BrowserRootLaunchInput = { profileId: f.admission.profileBinding.profileId, profileRoot, profileDirectory,
-    credentialFingerprint: "a".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
-  const registryPath = join(f.machine.stateRoot, "machine", "browser-roots.json");
-  const document = () => BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(registryPath, "utf8")));
-  const held = { f, database, roots }; retainedOwners.add(held);
-  const scheduler = { schedule(deadline: number, expire: () => void) {
-    const timer = setTimeout(expire, Math.max(0, deadline - systemClock.monotonicMs()));
-    return { cancel: () => clearTimeout(timer) };
-  } };
-  const fixtures = createBrowserSessionFactoryFixtures(manualClock(new Date()), randomUUID(), scheduler);
-  const options = (launcher = fixtures.fakeLauncher().launcher): BrowserProfileProbeOptions => createNativeBrowserProbe({ clock: systemClock,
-    scheduler, closeProofMs: 100, launchTimeoutMs: 5000, signal: new AbortController().signal, launcher });
-  let launches = 0;
-  if (input.scenario === "browser-root-native-success") {
-    const launcher = { launch: async (launch: Parameters<typeof DEFAULT_BROWSER_LAUNCHER.launch>[0]) => {
-      assert.equal(launch.nativeOnly, true); assert.equal(launch.profileDirectory, profileDirectory);
-      assert.equal(launch.timeoutMs, scaledMs(5000));
-      const row = document().roots[0]; assert.ok(row);
-      if (launches++ === 0) assert.equal(row.launch.state, "launching");
-      else assert.equal(row.native?.phase, "probing");
-      const started = performance.now();
-      try { return await DEFAULT_BROWSER_LAUNCHER.launch(launch); }
-      catch (error) {
-        if (error instanceof Error) Object.defineProperty(error, "relayNativeProbeTiming", { value: {
-          attempt: launches, elapsedMs: Math.round(performance.now() - started),
-          spawnObserved: error.message.includes("<launched> pid="),
-          exitObserved: error.message.includes("<process did exit:"),
-        } });
-        throw error;
-      }
-    } };
-    const realOptions = createNativeBrowserProbe({ clock: systemClock, scheduler, closeProofMs: scaledMs(5000), launchTimeoutMs: scaledMs(5000), signal: new AbortController().signal, launcher });
-    await roots.probe(owner, realOptions);
-    await roots.withUnused(profileDirectory, realOptions, async ({ remove }) => { remove(); }, owner);
-    assert.equal(launches, 2); assert.equal(document().roots.length, 0); assert.equal(fs.existsSync(profileDirectory), false);
-    database.close(); await f.closeController(); retainedOwners.delete(held); return;
-  }
-  const fault = new Error(`synthetic exact ${input.scenario} refusal`);
+  const context = await openBrowserRoot(input);
+  if (input.scenario === "browser-root-native-success") return runNativeSuccess(context);
+  const { f, roots, owner, registryPath } = context;
   let registryBefore = fs.readFileSync(registryPath);
-  let late: ReturnType<typeof roots.beginLaunch> | undefined;
-  let failure: unknown, descriptor: number | undefined, stagePath: string | undefined, stageIdentity: fs.Stats | undefined, stageBytes: Buffer | undefined;
-  let boundaryHits = 0;
-  let contextClosed: boolean;
-  let busyLaunchFailure: Error | undefined;
+  const fault = new Error(`synthetic exact ${input.scenario} refusal`);
   const credentialPath = join(f.stateRoot, "credentials", "protected.json"), credentials = fs.readFileSync(credentialPath);
   const originalClose = fs.closeSync, originalRename = fs.renameSync, originalRemove = fs.rmSync;
-  if (input.scenario === "browser-root-stage-close") {
-    late = roots.beginLaunch(owner); late.opened(); registryBefore = fs.readFileSync(registryPath);
-    const second = { ...owner, profileDirectory: join(profileRoot, "w1", "ucpath") };
-    fs.closeSync = fd => {
-      const info = fs.fstatSync(fd);
-      for (const name of fs.readdirSync(join(f.machine.stateRoot, "machine"))) {
-        if (!name.startsWith(".browser-roots.") || !name.endsWith(".tmp")) continue;
-        const path = join(f.machine.stateRoot, "machine", name), file = fs.lstatSync(path);
-        if (file.dev === info.dev && file.ino === info.ino && descriptor === undefined) {
-          descriptor = fd; stagePath = path; stageIdentity = info; stageBytes = fs.readFileSync(path); boundaryHits++; throw fault;
-        }
-      }
-      originalClose(fd);
-    };
-    syncBuiltinESMExports();
-    try { await roots.probe(second, options({ launch: async () => { launches++; throw new Error("Chrome must not launch after publication refusal"); } })); }
-    catch (error) { failure = error; }
-    assert.equal(launches, 0); assert.deepEqual(fs.readFileSync(registryPath), registryBefore);
-    assert.ok(descriptor !== undefined && stagePath !== undefined && stageIdentity !== undefined && stageBytes !== undefined);
-    assert.deepEqual([fs.fstatSync(descriptor).dev, fs.fstatSync(descriptor).ino], [stageIdentity.dev, stageIdentity.ino]);
-    assert.deepEqual(fs.readFileSync(stagePath), stageBytes);
-  } else {
-    await roots.probe(owner, options());
-    const row = document().roots[0]; assert.ok(row); const source = fs.lstatSync(profileDirectory);
-    const marker = join(profileDirectory, "retained"); fs.writeFileSync(marker, "retained exact profile", { mode: 0o600 });
-    const native = fixtures.fakeLauncher({ emitCloseEvent: input.scenario !== "browser-root-close-unproved" });
-    if (input.scenario === "browser-root-rm-refusal") {
-      fs.rmSync = (path, config) => { if (String(path) === profileDirectory) { boundaryHits++; throw fault; } originalRemove(path, config); };
-    }
-    if (input.scenario === "browser-root-observed-publication") {
-      fs.renameSync = (from, to) => {
-        if (String(to) === registryPath) {
-          const candidate = BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(String(from), "utf8")));
-          if (candidate.roots[0]?.native?.phase === "observed") { stagePath = String(from); stageBytes = fs.readFileSync(stagePath); boundaryHits++; throw fault; }
-        }
-        originalRename(from, to);
-      };
-    }
-    syncBuiltinESMExports();
-    const launcher = { launch: async (launch: Parameters<typeof native.launcher.launch>[0]) => {
-      launches++; const current = document().roots[0]; assert.ok(current?.native);
-      assert.equal(current.native.phase, "probing"); assert.deepEqual(current.launch, row.launch);
-      assert.deepEqual(current.native.source, { device: source.dev, inode: source.ino });
-      if (input.scenario === "browser-root-busy") {
-        boundaryHits++; busyLaunchFailure = new Error("Failed to create a ProcessSingleton for your profile directory.", { cause: fault }); throw busyLaunchFailure;
-      }
-      if (input.scenario === "browser-root-close-unproved") boundaryHits++;
-      return native.launcher.launch(launch);
-    } };
-    let effects = 0;
-    try { await roots.withUnused(profileDirectory, options(launcher), async ({ remove }) => { effects++; remove(); }, owner); }
-    catch (error) { failure = error; }
-    contextClosed = native.contextClosed(); assert.equal(launches, 1);
-    assert.equal(effects, input.scenario === "browser-root-rm-refusal" ? 1 : 0);
-    const retained = document().roots[0]; assert.ok(retained?.native);
-    assert.deepEqual(retained.launch, row.launch); assert.deepEqual(retained.owner, row.owner);
-    assert.equal(retained.native.phase, input.scenario === "browser-root-rm-refusal" ? "deleting" : "probing");
-    assert.deepEqual(retained.native.source, { device: source.dev, inode: source.ino });
-    assert.deepEqual([fs.lstatSync(profileDirectory).dev, fs.lstatSync(profileDirectory).ino], [source.dev, source.ino]);
-    assert.equal(fs.readFileSync(marker, "utf8"), "retained exact profile");
-    if (input.scenario === "browser-root-busy") {
-      const errors: unknown[] = [failure]; let busy: BrowserProfileStillClosingError | undefined;
-      for (let index = 0; index < errors.length; index++) {
-        const error = errors[index]; if (error instanceof BrowserProfileStillClosingError) busy = error;
-        if (error instanceof AggregateError) { const nested: readonly unknown[] = error.errors; errors.push(...nested); }
-        if (error instanceof Error && error.cause !== undefined) errors.push(error.cause);
-      }
-      assert.ok(busy); assert.equal(busy.code, "BROWSER_PROFILE_STILL_CLOSING"); assert.equal(contains(busy, fault), true);
-      assert.equal(failure, busy); assert.ok(busyLaunchFailure); assert.equal(busy.cause, busyLaunchFailure); assert.equal(busyLaunchFailure.cause, fault);
-      assert.equal(hasUnprovedSourceClosure(failure), false);
-      f.admission.assertProfileRuntime(); f.admission.browserRegistry.assertBrowserRegistryCustody();
-      f.lifetime.assertSourceCustody(); f.lifetime.assertRuntimeAvailable();
-      const retainedBytes = fs.readFileSync(registryPath);
-      assert.deepEqual(roots.inventory().roots[0], retained); assert.deepEqual(fs.readFileSync(registryPath), retainedBytes);
-    }
-    if (input.scenario === "browser-root-observed-publication") {
-      assert.ok(stagePath && stageBytes); assert.equal(contextClosed, true); assert.deepEqual(fs.readFileSync(stagePath), stageBytes);
-    }
-  }
+  const result = input.scenario === "browser-root-stage-close"
+    ? await refuseStageClose(context, fault)
+    : await refuseRemoval(context, fault);
+  const { boundaryHits, failure, late, descriptor, stageIdentity } = result;
+  if (result.registryBefore !== undefined) registryBefore = result.registryBefore;
   fs.closeSync = originalClose; fs.renameSync = originalRename; fs.rmSync = originalRemove; syncBuiltinESMExports();
   assert.equal(boundaryHits, 1); assert.ok(failure instanceof Error);
   assert.deepEqual(fs.readFileSync(credentialPath), credentials);
@@ -184,41 +65,166 @@ export async function runBrowserRootRetentionCase(input: Readonly<{ scenario: st
   }
 }
 
+type RetentionInput = Parameters<typeof runBrowserRootRetentionCase>[0];
+type RootContext = Awaited<ReturnType<typeof openBrowserRoot>>;
+
+async function openBrowserRoot(input: RetentionInput) {
+  const workspace = join(input.workspace, `.${input.scenario}-${input.nonce}`);
+  assert.equal(fs.realpathSync(workspace), workspace);
+  const f = await createBoundProfileFixture({ workspace });
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-retention" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
+  const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
+  const owner: BrowserRootLaunchInput = { profileId: f.admission.profileBinding.profileId, profileRoot, profileDirectory,
+    credentialFingerprint: "a".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
+  const registryPath = join(f.machine.stateRoot, "machine", "browser-roots.json");
+  const document = () => BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(registryPath, "utf8")));
+  const held = { f, database, roots }; retainedOwners.add(held);
+  const scheduler = { schedule(deadline: number, expire: () => void) {
+    const timer = setTimeout(expire, Math.max(0, deadline - systemClock.monotonicMs()));
+    return { cancel: () => clearTimeout(timer) };
+  } };
+  const fixtures = createBrowserSessionFactoryFixtures(manualClock(new Date()), randomUUID(), scheduler);
+  const options = (launcher = fixtures.fakeLauncher().launcher): BrowserProfileProbeOptions => createNativeBrowserProbe({ clock: systemClock,
+    scheduler, closeProofMs: 100, launchTimeoutMs: 5000, signal: new AbortController().signal, launcher });
+  return { input, f, database, roots, profileRoot, profileDirectory, owner, registryPath, document, held, scheduler, fixtures, options };
+}
+
+async function runNativeSuccess(context: RootContext) {
+  const { f, database, roots, profileDirectory, owner, document, held, scheduler } = context;
+  let launches = 0;
+  const launcher = { launch: async (launch: Parameters<typeof DEFAULT_BROWSER_LAUNCHER.launch>[0]) => {
+    assert.equal(launch.nativeOnly, true); assert.equal(launch.profileDirectory, profileDirectory);
+    assert.equal(launch.timeoutMs, scaledMs(5000));
+    const row = document().roots[0]; assert.ok(row);
+    if (launches++ === 0) assert.equal(row.launch.state, "launching");
+    else assert.equal(row.native?.phase, "probing");
+    const started = performance.now();
+    try { return await DEFAULT_BROWSER_LAUNCHER.launch(launch); }
+    catch (error) {
+      if (error instanceof Error) Object.defineProperty(error, "relayNativeProbeTiming", { value: {
+        attempt: launches, elapsedMs: Math.round(performance.now() - started),
+        spawnObserved: error.message.includes("<launched> pid="),
+        exitObserved: error.message.includes("<process did exit:"),
+      } });
+      throw error;
+    }
+  } };
+  const realOptions = createNativeBrowserProbe({ clock: systemClock, scheduler, closeProofMs: scaledMs(5000), launchTimeoutMs: scaledMs(5000), signal: new AbortController().signal, launcher });
+  await roots.probe(owner, realOptions);
+  await roots.withUnused(profileDirectory, realOptions, async ({ remove }) => { remove(); }, owner);
+  assert.equal(launches, 2); assert.equal(document().roots.length, 0); assert.equal(fs.existsSync(profileDirectory), false);
+  database.close(); await f.closeController(); retainedOwners.delete(held); return;
+}
+
+async function refuseStageClose(context: RootContext, fault: Error) {
+  const { f, roots, profileRoot, owner, registryPath, options } = context;
+  const originalClose = fs.closeSync;
+  let launches = 0;
+  let failure: unknown, descriptor: number | undefined, stagePath: string | undefined, stageIdentity: fs.Stats | undefined, stageBytes: Buffer | undefined;
+  let boundaryHits = 0;
+  const late = roots.beginLaunch(owner); late.opened(); const registryBefore = fs.readFileSync(registryPath);
+  const second = { ...owner, profileDirectory: join(profileRoot, "w1", "ucpath") };
+  fs.closeSync = fd => {
+    const info = fs.fstatSync(fd);
+    for (const name of fs.readdirSync(join(f.machine.stateRoot, "machine"))) {
+      if (!name.startsWith(".browser-roots.") || !name.endsWith(".tmp")) continue;
+      const path = join(f.machine.stateRoot, "machine", name), file = fs.lstatSync(path);
+      if (file.dev === info.dev && file.ino === info.ino && descriptor === undefined) {
+        descriptor = fd; stagePath = path; stageIdentity = info; stageBytes = fs.readFileSync(path); boundaryHits++; throw fault;
+      }
+    }
+    originalClose(fd);
+  };
+  syncBuiltinESMExports();
+  try { await roots.probe(second, options({ launch: async () => { launches++; throw new Error("Chrome must not launch after publication refusal"); } })); }
+  catch (error) { failure = error; }
+  assert.equal(launches, 0); assert.deepEqual(fs.readFileSync(registryPath), registryBefore);
+  assert.ok(descriptor !== undefined && stagePath !== undefined && stageIdentity !== undefined && stageBytes !== undefined);
+  assert.deepEqual([fs.fstatSync(descriptor).dev, fs.fstatSync(descriptor).ino], [stageIdentity.dev, stageIdentity.ino]);
+  assert.deepEqual(fs.readFileSync(stagePath), stageBytes);
+  return { boundaryHits, failure, late, descriptor, stageIdentity, registryBefore };
+}
+
+async function refuseRemoval(context: RootContext, fault: Error) {
+  const { input, roots, owner, options, profileDirectory, registryPath, document, fixtures } = context;
+  const originalRemove = fs.rmSync, originalRename = fs.renameSync;
+  let launches = 0, boundaryHits = 0, failure: unknown, stagePath: string | undefined, stageBytes: Buffer | undefined;
+  let busyLaunchFailure: Error | undefined;
+  await roots.probe(owner, options());
+  const row = document().roots[0]; assert.ok(row); const source = fs.lstatSync(profileDirectory);
+  const marker = join(profileDirectory, "retained"); fs.writeFileSync(marker, "retained exact profile", { mode: 0o600 });
+  const native = fixtures.fakeLauncher({ emitCloseEvent: input.scenario !== "browser-root-close-unproved" });
+  if (input.scenario === "browser-root-rm-refusal") {
+    fs.rmSync = (path, config) => { if (String(path) === profileDirectory) { boundaryHits++; throw fault; } originalRemove(path, config); };
+  }
+  if (input.scenario === "browser-root-observed-publication") {
+    fs.renameSync = (from, to) => {
+      if (String(to) === registryPath) {
+        const candidate = BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(String(from), "utf8")));
+        if (candidate.roots[0]?.native?.phase === "observed") { stagePath = String(from); stageBytes = fs.readFileSync(stagePath); boundaryHits++; throw fault; }
+      }
+      originalRename(from, to);
+    };
+  }
+  syncBuiltinESMExports();
+  const launcher = { launch: async (launch: Parameters<typeof native.launcher.launch>[0]) => {
+    launches++; const current = document().roots[0]; assert.ok(current?.native);
+    assert.equal(current.native.phase, "probing"); assert.deepEqual(current.launch, row.launch);
+    assert.deepEqual(current.native.source, { device: source.dev, inode: source.ino });
+    if (input.scenario === "browser-root-busy") {
+      boundaryHits++; busyLaunchFailure = new Error("Failed to create a ProcessSingleton for your profile directory.", { cause: fault }); throw busyLaunchFailure;
+    }
+    if (input.scenario === "browser-root-close-unproved") boundaryHits++;
+    return native.launcher.launch(launch);
+  } };
+  let effects = 0;
+  try { await roots.withUnused(profileDirectory, options(launcher), async ({ remove }) => { effects++; remove(); }, owner); }
+  catch (error) { failure = error; }
+  const contextClosed = native.contextClosed(); assert.equal(launches, 1);
+  assert.equal(effects, input.scenario === "browser-root-rm-refusal" ? 1 : 0);
+  const retained = document().roots[0]; assert.ok(retained?.native);
+  assert.deepEqual(retained.launch, row.launch); assert.deepEqual(retained.owner, row.owner);
+  assert.equal(retained.native.phase, input.scenario === "browser-root-rm-refusal" ? "deleting" : "probing");
+  assert.deepEqual(retained.native.source, { device: source.dev, inode: source.ino });
+  assert.deepEqual([fs.lstatSync(profileDirectory).dev, fs.lstatSync(profileDirectory).ino], [source.dev, source.ino]);
+  assert.equal(fs.readFileSync(marker, "utf8"), "retained exact profile");
+  if (input.scenario === "browser-root-busy") assertBusy(context, { failure, busyLaunchFailure, fault }, retained);
+  if (input.scenario === "browser-root-observed-publication") {
+    assert.ok(stagePath && stageBytes); assert.equal(contextClosed, true); assert.deepEqual(fs.readFileSync(stagePath), stageBytes);
+  }
+  return { boundaryHits, failure, registryBefore: undefined, late: undefined, descriptor: undefined, stageIdentity: undefined };
+}
+
+function assertBusy(context: RootContext, errorsSeen: { failure: unknown; busyLaunchFailure: Error | undefined; fault: Error },
+  retained: ReturnType<RootContext["document"]>["roots"][number]) {
+  const { failure, busyLaunchFailure, fault } = errorsSeen;
+  const { f, roots, registryPath } = context;
+  const errors: unknown[] = [failure]; let busy: BrowserProfileStillClosingError | undefined;
+  for (let index = 0; index < errors.length; index++) {
+    const error = errors[index]; if (error instanceof BrowserProfileStillClosingError) busy = error;
+    if (error instanceof AggregateError) { const nested: readonly unknown[] = error.errors; errors.push(...nested); }
+    if (error instanceof Error && error.cause !== undefined) errors.push(error.cause);
+  }
+  assert.ok(busy); assert.equal(busy.code, "BROWSER_PROFILE_STILL_CLOSING"); assert.equal(contains(busy, fault), true);
+  assert.equal(failure, busy); assert.ok(busyLaunchFailure); assert.equal(busy.cause, busyLaunchFailure); assert.equal(busyLaunchFailure.cause, fault);
+  assert.equal(hasUnprovedSourceClosure(failure), false);
+  f.admission.assertProfileRuntime(); f.admission.browserRegistry.assertBrowserRegistryCustody();
+  f.lifetime.assertSourceCustody(); f.lifetime.assertRuntimeAvailable();
+  const retainedBytes = fs.readFileSync(registryPath);
+  assert.deepEqual(roots.inventory().roots[0], retained); assert.deepEqual(fs.readFileSync(registryPath), retainedBytes);
+}
 
 async function runUnknownHandoff(input: Readonly<{ scenario: string; workspace: string; nonce: string }>): Promise<void> {
   const workspace = join(input.workspace, `.browser-root-unknown-${input.nonce}`);
   assert.equal(fs.realpathSync(workspace), workspace);
   const seedPath = join(input.workspace, `.browser-root-unknown-${input.nonce}.seed.json`);
   const closedPath = join(input.workspace, `.browser-root-unknown-${input.nonce}.closed.json`);
-  const seedSchema = z.strictObject({ nonce: z.uuid(), processId: z.number().int().positive(), lifetimePort: z.number().int().positive(),
-    profileId: z.uuid(), workerId: z.string(), registryHash: z.string().regex(/^[a-f0-9]{64}$/u) });
   const registryPath = join(workspace, rebuildRuntimeIsolation.stateRoot, "machine", "browser-roots.json");
-  const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
   const scheduler = { schedule(deadline: number, expire: () => void) {
     const timer = setTimeout(expire, Math.max(0, deadline - systemClock.monotonicMs())); return { cancel: () => clearTimeout(timer) };
   } };
-  if (input.scenario === "browser-root-unknown-seed") {
-    const f = await createBoundProfileFixture({ workspace });
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-seed" }, systemClock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
-    const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
-    const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
-    retainedOwners.add({ f, database, roots });
-    const owner: BrowserRootLaunchInput = { profileId: f.admission.profileBinding.profileId, profileRoot, profileDirectory,
-      credentialFingerprint: "a".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
-    const fault = new Error("owned unknown predecessor native launch failure"); let launches = 0, failure: unknown;
-    try { await roots.probe(owner, createNativeBrowserProbe({ clock: systemClock, scheduler, closeProofMs: 100, launchTimeoutMs: 100,
-      signal: new AbortController().signal, launcher: { launch: async () => { launches++; throw fault; } } })); }
-    catch (error) { failure = error; }
-    assert.equal(launches, 1); assert.equal(hasUnprovedSourceClosure(failure), true); assert.equal(contains(failure, fault), true);
-    const row = BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(registryPath, "utf8"))).roots[0]; assert.ok(row);
-    assert.equal(row.launch.state, "unknown"); assert.equal(row.native, undefined);
-    assert.equal(row.owner.kind, "worker"); assert.equal(row.profileId, owner.profileId);
-    assert.throws(() => f.admission.release(), hasUnprovedSourceClosure); await assert.rejects(f.lifetime.close(), hasUnprovedSourceClosure); f.lifetime.assertHeld();
-    const receipt = seedSchema.parse({ nonce: input.nonce, processId: process.pid, lifetimePort: f.lifetime.port,
-      profileId: owner.profileId, workerId: worker.workerId, registryHash: hash(fs.readFileSync(registryPath)) });
-    fs.writeFileSync(seedPath, JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true }); return;
-  }
+  if (input.scenario === "browser-root-unknown-seed") return seedUnknown(input, { workspace, registryPath, seedPath, scheduler });
   const seedBytes = fs.readFileSync(seedPath), seed = seedSchema.parse(JSON.parse(seedBytes.toString("utf8")));
   assert.equal(seed.nonce, input.nonce);
   const closed = z.strictObject({ nonce: z.uuid(), processId: z.number().int().positive(), seedHash: z.string(),
@@ -248,3 +254,34 @@ async function runUnknownHandoff(input: Readonly<{ scenario: string; workspace: 
   assert.equal(launches, 0); assert.equal(effects, 0); assert.deepEqual(fs.readFileSync(registryPath), before);
   assert.deepEqual(roots.inventory(), inventory); admission.assertProfileRuntime(); lifetime.assertHeld();
 }
+
+async function seedUnknown(input: RetentionInput, paths: {
+  workspace: string; registryPath: string; seedPath: string; scheduler: RootContext["scheduler"];
+}) {
+  const { workspace, registryPath, seedPath, scheduler } = paths;
+  const f = await createBoundProfileFixture({ workspace });
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-seed" }, systemClock,
+    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
+  const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
+  retainedOwners.add({ f, database, roots });
+  const owner: BrowserRootLaunchInput = { profileId: f.admission.profileBinding.profileId, profileRoot, profileDirectory,
+    credentialFingerprint: "a".repeat(64), owner: { kind: "worker", database, workerId: worker.workerId } };
+  const fault = new Error("owned unknown predecessor native launch failure"); let launches = 0, failure: unknown;
+  try { await roots.probe(owner, createNativeBrowserProbe({ clock: systemClock, scheduler, closeProofMs: 100, launchTimeoutMs: 100,
+    signal: new AbortController().signal, launcher: { launch: async () => { launches++; throw fault; } } })); }
+  catch (error) { failure = error; }
+  assert.equal(launches, 1); assert.equal(hasUnprovedSourceClosure(failure), true); assert.equal(contains(failure, fault), true);
+  const row = BrowserRootsSchema.parse(JSON.parse(fs.readFileSync(registryPath, "utf8"))).roots[0]; assert.ok(row);
+  assert.equal(row.launch.state, "unknown"); assert.equal(row.native, undefined);
+  assert.equal(row.owner.kind, "worker"); assert.equal(row.profileId, owner.profileId);
+  assert.throws(() => f.admission.release(), hasUnprovedSourceClosure); await assert.rejects(f.lifetime.close(), hasUnprovedSourceClosure); f.lifetime.assertHeld();
+  const receipt = seedSchema.parse({ nonce: input.nonce, processId: process.pid, lifetimePort: f.lifetime.port,
+    profileId: owner.profileId, workerId: worker.workerId, registryHash: hash(fs.readFileSync(registryPath)) });
+  fs.writeFileSync(seedPath, JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true }); return;
+}
+
+const seedSchema = z.strictObject({ nonce: z.uuid(), processId: z.number().int().positive(), lifetimePort: z.number().int().positive(),
+  profileId: z.uuid(), workerId: z.string(), registryHash: z.string().regex(/^[a-f0-9]{64}$/u) });
+
+const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");

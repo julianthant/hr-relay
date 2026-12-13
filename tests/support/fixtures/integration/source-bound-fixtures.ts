@@ -121,12 +121,12 @@ async function executionContext(context: HarnessContext, customStores: ((world: 
   const world = createWriteFixtureWorld();
   const stores = customStores === undefined ? buildWriteFixtureRegistry(world) : customStores(world);
   const sessions = writeFixtureSessions(world);
-  const manager = await writeFixtureSessionManager(sessions, stores, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)));
+  const manager = await writeFixtureSessionManager(sessions, stores, clock, { duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)) });
   const executionOwners = new Map([[descriptor.id, { slot, manager }]]);
   for (const child of childDescriptors) {
     const owner = testAdmittedWorker(database, clock, { path: profile.path, workflow: child.id, poolIndex: 1,
       browserSystems: workflowProjections(child).systems });
-    const childManager = await writeFixtureSessionManager(sessions, stores, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)));
+    const childManager = await writeFixtureSessionManager(sessions, stores, clock, { duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)) });
     childManager.configureExecution(child.id, stores);
     executionOwners.set(child.id, { slot: owner.member, manager: childManager });
   }
