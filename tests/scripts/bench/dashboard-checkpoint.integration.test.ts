@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 
 const run = promisify(execFile);
-const entry = join(import.meta.dirname, "../../../scripts/bench/dashboard-checkpoint.ts");
+const entry = fileURLToPath(new URL("../../../scripts/bench/dashboard-checkpoint.ts", import.meta.url));
 const leftovers = (root: string) => readdirSync(root).filter(name => /^relay-(?:bench-seeded|checkpoint-(?:timed|profiled))-/u.test(name));
 
 async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void> {
