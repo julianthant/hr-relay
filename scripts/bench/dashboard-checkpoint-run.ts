@@ -51,7 +51,7 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
     .map(entry => laneAttribution(profiled, { name: entry.id.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""),
       profile: cpu(entry.id, readArtifact(output, entry)) }, { backendStartUs: backendProfile.startUs, checkout }));
   const browser = CHECKPOINT_SCREENS.map(screen => {
-    const trace = runBench(screen, { traceEvents: z.array(z.unknown()).pipe(measurement(parseTraceProfile)) }, captured(checkpointTraceFile(screen)));
+    const trace = runBench(screen, { traceEvents: measurement(value => parseTraceProfile(z.array(z.unknown()).parse(value))) }, captured(checkpointTraceFile(screen)));
     return inclusiveList(`${screen} first read: browser main thread`, topInclusive(trace.traceEvents, { checkout }));
   });
   return [backend, ...lanes, ...browser, heapSection(profiled, output, files)].join("\n\n");
@@ -93,7 +93,7 @@ async function collectCheckpoint<T>(output: string, run: (captures: Ledger) => P
 }
 
 async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>, options: RunOptions, captures: Ledger) {
-  const serve = await checkpointServe(options.shape, mode.kind === "copy" ? mode.profile : "private");
+  const serve = await checkpointServe(options.shape);
   const stopLoad = trackLoad();
   try {
     const launches = await withCheckpointStore(mode, async store => launchAll({ captures, serve, ...store, targets: await store.targets(), warmReads: options.warmReads, output: options.output,

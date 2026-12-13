@@ -17,10 +17,10 @@ const percentile = (values: readonly number[], p: number) => {
 };
 
 export async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
-  const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
+  const [{ composeProfileRuntime }, { benchAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
     import("../../src/backend/app/composition/dashboard/settings.js"),
@@ -29,7 +29,7 @@ export async function benchmark(profile: "staging" | "development", repetitions:
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const admission = benchAdmission(workspace, "exclusive", lock);
     try {
       const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });

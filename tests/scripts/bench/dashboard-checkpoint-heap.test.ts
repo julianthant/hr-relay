@@ -151,7 +151,7 @@ it("writes a live heap profile for the main thread and for a worker started afte
 });
 
 it("records a new RSS peak between growth samples without moving the growth interval", async () => {
-  const probe = createHeapProbe({ directory: "unused", profiled: false, read: async context => breakdown(context.rssBytes) });
+  const probe = createHeapProbe({ directory: "unused", profiled: false, read: context => Promise.resolve(breakdown(context.rssBytes)) });
   await probe.ready(memory(100 * MiB));
   await probe.peak(memory(110 * MiB));
   expect(probe.result().heapPeak).toEqual(breakdown(110 * MiB));

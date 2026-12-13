@@ -7,7 +7,7 @@ on macOS. From a clean checkout, build the dashboard before G4 or footprint.
 npm run web:build
 ```
 
-Each command takes a private clone of the stopped, enrolled Development copy. Prepare the source
+Each copy benchmark runs on a fresh clone of a private snapshot. Prepare the source
 with [profile copy](../profiles/README.md) so the benchmark can read its imported history. Finish
 any required profile enrollment before benchmarking. Parked dry runs and fully paused queued
 dry runs can remain in the source. Runnable or nonterminal live runs cause the clone to be refused.
@@ -16,22 +16,23 @@ against the private clone. Before measuring, the clone refreshes its settings sn
 own workspace and clears external saved paths through the settings command. Dashboard benchmarks
 reject any attempt to launch a workflow worker.
 
-For a series, take one snapshot during the Development copy custody window. This lets you
+Take one snapshot during the Development copy custody window. This lets you
 release the stopped source before taking measurements. Use the same snapshot for each command
 and keep the directory private.
 
 ```sh
-export RELAY_DISPOSABLE_PROFILE_WORKSPACE="$(node --import tsx scripts/bench/profile-clone.ts development --snapshot)"
+snapshot="$(node --import tsx scripts/bench/profile-clone.ts development --snapshot)"
 ```
 
-Start with an unset `RELAY_DISPOSABLE_PROFILE_WORKSPACE` when taking a snapshot. Omit the export
-when measuring directly from a stopped copy under your custody.
+Pass `--bench-snapshot "$snapshot"` to each copy command. Only snapshot creation reads the
+stopped copy. Benchmark commands ignore the shell’s disposable workspace and port settings.
+A missing snapshot or incomplete measurement fails the run and names the missing input.
 
 The benchmark session releases its snapshot after every command in the series has closed.
 
 ```sh
-node --import tsx scripts/bench/profile-clone.ts --release "$RELAY_DISPOSABLE_PROFILE_WORKSPACE"
-unset RELAY_DISPOSABLE_PROFILE_WORKSPACE
+node --import tsx scripts/bench/profile-clone.ts --release "$snapshot"
+unset snapshot
 ```
 
 The launcher removes its working clone after closure, even when a timing limit is missed.
@@ -77,11 +78,11 @@ or unverifiable custody stops it with `speed-profile-custody-required: timing-wi
 The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
 and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
 afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
-or issue. For real data use the stopped, signed-in Development copy or the private snapshot
+or issue. For real data use the private snapshot
 described above. The command builds the dashboard itself.
 
 ```sh
-npm run speed:profile
+npm run speed:profile -- --bench-snapshot "$snapshot"
 npm run speed:profile -- --seeded --only restart --only quit
 npm run speed:profile -- --packaged --seeded
 ```
@@ -137,16 +138,15 @@ first labelled log entry on a copy. Compare only runs with the same data mode an
 
 ## Dashboard checkpoint
 
-Use the stopped copy or a snapshot as described above, after `npm run web:build`.
+Use a snapshot as described above, after `npm run web:build`.
 
 ```sh
-node --import tsx scripts/bench/dashboard-checkpoint.ts development --runs 5 --warm 3
+node --import tsx scripts/bench/dashboard-checkpoint.ts --bench-snapshot "$snapshot" development --runs 5 --warm 3
 ```
 
 The command first builds the backend bundle into `dist/backend` and its serve and finisher entries into
 `dist/dashboard-checkpoint`, then runs both entries with plain Node, as `npm run dashboard:prod` does.
-Stop the installed copy first: the build
-takes the profile launcher bind. `--tsx` runs the backend from source through tsx instead. Each thread then also
+The build uses a private launcher port. `--tsx` runs the backend from source through tsx instead. Each thread then also
 compiles its TypeScript, so tsx figures, including the earlier ones on #2658, #2664, #2665 and #2669, are not
 comparable with bundle figures. The table header names the backend shape.
 
@@ -171,7 +171,7 @@ heap profiles hold page data, so keep the directory private and post only the ta
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
-| Backend RSS split | At ready and after each 16 MiB of RSS growth, with a peak split only when sampled at that RSS: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
+| Backend RSS split | At ready, after each 16 MiB of RSS growth and at new RSS peaks: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
 | Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
 | Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
@@ -188,8 +188,7 @@ If any timed launch lacks that response, the stream aggregate is unmeasured and 
 The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
 ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
 must supply a function name, URL, line and column. Names and URLs may be empty strings.
-Backend and read-lane CPU profiles require an end time. Browser traces can
-omit the end marker. When present, it closes the profile once. Sample intervals are nonnegative whole microseconds
+Backend, read-lane and browser CPU profiles require samples and exactly one end time. Sample intervals are nonnegative whole microseconds
 and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
@@ -199,8 +198,7 @@ The report shows the last requested growth profiles with the RSS that triggered 
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
 from the ready request. Each read takes RSS and main-thread counters together before requesting allocation profiles.
-When peak RSS falls between heap reads or first occurs at quit, the report marks
-the peak split unmeasured and shows the last growth breakdown at its own RSS if one exists. A timed
+Each new RSS peak also triggers a breakdown, including at quit. A missing peak split fails the run. A timed
 aggregate needs a peak breakdown from every launch. The finisher CPU profile must contain valid samples.
 Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
@@ -232,8 +230,7 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm
 
 The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
 traces. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
-keep no target. A seeded bundle build takes a private build lock, so an installed Relay holding its launcher port does
-not stop it; a copy run builds under its profile's own launcher lock. Only the checkpoint gives its store a per-run
+keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
 sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
@@ -272,11 +269,11 @@ named errors.
 
 ## Idle dashboard benchmark
 
-Use the stopped Development copy or a snapshot.
+Use a private snapshot.
 
 ```sh
-node --import tsx scripts/bench/idle-three-tab.ts <target-sha>
-node --import tsx scripts/bench/idle-three-tab.ts <target-sha> --base <base-sha>
+node --import tsx scripts/bench/idle-three-tab.ts --bench-snapshot "$snapshot" <target-sha>
+node --import tsx scripts/bench/idle-three-tab.ts --bench-snapshot "$snapshot" <target-sha> --base <base-sha>
 ```
 
 Use full 40-character Git SHAs available in the checkout. Each commit must contain the clone
@@ -317,7 +314,7 @@ fixture containing `runId`, `day`, `workflow`, and a partial step-note `query` t
 same rendered note on both commits. Pick an existing Queue row that mounts on that day.
 
 ```sh
-node --import tsx scripts/bench/logs-window.ts <base-sha> <target-sha> --fixture <private-json> --output <report-json>
+node --import tsx scripts/bench/logs-window.ts --bench-snapshot "$snapshot" <base-sha> <target-sha> --fixture <private-json> --output <report-json>
 ```
 
 The benchmark launches the baseline first because the target upgrades the log files.
@@ -329,10 +326,10 @@ values. Each SHA runs in a temporary worktree.
 
 ## Read-lane start benchmark (G2)
 
-Use the stopped copy or a snapshot as described above.
+Use a snapshot as described above.
 
 ```sh
-node --import tsx scripts/bench/read-lanes.ts development --runs 5
+node --import tsx scripts/bench/read-lanes.ts --bench-snapshot "$snapshot" development --runs 5
 ```
 
 Each run is a cold process that opens the copy's store the way the dashboard does and starts the real read host:
@@ -343,7 +340,7 @@ one timeline page. Each run compares the first page and a page crossing the arch
 with the dashboard history. The run then closes that host and, for each module `read-lane-entry.ts` loads for the shape
 (navigation modules on shape A and search modules on shape B), starts a fresh host and times that module's read as soon
 as the host reports ready.
-The report lists one `firstReadMs` range per module, for `--seeded` and for an installed copy. The fresh hosts start
+The report lists one `firstReadMs` range per module, for `--seeded` and for a snapshot. The fresh hosts start
 after the RSS sample, so the 350 MiB gate still covers lane startup and the timeline page. A module whose first
 read is over 1,000 ms is named in `firstReadFailures`. Each shape passes G2 on its own when every
 run is ready within 5 s, adds at most 350 MiB and reads each of its modules first within 1,000 ms. The backend runs under tsx, as `npm run dashboard:prod` runs it,
@@ -356,7 +353,7 @@ Run the one-lane G4 command against the same development copy after building
 the web bundle and generating G2 evidence for this commit.
 
 ```sh
-node --import tsx scripts/bench/read-lanes.ts development --g4 --shape A \
+node --import tsx scripts/bench/read-lanes.ts --bench-snapshot "$snapshot" development --g4 --shape A \
   --days <day-1,day-2> --workflow <workflow-id> --query <query> --g2 <g2-report.json> --log-push <private.json>
 ```
 
@@ -389,10 +386,10 @@ delivery, with worker-to-writer IPC outside the measurement.
 
 ## Settings editor benchmark (G6)
 
-Use the stopped copy or a snapshot as described above.
+Use a snapshot as described above.
 
 ```sh
-node --import tsx scripts/bench/settings-editor.ts development --runs 20
+node --import tsx scripts/bench/settings-editor.ts --bench-snapshot "$snapshot" development --runs 20
 ```
 
 It reads the Settings editor as the dashboard does: the store part on the navigation lane, the protected facts and the
@@ -404,12 +401,12 @@ lane `admit` cost; #986 tracks it.
 ## Other benchmark commands
 
 ```sh
-node --import tsx scripts/bench/footprint-bench.ts
-node --import tsx scripts/bench/footprint-bench.ts --built
-node --import tsx scripts/bench/queue-day.ts development
-node --import tsx scripts/bench/search-lane.ts development
-node --import tsx scripts/bench/run-detail-lane.ts development
-node --import tsx scripts/bench/notification-scan.ts development
+node --import tsx scripts/bench/footprint-bench.ts --bench-snapshot "$snapshot"
+node --import tsx scripts/bench/footprint-bench.ts --bench-snapshot "$snapshot" --built
+node --import tsx scripts/bench/queue-day.ts --bench-snapshot "$snapshot" development
+node --import tsx scripts/bench/search-lane.ts --bench-snapshot "$snapshot" development
+node --import tsx scripts/bench/run-detail-lane.ts --bench-snapshot "$snapshot" development
+node --import tsx scripts/bench/notification-scan.ts --bench-snapshot "$snapshot" development
 ```
 
 Footprint prints the three-trial report. Queue Day writes a private JSON report to the current

@@ -25,8 +25,10 @@ export function benchVerdict(result: z.ZodSafeParseResult<unknown>) {
   return { verdict: "FAIL", reason } as const;
 }
 
+export class BenchResultError extends Error {}
+
 export function runBench<Plan extends z.ZodRawShape>(name: string, plan: Plan, values: unknown) {
   const result = benchResultSchema(plan).safeParse(values);
   if (result.success) return result.data;
-  throw new Error(`FAIL ${name}: ${benchVerdict(result).reason}`, { cause: result.error });
+  throw new BenchResultError(`FAIL ${name}: ${benchVerdict(result).reason}`, { cause: result.error });
 }

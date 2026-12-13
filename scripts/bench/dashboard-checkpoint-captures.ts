@@ -63,7 +63,8 @@ function incompleteReason(entry: Capture, output?: string): string | undefined {
 }
 
 export function requireCaptures(ledger: Ledger, output?: string): void {
-  runBench("checkpoint", { captures: measurement(() => validateCaptures(ledger, output)) }, { captures: ledger });
+  const captures = measurement((observed: Ledger) => validateCaptures(observed, output));
+  runBench("checkpoint", { captures }, { captures: ledger });
 }
 
 function validateCaptures(ledger: Ledger, output?: string): void {

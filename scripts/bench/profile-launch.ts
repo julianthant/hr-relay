@@ -1,13 +1,14 @@
+import { benchEnvironment } from "./bench-workspace.js";
 import { execFile, execFileSync, fork, spawn, type ChildProcess } from "node:child_process";
 import { cpSync, mkdtempSync, realpathSync } from "node:fs";
-import type { Server } from "node:net";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { DashboardComposeInput } from "../../src/backend/app/composition/dashboard/compose.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import type { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
 export type { ChildProcess };
@@ -24,7 +25,7 @@ export function benchDirectory(prefix: ScratchPrefix): string {
 }
 
 export function benchServeEnvironment(workspace: string, seeded: boolean, profile = "development"): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
+  const environment: NodeJS.ProcessEnv = { ...benchEnvironment(profile), [RUNTIME_PROFILE_ENV]: profile };
   if (seeded) {
     delete environment[DISPOSABLE_PROFILE_WORKSPACE_ENV];
     delete environment.LOCALAPPDATA;
@@ -70,6 +71,12 @@ export async function listenBench(server: Server): Promise<number> {
   return address.port;
 }
 
+export async function freeLockPort(): Promise<number> {
+  const server = createServer();
+  try { return await listenBench(server); }
+  finally { await new Promise<void>(resolve => { server.close(() => { resolve(); }); }); }
+}
+
 export function listenProbe(server: Server, path: string) {
   return server.listen(path).unref();
 }
@@ -90,7 +97,7 @@ export async function startBenchRuntime(input: DashboardComposeInput) {
 }
 
 export function benchGit(args: string[] = ["rev-parse", "HEAD"]): string {
-  return execFileSync("git", args, { encoding: "utf8", stdio: "pipe", env: workerBootstrapEnvironment() }).trim();
+  return execFileSync("git", args, { encoding: "utf8", stdio: "pipe", env: benchEnvironment() }).trim();
 }
 
 export function startOperatorTiming(resource: string) {
@@ -101,7 +108,7 @@ export function startOperatorTiming(resource: string) {
 
 export function buildSpeedProfile(packaged: boolean) {
   const build = packaged ? ["app:package:mac", "--", process.arch] : ["web:build"];
-  execFileSync("npm", ["run", ...build], { env: workerBootstrapEnvironment(), stdio: "inherit" });
+  execFileSync("npm", ["run", ...build], { env: benchEnvironment(), stdio: "inherit" });
 }
 
 export function copySpeedApp(directory: string) {
@@ -112,7 +119,7 @@ export function copySpeedApp(directory: string) {
 }
 
 export function signSpeedApp(app: string) {
-  execFileSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
+  execFileSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit", env: benchEnvironment() });
 }
 
 export function runSpeedSettings(entry: string, workspace: string, seeded: boolean) {
@@ -123,13 +130,13 @@ export function runSpeedSettings(entry: string, workspace: string, seeded: boole
 
 export function buildBenchCheckout(cwd: string, inheritInput: boolean): void {
   for (const args of [["ci"], ["run", "web:build"]]) {
-    execFileSync("npm", args, { cwd, stdio: inheritInput ? "inherit" : ["ignore", "inherit", "inherit"], env: workerBootstrapEnvironment() });
+    execFileSync("npm", args, { cwd, stdio: inheritInput ? "inherit" : ["ignore", "inherit", "inherit"], env: benchEnvironment() });
   }
 }
 
 export function buildBenchServe(cwd: string, entry: string, shape: string) {
   return execFileSync(process.execPath, ["--import", "tsx", entry, shape, String(process.pid)],
-    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: workerBootstrapEnvironment() });
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: benchEnvironment() });
 }
 
 export function runBenchShape(args: string[], workspace: string, profile: string, seeded: boolean) {
@@ -138,6 +145,12 @@ export function runBenchShape(args: string[], workspace: string, profile: string
 
 export function buildBenchStore(args: string[], cwd: string | undefined) {
   execFileSync(process.execPath, args, { cwd, stdio: ["ignore", "inherit", "inherit"], env: benchServeEnvironment("", true) });
+}
+
+export function launchReadBench(entry: string, workspace: string, profile: string) {
+  return spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2)], {
+    env: benchServeEnvironment(workspace, false, profile), stdio: ["inherit", "inherit", "inherit", "ipc"],
+  });
 }
 
 export function spawnSeededBench(entry: string, directory: string) {
@@ -151,5 +164,5 @@ const sample = promisify(execFile);
 export function sampleBenchProcesses(command: "/bin/ps" | "/usr/bin/footprint", args: string[], options: {
   timeout: number; signal: AbortSignal; maxBuffer?: number;
 }) {
-  return sample(command, args, { ...options, env: workerBootstrapEnvironment() });
+  return sample(command, args, { ...options, env: benchEnvironment() });
 }

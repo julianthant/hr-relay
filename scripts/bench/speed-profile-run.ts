@@ -55,7 +55,7 @@ async function launchesFor(store: CheckpointStore, plan: Plan) {
     } },
       plan, { entry, execArgv: [], packaged: true }));
   }
-  return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch));
+  return runSeries(store, plan, await checkpointServe("bundle", process.pid, speedPatch));
 }
 
 async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) {

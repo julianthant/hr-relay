@@ -1,7 +1,6 @@
 import { runBench } from "./bench-result.js";
 import { benchGit, startBenchHttp } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -152,16 +151,16 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
 }
 
 async function measureCopy(workspace: string, repeats: number) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore },
-    { AuthorityDatabase }, { createComposedDashboardReadHost }, { createContentAddressedArtifactWriter }, { READABLE_WORKFLOW_MODULES }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore },
+    { createComposedDashboardReadHost }, { createContentAddressedArtifactWriter }, { READABLE_WORKFLOW_MODULES }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"), import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"), import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
+    import("./bench-store.js"), import("../../src/backend/storage/configuration/credential-store.js"),
+    import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
     import("../../src/backend/storage/artifacts/content-addressed-artifact-writer.js"), import("../../src/backend/app/registries/workflow-registry.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("search-lane-bench-sign-in-required");
@@ -169,8 +168,7 @@ async function measureCopy(workspace: string, repeats: number) {
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const clock = systemClock;
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "search-lane-bench" }, clock, undefined, undefined, undefined, credentials);
+        const database = benchAuthority(admission, "search-lane-bench", credentials);
         try {
           if (database.history.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
           const readLanes = createComposedDashboardReadHost({ admission, database, clock });

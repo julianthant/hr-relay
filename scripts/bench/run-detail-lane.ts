@@ -60,15 +60,15 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
 
 async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
-    { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
+    { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/profile-runtime.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const admission = benchAdmission(workspace, "exclusive", lock);
     try {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
       try {

@@ -95,7 +95,7 @@ function validateSamples(profile: RawProfile): SampledProfile {
 
 export function parseCpuProfile(value: unknown): SampledProfile {
   const parsed = CpuProfileSchema.safeParse(value);
-  if (!parsed.success) throw new Error("checkpoint-profile-invalid", { cause: parsed.error });
+  if (!parsed.success) throw new Error(`checkpoint-profile-invalid: ${parsed.error.issues.map(issue => issue.path.join(".")).join(", ")}`, { cause: parsed.error });
   const profile = parsed.data;
   const nodes = new Map<number, ProfileNode>();
   for (const node of profile.nodes) defineNode(nodes, node.id, { callFrame: node.callFrame });

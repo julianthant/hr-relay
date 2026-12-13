@@ -1,3 +1,4 @@
+import { inBenchWorkspace } from "./bench-workspace.js";
 import { runBench } from "./bench-result.js";
 import { awaitBenchReady, benchGit, launchBenchBackend, runBenchShape } from "./profile-launch.js";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 import { G4ProbeSchema, serveG4 } from "./read-lanes-g4-backend.js";
-import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
+import { assertBenchRunsParked, withBenchClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { armG4QueueClick, readG4QueueClick } from "./read-lanes-queue-ready.js";
@@ -64,14 +65,13 @@ const percentile = (values: readonly number[], fraction: number) => {
 };
 
 async function admitG4Copy(workspace: string) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { openReadOnlyDatabase }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchReader }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
-    import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
+    import("./bench-store.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId, installationId, profiles } = machine.readProfileRegistry();
       const row = profiles.find(person => person.profileId === activeProfileId);
@@ -79,7 +79,7 @@ async function admitG4Copy(workspace: string) {
         || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
       const person = machine.profiles.admitProfile(row.profileId);
       try {
-        const archive = openReadOnlyDatabase(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
+        const archive = benchReader(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
         try {
           const binding = z.object({ installation_id: z.uuid(), profile_id: z.uuid() })
             .parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
@@ -87,7 +87,7 @@ async function admitG4Copy(workspace: string) {
             || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined) throw new Error("read-lanes-g4-copy-history-required");
         } finally { archive.close(); }
         const path = join(person.stateRoot, "state.db");
-        const database = openReadOnlyDatabase(path, 250);
+        const database = benchReader(path, 250);
         try { assertBenchRunsParked(database); } finally { database.close(); }
         return row.profileId;
       } finally { person.release(); }
@@ -426,7 +426,7 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
       const profileId = await admitG4Copy(clone);
       results[shape].push(await measureG4(shape, profile, clone, { days, workflow, query, profileId, workerArgs, retainClone,
         ...(logRun === undefined ? {} : { logRun }) }));
-    } }, { withCopy: use => withBenchProfileClone(profile, use), admit: admitG4Copy, fetchDays: fetchG4Days,
+    } }, { withCopy: use => withBenchClone(profile, use), admit: admitG4Copy, fetchDays: fetchG4Days,
       startBackend: (workspace, profileId) => startG4AdmissionBackend({ profile, workspace, profileId, entry: fileURLToPath(import.meta.url) }) });
   } catch (cause) {
     if (cause instanceof G4AdmissionError) throw cause;
@@ -464,7 +464,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   } else if (values.shape !== undefined) {
     const { disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
     if (clonedWorkspace === undefined || (await bindSeededStore(values) ?? disposableProfileWorkspace) !== clonedWorkspace) throw new Error("read-lanes-bench-clone-refused");
-    process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace, measureMode))}\n`);
+    process.stdout.write(`${JSON.stringify(await inBenchWorkspace(clonedWorkspace, () => measure(ShapeSchema.parse(values.shape), clonedWorkspace, measureMode)))}\n`);
   } else {
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
       if (measureMode === "counts") { process.stdout.write(`${JSON.stringify(await measure("A", workspace, "counts"))}\n`); return; }
