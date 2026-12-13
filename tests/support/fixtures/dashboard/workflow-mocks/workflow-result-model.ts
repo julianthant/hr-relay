@@ -45,7 +45,7 @@ function detailValue(run: MockRun, label: string, record: ReturnType<typeof mock
   if (label === "Email searched") return run.subject.includes("@") ? run.subject : "jordan.lee@example.com";
   const contact = contactValue({ label, record });
   if (contact !== undefined) return contact;
-  if (label === "Effective date") { const [year, month, day] = run.draft.effectiveDate.split("-"); return run.workflowId === "kronos-pay-rule" ? "07/01/2026" : `${month}/${day}/${year}`; }
+  if (label === "Effective date") return effectiveDateValue(run);
   const value = VALUES[label];
   if (value === undefined) throw new Error(`MOCK_RESULT_FIELD_UNKNOWN: ${label}`);
   return value;
@@ -56,6 +56,11 @@ function contactValue({ label, record }: { label: string; record: ReturnType<typ
   if (label === "Phone") return reviewValue(record, "cellPhone") || "(202) 555-0102";
   if (label === "Relationship") return reviewValue(record, "relationship") || "Sibling";
   return undefined;
+}
+
+function effectiveDateValue(run: MockRun): string {
+  const [year, month, day] = run.draft.effectiveDate.split("-");
+  return run.workflowId === "kronos-pay-rule" ? "07/01/2026" : `${month}/${day}/${year}`;
 }
 
 const STEP_NODES: Readonly<Record<string, string>> = {
