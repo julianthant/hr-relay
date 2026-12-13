@@ -136,8 +136,10 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, r
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(panel, shell.onOpenTarget, conversationId, list);
   const { preference } = history;
-  const ports = { history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation };
-  const served = useAssistantController(useDashboardClient(), shell.authority, shell.subjectRef, false, conversationId, shell.commands, ports);
+  const served = useAssistantController(useDashboardClient(), shell.authority, {
+    subjectRef: shell.subjectRef, shellMounted: false, chatId: conversationId, commands: shell.commands,
+    history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation,
+  });
   const { models, chooseModel } = served;
   const choose = useRef(chooseModel);
   choose.current = chooseModel;
