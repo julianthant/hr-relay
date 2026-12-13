@@ -12,7 +12,7 @@ import { runClaim } from "../../../../src/models/run/record.js";
 import { OcrWorkflowResultSchema, compactOcrResult } from "../../../../src/models/workflows/ocr/result.js";
 import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema } from "../../../../src/rules/commands/commands.js";
@@ -31,16 +31,10 @@ import { buildOcrReviewSeed } from "../../../../src/models/workflows/ocr/review-
 import { bindManualOcrPageReading } from "../../../../src/models/workflows/ocr/page-accounting.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { createOcrInterruption } from "./ocr-review-interruption.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
-type Fixture = Awaited<ReturnType<typeof world.fixture>>;
-function approval(f: Fixture, selectedRecordIds?: readonly string[]) {
-  return f.approval(selectedRecordIds);
-}
 
 it("fails an Emergency Contact run with the reason its only OCR page failed", async () => {
   const { canonical, database, parentRun, run } = await world.fixture({ coordinator: true, dryRun: true,
@@ -124,19 +118,7 @@ it.each([
   assert.equal(f.ocrCalls(), Number(extracted));
 
   const descriptor = f.root.descriptor, selectedStepKeys = descriptor.timeline.map(step => step.key);
-  const lock = f.admission.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
-  const owner = testWorkerLifetime(f.database, descriptor.id, 1), { lifecycle } = f.canonical;
-  const interrupt = (runId: string) => {
-    const current = f.database.authority.runs.get(runId); assert.ok(current);
-    const claimed = runClaim(current) !== undefined ? current : requireLifecycleApplied(lifecycle.claimNext({
-      commandId: randomUUID(), workflow: descriptor.id, workerId: owner.workerId, runtimeConfig: selectRunRuntime(f.database.authority),
-    }));
-    assert.equal(claimed.envelope.runId, runId);
-    const claim = runClaim(claimed); assert.ok(claim);
-    return requireLifecycleApplied(lifecycle.recoverCrash({ commandId: randomUUID(), runId, expectedVersion: claimed.version,
-      claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
-      now: f.clock.now().toISOString() }, lock));
-  };
+  const interrupt = createOcrInterruption(f);
   if (extraction !== "settled") interrupt(page.envelope.runId);
   if (coordinator) interrupt(f.run.envelope.runId);
   const source = interrupt(f.parentRun.envelope.runId);
@@ -212,7 +194,7 @@ it("reads an original-schema produced review and approval after reopening, and r
   try {
     const f = await world.fixture({ record: true, release: true, retainedProducer: true });
     assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
-    const request = approval(f);
+    const request = f.approval();
     assert.equal(f.canonical.kernel.execute(request).state, "applied");
     const completed = await f.canonical.execute(f.run, new AbortController().signal);
     assert.ok(completed.run?.lifecycle.state === "terminal" && completed.run.lifecycle.outcome === "done");
@@ -346,7 +328,7 @@ it.each(["correct-ocr-record", "discard-ocr-record", "restore-ocr-record"] as co
   let delayed = CommandRequestSchema.parse(f.command(type, tabB.revision.revision));
   if (delayed.family === "ocr-review" && delayed.type === "correct-ocr-record") delayed = CommandRequestSchema.parse({ ...delayed,
     payload: { ...delayed.payload, assertedEid: "10800001" } });
-  const selected = [tabB.revision.records[0].recordId], consent = approval(f, selected);
+  const selected = [tabB.revision.records[0].recordId], consent = f.approval(selected);
   assert.equal(f.canonical.kernel.execute(consent).state, "applied");
   const observe = () => ({ review: repositories.ocrReviews.latest(runId), run: repositories.runs.get(runId),
     snapshots: repositories.ocrReviews.snapshots(runId), gate: repositories.gateResults.get(`${runId}:approve-records`),
@@ -378,7 +360,7 @@ it("rolls snapshot creation back with gate failure, then replays the original ap
   const f = await world.fixture({ record: true, release: true });
   assert.equal(f.result.run?.lifecycle.state, "parked-gate");
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
-  const request = approval(f);
+  const request = f.approval();
   const transact = f.database.withAuthorityTransaction.bind(f.database);
   const generation = f.database.getMeta().authorityGeneration;
   f.database.withAuthorityTransaction = work => transact(repositories => work({ ...repositories,
@@ -415,7 +397,7 @@ it("refuses stale approval and late drafts while retaining the immutable snapsho
   const f = await world.fixture({ record: true, release: true });
   const correction = f.command("correct-ocr-record", 1);
   assert.equal(f.canonical.kernel.execute(correction).state, "applied");
-  const stale = approval(f);
+  const stale = f.approval();
   const discard = f.command("discard-ocr-record", 2);
   assert.equal(f.canonical.kernel.execute(discard).state, "applied");
   const currentRun = f.database.authority.runs.get(f.run.envelope.runId); assert.ok(currentRun);
@@ -424,7 +406,7 @@ it("refuses stale approval and late drafts while retaining the immutable snapsho
   assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
   const restore = f.command("restore-ocr-record", 3);
   assert.equal(f.canonical.kernel.execute(restore).state, "applied");
-  const request = approval(f);
+  const request = f.approval();
   assert.equal(f.canonical.kernel.execute(request).state, "applied");
   const saved = f.database.authority.ocrReviews.snapshot(request.commandId); assert.ok(saved);
   assert.deepEqual(requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, request.payload.result.value, f.resolve), saved);
@@ -464,7 +446,7 @@ it("freezes only the explicit selected subset and refuses unknown or discarded m
   const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId); assert.ok(review);
   assert.equal(review.records.length, 2);
   const first = review.records[0]; assert.ok(first);
-  const candidate = approval(f, [first.recordId]);
+  const candidate = f.approval([first.recordId]);
   const foreign = { ...candidate, commandId: randomUUID(), payload: { ...candidate.payload,
     ocrApproval: { ...candidate.payload.ocrApproval, selectedRecordIds: [`${"f".repeat(64)}#emergency-contact#99`] } } };
   assert.equal(f.canonical.kernel.execute(foreign).state, "rejected");
@@ -476,7 +458,7 @@ it("freezes only the explicit selected subset and refuses unknown or discarded m
     ocrApproval: { ...candidate.payload.ocrApproval, expectedRevision: 3, reviewDigest: ocrReviewDigest(discarded) } } }).state, "rejected");
   assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
   assert.equal(f.canonical.kernel.execute(f.command("restore-ocr-record", 3)).state, "applied");
-  const request = approval(f, [first.recordId]);
+  const request = f.approval([first.recordId]);
   assert.equal(f.canonical.kernel.execute(request).state, "applied");
   const snapshot = f.database.authority.ocrReviews.snapshot(request.commandId); assert.ok(snapshot);
   assert.deepEqual(snapshot.selectedRecordIds, [first.recordId]);
@@ -486,7 +468,7 @@ it("freezes only the explicit selected subset and refuses unknown or discarded m
 it("refuses native overwrite, replacement and deletion of source, review and approval evidence", async () => {
   const f = await world.fixture({ record: true, release: true });
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
-  assert.equal(f.canonical.kernel.execute(approval(f)).state, "applied");
+  assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
   const raw = new DatabaseSync(f.path);
   try {
     for (const table of ["ocr_source_uploads", "ocr_review_revisions", "ocr_approved_snapshots"]) {
@@ -554,7 +536,7 @@ it("refuses foreign, missing and altered revision command, audit, run and lifecy
 it("refuses foreign, missing and altered snapshot, approval, gate and lifecycle proof without changing authority", async () => {
   const f = await world.fixture({ record: true, release: true });
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
-  const request = approval(f);
+  const request = f.approval();
   assert.equal(f.canonical.kernel.execute(request).state, "applied");
   const repositories = f.database.authority, runId = f.run.envelope.runId;
   const review = readOcrReviewAuthority(repositories, f.canonical.lifecycle, runId); assert.ok(review);

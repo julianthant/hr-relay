@@ -501,6 +501,10 @@ In `tests/backend/runtime/`, `execution/run-executor.control-descriptors.ts` def
 workflows and `writes/write-sequencer.stale-authority.ts` supplies stale settlement reads.
 `workers/worker-loop.parent-workflow.integration.test.ts` covers delegated work and session parking.
 `workers/worker-pool.exit-settlement.test.ts` covers pending and failed exit settlement.
+Under `tests/backend/runs/`, the intake command tests use `commands/intake-command-grid.ts` for worksheet parsing.
+The XLSX export tests build search pages in `exports/operator-xlsx-search-pages.ts`.
+The lifecycle tests simulate interrupted OCR runs in `lifecycle/ocr-review-interruption.ts` and check incomplete
+or mismatched command and audit pairs in `lifecycle/run-record-journal-pairs.ts`.
 
 In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.ts` covers
 worker session acquisition, authentication, reset, and closure.
