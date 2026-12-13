@@ -188,6 +188,8 @@ describe("exception growth", () => {
     ["promise", "readA().catch(() => { log(); return false; })", "readB().catch(() => { log(); return true; })"],
   ])("reserves exact %s moves before comparing other owners", (kind, original, unrelated) => {
     const audit = catchTransfer(kind, original);
+    const changedDefault = original.replace("false", "true");
+    assert.deepEqual(audit([{ path: "extra.ts", text: changedDefault }]), [catchError(kind, changedDefault)]);
     const reformatted = original.replace("log();", " log();");
     for (const text of [unrelated, reformatted]) {
       const extra = { path: "extra.ts", text };
