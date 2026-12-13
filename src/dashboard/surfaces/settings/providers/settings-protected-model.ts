@@ -1,7 +1,7 @@
 import type { CommandExecutionOptions, CommandExecutionScope } from "../../../app/commands/command-executor.js";
 import { attemptUnresolved, commandAttemptView } from "../../../app/commands/command-outcome.js";
 import { readBack } from "../../../app/commands/command-readback.js";
-import { useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";

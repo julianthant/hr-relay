@@ -1,8 +1,1 @@
-[
-  {
-    "path": "scripts/release/production.ts",
-    "text": "// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.",
-    "source": "https://github.com/julianthant/hr-relay/blob/283b987fa3df5dff67d19f7ec763f5dee52c2d56/scripts/dev/relay.ts#L253-L254",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7647842033"
-  }
-]
+[]
