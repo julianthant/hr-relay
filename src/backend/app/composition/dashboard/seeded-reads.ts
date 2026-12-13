@@ -39,6 +39,14 @@ function rebuildSeededProjection(projection: ReturnType<typeof composeDashboardR
   if (degraded !== undefined) throw new Error(`seeded refused to start over a degraded projection: ${degraded.lastError ?? "unknown"}`);
 }
 
+function mountSeededIdentity(app: DashboardApp, label: string): void {
+  const identity = createSoloRequestIdentityCheckpoint({ id: "local-operator", label });
+  app.use("*", (c, next) => {
+    c.set("requestActorId", identity.identify(c.req.raw));
+    return next();
+  });
+}
+
 export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups: StartupCleanup[]): void {
   const { database, history, admission, account, presentationTimeline, activityTiming } = store;
   const { stateRoot, artifactRoot, profileBinding: binding } = admission;
@@ -77,11 +85,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
     backfillGaps: { detected: async input => ({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
   });
   cleanups.push(() => hub.close());
-  const identity = createSoloRequestIdentityCheckpoint({ id: "local-operator", label: actorLabel() });
-  app.use("*", (c, next) => {
-    c.set("requestActorId", identity.identify(c.req.raw));
-    return next();
-  });
+  mountSeededIdentity(app, actorLabel());
   registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
   registerRunDetailRoutes(app, { runDetail });
   mountSeededSectionReads(app, store, { clock, setHash, runDetail });
