@@ -15,7 +15,8 @@ async function requestList(library: SpreadsheetLibrary): Promise<void> {
       return draft ? draftRow(library, key, draft) : withOrigin(library, summaryRow(key, record), record.libraryId);
     });
     for (const [key, draft] of drafts) if (!files.some(file => file.id === key)) files.unshift(draftRow(library, key, draft));
-    library.listed = true; library.readReady = true;
+    library.listed = true;
+    library.readReady = true;
     publishLibrary(library, { files, loading: false, refreshing: false });
   } catch {
     if (request === library.listing) publishLibrary(library, { loading: false, refreshing: false, error: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });
@@ -32,7 +33,10 @@ export function listFiles(library: SpreadsheetLibrary): Promise<void> {
 export async function openFile(library: SpreadsheetLibrary, id: string | null): Promise<void> {
   const request = ++library.opening;
   const key = id === null ? undefined : draftKey(library, id);
-  if (id === null || key === undefined || library.drafts.has(key)) { publishLibrary(library, { opening: undefined, openError: '' }); return; }
+  if (id === null || key === undefined || library.drafts.has(key)) {
+    publishLibrary(library, { opening: undefined, openError: '' });
+    return;
+  }
   publishLibrary(library, { opening: id, openError: '' });
   try {
     const opened = await library.client.workbookOpen(id);
@@ -65,12 +69,16 @@ export function closeFile(library: SpreadsheetLibrary, id: string): void {
   const { opened } = draft, { files } = library.snapshot;
   if (opened) {
     library.aliases.delete(opened.libraryId);
-    publishLibrary(library, { files: files.map(file => file.id === key ? withOrigin(library, libraryRow(opened.libraryId, opened.workbook, opened.createdAt, opened.version), opened.libraryId) : file) });
+    const reopened = withOrigin(library, libraryRow(opened.libraryId, opened.workbook, opened.createdAt, opened.version), opened.libraryId);
+    publishLibrary(library, { files: files.map(file => file.id === key ? reopened : file) });
   } else publishLibrary(library, { files: files.filter(file => file.id !== key) });
 }
 
 export function discardFiles(library: SpreadsheetLibrary): void {
-  library.listing++; library.opening++; library.pendingList = undefined;
+  library.listing++;
+  library.opening++;
+  library.pendingList = undefined;
+
   for (const key of library.drafts.keys()) closeFile(library, key);
   publishLibrary(library, { loading: false, refreshing: false, opening: undefined });
 }

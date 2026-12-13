@@ -62,7 +62,10 @@ function refreshAfter(session: RunCommandSession, binding: DashboardCommandBindi
   const view = commandAttemptView(outcome), current = live.current;
   if (current === undefined || !runCommandRefreshesDay(view, envelope.type)) return;
   const actedOn = view.view === "landed" ? commandRowRevision(envelope, row.runId) : undefined;
-  if (actedOn === undefined) { current.session.binding?.authority.dayState.refresh(); return; }
+  if (actedOn === undefined) {
+    current.session.binding?.authority.dayState.refresh();
+    return;
+  }
   rowWait.wait(actedOn, current.facts.row.rowRevision, () => {
     const latest = live.current;
     if (latest === undefined || latest.facts.row.rowRevision > actedOn) return;
@@ -74,7 +77,11 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   const { client, corrections, launch, live, mounted, owner, row, setCommand } = session;
   const binding = sendableBinding(session, envelope);
   if (binding === undefined || live.current === undefined) return;
-  if (replay && !replayMatches(live.current.facts, envelope)) { refuseDecision(binding, envelope.commandId); return; }
+  if (replay && !replayMatches(live.current.facts, envelope)) {
+    refuseDecision(binding, envelope.commandId);
+    return;
+  }
+
   setCommand(() => ({ owner, envelope, state: "pending" }));
   const publish = (outcome: CommandOutcome) => {
     if (!mounted.current) return;

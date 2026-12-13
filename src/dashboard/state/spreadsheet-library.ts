@@ -10,7 +10,9 @@ import { draftTransition, isDraftRefusal, type DraftEvent, type SpreadsheetDraft
 export type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
   | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
 type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; error: string;
-  catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string; catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean; pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
+  catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string;
+  catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
+  pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
@@ -50,15 +52,24 @@ export function refusedRequest(error: unknown): error is DashboardClientError {
 }
 
 export function libraryRow(id: string, document: EditableWorkbook, addedAt?: string, version?: number): RegisteredSpreadsheet {
-  return { id, name: document.name, typeId: 'local', addedAt, version, rowCount: document.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0), status: version !== undefined && version > 1 ? 'Updated' : undefined, sheets: document.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.sourceHeaderRow ?? sheet.headerRow ?? 1,
-    columns: sheet.rows[(sheet.headerRow ?? 1) - 1].cells.map(cellText), mapping: sheet.columnBindings?.map((binding, column) => binding.fieldId ? spreadsheetEditorField(binding.fieldId,
-      binding.sourceHeader || cellText(sheet.rows[(sheet.headerRow ?? 1) - 1].cells[column])).label : NOT_MAPPED) ?? [], bindings: sheet.columnBindings })) };
+  const rowCount = document.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0);
+  const sheets = document.sheets.map(sheet => {
+    const header = sheet.rows[(sheet.headerRow ?? 1) - 1].cells;
+    const mapping = sheet.columnBindings?.map((binding, column) => binding.fieldId
+      ? spreadsheetEditorField(binding.fieldId, binding.sourceHeader || cellText(header[column])).label
+      : NOT_MAPPED) ?? [];
+    return { name: sheet.name, headerRow: sheet.sourceHeaderRow ?? sheet.headerRow ?? 1, columns: header.map(cellText), mapping, bindings: sheet.columnBindings };
+  });
+  return { id, name: document.name, typeId: 'local', addedAt, version, rowCount, status: version !== undefined && version > 1 ? 'Updated' : undefined, sheets };
 }
 
 export function summaryRow(id: string, summary: WorkbookSummary): RegisteredSpreadsheet {
   return { id, name: summary.name, typeId: 'local', addedAt: summary.createdAt, version: summary.version, rowCount: summary.rowCount, status: summary.version > 1 ? 'Updated' : undefined,
     sheets: summary.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow, columns: [...sheet.columns],
-      mapping: sheet.columnBindings?.map((binding, column) => binding.fieldId ? spreadsheetEditorField(binding.fieldId, binding.sourceHeader || sheet.columns[column]).label : NOT_MAPPED) ?? [], bindings: sheet.columnBindings })) };
+      mapping: sheet.columnBindings?.map((binding, column) => binding.fieldId
+        ? spreadsheetEditorField(binding.fieldId, binding.sourceHeader || sheet.columns[column]).label
+        : NOT_MAPPED) ?? [],
+      bindings: sheet.columnBindings })) };
 }
 
 export function publishLibrary(library: SpreadsheetLibrary, patch: Partial<LibrarySnapshot> = {}): void {
@@ -97,9 +108,16 @@ export function stepDraft(library: SpreadsheetLibrary, key: string, event: Draft
 
 export function resetLibraryReads(library: SpreadsheetLibrary, authority: object): void {
   if (library.readAuthority === authority) return;
-  library.readAuthority = authority; library.readReady = false; library.listed = false;
-  library.listing++; library.opening++; library.pendingList = undefined;
-  library.catalogRequest++; library.pendingCatalog = undefined; library.catalogRead = undefined;
+  library.readAuthority = authority;
+  library.readReady = false;
+  library.listed = false;
+  library.listing++;
+  library.opening++;
+  library.pendingList = undefined;
+  library.catalogRequest++;
+  library.pendingCatalog = undefined;
+  library.catalogRead = undefined;
+
   for (const [key, draft] of library.drafts) if (draft.phase === 'saved') library.drafts.delete(key);
   library.snapshot = { ...UNREAD, pendingLibraries: [...library.libraryIntents.keys()], pendingTypes: [...library.typeIntents.values()] };
 }

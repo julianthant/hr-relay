@@ -39,7 +39,10 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
   const written = recovering ? undefined : await writeDraft(library, intent);
-  if (written !== undefined && 'state' in written) { moveDraft(library, key, { type: 'rejected' }); return written; }
+  if (written !== undefined && 'state' in written) {
+    moveDraft(library, key, { type: 'rejected' });
+    return written;
+  }
   const libraryId = written?.libraryId ?? intent.libraryId;
   if (!libraryId) {
     await listFiles(library);
@@ -51,7 +54,11 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
 }
 
 async function settleSave(library: SpreadsheetLibrary, key: string, saving: Promise<SpreadsheetSaveResult>): Promise<SpreadsheetSaveResult> {
-  const settling = () => { const current = library.drafts.get(key); return current?.phase === 'settling' && current.saving === saving; };
+  const settling = () => {
+    const current = library.drafts.get(key);
+    return current?.phase === 'settling' && current.saving === saving;
+  };
+
   try {
     const result = await saving;
     if (settling()) await refreshCatalog(library);

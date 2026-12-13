@@ -108,12 +108,19 @@ function checkGateSection(detail: RunDetailWire, { payload }: RunLogSection<"ide
 
 function checkPanelSection(row: RowIdentity, detail: RunDetailWire, section: RunDetailSectionResponse): void {
   switch (section.section) {
-    case "workbook-writes": checkWorkbookSection(row, detail, section); break;
+    case "workbook-writes":
+      checkWorkbookSection(row, detail, section);
+      break;
     case "captures":
       if (detail.captures?.state !== "available" || detail.captures.artifactCount !== section.payload.artifacts.length) throw new RunLogIdentityError("RUN_CAPTURE_CAPABILITY_MISMATCH");
       break;
-    case "identity-gate": checkGateSection(detail, section); break;
-    case "failure": checkFailureSection(row, detail, section); break;
+    case "identity-gate":
+      checkGateSection(detail, section);
+      break;
+    case "failure":
+      checkFailureSection(row, detail, section);
+      break;
+
     case "parked-write":
       if (section.payload.runAttempt !== row.attempt) throw new RunLogIdentityError("RUN_WRITE_IDENTITY_MISMATCH");
       break;

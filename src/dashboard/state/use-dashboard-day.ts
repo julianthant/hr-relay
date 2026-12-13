@@ -98,9 +98,14 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
   const { client, day, queueRows } = request;
   let shown = request.kept, opened = false;
   let value: DashboardDayState = { ...openingState(request), stream: {} };
-  const publish = (patch: Partial<DashboardDayState>): void => { value = { ...value, ...patch }; show(value); };
+  const publish = (patch: Partial<DashboardDayState>): void => {
+    value = { ...value, ...patch };
+    show(value);
+  };
   const reopen = (): void => {
-    opened = false; shown = undefined; value = { ...value, stream: {} };
+    opened = false;
+    shown = undefined;
+    value = { ...value, stream: {} };
     queueRows.invalidate();
     if (owns()) dropKeptResults(client);
   };
@@ -156,7 +161,13 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         onState: connection => { if (active) stream.onState(connection); },
       });
     });
-    return () => { active = false; subscription?.close(); if (day !== undefined) subscriptionRef.current = undefined; queueRows.release(); };
+    return () => {
+      active = false;
+      subscription?.close();
+      if (day !== undefined) subscriptionRef.current = undefined;
+      queueRows.release();
+    };
+
   }, [client, day, actorId, request]);
   useEffect(() => { subscriptionRef.current?.select(run); }, [run]);
   return result?.request === request ? result.value : openingState(request);

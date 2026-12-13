@@ -98,8 +98,11 @@ export function foldRows(served: readonly NotificationWire[]): readonly (readonl
   for (const row of rows.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))) {
     const key = groupKey(row, failures);
     const group = key === undefined ? undefined : byKey.get(key);
-    if (group === undefined) { const made = [row]; if (key !== undefined) byKey.set(key, made); groups.push(made); }
-    else if (repeatingNotice(group[0]) && !repeatingNotice(row)) group.unshift(row);
+    if (group === undefined) {
+      const made = [row];
+      if (key !== undefined) byKey.set(key, made);
+      groups.push(made);
+    } else if (repeatingNotice(group[0]) && !repeatingNotice(row)) group.unshift(row);
     else group.push(row);
   }
   return groups;
@@ -134,7 +137,13 @@ const clearedRow = (row: NotificationWire, cleared: ReadonlyMap<string, number>)
 };
 export const shownRows = (rows: readonly NotificationWire[], cleared: ReadonlyMap<string, number> = new Map()) => rows.filter(row => !clearedRow(row, cleared));
 
-export function inboxProjection(rows: readonly NotificationWire[], nowIso: string, gone: ReadonlySet<string> = new Set(), cleared: ReadonlyMap<string, number> = new Map()): { state: NotificationsState; needsYou: number } {
+export function inboxProjection(
+  rows: readonly NotificationWire[],
+  nowIso: string,
+  gone: ReadonlySet<string> = new Set(),
+  cleared: ReadonlyMap<string, number> = new Map(),
+): { state: NotificationsState; needsYou: number } {
+
   const items = foldRows(shownRows(rows, cleared)).map((group): NotificationItem => {
     const shown = notificationItem(group[0], nowIso);
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);

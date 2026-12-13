@@ -41,7 +41,13 @@ export function chosenAction(option: DecisionOptionWire | undefined, actions: re
   return actions.find((action): action is CommandAction => action.key === key && action.kind === "command");
 }
 
-export function composeAnswer(session: RunCommandSession, binding: DashboardCommandBinding, action: CommandAction, extras: ComposeExtras & { expectedVersion?: number }): DashboardCommandRequest | undefined {
+export function composeAnswer(
+  session: RunCommandSession,
+  binding: DashboardCommandBinding,
+  action: CommandAction,
+  extras: ComposeExtras & { expectedVersion?: number },
+): DashboardCommandRequest | undefined {
+
   const { row } = session;
   const { expectedVersion = row.rowRevision, ...context } = extras;
   const composed = composeCommandRequest(action, { runId: row.runId, expectedVersion }, {

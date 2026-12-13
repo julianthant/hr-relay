@@ -50,11 +50,17 @@ export async function controlNotice(session: InboxSession, id: string, action: I
   if (!usableInbox(session)) return false;
   const { binding: owner, rows } = session.live.current;
   const row = rows?.find(row => row.notificationId === id);
-  if (row?.kind !== "notification" || row.actorId !== session.request.scope.actorId) { session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE")); return false; }
+  if (row?.kind !== "notification" || row.actorId !== session.request.scope.actorId) {
+    session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+    return false;
+  }
   if (row.readOnlyHistory === true) return false;
   const members = actionMembers(session, row, action);
   const held = heldNotice(session, members);
-  if (held !== undefined) { session.notify(held); return false; }
+  if (held !== undefined) {
+    session.notify(held);
+    return false;
+  }
   session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
   const outcome = await sendActions(session, owner, members, action);
   if (outcome === undefined) return false;
@@ -66,10 +72,17 @@ export async function readAllNotices(session: InboxSession): Promise<void> {
   const { request: { client, scope }, live } = session;
   if (!usableInbox(session) || client.notificationCollection === undefined) return;
   const owner = live.current.binding;
-  if (heldAttempt(session) !== undefined) { session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING")); return; }
+  if (heldAttempt(session) !== undefined) {
+    session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
+    return;
+  }
   let target: NotificationCollectionTarget;
-  try { target = await client.notificationCollection("read"); }
-  catch { if (ownsInbox(session)) session.notify(inboxMessage("NOTIFICATION_SOURCE_UNAVAILABLE")); return; }
+  try {
+    target = await client.notificationCollection("read");
+  } catch {
+    if (ownsInbox(session)) session.notify(inboxMessage("NOTIFICATION_SOURCE_UNAVAILABLE"));
+    return;
+  }
   if (!usableInbox(session) || heldAttempt(session) !== undefined || target.actorId !== scope.actorId) return;
   const command = notificationCommand(session, owner, "notification-read-all", target);
   session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
@@ -85,8 +98,15 @@ export interface NoticeNavigation {
 function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused }: NoticeNavigation): void {
   if (!usableInbox(session)) return;
   const row = session.live.current.rows?.find(row => row.notificationId === item.id);
-  if (row !== undefined && target.kind === "refused" && (target.reason === "run-unavailable" || target.reason === "failure-unavailable")) { session.markGone(item.id); return; }
-  if (row === undefined || target.kind !== "refused" && target.kind !== "archive" && !notificationTargetMatches(row, target)) { refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE")); return; }
+  if (row !== undefined && target.kind === "refused" && (target.reason === "run-unavailable" || target.reason === "failure-unavailable")) {
+    session.markGone(item.id);
+    return;
+  }
+  if (row === undefined || target.kind !== "refused" && target.kind !== "archive" && !notificationTargetMatches(row, target)) {
+    refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+    return;
+  }
+
   navigate(target, () => {
     if (!ownsInbox(session)) return;
     opened();

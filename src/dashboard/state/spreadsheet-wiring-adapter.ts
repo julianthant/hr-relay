@@ -16,7 +16,13 @@ type SharePointImport = Extract<Parameters<WorkbookLibraryQueries['workbookImpor
 
 function libraryReads(library: SpreadsheetLibrary) {
   return {
-    subscribe(this: void, listener: () => void) { library.listeners.add(listener); return () => { library.listeners.delete(listener); }; },
+    subscribe(this: void, listener: () => void) {
+      library.listeners.add(listener);
+      return () => {
+        library.listeners.delete(listener);
+      };
+    },
+
     snapshot: () => library.snapshot,
     key: (id: string) => draftKey(library, id),
     draft: (id: string | null) => id === null ? undefined : library.drafts.get(draftKey(library, id)),

@@ -98,7 +98,12 @@ export function notificationCommand({ request }: InboxSession, owner: DashboardC
     source: "dashboard", family: "notification", type, target });
 }
 
-export function executeNotification(session: InboxSession, owner: DashboardCommandBinding, command: ReturnType<typeof notificationCommand>, publish: (outcome: CommandOutcome) => void): Promise<CommandOutcome> {
+export function executeNotification(
+  session: InboxSession,
+  owner: DashboardCommandBinding,
+  command: ReturnType<typeof notificationCommand>,
+  publish: (outcome: CommandOutcome) => void,
+): Promise<CommandOutcome> {
   return owner.executor.execute(command, { scope: owner.scope,
     readback: (request, reply) => verifyShellCommandEffect(session.request.client, owner.authority.day, request, reply),
     publish: outcome => { if (ownsInbox(session)) publish(outcome); } });
@@ -144,16 +149,26 @@ function clearEntries({ live }: InboxSession, groups: readonly RowGroup[]): read
 export async function clearNotice(session: InboxSession, id: string): Promise<boolean> {
   if (!ownsInbox(session) || !session.live.current.clearsNow) return false;
   const group = session.groups.find(members => members.some(row => row.notificationId === id));
-  if (group === undefined) { session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE")); return false; }
+  if (group === undefined) {
+    session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+    return false;
+  }
   if (!group.every(clearable)) return false;
-  if (heldAttempt(session, new Set(group.flatMap(durableRows).map(([memberId]) => memberId))) !== undefined) { session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING")); return false; }
+  if (heldAttempt(session, new Set(group.flatMap(durableRows).map(([memberId]) => memberId))) !== undefined) {
+    session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
+    return false;
+  }
   const entries = clearEntries(session, [group]);
   return entries.length > 0 && sendClear(session, entries);
 }
 
 export async function clearAllNotices(session: InboxSession, show: "all" | "unread"): Promise<void> {
   if (!ownsInbox(session) || !session.live.current.clearsNow) return;
-  if (heldAttempt(session) !== undefined) { session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING")); return; }
-  const entries = clearEntries(session, session.groups.filter(group => group.every(sweepable) && (show === "all" || group.some(row => row.readState === "unread"))));
+  if (heldAttempt(session) !== undefined) {
+    session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
+    return;
+  }
+  const entries = clearEntries(
+session, session.groups.filter(group => group.every(sweepable) && (show === "all" || group.some(row => row.readState === "unread"))));
   if (entries.length > 0) await sendClear(session, entries);
 }

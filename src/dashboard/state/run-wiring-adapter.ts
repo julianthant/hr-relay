@@ -78,7 +78,11 @@ function useMountedRowWait(): Pick<RunCommandSession, "mounted" | "rowWait"> {
   const rowWait = useMemo(() => createRowWait(), []);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; rowWait.stop(); };
+    return () => {
+      mounted.current = false;
+      rowWait.stop();
+    };
+
   }, [rowWait]);
   return useMemo(() => ({ mounted, rowWait }), [rowWait]);
 }

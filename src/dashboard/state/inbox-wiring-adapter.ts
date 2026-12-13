@@ -43,7 +43,8 @@ function useInboxRows({ rows: store }: DashboardCommandBinding["authority"]["day
   const status = useSyncExternalStore(subscribe, () => store.notificationStatus(), noStatus);
   const list = useSyncExternalStore(subscribe, () => store.notificationList(request.scope.actorId), noList);
   const baseRows = list?.rows;
-  const baseRef = useRef(baseRows); baseRef.current = baseRows;
+  const baseRef = useRef(baseRows);
+  baseRef.current = baseRows;
   const [held = NO_UPSERTS, updateHeld] = useRequestState<readonly NotificationWire[]>(request);
   const rows = useMemo(() => baseRows === undefined ? undefined
     : held.filter(row => listedAhead(baseRows, row, true)).reduce(upsertListedRow, baseRows), [baseRows, held]);
@@ -98,7 +99,12 @@ function useArrivals(request: InboxRequest, live: InboxSession["live"], subscrib
       if (!notificationTargetMatches(row, target)) updateNotice(() => inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     });
   }, [request, live, subscribePublications, updateNotice]);
-  const onPublication = (listener: (arrival: InboxArrival) => void) => { listeners.current.add(listener); return () => { listeners.current.delete(listener); }; };
+  const onPublication = (listener: (arrival: InboxArrival) => void) => {
+    listeners.current.add(listener);
+    return () => {
+      listeners.current.delete(listener);
+    };
+  };
   return { notice, onPublication };
 }
 
@@ -112,7 +118,9 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [cleared, updateCleared] = useRequestState<ClearedRows>(request);
   const usable = inboxUsable(served, enabled), clearsNow = usable && inboxCurrent(served, dayState);
   const state: InboxLive = { request, binding, usable, clearsNow, rows: served.rows, cleared };
-  const live = useRef(state); live.current = state;
+  const live = useRef(state);
+  live.current = state;
+
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
   const session: InboxSession = { request, live, groups: foldRows(shownRows(served.rows ?? [], cleared)), refresh: () => dayState.refresh(),
     notify: text => updateCommandNotice(() => text), overlay: served.overlay, setCleared: next => updateCleared(() => next),

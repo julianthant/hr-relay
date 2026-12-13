@@ -14,7 +14,12 @@ export function servedRunRevision(page: ReviewPage | undefined, { row }: LogSele
   return day?.state === "loaded" ? day.value.queueSurfaces.find(surface => surface.runId === page.runId && surface.parent?.runId === row.runId)?.rowRevision : undefined;
 }
 
-export function reviewFacts(client: DashboardClient, memory: ReviewMemory, resource: ReviewState, context: Readonly<{ binding: DashboardCommandBinding | undefined; runRevision: number | undefined }>) {
+export function reviewFacts(
+  client: DashboardClient,
+  memory: ReviewMemory,
+  resource: ReviewState,
+  context: Readonly<{ binding: DashboardCommandBinding | undefined; runRevision: number | undefined }>,
+) {
   const { attempt, draft } = memory, { binding, runRevision } = context, { page } = resource, review = page?.ocr;
   const served = resource.state === "loaded" && binding?.scope.client === client && binding.authority.dayState.day.state === "loaded";
   const dirty = hasReviewDraft(draft), state = attempt?.state;
@@ -24,7 +29,10 @@ export function reviewFacts(client: DashboardClient, memory: ReviewMemory, resou
 
 export function reviewActions(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>, scheduleSave: () => void) {
   const { fresh, dirty, held, conflict, blocked } = facts, { attempt, draft } = memory, review = page?.ocr;
-  const schedule = () => { scheduleSave(); publishReview(memory); };
+  const schedule = () => {
+    scheduleSave();
+    publishReview(memory);
+  };
   const edit = (recordId: string, key: string, value: string) => {
     if (!fresh || conflict || held || review === undefined) return;
     memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
@@ -58,7 +66,10 @@ function reviewFeedback({ attempt }: ReviewMemory, { conflict, dirty }: ReturnTy
 function reviewReload(memory: ReviewMemory, conflict: boolean): (() => void) | undefined {
   if (!conflict && memory.attempt?.state !== "conflict" && memory.attempt?.state !== "refused") return undefined;
   return () => {
-    memory.draft = undefined; memory.attempt = undefined; memory.discardedRecords = undefined;
+    memory.draft = undefined;
+    memory.attempt = undefined;
+    memory.discardedRecords = undefined;
+
     publishReview(memory);
     memory.binding?.authority.dayState.refresh();
   };

@@ -52,7 +52,10 @@ function answerGateArm(context: DecisionAnswerContext, decision: RunDecisionWire
   const rowId = answeredRow(option, pick.answer)?.id;
   const envelope = decisionEnvelope(binding, { family: "gate", type: "answer-gate-arm",
     target: { runId: session.row.runId, gateId: gateNodeId, expectedVersion }, payload: { arm, ...(rowId === undefined ? {} : { rowId }) } });
-  if (option.confirm === undefined) { dispatchRunCommand(session, envelope); return; }
+  if (option.confirm === undefined) {
+    dispatchRunCommand(session, envelope);
+    return;
+  }
   confirmAnswer(context, { kind: "command", key: option.id, label: option.label, intent: option.confirm.tone === "destructive" ? "destructive" : "primary", placement: ["review"],
     command: "resolve-gate", expectedVersion, resolution: "approved", confirm: option.confirm }, envelope, expectedVersion);
 }
@@ -64,7 +67,10 @@ function answerIdentityGate(context: DecisionAnswerContext, gate: IdentityGateDe
   const descriptor = chosenAction(option, gate.actions);
   if (option === undefined || descriptor === undefined) return;
   const typed = option.input?.kind === "candidate" && pick.answer.typed !== undefined ? lookupTyped(option.input.table, pick.answer.typed) : undefined;
-  if (typed !== undefined) { lookUpTyped(context, gate, descriptor, typed); return; }
+  if (typed !== undefined) {
+    lookUpTyped(context, gate, descriptor, typed);
+    return;
+  }
   const optionRef = answeredRow(option, pick.answer)?.id;
   const envelope = composeAnswer(session, binding, descriptor, { expectedVersion: gate.expectedVersion, gate: facts.gate, gateId: detail.gate.nodeId,
     ...(optionRef === undefined ? {} : { gateAnswer: { decision: "approved", optionRef } }) });
@@ -83,9 +89,16 @@ function lookUpTyped(context: DecisionAnswerContext, gate: IdentityGateDetailWir
 export function answerDecision(context: DecisionAnswerContext, id: string, pick: PickedOption): void {
   const { facts: { workbook, failure, parked, gate }, detail } = context;
   const reference = workbook?.referenceChoices?.find(choice => workbookReferenceChoiceId(choice) === id);
-  if (reference !== undefined) { answerReference(context, reference, pick); return; }
+  if (reference !== undefined) {
+    answerReference(context, reference, pick);
+    return;
+  }
   const operation = workbook?.operations.find(operation => operation.native.eventId === id);
-  if (operation !== undefined) { answerWorkbookRow(context, operation, pick); return; }
+  if (operation !== undefined) {
+    answerWorkbookRow(context, operation, pick);
+    return;
+  }
+
   if (failure?.failureId === id) answerFailure(context, failure, pick);
   else if (parked?.writeIntentId === id) answerParkedWrite(context, parked, pick);
   else if (detail.gate.state === "open" && detail.gate.gateId === id && detail.gate.decision !== undefined) answerGateArm(context, detail.gate.decision, pick);
