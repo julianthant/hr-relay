@@ -259,21 +259,30 @@ async function stopAtResult(kind: "read" | "chain" | "message" | "change") {
         const output = kind === "message" || calls > 1
           ? { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Ready" }] }
           : { type: "function_call", namespace: "relay", name: kind === "chain" ? "propose_chain" : `${kind}_fixture`, call_id: randomUUID(),
-            arguments: JSON.stringify(kind === "chain" ? { steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] } : {}) };
+            arguments: JSON.stringify(kind === "chain" ? { steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] } : { query: "value" }) };
         return AssistantInferenceResultSchema.parse({ responseId: randomUUID(), model, usage, output: [output] });
       },
     },
     tools: () => ({
       plugins: [assistantChainPlugin(), { domain: "fixture", tools: [
-        { kind: "read", tier: "read", name: "read_fixture", description: "Read a value", parameters: z.strictObject({}),
-          output: z.strictObject({}), privacy: [], async invoke() { queueMicrotask(() => queueMicrotask(stop)); return {}; } },
-        { kind: "change", tier: "write-local", name: "change_fixture", description: "Change a value", parameters: z.strictObject({}),
+        { kind: "read", tier: "read", name: "read_fixture", description: "Read a value", parameters: z.strictObject({ query: z.literal("value") }),
+          output: z.strictObject({}), privacy: [], async invoke() {
+            queueMicrotask(() => queueMicrotask(stop));
+            return {};
+          } },
+        { kind: "change", tier: "write-local", name: "change_fixture", description: "Change a value", parameters: z.strictObject({ query: z.literal("value") }),
           output: AssistantChangeOutput, privacy: [], async change() {
             afterSettlement();
-            return (): AssistantReplyPart => { edits++; return { kind: "text", runs: [{ kind: "plain", text: "Changed" }] }; };
+            return (): AssistantReplyPart => {
+              edits++;
+              return { kind: "text", runs: [{ kind: "plain", text: "Changed" }] };
+            };
           } },
       ] }],
-      bindings() { afterSettlement(); return []; },
+      bindings() {
+        afterSettlement();
+        return [];
+      },
     }),
   });
   const request = { conversationId, messageId, message: "Prepare", expectedRevision: history.revision(conversationId) };
