@@ -66,7 +66,8 @@ it("binds worker paths to the actual profile, ordinal and browser system", () =>
 });
 
 it("keeps a current worker owner to its identity while a v2 owner still carries lease and membership fields", () => {
-  const current = document(), row = current.roots[0]; assert.ok(row);
+  const current = document(), row = current.roots[0];
+  assert.ok(row);
   const prior = { ...current, schemaVersion: 2, roots: [{ ...row, owner: { ...row.owner, membershipRevision: 1, leaseGeneration: 1 } }] };
   assert.equal(StoppedBrowserRootsV2Schema.safeParse(prior).success, true);
   assert.equal(BrowserRootsSchema.safeParse({ ...prior, schemaVersion: 3 }).success, false);

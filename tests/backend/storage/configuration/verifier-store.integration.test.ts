@@ -73,7 +73,8 @@ it("swaps only the changed profile's login row, clears its failures and reports 
     change.swap();
     assert.equal(change.landed(), true);
     const changed = rows().find(entry => entry.profileId === profileId);
-    assert.equal(changed?.consecutiveFailures, 0); assert.equal(changed?.lockedUntilMs, undefined);
+    assert.equal(changed?.consecutiveFailures, 0);
+    assert.equal(changed?.lockedUntilMs, undefined);
     assert.deepEqual(rows().find(entry => entry.profileId === otherId), other);
     assert.equal(store.passwordMatches(profileId, "replacement synthetic password"), true);
     assert.equal(store.passwordMatches(profileId, password), false);

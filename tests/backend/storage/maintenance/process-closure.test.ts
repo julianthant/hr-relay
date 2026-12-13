@@ -37,7 +37,8 @@ it("never treats a failed, signalled, partial or empty OS query as absence", () 
       { ...result(" 123 synthetic-worker\n"), error: new Error("spawnSync /bin/ps ETIMEDOUT") }, { ...result(" 123 synthetic-worker\n"), status: null, signal: "SIGTERM" as const }]) {
       const query = vi.spyOn(profileProcessQuery, "spawnSync").mockReturnValue(output);
       assert.throws(() => proveProfileRootsUnused([]), /profile-process-closure-unproved/u);
-      assert.equal(query.mock.calls.length, 1); query.mockRestore();
+      assert.equal(query.mock.calls.length, 1);
+      query.mockRestore();
     }
   });
 });
@@ -47,7 +48,8 @@ it("accepts an empty descriptor read only from a per-process re-read that exits 
     const census = vi.spyOn(profileProcessQuery, "spawnSync");
     census.mockReturnValueOnce(result(" 124 synthetic-churn\n")).mockReturnValueOnce(result("", 1));
     assert.throws(() => proveProfileRootsUnused([]), /profile-process-closure-unproved/u);
-    assert.equal(census.mock.calls.length, 2); census.mockRestore();
+    assert.equal(census.mock.calls.length, 2);
+    census.mockRestore();
     const reread = vi.spyOn(profileProcessQuery, "spawnSync");
     reread.mockReturnValueOnce(result(" 124 synthetic-churn\n")).mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n"))
       .mockReturnValueOnce(result("", 1));
