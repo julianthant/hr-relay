@@ -16,21 +16,17 @@ export const HeapProfileSchema = z.strictObject({
   head: HeapNodeSchema,
   samples: z.array(z.strictObject({ nodeId: z.int(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
 }).superRefine(({ head, samples }, context) => {
-  const nodes = new Map<number, number>();
+  const nodes = new Set<number>();
   const visit = (node: HeapNode) => {
     if (nodes.has(node.id)) context.addIssue({ code: "custom", message: `duplicate heap node ${String(node.id)}` });
-    nodes.set(node.id, node.selfSize);
+    nodes.add(node.id);
     node.children.forEach(visit);
   };
   visit(head);
   const ordinals = new Set<number>();
-  for (const { nodeId, ordinal } of samples) {
-    if (!nodes.has(nodeId) || ordinals.has(ordinal)) context.addIssue({ code: "custom", message: `invalid heap sample ${String(ordinal)}` });
+  for (const { ordinal } of samples) {
+    if (ordinals.has(ordinal)) context.addIssue({ code: "custom", message: `duplicate heap sample ${String(ordinal)}` });
     ordinals.add(ordinal);
-  }
-  const sampled = new Set(samples.map(sample => sample.nodeId));
-  for (const [id, size] of nodes) {
-    if ((size > 0) !== sampled.has(id)) context.addIssue({ code: "custom", message: `heap sample mismatch at node ${String(id)}` });
   }
 });
 const MiB = 1024 * 1024;

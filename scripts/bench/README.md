@@ -192,7 +192,7 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
-Successive growth requests have distinct files. The command validates every allocation profile before publication.
+Successive growth requests have distinct files. The command validates every allocation profile before publication: unique node IDs, unique sample ordinals and at least one sample. V8 reads the tree and then the sample list while sampling and garbage collection continue, so a sample may name a node missing from the tree and a node may keep its size with no sample. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
