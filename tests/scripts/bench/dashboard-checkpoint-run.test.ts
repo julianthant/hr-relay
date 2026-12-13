@@ -58,7 +58,7 @@ function inspector(scenario: string) {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
-        if (scenario === "empty growth" && main === 2) return params(null, { profile: {} });
+        if (scenario === "empty growth" && main >= 2 && main <= 4) return params(null, { profile: {} });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
           const profile = allocated(main * MiB);
           return reverse("main", () => { params(null, { profile }); });
