@@ -1,10 +1,12 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
+import { HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
 const liveObjectsOnly = { includeObjectsCollectedByMajorGC: false, includeObjectsCollectedByMinorGC: false };
+const profileAttempts = 3;
 const HEAP_PROFILE_FILE = /^heap-(ready|peak|quit)-(?:\d+-)?([\w-]+)\.heapprofile$/u;
 
 const bytes = z.int().nonnegative();
@@ -63,14 +65,24 @@ function trackWorkers(): Set<HeapWorker> {
   return workers;
 }
 
+type ProfileRequest = (deliver: (profile: unknown) => void) => void;
+
+function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
+  request(profile => {
+    const retry = profile !== undefined && attempt < profileAttempts && !HeapProfileSchema.safeParse(profile).success;
+    if (retry) collectProfile(directory, entry, request, attempt + 1);
+    else saveProfile(directory, entry, profile);
+  });
+}
+
 function startHeapSampling(directory: string, captures: Ledger) {
   const session = new Session();
   session.connect();
-  const workers = new Map<string, string>(), replies = new Map<number, Capture>();
+  const workers = new Map<string, string>(), replies = new Map<number, (profile: unknown) => void>();
   let sent = 0, growth = 0;
-  const send = (sessionId: string, method: string, params: object = {}, entry?: Capture) => {
+  const send = (sessionId: string, method: string, params: object = {}, deliver?: (profile: unknown) => void) => {
     sent += 1;
-    if (entry !== undefined) replies.set(sent, entry);
+    if (deliver !== undefined) replies.set(sent, deliver);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id: sent, method, params }) });
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
@@ -83,10 +95,10 @@ function startHeapSampling(directory: string, captures: Ledger) {
   session.on("NodeWorker.detachedFromWorker", ({ params }) => { workers.delete(params.sessionId); });
   session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
     const reply = WorkerReplySchema.parse(JSON.parse(params.message));
-    const entry = reply.id === undefined ? undefined : replies.get(reply.id);
-    if (reply.id === undefined || entry === undefined) return;
+    const deliver = reply.id === undefined ? undefined : replies.get(reply.id);
+    if (reply.id === undefined || deliver === undefined) return;
     replies.delete(reply.id);
-    saveProfile(directory, entry, reply.result?.profile);
+    deliver(reply.result?.profile);
   });
   session.post("HeapProfiler.startSampling", liveObjectsOnly);
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
@@ -94,13 +106,13 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment === "peak") growth += 1;
     const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
     const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
-    session.post("HeapProfiler.getSamplingProfile", (error, result) => {
-      saveProfile(directory, entry, error === null ? result.profile : undefined);
+    collectProfile(directory, entry, deliver => {
+      session.post("HeapProfiler.getSamplingProfile", (error, result) => { deliver(error === null ? result.profile : undefined); });
     });
     if (moment === "quit") return;
     for (const [sessionId, thread] of workers) {
       const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-      send(sessionId, "HeapProfiler.getSamplingProfile", {}, worker);
+      collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
     }
   };
 }
