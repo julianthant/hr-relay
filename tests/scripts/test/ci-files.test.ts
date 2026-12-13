@@ -47,6 +47,24 @@ const run = (listed: readonly string[], project: "unit" | "integration", runner:
   Array.from({ length: jobs }, (_, i) => selectCiFiles(listed, project, runner, { job: i + 1, jobs, durations })).flat();
 
 describe("CI file selection", () => {
+  it("refuses a Windows-only proof with no eligible native or serial runner", () => {
+    const orphan = "tests/backend/unassigned.windows-native.integration.test.ts";
+    expect(() => selectCiFiles([...integration, orphan], "integration", "windows", { job: 1, jobs: 1, durations }))
+      .toThrow(`No eligible Windows runner for ${orphan}`);
+  });
+
+  it("selects the Windows native and serial proofs together on Windows", () => {
+    const listed = integration.map(file => file.replaceAll("/", "\\"));
+    expect(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort()).toEqual([
+      "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+      "tests/backend/storage/private-path.windows-native.integration.test.ts",
+      "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",
+      "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
+      "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
+      "tests/scripts/dev/relay.windows-native.integration.test.ts",
+    ]);
+  });
+
   it("gives each file to exactly one job", () => {
     expect(run(integration, "integration", "ubuntu", 3).sort()).toEqual(ubuntuIntegration);
     const macos = [...run(integration, "integration", "native", 5), ...run(integration, "integration", "serial", 5), ...run(integration, "integration", "storage", 5)];
