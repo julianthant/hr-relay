@@ -17,7 +17,7 @@ import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { handOffStepOmissions } from "../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { handOffStepOmissions } from "../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";

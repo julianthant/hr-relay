@@ -1,4 +1,3 @@
-/** Run dialog stories: the real dialog on a client that answers what each story scripts, driven through its own controls to the state it is for. */
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
@@ -31,7 +30,7 @@ function DialogScene({ client, rerun, before, catalog = RUN_DIALOG_CATALOG, work
   before?.();
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
-      onOpenIntake={noop} onFixCheck={noop} {...(rerun === true ? { rerunSource: RUN_DIALOG_RERUN_SOURCE } : {})} />
+      onFixCheck={noop} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
   </SceneBinding></DashboardClientProvider></StoryFrame>;
 }
 
@@ -40,10 +39,8 @@ const press = (page: Page, name: string) => dialog(page).getByRole("button", { n
 const current = (page: Page) => dialog(page).locator('[aria-current="step"]');
 const at = (page: Page, stage: string) => current(page).filter({ hasText: stage }).waitFor();
 
-/** Where each kind of dialog goes by Next, in order. */
 const START_PATH = ["Input", "Start"] as const;
 const RERUN_PATH = ["Steps", "Start"] as const;
-/** Types the input of a start, then presses Next until `stage` is current. */
 async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = RUN_DIALOG_TYPED): Promise<void> {
   const path: readonly string[] = rerun ? RERUN_PATH : START_PATH;
   if (!rerun && stage !== "Input") await dialog(page).locator("textarea").first().fill(typed);
@@ -62,7 +59,6 @@ const scene = (title: string, client: () => DashboardClient, stage: RunStartStag
   const { rerun = false, then, before, catalog, workflowId, typed, ...story } = extra;
   return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} {...(before === undefined ? {} : { before })} />, ready: '[role="dialog"]',
     play: async page => { await reach(page, stage, rerun, typed); await then?.(page);
-      // The pointer rests on the button just pressed, which would draw its hover fill.
       await page.mouse.move(0, 0); }, ...story };
 };
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
@@ -142,7 +138,6 @@ const RETAINED_KEY = `hrauto:run-launch:v1:${RUN_DIALOG_ACTOR}`;
 const retainedCommand = () => JSON.stringify({ version: 1, command: { commandId: "3a000000-0000-4000-8000-0000000000aa", requestedAt: "2026-08-26T21:00:00.000Z", requestedBy: RUN_DIALOG_ACTOR,
   source: "dashboard", family: "start", type: "start-run", target: { workflowId: RUN_DIALOG_WORKFLOW, startPlanId: "5a000000-0000-4000-8000-000000000001", expectedVersion: 4 },
   payload: { descriptorFingerprint: "a".repeat(64), configFingerprint: "a".repeat(64), ingressSchemaHash: "a".repeat(64), canonicalInputSchemaHash: "a".repeat(64), inputFingerprint: "a".repeat(64) } } });
-/** A saved submission is read when the dialog opens; the story saves one first and clears it for the next story. */
 const saved = (value: string | null) => () => { if (value === null) window.sessionStorage.removeItem(RETAINED_KEY); else window.sessionStorage.setItem(RETAINED_KEY, value); };
 const RECOVERY = {
   none: stage("Nothing saved from an earlier start", () => runDialogClient(), "Input", { before: saved(null) }),
@@ -150,7 +145,6 @@ const RECOVERY = {
   retained: stage("A start sent earlier and not confirmed", planning({ executeCommand: never }), "Input", { before: saved(retainedCommand()) }),
 } satisfies Record<LaunchRecovery["state"], Story>;
 
-/** The Options stage's controls, each pressed once away from its default. */
 type OptionsControl = "priority" | "dry-run" | "browser-mode";
 const OPTIONS = {
   priority: stage("Options with Priority switched off", () => runDialogClient(), "Start", { then: page => dialog(page).getByRole("switch", { name: "Priority" }).click() }),
@@ -158,7 +152,6 @@ const OPTIONS = {
   "browser-mode": stage("Options with the browser hidden", () => runDialogClient(), "Start", { then: page => dialog(page).getByText("Hidden", { exact: true }).click() }),
 } satisfies Record<OptionsControl, Story>;
 
-/** What the operator sees of the PDFs a PDF workflow takes, from none chosen to a refused pick. */
 type PdfInputState = "none" | "reading" | "selected" | "several" | "wrong-type" | "refused" | "upload-failed" | "choice-unpicked" | "choice-picked" | "ocr-unavailable";
 const pdfFile = (name: string, contents = "%PDF-1.4 story") => ({ name, mimeType: name.endsWith(".pdf") ? "application/pdf" : "text/plain", contents });
 const attach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await dialog(page).locator('input[type="file"]').setInputFiles(files.map(({ name, mimeType, contents }) => ({ name, mimeType, buffer: Buffer.from(contents) }))); };
@@ -182,12 +175,10 @@ const PDF = {
     await at(page, "Start");
     await dialog(page).getByText("I-9", { exact: true }).click();
     await dialog(page).getByText(ERROR_CATALOG.PROVIDER_UNAVAILABLE.text, { exact: true }).waitFor();
-    // Begin the gallery's Tab walk before the radio groups.
     await dialog(page).focus();
   }),
 } satisfies Record<PdfInputState, Story>;
 
-/** What the dialog shows when the reference spreadsheets a workflow reads cannot be read or checked. */
 type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "two-start" | "two-rerun" | "start";
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
 const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
@@ -268,7 +259,6 @@ const REFERENCE = {
   start: reference("Start, with the chosen spreadsheet", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page); await dialog(page).locator("textarea").first().fill(RUN_DIALOG_TYPED); await press(page, "Next"); await at(page, "Start"); } }),
 } satisfies Record<ReferenceState, Story>;
 
-/** Saved onboarding rows while their spreadsheet loads or when it cannot be read. */
 const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookOpen: async () => unreadable() });
 const SAVED_ROWS = {
   loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookOpen: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
@@ -279,7 +269,6 @@ const SAVED_ROWS = {
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;
 const toggle = (page: Page, name: string) => dialog(page).getByRole("switch", { name: `Include ${name}`, exact: true }).click();
-/** Separations Steps on a customized start, with the named rows switched off in order. */
 const separationsSteps = (title: string, off: readonly string[]): Story => stage(title, reading(PASS), "Start", { ...SEPARATIONS_FLOW,
   then: async page => { await customizeSteps(page); await press(page, "Next"); await at(page, "Steps"); for (const name of off) await toggle(page, name); } });
 const SEPARATIONS_STEPS = {
