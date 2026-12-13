@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDocsImpactTrigger } from "./names-check.ts";
 
 const MAP = "docs/reference/codebase-structure.md";
 const INDEX = "docs/README.md";
@@ -241,7 +242,8 @@ function pageProblems(page: string, base: string, tree: Tree, changed: ReadonlyM
     folder = /relative to `([^`]+\/)`/u.exec(text)?.[1] ?? folder;
     if (added.has(index + 1)) continue;
     const matches = referencePaths(page, text, folder, tree)
-      .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? []);
+      .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? [])
+      .filter(isDocsImpactTrigger);
     const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
     if (path) problems.push(`${page}:${index + 1}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
   }
