@@ -34,10 +34,11 @@ import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef
 import { WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
 import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
-import {
-type FrontendBootstrapWire,
-} from "../../models/dashboard/bootstrap.js";
-import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,dsLayer,useDemoTheme,useToasts } from "../ds/ui.js";
+import { type FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
+import { Button, DelayedSpinner, FailureNotice, Notice, EmptyState, Panel, PanelBody } from "../ds/ui.js";
+import { dsIcon, dsLayer } from "../ds/theme/tokens.js";
+import { useDemoTheme } from "../ds/theme/theme.js";
+import { useToasts } from "../ds/primitives/toast-model.js";
 import { DashboardCommandBindingProvider } from "../state/client-context.js";
 import { useDashboardClient, useDashboardCommandExecutor } from "../state/client-context-model.js";
 import type { CommandOutcome, RetainedCommandRequest, CommandExecutionOptions, CommandExecutionScope } from "./commands/command-executor.js";
@@ -75,8 +76,7 @@ import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
 import { FocusQueueHeader } from '../surfaces/queue/queue-focus.js';
 import { QueueHeader } from '../surfaces/queue/queue-header.js';
 import { AssistantLauncher } from '../surfaces/shell/assistant-launcher.js';
-import type { QueueHandlers } from "../surfaces/queue/queue.js";
-import { QueuePanel,type QueueFilterScope } from "../surfaces/queue/queue.js";
+import { QueuePanel, type QueueFilterScope, type QueueHandlers } from "../surfaces/queue/queue.js";
 import type { PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
 import { preloadable } from "../lib/preloadable.js";
 import { SessionPanel, SessionsProvider } from "../surfaces/sessions/session-panel.js";

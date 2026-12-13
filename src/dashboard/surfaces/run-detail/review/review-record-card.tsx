@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { Badge, Checkbox, Field, Input, Panel, PanelBody, Select, Textarea, dsFocus } from "../../../ds/ui.js";
+import { Badge, Checkbox, Field, Input, Panel, PanelBody, Select, Textarea } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { displayExtractedDate } from "../../../lib/date-format.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";

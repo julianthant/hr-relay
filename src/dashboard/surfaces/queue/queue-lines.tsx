@@ -1,6 +1,6 @@
 import { Fragment, memo, type Ref } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { dsBorder, dsRadius, dsText } from "../../ds/ui.js";
+import { dsBorder, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dayLabel } from "../shared/status/format.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";

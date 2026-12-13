@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { DS_STATUS } from "../../../src/dashboard/ds/ui.js";
+import { DS_STATUS } from "../../../src/dashboard/ds/primitives/status-model.js";
 import assert from "node:assert/strict";
 import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";

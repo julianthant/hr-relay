@@ -2,7 +2,7 @@ import { RotateCcw } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
-import { dsBorder, dsIcon, dsText } from "../../ds/ui.js";
+import { dsBorder, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { FooterActions } from "../shared/actions/actions.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";

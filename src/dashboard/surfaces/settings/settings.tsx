@@ -1,7 +1,8 @@
 import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-remedy-model.js";
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
-import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame, dsSurface } from "../../ds/ui.js";
+import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../../ds/ui.js";
+import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";

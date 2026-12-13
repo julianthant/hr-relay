@@ -1,6 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { dsIcon, dsText } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { StatusBadge } from "../shared/status/status.js";

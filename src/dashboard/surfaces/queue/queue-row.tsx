@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
-import { BareButton, dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/ui.js";
+import { BareButton } from "../../ds/ui.js";
+import { dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/theme/tokens.js";
 import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";

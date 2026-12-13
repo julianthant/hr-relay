@@ -1,6 +1,7 @@
 import type { FormEvent, ReactNode } from "react";
 import { Ban, Check, CircleHelp, RotateCcw, X } from "lucide-react";
-import { Badge, Button, Panel, ChoicePicker, dsFocus } from "../../../ds/ui.js";
+import { Badge, Button, Panel, ChoicePicker } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 
 type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by: string; evidenceHref?: string }>;

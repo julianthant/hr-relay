@@ -1,5 +1,6 @@
 import { ZoomIn, ZoomOut, Maximize, Minimize } from "lucide-react";
-import { IconButton, Select, Skeleton, dsFocus } from "../../../ds/ui.js";
+import { IconButton, Select, Skeleton } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LoadingRegion } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
 import type { ReviewSourcePage } from "./review-record-model.js";

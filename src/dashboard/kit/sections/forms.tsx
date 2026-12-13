@@ -20,9 +20,8 @@ import {
   SecretField,
   SectionLabel,
   Select,
-  dsIcon,
-  dsText,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { Section } from "./section.js";
 import { ConnectionSettings, ProviderPriorities, RecordedAndSelection } from "./forms-controls.js";
 

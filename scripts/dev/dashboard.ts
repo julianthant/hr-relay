@@ -17,8 +17,9 @@ import {
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { reservePreviewFolders, validatePreviewRuntime } from "../../src/backend/app/config/launch-workspace.js";
-import { definePreviewRuntime, PreviewRuntimeRefusedError, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
-import { resolveCheckoutProfile } from "./checkout-profile.js";
+import { runtimeProfiles, definePreviewRuntime, PreviewRuntimeRefusedError, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { bindLauncherLock, closeServer } from "./launcher-bind.js";
+import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -41,6 +42,7 @@ interface Managed {
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
+  readonly branch?: CheckoutProfile["branch"];
   readonly preview?: PreviewRuntime;
   readonly webArgs?: readonly string[];
   readonly frontendOwnerFile?: string;
@@ -72,6 +74,15 @@ function launchPort(value: string | undefined): number | undefined {
   return value === undefined ? undefined : Number(value);
 }
 
+export async function launchDashboard(options: DashboardLauncherOptions): Promise<number> {
+  if (options.mode === "web" || options.profile === undefined) return runDevDashboard(options);
+  const ports = options.branch?.binding ?? runtimeProfiles[options.profile];
+  const lock = await bindLauncherLock(ports.launcherLockPort);
+  if (lock === undefined) throw new Error("dashboard launcher already running");
+  try { return await runDevDashboard(options); }
+  finally { await closeServer(lock); }
+}
+
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
   const previewEnvironment = previewChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
@@ -80,7 +91,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   if (copySignin !== undefined && (profile !== "staging" && profile !== "development" || mode !== "dashboard")) {
     throw new Error("copy-signin-profile-refused");
   }
-  const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${profile}`);
+  const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
   let launchNonce: string;
   try {
@@ -93,7 +104,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   }
   const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs();
   const childEnvironment = { ...(previewEnvironment ?? {
-    ...process.env, [RUNTIME_PROFILE_ENV]: profile, [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
+    ...process.env, [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(options.branch), [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
   const releasePreview = options.preview === undefined ? () => undefined : reservePreviewFolders(options.preview, launchNonce);
@@ -236,10 +247,10 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
   const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
   if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
-  return { mode, profile: resolveCheckoutProfile(checkout) };
+  return { mode, ...resolveCheckoutProfile(checkout) };
 }
 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  process.exitCode = await runDevDashboard(launchOptionsFromArguments(process.argv.slice(2)));
+  process.exitCode = await launchDashboard(launchOptionsFromArguments(process.argv.slice(2)));
 }

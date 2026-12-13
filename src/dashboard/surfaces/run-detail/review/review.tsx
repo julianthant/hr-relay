@@ -3,7 +3,8 @@ import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-r
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
-import { Badge, Button, dsFocus, Notice, FailureNotice } from "../../../ds/ui.js";
+import { Badge, Button, Notice, FailureNotice } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";

@@ -1,6 +1,6 @@
 import { createElement, type ReactNode, type RefObject } from "react";
 import { ListChecks } from "lucide-react";
-import { dsIcon } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import type { useRunChecks } from "./run-checks-model.js";
 import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
 import * as launchOptions from "./run-launch-draft-options.js";

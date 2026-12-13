@@ -11,12 +11,8 @@ import {
   StatusPill,
   FailureNotice,
   Notice,
-  dsFocus,
-  dsIcon,
-  dsMotion,
-  dsRadius,
-  dsText,
 } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { OUTCOME_CHIP, bulkSummary } from "./queue-toolbar-model.js";
 import { QUIT_EFFECT } from "../shared/status/status-model.js";
 import {
