@@ -1,6 +1,3 @@
-/** The dashboard's design system, in one import.
- * import { Button, Panel, StatusPill, … } from "../ds/ui.js" */
-
 import "./theme/tokens.css";
 
 export { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./primitives/shadcn-collapsible.js";
@@ -9,8 +6,6 @@ export { PageBreadcrumbs } from "./primitives/page-breadcrumbs.js";
 export {
   dsText,
   dsSurface,
-  /** The one truncation vocabulary — `dsClip.token` on a single-line token's
- * shell, `dsClip.text` on the child that may be too long. Reach for the PAIR */
   dsClip,
   dsFg,
   dsBorder,
@@ -58,56 +53,17 @@ export type {
   DsChipProps,
 } from "./primitives/primitives-core.js";
 
-export {
-  DS_STATUS,
-  DS_STATUS_ORDER,
-  DS_ATTENTION_STATUSES,
-  dsStatusText,
-  dsStatusAccessibleName,
-  StatusPill,
-  StatusDot,
-  StatusIcon,
-} from "./primitives/primitives-status.js";
-export type {
-  DsStatus,
-  DsStatusSpec,
-  DsStatusTier,
-  DsStatusPillSize,
-} from "./primitives/primitives-status.js";
+export { DS_STATUS, DS_STATUS_ORDER, dsStatusText, dsStatusAccessibleName } from "./primitives/status-model.js";
+export { StatusPill, StatusDot, StatusIcon } from "./primitives/primitives-status.js";
+export type { DsStatus, DsStatusSpec } from "./primitives/status-model.js";
+export type { DsStatusPillSize } from "./primitives/primitives-status.js";
 
-export {
-  ActionBar,
-  ActionBarRow,
-  SectionLabel,
-  PageHeader,
-  DsBodyScope,
-  PageHeading,
-  TableList,
-  TableToolbar,
-  FormGroup,
-  BodySection,
-  ResultRow,
-  /** The root a full-page takeover wears: full-bleed under the top bar, and the
- * one place the shared arrival lives. Never wrap it in a `Panel` — the card */
-  TakeoverFrame,
-  Banner,
-  Refusal,
-  Disclosure,
-  MetaLine,
-  /** A wrapping row of PEER facts. */
-  ChipRow,
-  BulletList,
-  EmptyState,
-  Tabs,
-  TabList,
-  Tab,
-  TabPanel,
-  Well,
-  FloatingSurface,
-  /** Make a surface that has just MOUNTED arrive instead of appear. */
-  useDsEnterTransition,
-} from "./primitives/primitives-layout.js";
-export type { DsBannerTone } from "./primitives/primitives-layout.js";
+export { ActionBar, ActionBarRow, SectionLabel, DsBodyScope, PageHeading, TableList, TableToolbar, FormGroup, BodySection, ResultRow, PageHeader } from "./primitives/primitives-layout.js";
+export { Disclosure, TakeoverFrame, Well, FloatingSurface } from "./primitives/primitives-surface.js";
+export { Banner, Refusal } from "./primitives/primitives-banner.js";
+export { MetaLine, ChipRow, BulletList, EmptyState, CompareGrid, CompareCard } from "./primitives/primitives-list.js";
+export { Tabs, TabList, Tab, TabPanel } from "./primitives/primitives-tabs.js";
+export { useDsEnterTransition } from "./primitives/enter-transition-model.js";
 
 export {
   Panel,
@@ -116,8 +72,6 @@ export {
   PanelBody,
   PanelBase,
   PanelFooter,
-  CompareGrid,
-  CompareCard,
 } from "./primitives/primitives-panel.js";
 
 export {
@@ -133,11 +87,8 @@ export {
   SearchInput,
   UnitField,
   SecretField,
-  /** The correctable/locked value pair. */
   ValueField,
   LockedValue,
-  /** The one place bytes enter this system. A real `<input type="file">` inside
- * a `<label>`, so the drop target and the browse control are one control */
   Dropzone,
 } from "./primitives/primitives-form.js";
 export type { UnitFieldProps, SecretFieldProps } from "./primitives/primitives-form.js";
@@ -146,47 +97,15 @@ export { Calendar, DateInput, DateInput as DatePicker, DateRangeInput, RangeCale
 export { ChoicePicker, SegmentedChoice } from "./primitives/primitives-choice.js";
 export { ToggleGroup, ToggleGroupItem } from "./primitives/base-toggle-group.js";
 
-export {
-  Dialog,
-  DialogTrigger,
-  DialogClose,
-  DialogContent,
-  DialogBody,
-  DialogFooter,
-  ConfirmDialog,
-  Drawer,
-  DrawerTrigger,
-  DrawerClose,
-  DrawerContent,
-  Popover,
-  PopoverTrigger,
-  PopoverAnchor,
-  PopoverClose,
-  PopoverContent,
-  /** An object's own commands, on the object. */
-  ContextMenu,
-  ContextMenuTrigger,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuSeparator,
-  openContextMenuFor,
-  Tooltip,
-  TooltipProvider,
-  ToastProvider,
-  Notice,
-  useToasts,
-  useDsModalPresence,
-  useDsModalOpen,
-} from "./primitives/primitives-overlay.js";
-export type {
-  DsDialogSize,
-  DsDrawerSide,
-  DsPopoverSide,
-  DsPopoverWidth,
-  DsToast,
-  DsToastTone,
-} from "./primitives/primitives-overlay.js";
+export { Dialog, DialogTrigger, DialogClose, DialogContent, DialogBody, DialogFooter, ConfirmDialog, DrawerTrigger, DrawerClose, PopoverClose, ContextMenuLabel } from "./primitives/primitives-overlay.js";
+export { Drawer, DrawerContent } from "./primitives/primitives-drawer.js";
+export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent, Tooltip, TooltipProvider } from "./primitives/primitives-popover.js";
+export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "./primitives/primitives-context-menu.js";
+export { ToastProvider, Notice } from "./primitives/primitives-toast.js";
+export { useToasts } from "./primitives/toast-model.js";
+export { useDsModalOpen } from "./primitives/overlay-model.js";
+export type { DsDialogSize } from "./primitives/primitives-overlay.js";
+export type { DsToast } from "./primitives/toast-model.js";
 
 export {
   Table,
