@@ -12,7 +12,7 @@ const CpuProfileSchema = z.strictObject({
     id: z.int(), callFrame: CallFrameSchema, children: z.array(z.int()).optional(), hitCount: z.int().optional(), deoptReason: z.string().optional(),
     positionTicks: z.array(z.strictObject({ line: z.int(), ticks: z.int() })).optional(),
   })),
-  startTime: z.number().nonnegative(), endTime: z.number().nonnegative(), samples: z.array(z.int()), timeDeltas: z.array(z.int().nonnegative()),
+  startTime: z.number().nonnegative(), endTime: z.number().nonnegative(), samples: z.array(z.int()), timeDeltas: z.array(z.int()),
 });
 const TraceEventSchema = z.strictObject({
   name: z.enum(["Profile", "ProfileChunk"]), pid: z.int().nonnegative(), id: z.union([z.string().regex(/^\S+$/u), z.int().nonnegative()]),
@@ -30,7 +30,7 @@ const TraceChunkSchema = z.strictObject({ data: z.union([
       nodes: z.array(TraceNodeSchema).optional(), samples: z.array(z.int().positive()).optional(),
       trace_ids: z.record(z.string(), z.int()).optional(),
     }),
-    timeDeltas: z.array(z.int().nonnegative()).optional(),
+    timeDeltas: z.array(z.int()).optional(),
   }),
   z.strictObject({ source: z.string().optional(), endTime: z.number().nonnegative() }),
   z.strictObject({ source: z.string() }),
@@ -39,7 +39,7 @@ const TraceChunkSchema = z.strictObject({ data: z.union([
 type CallFrame = Pick<z.infer<typeof CallFrameSchema>, keyof typeof frameFields>;
 type ProfileNode = { parent?: number; callFrame: CallFrame };
 type Stack = { callFrame: CallFrame; parent?: Stack };
-type SampledProfile = { startUs: number; samples: { stack: Stack; delta: number }[] };
+type SampledProfile = { startUs: number; samples: { stack: Stack; atUs: number; delta: number }[] };
 type RawProfile = { nodes: Map<number, ProfileNode>; startUs?: number; endUs?: number; samples: { id: number; delta: number }[] };
 type InclusiveFunction = { name: string; ms: number };
 export type CheckpointLaunch = {
@@ -54,23 +54,24 @@ function defineNode(nodes: RawProfile["nodes"], id: number, node: ProfileNode): 
 }
 
 function pairedSamples(ids: number[], deltas: number[]) {
-  if (ids.length !== deltas.length) throw new Error("checkpoint-profile-delta-missing");
+  if (ids.length !== deltas.length) throw new Error(`checkpoint-profile-delta-missing: ${ids.length > deltas.length ? "timeDeltas" : "samples"}[${String(Math.min(ids.length, deltas.length))}]`);
   return ids.map((id, index) => ({ id, delta: deltas[index] }));
 }
 
 function validateSamples(profile: RawProfile): SampledProfile {
-  if (profile.startUs === undefined) throw new Error("checkpoint-profile-start-missing");
-  const { endUs } = profile;
-  let at = profile.startUs;
+  const { startUs, endUs } = profile;
+  if (startUs === undefined) throw new Error("checkpoint-profile-start-missing");
+  let at = startUs;
   if (endUs !== undefined && endUs < at) throw new Error("checkpoint-profile-end-before-start");
   const resolved = new Map<number, Stack>();
   const roots = [...profile.nodes.values()].filter(node => node.parent === undefined);
   if (roots.length > 1) throw new Error("checkpoint-profile-root-conflict");
-  const samples = profile.samples.map(({ id: sample, delta }) => {
+  const samples = profile.samples.map(({ id: sample, delta }, index) => {
     at += delta;
-    if (endUs !== undefined && at > endUs) throw new Error("checkpoint-profile-sample-after-end");
+    if (at < startUs) throw new Error(`checkpoint-profile-sample-before-start: timeDeltas[${String(index)}]`);
+    if (endUs !== undefined && at > endUs) throw new Error(`checkpoint-profile-sample-after-end: timeDeltas[${String(index)}]`);
     const cached = resolved.get(sample);
-    if (cached !== undefined) return { stack: cached, delta };
+    if (cached !== undefined) return { stack: cached, atUs: at };
     const path = new Map<number, CallFrame>();
     let id: number | undefined = sample;
     while (id !== undefined && !resolved.has(id)) {
@@ -87,9 +88,10 @@ function validateSamples(profile: RawProfile): SampledProfile {
       resolved.set(key, stack);
     }
     if (stack === undefined) throw new Error("checkpoint-profile-stack-missing");
-    return { stack, delta };
+    return { stack, atUs: at };
   });
-  return { startUs: profile.startUs, samples };
+  const ordered = samples.sort((a, b) => a.atUs - b.atUs);
+  return { startUs, samples: ordered.map((sample, index) => ({ ...sample, delta: sample.atUs - (index === 0 ? startUs : ordered[index - 1].atUs) })) };
 }
 
 export function parseCpuProfile(value: unknown): SampledProfile {
@@ -198,10 +200,8 @@ export function topInclusive(profile: SampledProfile, options: {
 }): InclusiveFunction[] {
   const { checkout, window, own = () => true, limit = 8 } = options;
   const totals = new Map<string, number>();
-  let at = profile.startUs;
-  profile.samples.forEach(({ stack, delta }) => {
-    at += delta;
-    if (window !== undefined && (at < window.fromUs || at > window.toUs)) return;
+  profile.samples.forEach(({ stack, atUs, delta }) => {
+    if (window !== undefined && (atUs < window.fromUs || atUs > window.toUs)) return;
     const seen = new Set<string>();
     for (let node: Stack | undefined = stack; node !== undefined; node = node.parent) {
       const label = own(node.callFrame.url) ? frameLabel(node.callFrame, checkout) : undefined;
