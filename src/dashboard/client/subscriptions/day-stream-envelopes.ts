@@ -56,11 +56,7 @@ function applyHello(session: DaySession, envelope: EnvelopeOf<"hello">): void {
 function applyHealth(session: DaySession, envelope: EnvelopeOf<"health">): void {
   const greeted = requireGreeted(session);
   if (greeted === undefined) return;
-  enter(
-    session,
-    { phase: "greeted", identity: greeted.identity, stream: greeted.stream, health: envelope.state },
-    { state: envelope.state },
-  );
+  enter(session, { phase: "greeted", identity: greeted.identity, stream: greeted.stream, health: envelope.state }, { state: envelope.state });
 }
 
 function publicationRefusal(session: DaySession, envelope: EnvelopeOf<"notification-publication">, health: string): string | undefined {
@@ -115,10 +111,7 @@ function applySnapshot(session: DaySession, envelope: EnvelopeOf<"snapshot">): v
   }
   if (authority === undefined) return;
   if (session.baseline.held !== undefined && cursor < session.baseline.held.cursorNumber) return;
-  session.baseline = {
-    authority,
-    held: { snapshot: envelope.payload, cursorNumber: cursor, cursorId: envelope.cursor },
-  };
+  session.baseline = { authority, held: { snapshot: envelope.payload, cursorNumber: cursor, cursorId: envelope.cursor } };
   session.deps.rows?.apply(envelope.rows, revisionIn(envelope.payload));
   session.monthCountState = snapshotMonthCounts(envelope);
   session.deps.onDay(envelope.payload, envelope.cursor, session.monthCountState);
