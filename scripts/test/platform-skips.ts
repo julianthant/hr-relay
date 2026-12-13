@@ -53,7 +53,9 @@ function shadowingScopes(source: ts.SourceFile): Map<string, ts.Node[]> {
   const scopes = new Map<string, ts.Node[]>();
   function visit(node: ts.Node): void {
     if (ts.isIdentifier(node) && watchedNames.has(node.text) && declares(node.parent, node) && !vitestImport(node.parent)) {
-      scopes.set(node.text, [...scopes.get(node.text) ?? [], scopeOf(node.parent)]);
+      const known = scopes.get(node.text);
+      if (known) known.push(scopeOf(node.parent));
+      else scopes.set(node.text, [scopeOf(node.parent)]);
     }
     ts.forEachChild(node, visit);
   }
@@ -63,7 +65,8 @@ function shadowingScopes(source: ts.SourceFile): Map<string, ts.Node[]> {
 }
 
 function shadowed(source: ts.SourceFile, use: ts.Node, name: string): boolean {
-  return (shadowingScopes(source).get(name) ?? []).some(scope => use.pos >= scope.pos && use.end <= scope.end);
+  const scopes = shadowingScopes(source).get(name);
+  return scopes !== undefined && scopes.some(scope => use.pos >= scope.pos && use.end <= scope.end);
 }
 
 function rootName(callee: ts.Expression): string | undefined {

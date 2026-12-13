@@ -188,7 +188,7 @@ function unhandledText(error: SerializedError): string {
 
 function checkTests(tests: TestCase[], task: RunnerTask, runErrors: string[], skipped: string[]): void {
   let source: ts.SourceFile | undefined;
-  const parse = (file: string) => source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+  const parse = (file: string) => source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   for (const test of tests) {
     const file = test.module.moduleId;
     if (platformSkipped(test, task, () => parse(file))) {
