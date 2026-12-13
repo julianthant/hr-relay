@@ -1,5 +1,6 @@
+import { benchDirectory, listenProbe } from "./profile-launch.js";
 import { createHash } from "node:crypto";
-import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { createReadStream, lstatSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { availableParallelism, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -13,7 +14,7 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } from "./clone-browser.js";
 import { serveCloneDashboard } from "./clone-dashboard.js";
-import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
+import { withBenchProfileClone } from "./profile-clone.js";
 
 const windowMs = 10 * 60 * 1000;
 const sampleMs = 20;
@@ -108,7 +109,7 @@ export function serveBackendProbe(path: string) {
       } else connection.end("refused");
     });
   });
-  return server.listen(path).unref();
+  return listenProbe(server, path);
 }
 
 export function probe(path: string, command: "start" | "finish", signal: AbortSignal): Promise<string> {
@@ -218,12 +219,11 @@ async function runBenchmark() {
 
   async function runOnce(checkout: string) {
     stop.signal.throwIfAborted();
-    const directory = mkdtempSync(join(realpathSync("/tmp"), "relay-idle-"));
+    const directory = benchDirectory("relay-idle-");
     const socket = join(directory, "probe.sock");
     try {
       if (Buffer.byteLength(socket) >= 104) throw new Error("idle-benchmark-probe-path-too-long");
-      return await withBenchProfileClone("development", async (workspace, retainClone) => {
-        const { stateRoot, installationId, activeProfileId } = await prepareBenchProfile(workspace);
+      return await withBenchProfileClone("development", async (workspace, retainClone, { stateRoot, installationId, activeProfileId }) => {
         const digest = await checkIdleBenchSource({ stateRoot, installationId, profileId: activeProfileId });
         inputDigest ??= digest;
         if (inputDigest !== digest) throw new Error("idle-benchmark-imported-history-changed");

@@ -8,18 +8,19 @@ registered architecture guards.
 
 ## The gates a change passes
 
-![A coder pushes. Task CI runs lint, static checks, the privacy scan, tests, the architecture guards and the docs check on every push. A reviewer on a different model then judges that exact commit. The pull request merges itself on its required checks, and a full run covers every suite when development is pushed to staging.](../images/quality-gates.svg)
+![A coder pushes. Task CI runs lint, static checks, the privacy scan, tests, the architecture guards and the docs check on every push. A reviewer on a different model then judges that exact commit. The pull request merges itself on its required checks, and the full-suite runner runs every test file after each merge into development.](../images/quality-gates.svg)
 
 | Gate | What it checks |
 | --- | --- |
 | Lint | Oxlint with type-aware rules and zero warnings allowed. |
 | Static | Typecheck and build. |
 | Privacy | No personal data, local paths, account names or secrets in anything published. |
-| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects; the full run runs all of them. |
+| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects; the full-suite runner runs all of them. |
 | Architecture guards | The structure rules below. |
 | Docs | Markdown lint and a link check over `README.md` and `docs/`. |
 | Review | A reviewer on a different model judges the exact commit. See [the agent loop](agent-loop.md). |
-| Full run | Every suite when `development` is pushed to staging, plus perf, smoke, native macOS proofs, CodeQL and `npm audit`. |
+| Full suite | Every test file after each merge into `development`, on the full-suite runner. |
+| Release check | Every suite on the pull request into `main`, plus perf, smoke, native macOS proofs, coverage floors, CodeQL and `npm audit`. |
 
 ## Ceilings that only go down
 

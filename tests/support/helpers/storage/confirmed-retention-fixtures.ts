@@ -8,13 +8,13 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import { atomicWriteCheckpoint, seedAtomicWriteOwner } from "../timeline-write-fixture.js";
 
-export function openConfirmedRetentionDatabase(
+export function openConfirmedRetentionDatabase({ path, ts, commit, intent, attempt }: {
   path: string,
   ts: string,
   commit: unknown,
   intent: { readonly runId: string },
   attempt: unknown,
-) {
+}) {
   boundProfileAdmission(path);
   const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500,
     migrationOwner: "confirmed-retention-test" }, manualClock(new Date(ts)));

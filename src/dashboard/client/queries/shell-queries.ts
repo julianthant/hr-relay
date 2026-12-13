@@ -19,7 +19,7 @@ export interface ShellQueries {
 
   calendar(query: CalendarQuery): Promise<CalendarWire>;
 
-  bootstrap(): Promise<FrontendBootstrapWire>;
+  bootstrap(signal?: AbortSignal): Promise<FrontendBootstrapWire>;
 
   environment(): Promise<DashboardEnvironment>;
 
@@ -37,8 +37,16 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
       return wire;
     },
 
-    async bootstrap(): Promise<FrontendBootstrapWire> {
-      return parseBootstrapInChunks("GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap"));
+    async bootstrap(signal?: AbortSignal): Promise<FrontendBootstrapWire> {
+      const controller = new AbortController();
+      const combined = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
+      const body = await transport.requestJson("/api/v1/bootstrap", { signal: combined });
+      try {
+        return await parseBootstrapInChunks("GET /api/v1/bootstrap", body);
+      } catch (error) {
+        controller.abort();
+        throw error;
+      }
     },
 
     async environment(): Promise<DashboardEnvironment> {

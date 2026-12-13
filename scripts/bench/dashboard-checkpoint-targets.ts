@@ -21,8 +21,7 @@ function latest(databases: readonly Reader[], filter: string): Target | undefine
 export function checkpointTargets(databases: readonly Reader[], data: "copy" | "seeded"): CheckpointTargets {
   const logs = latest(databases, "parent_id IS NULL AND workflow IS NOT 'ocr'");
   if (logs === undefined) throw new Error("checkpoint-logs-run-missing");
-  if (data === "seeded") return { data, logs: { runId: logs.runId, day: logs.day } };
-  const review = latest(databases, "workflow IS 'ocr'");
+  const review = latest(data === "seeded" ? databases.slice(0, 1) : databases, "workflow IS 'ocr'");
   if (review === undefined) throw new Error("checkpoint-review-run-missing");
   return { data, logs: { runId: logs.runId, day: logs.day }, review: { runId: review.runId, day: review.day } };
 }
@@ -30,7 +29,8 @@ export function checkpointTargets(databases: readonly Reader[], data: "copy" | "
 export function assertSeededCounts(databases: Readonly<{ state: Reader; archive: Reader }>, size: SeededStoreSize): void {
   for (const database of [databases.state, databases.archive]) {
     const counts = CountSchema.parse(database.prepare("SELECT count(*) AS runs, count(*) FILTER (WHERE pause_state = 'paused') AS paused FROM runs").get());
-    if (counts.runs !== size.runs) throw new Error("checkpoint-seeded-runs-mismatch");
+    const expectedRuns = database === databases.state ? size.runs + 2 : size.runs;
+    if (counts.runs !== expectedRuns) throw new Error("checkpoint-seeded-runs-mismatch");
     if (counts.paused !== size.pausedRuns) throw new Error("checkpoint-seeded-paused-mismatch");
   }
 }

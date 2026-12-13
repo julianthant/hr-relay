@@ -34,7 +34,11 @@ export function notificationLead(item: NotificationItem): Readonly<{ lead: strin
 
 export function notificationAge(at: string, nowIso: string): string {
   const elapsed = Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000));
-  return elapsed < 1 ? "Just now" : elapsed < 60 ? `${elapsed} min ago` : elapsed < 1440 ? `${Math.floor(elapsed / 60)} hr ago` : `${Math.floor(elapsed / 1440)} days ago`;
+  if (elapsed < 1) return "Just now";
+  if (elapsed < 60) return `${elapsed} min ago`;
+  if (elapsed < 1440) return `${Math.floor(elapsed / 60)} hr ago`;
+  const days = Math.floor(elapsed / 1440);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>

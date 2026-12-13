@@ -13,8 +13,8 @@ Relay marks that run unreadable. Other runs stay available on the original datab
 SQLite overflow chain still holds the person because a later page allocation could connect
 unrelated data to the broken chain.
 
-A missing database enters restore admission. Restore requires the live source's identity, write
-intents, attempts, parked runs, retained evidence and tombstones. It refuses a candidate that would
-lose that evidence. An absent or unreadable source that cannot supply proof holds the person.
+Restore must prove the source identity and preserve write intents, attempts, parked runs,
+retained evidence and tombstones. For a missing or unopenable database, startup requires the
+[stopped-store witness](storage-stopped-store-witness.md). A failed proof holds the person.
 
 Current contract: [Startup repair](../reference/clock-config-secrets.md#current-authority-schema-and-boot-states).

@@ -19,7 +19,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
 import { currentAtomicWriteFixture } from "../../../support/helpers/timeline-write-fixture.js";
@@ -454,8 +454,8 @@ it("refuses a current dashboard with a missing schema object without repairing i
 it("keeps settled operation evidence in state and refuses it through log ingress", async () => {
   const profile = await createBoundProfileFixture();
   try {
-    const { database } = openConfirmedRetentionDatabase(profile.path, "2026-09-08T12:00:00.000Z",
-      currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT), WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT);
+    const { database } = openConfirmedRetentionDatabase({ path: profile.path, ts: "2026-09-08T12:00:00.000Z",
+      commit: currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT), intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
     try {
       const confirmation = database.authority.timelineEvents.page({ limit: 100 }).find(row => row.payload.kind === "operation-confirmed");
       assert.ok(confirmation !== undefined);
@@ -470,4 +470,49 @@ it("keeps settled operation evidence in state and refuses it through log ingress
       } finally { logs.close(); }
     } finally { database.close(); }
   } finally { await profile.close(); }
+});
+
+it("delivers queued logs across failed commit callbacks and reports every failure in order", async () => {
+  const { database, clock, dispose } = await openAuthorityHarness();
+  try {
+    const first = new Error("first-publication");
+    const second = new Error("second-publication");
+    const delivered: string[] = [];
+    database.bindLogPublisher(mutation => { delivered.push(mutation.kind); });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    assert.throws(() => database.withAuthorityTransaction(() => {
+      database.afterAuthorityCommit(() => { throw first; });
+      writer.emit({ category: "worker", phase: "settled", correlationId: "committed-log" });
+      database.afterAuthorityCommit(() => { throw second; });
+      database.afterAuthorityCommit(() => { delivered.push("last"); });
+      assert.deepEqual(delivered, []);
+    }), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [first, second]);
+      return true;
+    });
+    database.withAuthorityTransaction(() => undefined);
+    assert.deepEqual(delivered, ["append", "last"]);
+  } finally { await dispose(); }
+});
+
+it("releases writer ownership without letting old cleanup detach a rebound log publisher", async () => {
+  const fixture = await openBoundDatabaseFixture("publisher-rebind");
+  const { database } = fixture;
+  try {
+    const published: LogMutation[] = [];
+    const publish = (mutation: LogMutation) => { published.push(mutation); };
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock: systemClock, build: "test" });
+    const append = () => writer.emit({ category: "worker", phase: "settled", correlationId: "publisher-rebind" });
+    const release = database.bindLogPublisher(publish, "writer-thread");
+    assert.throws(append, /debug-log-writer-thread-required/u);
+    release();
+    assert.throws(append, /log-publisher-unavailable/u);
+    const releaseCurrent = database.bindLogPublisher(publish);
+    release();
+    assert.equal(append().state, "queued");
+    assert.equal(published.length, 1);
+    releaseCurrent();
+    assert.throws(append, /log-publisher-unavailable/u);
+  } finally { await fixture.close(); }
 });

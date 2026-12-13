@@ -274,9 +274,11 @@ The checks have distinct owners:
 
 | Check | Enforcement module |
 | --- | --- |
-| Group membership, exact entry references, duplicate ids, cycles, omission dependencies | `src/workflow-kit/workflow-definition.ts` |
-| Graph dependencies, node kinds, branch targets, transaction options, gate declarations | `src/workflow-kit/flow.ts` |
-| Contract effects, schemas, timeline completeness, result and display paths | `src/workflow-kit/workflow.ts` |
+| Group membership, exact entry references, duplicate ids, cycles, omission dependencies | `src/workflow-kit/workflow-entry-graph.ts` |
+| Graph construction, dependencies, node kinds, branch targets, transaction options, gate declarations | `src/workflow-kit/flow-builder.ts` |
+| Contract effects and schemas | `src/workflow-kit/workflow-validation.ts` |
+| Timeline completeness | `src/workflow-kit/workflow-projections.ts` |
+| Result and display paths | `src/workflow-kit/workflow-sources.ts` |
 | Exact store and contract-object resolution | `composeWorkflowModule` in `src/workflow-kit/workflow-definition.ts` |
 | Module roles, short codes, implementation bindings | `src/workflow-kit/validation/workflow-module-audit.ts` |
 | Descriptor import closure and registry conformance | `tests/architecture/workflow-kit/descriptor-coverage.test.ts` |
@@ -772,8 +774,8 @@ cannot replace the stored result.
 
 ### 5.8 Whole-step omission
 
-`group(step, { omission })` declares a typed form and `produces` map beside that step's entries.
-`validateOmissions` in `workflow-definition.ts` permits producers only for task entries. It
+`group(step, { manual })` declares a typed form and `produces` map beside that step's entries.
+`validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
 `src/models/workflow/step-omission.ts` owns `planStepOmissions`.
 

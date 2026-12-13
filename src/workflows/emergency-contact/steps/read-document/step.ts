@@ -27,7 +27,7 @@ export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof Emerg
   const graph = buildApprovedOcrRecords(author, { ocrInput: (input, choice) => ({
       ...emergencyContactOcrInput(input), roster: chooseOcrRoster(input, choice) }),
       target: { id: WorkflowIdSchema.parse("emergency-contact-member"), input: EmergencyContactMemberInputSchema, result: EmergencyContactMemberResultSchema },
-      memberSystem: "ucpath", memberLabel: "Preview approved Emergency Contacts", filter: approvedRecordHasEid,
+      memberSystem: "ucpath", memberLabel: "Save approved emergency contacts in UCPath", filter: approvedRecordHasEid,
       validate: records => {
         const employees = new Map<string, string>();
         for (const record of records) {
@@ -42,7 +42,6 @@ export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof Emerg
           employees.set(employee, desired);
         }
       },
-      // An earlier record of the same person on the same first page already files it: OnBase admits one filing per employee, PDF and page.
       memberInput: (input, approved, ocr, records) => {
         const filing = (record: typeof approved.record) => ({ emplId: approvedEmergencyContact(record).emplId, page: ocrRecordSourcePages(ocr.review.records, record)[0] });
         const own = filing(approved.record), index = records.findIndex(record => record.recordId === approved.record.recordId);

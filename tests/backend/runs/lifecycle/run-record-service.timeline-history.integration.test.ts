@@ -21,7 +21,8 @@ const ts = "2026-09-08T12:00:00.000Z";
 describe("retained confirmed history and shared retry deletion", () => {
   async function committed() {
     const profile = await createBoundProfileFixture(); profiles.push(profile);
-    const fixture = openConfirmedRetentionDatabase(profile.path, ts, ATOMIC_WRITE_COMMIT, WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT);
+    const fixture = openConfirmedRetentionDatabase({ path: profile.path, ts,
+      commit: ATOMIC_WRITE_COMMIT, intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
     databases.push(fixture.database);
     return fixture;
   }

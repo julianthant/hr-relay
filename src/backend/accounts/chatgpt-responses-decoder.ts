@@ -92,6 +92,10 @@ export class ChatGptResponsesDecoder<T> {
     while (end !== -1) {
       const frame = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 2);
       const data = frame.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+      if (data === "[DONE]" && !this.completed) {
+        diagnostic.path = "stream-incomplete";
+        throw fault("CHATGPT_OCR_INCOMPLETE");
+      }
       if (data !== "" && data !== "[DONE]") {
         const failure = this.handleData(data);
         if (failure !== undefined) return failure;

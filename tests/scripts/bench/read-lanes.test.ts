@@ -4,7 +4,10 @@ import { expect, it } from "vitest";
 import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
+import { G4ClosureUnprovedError, runG4Workload, type G4WorkloadDeps } from "../../../scripts/bench/read-lanes-queue-admission.js";
+import { admitG4Queue, G4AdmissionError, g4QueueDayRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
+import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
@@ -160,15 +163,38 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
   expect(result.failures).toEqual([slow, also]);
 });
 
+const startupReads = (shape: "A" | "B") => Object.fromEntries(
+  (shape === "A" ? loaderIds().slice(0, 7) : loaderIds().slice(7)).map(id => [id, 1_000]),
+);
 const startupRun = {
-  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: { "./queue.js": 1_000 },
+  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
   rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
 };
+
+it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and accepts measured zero", field => {
+  const run = { ...startupRun, readyMs: 0, addedRssBytes: 0 };
+  expect(summarizeShape("A", [run]).verdict).toBe("pass");
+  Reflect.deleteProperty(run, field);
+  expect(() => summarizeShape("A", [run])).toThrow(field);
+});
+
+it.each(["A", "B"] as const)("rejects a missing lane in one of two shape %s runs", shape => {
+  const complete = { ...startupRun, shape, firstReads: startupReads(shape) };
+  const missing = shape === "A" ? "./queue.js" : "./shell.js";
+  const partial = { ...complete, firstReads: { ...complete.firstReads } };
+  Reflect.deleteProperty(partial.firstReads, missing);
+  expect(summarizeShape(shape, [complete, complete]).verdict).toBe("pass");
+  expect(() => summarizeShape(shape, [complete, partial])).toThrow(`read-lanes-first-read-missing: ${missing}`);
+});
+
+it("rejects exhausted G2 sampling", () => {
+  expect(() => summarizeShape("A", [])).toThrow("read-lanes-startup-samples-missing");
+});
 
 it.each([
   { name: "at every limit", over: {}, limiters: [] },
   { name: "over ready time and added RSS", over: { readyMs: 5_001, addedRssBytes: 350 * 1024 * 1024 + 1 }, limiters: ["ready-time", "added-rss"] },
-  { name: "over the first-read limit", over: { firstReads: { "./queue.js": 1_001 } }, limiters: ["first-read"] },
+  { name: "over the first-read limit", over: { firstReads: { ...startupRun.firstReads, "./queue.js": 1_001 } }, limiters: ["first-read"] },
 ])("gates a shape and its G4 eligibility $name", ({ over, limiters }) => {
   const shape = summarizeShape("A", [{ ...startupRun, ...over }]);
   const passes = limiters.length === 0;
@@ -210,4 +236,106 @@ it("admits G2 eligibility only for the current commit and a fresh copy of the se
   expect(() => admitG2Evidence(receipt, "b".repeat(40), "development")).toThrow("read-lanes-g4-g2-commit-mismatch");
   expect(() => admitG2Evidence(receipt, commit, "staging")).toThrow("read-lanes-g4-g2-profile-mismatch");
   expect(() => admitG2Evidence({ ...receipt, freshCopy: false }, commit, "development")).toThrow(/freshCopy/u);
+});
+
+const parentId = RunIdSchema.parse("00000000-0000-4000-8000-000000000001");
+const queueRow = (workflowId: string, visibility?: "inline" | "linked" | "hidden-unless-failed") =>
+  ({ workflowId, parent: visibility === undefined ? null : { runId: parentId, visibility } });
+const policy = { "emergency-contact": "served", "person-lookup": "served", ocr: "hidden", "ucpath-check": "assistant-only" } as const;
+const days = ["2026-12-05", "2026-12-06"] as const;
+const nested = [queueRow("emergency-contact"), queueRow("person-lookup", "inline")];
+const read = (...perDay: (readonly ReturnType<typeof queueRow>[])[]) => () =>
+  Promise.resolve(days.map((day, index) => ({ day, status: 200, queueSurfaces: perDay[index] ?? [] })));
+const admit = (workflow: string, readDays: Parameters<typeof admitG4Queue>[0]["readDays"]) => admitG4Queue({ days, workflow, readDays, policy });
+
+it("counts only the rows the selected workflow's Queue draws at its top level", () => {
+  const rows = [queueRow("emergency-contact"), queueRow("person-lookup", "inline"), queueRow("person-lookup", "inline"), queueRow("person-lookup", "linked"), queueRow("ocr")];
+  expect(g4QueueDayRows("2026-12-05", rows, "person-lookup", policy)).toEqual({ day: "2026-12-05", rows: 5, selected: 3, topLevel: 1 });
+  expect(g4QueueDayRows("2026-12-05", rows, "emergency-contact", policy)).toEqual({ day: "2026-12-05", rows: 5, selected: 1, topLevel: 1 });
+  expect(g4QueueDayRows("2026-12-05", rows, "ocr", policy)).toEqual({ day: "2026-12-05", rows: 5, selected: 1, topLevel: 0 });
+});
+
+it("refuses a G4 day whose selected workflow draws no top-level Queue row", async () => {
+  await expect(admit("person-lookup", read(nested, [queueRow("person-lookup")])))
+    .rejects.toThrow("read-lanes-g4-workflow-has-no-queue-rows workflow=person-lookup day=2026-12-05 rows=2 selected=1");
+  await expect(admit("person-lookup", read([queueRow("person-lookup")], nested)))
+    .rejects.toThrow("read-lanes-g4-workflow-has-no-queue-rows workflow=person-lookup day=2026-12-06");
+  await expect(admit("emergency-contact", read([queueRow("ocr")], [queueRow("emergency-contact")])))
+    .rejects.toThrow("read-lanes-g4-workflow-has-no-queue-rows workflow=emergency-contact day=2026-12-05");
+});
+
+it("refuses a G4 workflow the dashboard does not serve, even when its roots are on the wire", async () => {
+  await expect(admit("ocr", read([queueRow("ocr")], [queueRow("ocr")]))).rejects.toThrow("read-lanes-g4-workflow-not-served workflow=ocr source=hidden");
+  await expect(admit("ucpath-check", read())).rejects.toThrow("read-lanes-g4-workflow-not-served workflow=ucpath-check source=assistant-only");
+  await expect(admit("unknown-flow", read())).rejects.toThrow("read-lanes-g4-workflow-not-served workflow=unknown-flow source=unavailable");
+});
+
+it("surfaces an HTTP refusal of a day read", async () => {
+  const refused = () => Promise.resolve([{ day: days[0], status: 200, queueSurfaces: [queueRow("person-lookup")] }, { day: days[1], status: 503, queueSurfaces: [] }]);
+  await expect(admit("person-lookup", refused)).rejects.toThrow("read-lanes-g4-day-read-failed day=2026-12-06 status=503");
+});
+
+type DayRows = ReadonlyMap<string, { status: number; rows: readonly ReturnType<typeof queueRow>[] }>;
+const workload = (perDay: DayRows, options: { stops?: boolean; startupFailure?: Error } = {}) => {
+  const events: string[] = [];
+  const retained: string[] = [];
+  let copies = 0;
+  const deps: G4WorkloadDeps = {
+    withCopy: use => { const workspace = `copy-${String(++copies)}`; return use(workspace, () => { retained.push(workspace); }); },
+    admit: workspace => { events.push(`admit ${workspace}`); return Promise.resolve("profile"); },
+    startBackend: workspace => {
+      events.push(`backend start ${workspace}`);
+      if (options.startupFailure !== undefined) return Promise.reject(options.startupFailure);
+      return Promise.resolve({ origin: workspace, session: "session", stop: () => { events.push(`backend stop ${workspace}`); return Promise.resolve(options.stops !== false); } });
+    },
+    fetchDays: ({ origin, days: listed }) => {
+      events.push(...listed.map(day => `read ${day} on ${origin}`));
+      return Promise.resolve(listed.map(day => ({ day, status: perDay.get(day)?.status ?? 200, queueSurfaces: perDay.get(day)?.rows ?? [] })));
+    },
+  };
+  const input = { days, workflow: "person-lookup", policy, runs: ["A", "B"],
+    measure: (run: string, workspace: string) => { events.push(`measure ${run} on ${workspace}`); return Promise.resolve(run); } };
+  return { events, retained, run: () => runG4Workload(input, deps) };
+};
+const rowsFor = (first: ReturnType<typeof queueRow>[], second: ReturnType<typeof queueRow>[], status = 200): DayRows =>
+  new Map([[days[0], { status: 200, rows: first }], [days[1], { status, rows: second }]]);
+const admissionEvents = ["admit copy-1", "backend start copy-1", "read 2026-12-05 on copy-1", "read 2026-12-06 on copy-1", "backend stop copy-1"];
+
+it("reads both days on one admission copy that closes before measurement, then measures each run on its own other copy", async () => {
+  const { events, run } = workload(rowsFor([queueRow("person-lookup")], [queueRow("person-lookup")]));
+  await expect(run()).resolves.toEqual(["A", "B"]);
+  expect(events).toEqual([...admissionEvents, "measure A on copy-2", "measure B on copy-3"]);
+});
+
+it("launches no measured copy when the selected workflow is inline-only on a day", async () => {
+  const { events, run } = workload(rowsFor([queueRow("person-lookup")], nested));
+  await expect(run()).rejects.toBeInstanceOf(G4AdmissionError);
+  expect(events).toEqual(admissionEvents);
+});
+
+it("launches no measured copy when a day read is refused", async () => {
+  const { events, run } = workload(rowsFor([queueRow("person-lookup")], [], 503));
+  await expect(run()).rejects.toThrow("read-lanes-g4-day-read-failed day=2026-12-06 status=503");
+  expect(events).toEqual(admissionEvents);
+});
+
+it("keeps the admission copy and launches no measured copy when its backend does not close", async () => {
+  const { events, retained, run } = workload(rowsFor([queueRow("person-lookup")], [queueRow("person-lookup")]), { stops: false });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-closure-unproved");
+  expect(events).toEqual(admissionEvents);
+  expect(retained).toEqual(["copy-1"]);
+});
+
+it("keeps the admission copy when the backend fails to start and its shutdown is unconfirmed", async () => {
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new G4ClosureUnprovedError("read-lanes-g4-admission-closure-unproved") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-closure-unproved");
+  expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
+  expect(retained).toEqual(["copy-1"]);
+});
+
+it("does not retain the admission copy when the backend fails to start and stops cleanly", async () => {
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-sign-in-refused") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-sign-in-refused");
+  expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
+  expect(retained).toEqual([]);
 });

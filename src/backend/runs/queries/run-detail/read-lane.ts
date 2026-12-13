@@ -10,6 +10,7 @@ import { WorkerActivitySchema, WorkerStopReasonSchema } from "../../../runtime/w
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { readStoredRunWorkflow } from "../stored-run-read.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import type { LogWriter } from "../../../storage/events/log-writer.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { serveRunProjection, type ServedRunProjection } from "../../projections/served-run-projection.js";
 import { RunDetailWireSchema, RunCaptureAvailabilityWireSchema, RunDetailSectionResponseSchema, RunLogSearchQuerySchema,
@@ -155,11 +156,11 @@ export function defineRunDetailLaneRead(module: string, projectDetail: typeof bu
 
 type RunLaneDefinition = LaneReadDefinition<z.output<typeof RunReadRequestSchema>, LaneReply>;
 const runReadBindings = new WeakMap<RunDetailQueryDeps, {
-  lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForLogBatch?: () => Promise<void>;
+  lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForRunLogs?: LogWriter["waitForRunLogs"];
 }>();
 
-export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition, waitForLogBatch?: () => Promise<void>): void {
-  runReadBindings.set(deps, { lanes, definition, revision: 0, waitForLogBatch });
+export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition, waitForRunLogs?: LogWriter["waitForRunLogs"]): void {
+  runReadBindings.set(deps, { lanes, definition, revision: 0, waitForRunLogs });
 }
 
 export function hasRunDetailReadLane(deps: RunDetailQueryDeps): boolean {
@@ -195,10 +196,13 @@ const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
   ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
 });
 
-function runReadSlot(request: z.output<typeof RunReadRequestSchema>): string {
-  if (request.kind === "panels") return `run-panels:${request.targets.map(target => target.runId).toSorted().join(",")}`;
+function runReadTarget(request: z.output<typeof RunReadRequestSchema>) {
+  if (request.kind === "panels") {
+    const runIds = request.targets.map(target => target.runId);
+    return { runIds, slot: `run-panels:${runIds.toSorted().join(",")}` };
+  }
   const name = request.kind === "section" ? `run-section:${request.section}` : `run-${request.kind}`;
-  return `${name}:${request.runId}`;
+  return { runIds: [request.runId], slot: `${name}:${request.runId}` };
 }
 
 export async function requestRunRead(
@@ -207,10 +211,12 @@ export async function requestRunRead(
   const binding = runReadBindings.get(deps);
   if (binding === undefined) return undefined;
   signal?.throwIfAborted();
+  const parsed = RunReadRequestSchema.parse(request);
+  const { runIds, slot } = runReadTarget(parsed);
   markRunReadPhase(signal, "log-batch");
-  await binding.waitForLogBatch?.();
+  await binding.waitForRunLogs?.(runIds, signal);
   signal?.throwIfAborted();
-  const withWorkers = request.kind === "panel" || request.kind === "panels" || (request.kind === "section" && request.section === "parked-write");
+  const withWorkers = parsed.kind === "panel" || parsed.kind === "panels" || (parsed.kind === "section" && parsed.section === "parked-write");
   if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
   const facts = { operatorName: deps.operatorName(), workers: withWorkers ? deps.workerMembers?.() ?? [] : [] };
   const key = JSON.stringify(facts);
@@ -218,17 +224,20 @@ export async function requestRunRead(
     binding.facts = key;
     binding.revision++;
   }
-  const parsed = RunReadRequestSchema.parse(request);
   markRunReadPhase(signal, "lane");
   const response = await binding.lanes.read(binding.definition, parsed, {
-    ...readOptions(runReadSlot(parsed), signal, tab), processFacts: { revision: binding.revision, facts },
+    ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
   markRunReadPhase(signal, "finish");
-  const reply = LaneReplySchema.parse(JSON.parse(response.body));
+  return replyBody(parsed, response.body);
+}
+
+function replyBody(parsed: z.output<typeof RunReadRequestSchema>, body: string) {
+  const reply = LaneReplySchema.parse(JSON.parse(body));
   switch (reply.state) {
     case "served": return reply.body;
     case "receipt-missing": {
-      if (request.kind !== "section" || request.section !== "receipt") throw new Error("run-read-lane-unexpected-receipt-refusal");
+      if (parsed.kind !== "section" || parsed.section !== "receipt") throw new Error("run-read-lane-unexpected-receipt-refusal");
       return undefined;
     }
     case "workbook-refused": throw new WorkbookLibraryError(reply.code);
@@ -238,7 +247,7 @@ export async function requestRunRead(
 }
 
 export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
-  signal?: AbortSignal, tab?: string): string | Promise<string> {
+  { signal, tab }: { signal?: AbortSignal; tab?: string } = {}): string | Promise<string> {
   if (hasRunDetailReadLane(deps)) {
     return requestRunRead(deps, { kind: "attempt-history", runId: RunIdSchema.parse(runId), request }, signal, tab)
       .then(body => body ?? JSON.stringify(attemptHistoryOf(deps).read(runId, request)));
