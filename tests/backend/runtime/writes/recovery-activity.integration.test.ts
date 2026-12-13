@@ -85,7 +85,6 @@ describe("durable recovery activity authority", () => {
     f.h.world.probeResults.push(unknownProbeVerdict(openedAt));
     assert.equal((await executeRecoveryProbe(f.input)).state, "unknown");
     const records = readTimelineRecords(f.h.database.authority.timelineEvents, 0, WRITE_FIXTURE_RUN_ID).records;
-    // Notes are log rows: the store publishes them to the log writer instead of keeping them as run evidence.
     const notes = logs.timeline().flatMap((append, index) => append.payload.kind === "note"
       ? [TimelineEventRecordSchema.parse({ ...append, cursor: index + 1 })] : []);
     assert.deepEqual(records.map(record => record.payload.kind), ["recovery-activity-started", "recovery-activity-ended"]);
@@ -105,7 +104,7 @@ describe("durable recovery activity authority", () => {
       page: ({ after = 0, through = Infinity }: { after?: number; through?: number }) => notes.filter(record => record.cursor > after && record.cursor <= through) };
     const page = buildRunLogsSection({ timeline: noteLog,
       projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => writeFixtureDescriptor },
-    } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, f.input.run);
+    } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, { authority: f.input.run });
     assert.equal(page.section, "logs");
     if (page.section !== "logs") throw new Error("expected recovery logs");
     assert.deepEqual(page.payload.rows?.map(row => row.native?.eventId), notes.map(record => record.eventId));

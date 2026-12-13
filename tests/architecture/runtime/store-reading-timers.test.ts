@@ -6,15 +6,16 @@ import { describe, it } from "vitest";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-files.js";
 const reviewed = new Map([
-  ["src/backend/app/composition/dashboard/timeline.ts#timelineTimer", "Checks timeline and worker change-log revisions."],
+  ["src/backend/app/composition/dashboard/timeline.ts#timelineTimer", "Refreshes the read model and checks timeline and worker change-log revisions."],
   ["src/backend/app/composition/dashboard/timeline.ts#diagnosticRetentionTimer", "Enforces daily diagnostic and timeline retention."],
   ["src/backend/app/composition/dashboard/notifications.ts#timer", "Checks notification source revisions and storage health deadlines."],
+  ["src/backend/runtime/scheduling/timeout-deadline-scheduler.ts#arm", "Rearms long waits against the original monotonic deadline without reading storage."],
   ["src/backend/runtime/settings/settings-runtime.ts#timer", "Checks settings and run activity revisions for keep-awake."],
   ["src/backend/app/composition/dashboard/settings.ts#timer", "Checks the clock's fiscal year for the rollover while Settings rows have subscribers."],
-  ["src/backend/runtime/workers/worker-loop.ts#tick", "Renews the active worker claim while its run is in progress."],
-  ["src/backend/runtime/workers/worker-loop.ts#observeWork", "Checks the active run for pause and cancellation requests."],
-  ["src/backend/runtime/workers/worker-loop.ts#handle", "Spaces worker claim attempts while the worker is idle or backing off."],
-  ["src/backend/runtime/workers/worker-loop.ts#startHeartbeat", "Arms the initial claim heartbeat for each claimed run."],
+  ["src/backend/runtime/workers/worker-turn.ts#tick", "Renews the active worker claim while its run is in progress."],
+  ["src/backend/runtime/workers/worker-turn.ts#observeWork", "Checks the active run for pause and cancellation requests."],
+  ["src/backend/runtime/workers/worker-turn.ts#handle", "Spaces worker claim attempts while the worker is idle or backing off."],
+  ["src/backend/runtime/workers/worker-turn.ts#startHeartbeat", "Arms the initial claim heartbeat for each claimed run."],
   ["src/backend/runtime/execution/run-execution-task.ts#handle", "Spaces task retries during workflow execution."],
   ["src/backend/runtime/execution/run-execution-task.ts#deadline", "Enforces the immutable task deadline for each invocation."],
   ["src/backend/runtime/workers/worker-pool.ts#observeExit", "Bounds OS exit observation for each worker during drain."],
@@ -32,25 +33,24 @@ const reviewed = new Map([
   ["src/backend/transports/http/subscriptions/stream-run-panel.ts#begin", "Bounds the run-panel read started on each retry."],
   ["src/backend/transports/http/subscriptions/stream-sync-rows.ts#cancelDeadline", "Bounds a sync row read whose source answers later, from a lane."],
   ["src/backend/app/composition/dashboard/assistant.ts#timer", "Reclaims expired conversation history."],
-  ["src/backend/app/composition/dashboard/dashboard-wiring.ts#watchTimer", "Reconciles assistant run watches after the selected authority tables change."],
+  ["src/backend/app/composition/dashboard/dashboard-http.ts#watchTimer", "Reconciles assistant run watches after the selected authority tables change."],
   ["src/backend/storage/maintenance/session-backups.ts#start", "Checks whether the authority generation needs a session backup."],
   ["src/backend/runs/lifecycle/application-lifecycle.ts#observeQuit", "Waits for run custody to settle after the operator requests quit."],
   ["src/backend/logs/loop-delay.ts#timer", "Samples the event-loop delay histogram."],
-  ["src/backend/storage/sqlite/dashboard-read-host.ts#scheduleRetry", "Spaces WAL checkpoint retries until the WAL resets or the read host closes."],
+  ["src/backend/storage/sqlite/dashboard-read-checkpoint-host.ts##scheduleRetry", "Spaces WAL checkpoint retries until the WAL resets or the read host closes."],
   ["src/backend/processing/providers/nominatim-owner.ts#wait", "Waits for the provider's rate-limit slot."],
   ["src/backend/processing/providers/nominatim-owner.ts#stop", "Waits for the provider queue to drain during shutdown."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#timedOut", "Bounds each Duo screen capture used by the browser observation loop."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#close", "Bounds the memoized Duo session close reached from the browser poll."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#waitForManualUcsdSignIn", "Waits for the Duo sign-in page within its deadline."],
-  ["src/backend/runtime/browser/onboarding-duo-provider.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#timedOut", "Bounds each Duo screen capture used by the browser observation loop."],
+  ["src/backend/runtime/browser/onboarding-duo-attempt.ts#close", "Bounds the memoized Duo session close reached from the browser poll."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#waitForManualUcsdSignIn", "Waits for the Duo sign-in page within its deadline."],
+  ["src/backend/runtime/browser/onboarding-duo-portal.ts#enrollCopy", "Waits for the Duo key-enrollment receipt."],
   ["src/backend/systems/browser-shared/ucsd-sso.ts#observeDuoTerminalRefusal", "Watches browser frames during the admitted Duo wait."],
   ["src/backend/systems/browser-shared/authenticated-application.ts#timer", "Bounds each settle step while a login waits for a proved landing."],
-  ["src/backend/systems/kuali/driver/interpreter.ts#lookupActionList", "Waits for the Kuali Action List to render the filtered links."],
-  ["src/backend/systems/new-kronos/driver/interpreter.ts#tick", "Spaces bounded New Kronos UI probes."],
+  ["src/backend/systems/kuali/driver/action-list.ts#waitForLinks", "Waits for the Kuali Action List to render the filtered links."],
+  ["src/backend/systems/new-kronos/driver/driver-controls.ts#tick", "Spaces bounded New Kronos UI probes."],
   ["src/backend/systems/new-kronos/session.ts#verifyNewKronosAuthenticatedApplication", "Waits for evidence that the New Kronos landing is complete."],
 ]);
 type TimerKind = "setInterval" | "setTimeout";
-
 function timerName(name: string | undefined): TimerKind | undefined { return name === "setInterval" || name === "setTimeout" ? name : undefined; }
 
 function timersModule(node: ts.Expression): boolean {
@@ -142,7 +142,6 @@ function includeForwardingSites(
   checker: ts.TypeChecker,
 ): void {
   const backingCalls = new Set<ts.CallExpression>();
-  // Map iteration visits the appended registrations, so wrappers can compose.
   for (const [call, callbackIndex] of timeouts) {
     const parameter = forwardingParameter(call, callbackIndex, checker);
     if (parameter === undefined) continue;

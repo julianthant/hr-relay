@@ -29,7 +29,7 @@ it("searches a current reference by its expanded value and plain text as typed",
 
 it("refuses stale, unknown, foreign-kind and over-bound queries before any search", async () => {
   const t = tool();
-  const run = t.references.issue("R", "run-a", "run", "run-a"), long = t.references.issue("P", "x".repeat(150), "x".repeat(150));
+  const run = t.references.issue("R", "run-a", "run", { expand: "run-a" }), long = t.references.issue("P", "x".repeat(150), "x".repeat(150));
   for (const [query, reason] of [["[[P1.g2]]", "reference-expired"], ["[[P7.g3]]", "reference-unknown"], ["Smith [[X1.g3]]", "reference-unknown"], [run, "reference-kind"]] as const) {
     await assert.rejects(t.run(query), (error: unknown) => error instanceof AssistantReferenceError && error.reason === reason, query);
   }
@@ -58,7 +58,7 @@ it("maps shuffled EID references to their exact queued run and revision with tok
 });
 
 it("does not use a selected run when an exact EID has no candidates", async () => {
-  const t = tool(), selected = t.references.issue("R", randomUUID(), "selected", "selected-id", 3);
+  const t = tool(), selected = t.references.issue("R", randomUUID(), "selected", { expand: "selected-id", version: 3 });
   assert.deepEqual(People.parse(await t.run(t.references.issue("E", "10000002", "10000002"))), { people: [], more: false, morePeople: false });
   assert.equal(t.references.resolve(selected, ["R"]).version, 3);
 });

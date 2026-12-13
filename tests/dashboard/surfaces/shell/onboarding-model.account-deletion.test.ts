@@ -5,7 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
-import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { PublicProfileStateSchema, type PublicProfileState } from "../../../../src/models/profiles/public-profile.js";
 
 const active = (epoch = 1) => PublicProfileStateSchema.parse({ state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch, duoState: "ready" });

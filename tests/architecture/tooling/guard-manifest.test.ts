@@ -1,35 +1,22 @@
 import assert from "node:assert/strict";
+import { availableParallelism, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { existsSync,globSync,mkdirSync,readFileSync,rmSync,writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname,join,relative } from "node:path";
 import ts from "typescript";
 import { describe,it } from "vitest";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { projectOwnershipViolations } from "../../../scripts/test/project-policy.js";
 import vitestConfig,{
-REBUILD_ARCHITECTURE_TEST_EXCLUDE,
-REBUILD_ARCHITECTURE_TEST_INCLUDE,
-REBUILD_COVERAGE_EXCLUSIONS,
-REBUILD_COVERAGE_FLOORS,
-REBUILD_INTEGRATION_TEST_EXCLUDE,
-REBUILD_INTEGRATION_TEST_INCLUDE,
-REBUILD_PERF_TEST_EXCLUDE,
-REBUILD_PERF_TEST_INCLUDE,
-REBUILD_TEST_PROJECTS,
-REBUILD_TEST_REPORTERS,
-REBUILD_UNIT_TEST_EXCLUDE,
-REBUILD_UNIT_TEST_INCLUDE,
-nativeRunExcludes,
+  REBUILD_ARCHITECTURE_TEST_EXCLUDE, REBUILD_ARCHITECTURE_TEST_INCLUDE, REBUILD_COVERAGE_EXCLUSIONS,
+  REBUILD_COVERAGE_FLOORS, REBUILD_INTEGRATION_TEST_EXCLUDE, REBUILD_INTEGRATION_TEST_INCLUDE,
+  REBUILD_PERF_TEST_EXCLUDE, REBUILD_PERF_TEST_INCLUDE, REBUILD_TEST_PROJECTS, REBUILD_TEST_REPORTERS,
+  REBUILD_UNIT_TEST_EXCLUDE, REBUILD_UNIT_TEST_INCLUDE, nativeRunExcludes,
 } from "../../../vitest.config.js";
 import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
-auditFailLoudCatchDefaults,
-auditReviewedCatchDefaults,
-auditRebuildRatchetArm,
-rebuildRatchetFixture,
-REQUIRED_REBUILD_RATCHET_NAMES,
-LAYERING_RATCHET,
+  auditFailLoudCatchDefaults, auditReviewedCatchDefaults, auditRebuildRatchetArm,
+  rebuildRatchetFixture, REQUIRED_REBUILD_RATCHET_NAMES, LAYERING_RATCHET,
 } from "./helpers/ratchet-arms.js";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./helpers/reviewed-catch-defaults.js";
 
@@ -92,10 +79,14 @@ function configuredTestProjects(config: unknown): readonly TestProjectDefinition
   if (!isRecord(config) || !isRecord(config.test) || !isUnknownArray(config.test.projects)) {
     throw new Error("vitest config must expose a static projects array");
   }
+  assert.equal(config.test.maxWorkers, Math.min(4, availableParallelism()));
   return config.test.projects.map((project, index) => {
     if (!isRecord(project) || !isRecord(project.test) || typeof project.test.name !== "string") {
       throw new Error(`vitest project ${String(index)} must declare name, include, and exclude`);
     }
+    assert.deepEqual(project.test.execArgv, ["--no-experimental-webstorage"]);
+    assert.equal(project.test.pool, "forks");
+    assert.equal(project.test.isolate, true);
     return {
       name: project.test.name,
       include: stringArray(project.test.include, `vitest project ${String(index)} include`),
@@ -332,6 +323,13 @@ describe("reviewed architecture guard manifest", () => {
     }
   });
 
+  it("runs isolated forks without process-global web storage under the root worker cap", () => {
+    assert.equal(vitestConfig.test?.pool, "forks");
+    assert.equal(vitestConfig.test?.isolate, true);
+    assert.deepEqual(vitestConfig.test?.execArgv, ["--no-experimental-webstorage"]);
+    assert.equal(vitestConfig.test?.maxWorkers, Math.min(4, availableParallelism()));
+  });
+
   it("pins independently activated coverage exclusions and ratified floors", () => {
     const digest = createHash("sha256").update(JSON.stringify(REBUILD_COVERAGE_EXCLUSIONS)).digest("hex");
     assert.equal(digest, inventory.coveragePolicy.exclusionListSha256);
@@ -397,7 +395,8 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/runs/commands/worker-pool-commands.ts",
       "src/backend/runs/commands/write-resolution-command.ts",
       "src/backend/runs/provenance/evidence-receipt.ts",
-      "src/backend/runs/provenance/receipt-persistence.ts",
+      ...["admission", "entries", "gates", "history", "nodes", "observations", "output", "persistence", "write-proof"]
+        .map(file => `src/backend/runs/provenance/receipt-${file}.ts`),
       "src/backend/runs/lifecycle/failure-resolution.ts",
       "src/backend/processing/providers/provider-client.ts",
       "src/backend/runs/lifecycle/run-claim-admission.ts",
@@ -418,15 +417,15 @@ describe("reviewed architecture guard manifest", () => {
       "src/backend/storage/sqlite/run-continuation.ts",
       "src/backend/runtime/execution/run-executor.ts",
       "src/backend/runtime/execution/run-execution-outcome.ts",
-      "src/backend/runtime/execution/run-execution-plan.ts",
-      "src/backend/runtime/execution/run-execution-task.ts",
-      "src/backend/runtime/execution/run-execution-walk.ts",
+      ...["run-execution-plan", "run-execution-task", "run-execution-walk", "run-claim-control", "run-execution-state", "run-interruption",
+        "run-plan-context", "run-plan-task", "run-walk-child", "run-walk-replay", "run-walk-state", "run-walk-transaction", "task-attempts", "task-evidence",
+      ].map(file => `src/backend/runtime/execution/${file}.ts`),
       "src/backend/runtime/execution/run-execution-write.ts",
       "src/backend/runtime/execution/run-failure.ts",
-      "src/backend/runtime/workers/worker-loop.ts",
-      "src/backend/runtime/workers/worker-sessions.ts",
+      ...["worker-loop", "worker-turn", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
+        .map(file => `src/backend/runtime/workers/${file}.ts`),
       "src/**/*recovery*.ts",
-      ...["write-resolution-binding", "write-sequencer", "bounded-task", "idempotency-probe"]
+      ...["write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
         .map((file) => `src/backend/runtime/writes/${file}.ts`),
       ...[
         "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",

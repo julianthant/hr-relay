@@ -1,4 +1,9 @@
-export type DelegationAuditRead = Readonly<{ owner: string; id: string; guards: readonly string[]; calls?: readonly string[]; bindings?: Readonly<Record<string, string>> }>;
+export type DelegationAuditRead = Readonly<{ owner: string; id: string; guards: readonly string[]; ordered?: readonly string[]; calls?: readonly string[]; bindings?: Readonly<Record<string, string>> }>;
+
+export function refusalPredicates(spec: DelegationAuditRead): readonly string[] {
+  return spec.ordered === undefined ? spec.guards : [...spec.guards, ...spec.ordered];
+}
+
 export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly DelegationAuditRead[]>> = {
   "src/backend/storage/sqlite/command-record-row.ts": [
     { owner: "withCanonicalRunCommandScope", id: "request.commandId", guards: [
@@ -70,10 +75,13 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
         'sourceAudit.result.state!=="applied"', 'previous.version!==sourceAudit.request.target.expectedVersion',
         '!sourceAudit.result.affectedTargets.some(target=>target.family==="run"&&target.runId===candidate.envelope.runId)'] },
   ],
-  "src/backend/runs/workbooks.ts": [
+  "src/backend/runs/workbook-audit.ts": [
     { owner: "authenticateBatchReferenceChoice", id: "gate.commandId", guards: [
       "data===undefined||!(\"commandId\"ingate)",
-      "complete===undefined||gate.runId!==run.envelope.runId||gate.gateId!==data.gateId||String(gate.nodeId)!==String(gate.gateId)||gate.checkpointFingerprint!==deriveGateResultCheckpointFingerprint(gate.result)||canonicalJsonStringify(gate.result)!==canonicalJsonStringify(complete)||command?.family!==\"run\"||command.type!==\"resolve-workbook-reference-row\"||command.target.runId!==gate.runId||command.target.gateId!==gate.gateId||command.target.expectedVersion!==gate.expectedVersion||command.requestedBy!==gate.resolvedBy||audit?.result.state!==\"applied\"||audit.completedAt!==gate.resolvedAt||canonicalJsonStringify(audit.request)!==canonicalJsonStringify(command)||event===undefined||event.gate!==gate.gateId||event.ts!==gate.resolvedAt||event.resultHash!==sha256Hex(`hrauto:gate-resolved-span:v1\\0${canonicalJsonStringify(gate.result)}`)||recorded===undefined",
+    ], ordered: [
+      "complete===undefined||gate.runId!==run.envelope.runId||gate.gateId!==data.gateId||String(gate.nodeId)!==String(gate.gateId)||gate.checkpointFingerprint!==deriveGateResultCheckpointFingerprint(gate.result)||canonicalJsonStringify(gate.result)!==canonicalJsonStringify(complete)",
+      "command?.family!==\"run\"||command.type!==\"resolve-workbook-reference-row\"||command.target.runId!==gate.runId||command.target.gateId!==gate.gateId||command.target.expectedVersion!==gate.expectedVersion||command.requestedBy!==gate.resolvedBy||audit?.result.state!==\"applied\"||audit.completedAt!==gate.resolvedAt||canonicalJsonStringify(audit.request)!==canonicalJsonStringify(command)",
+      "event===undefined||event.gate!==gate.gateId||event.ts!==gate.resolvedAt||event.resultHash!==sha256Hex(`hrauto:gate-resolved-span:v1\\0${canonicalJsonStringify(gate.result)}`)||recorded===undefined",
     ], bindings: {
       data: "batchReferenceRows(repositories,run,retained)",
       complete: "completeBatchChoice(data,batchReferenceSelections(repositories,run,data))",
@@ -82,8 +90,11 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
       recorded: "repositories.timelineEvents.get(lifecycleCommandId(\"timeline-gate-resolved\",gate.commandId))",
       event: "recorded?.payload.kind===\"span\"&&recorded.payload.event.t===\"gate.resolved\"?recorded.payload.event:undefined",
     } },
-    { owner: "batchReferenceSelections", id: "event.commandId", guards: [
-      "record.source.kind!==\"native\"||record.scope.kind!==\"run\"||record.scope.runId!==run.envelope.runId||record.workflow!==run.envelope.workflow||event.runId!==run.envelope.runId||event.workflow!==run.envelope.workflow||event.traceId!==run.envelope.traceId||event.attempt!==data.sourceAttempt||event.gateId!==data.gateId||anchor===undefined||source===undefined||chosenDigest!==event.referenceDigest||event.checkpointDigest!==data.checkpointDigest||record.occurredAt!==event.at||record.recordedAt!==event.at||record.eventId!==deriveStableUuid(\"workbook-reference-row-selected\",event.commandId)||command?.family!==\"run\"||command.type!==\"resolve-workbook-reference-row\"||command.target.runId!==event.runId||command.target.gateId!==event.gateId||command.target.key!==event.key||command.target.referenceDigest!==anchor.digest||command.target.libraryId!==anchor.value.snapshot.libraryId||command.target.typeId!==data.typeId||command.target.workbookVersion!==anchor.value.snapshot.version||(command.payload.referenceDigest===undefined)!==(data.sources.length===1)||(command.payload.workbookVersion??(data.sources.length===1?source.value.snapshot.version:undefined))!==source.value.snapshot.version||command.payload.sheetId!==event.sheetId||command.payload.rowId!==event.rowId||audit?.result.state!==\"applied\"||audit.completedAt!==event.at||canonicalJsonStringify(audit.request)!==canonicalJsonStringify(command)||candidate===undefined||selections.has(event.key)",
+    { owner: "batchReferenceSelections", id: "event.commandId", guards: [], ordered: [
+      "record.source.kind!==\"native\"||record.scope.kind!==\"run\"||record.scope.runId!==run.envelope.runId||record.workflow!==run.envelope.workflow||event.runId!==run.envelope.runId||event.workflow!==run.envelope.workflow||event.traceId!==run.envelope.traceId||event.attempt!==data.sourceAttempt||event.gateId!==data.gateId",
+      "anchor===undefined||source===undefined||chosenDigest!==event.referenceDigest||event.checkpointDigest!==data.checkpointDigest||record.occurredAt!==event.at||record.recordedAt!==event.at||record.eventId!==deriveStableUuid(\"workbook-reference-row-selected\",event.commandId)",
+      "command?.family!==\"run\"||command.type!==\"resolve-workbook-reference-row\"||command.target.runId!==event.runId||command.target.gateId!==event.gateId||command.target.key!==event.key||command.target.referenceDigest!==anchor.digest||command.target.libraryId!==anchor.value.snapshot.libraryId||command.target.typeId!==data.typeId||command.target.workbookVersion!==anchor.value.snapshot.version",
+      "(command.payload.referenceDigest===undefined)!==(data.sources.length===1)||(command.payload.workbookVersion??(data.sources.length===1?source.value.snapshot.version:undefined))!==source.value.snapshot.version||command.payload.sheetId!==event.sheetId||command.payload.rowId!==event.rowId||audit?.result.state!==\"applied\"||audit.completedAt!==event.at||canonicalJsonStringify(audit.request)!==canonicalJsonStringify(command)||candidate===undefined||selections.has(event.key)",
     ], bindings: {
       selections: "newMap<string,BatchSelection>()",
       anchor: "data.sources[0]",

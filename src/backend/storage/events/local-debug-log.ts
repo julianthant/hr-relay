@@ -42,7 +42,6 @@ function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, fil
   }
   let unlock: (() => void) | undefined;
   try {
-    // Windows locks one byte past the spool cap so ordinary reads can proceed.
     if (process.platform === "win32") unlock = lockWindowsFileDescriptor(fd, MAX_BYTES + 1);
     else if (!(flock ??= loadFlock())(fd)) throw new Error("boot-log-file-lock-failed");
     const file = descriptorStatus(fd), named = fileStatus(path, true);
@@ -208,24 +207,28 @@ export function readLocalDebugLog(stateRoot: string) {
 function captureLocalDebugLog(stateRoot: string) {
   const { current, directory } = bootLogPaths(stateRoot);
   const parent = fileStatus(directory, true);
-  const assertParent = () => {
-    if (parent === undefined || !sameFile(parent, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
+  const assertParent = (requirePrivate: boolean) => {
+    const named = fileStatus(directory);
+    if (parent === undefined || !sameFile(parent, named) || !named.isDirectory()
+      || requirePrivate && privatePathRejects(directory, named, "private")) throw new Error("boot-log-path-unsafe");
   };
   const files = [...bootLogSegments(directory).map(name => join(directory, name)), current].flatMap(path => {
     const captured = withLockedBootLog(path, constants.O_RDONLY, (fd, file) => {
-      assertParent();
+      assertParent(false);
       assertBootLogFile(path, file, path !== current);
       if (path === current && privateFileNumber(file.size) === 0) return undefined;
-      return { path, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
+      return { path, file, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
     });
     return captured === undefined || captured === "not-current" ? [] : [captured];
   });
   const records = files.flatMap(file => parseLocalDebugLog(file.content));
+  if (files.length > 0) assertParent(true);
+  for (const captured of files) assertBootLogFile(captured.path, captured.file, true);
   const remove = () => {
     for (const pending of files) {
       withLockedBootLog(pending.path, constants.O_RDONLY, (fd, file) => {
-        assertParent();
-        assertBootLogFile(pending.path, file, pending.path !== current);
+        assertParent(true);
+        assertBootLogFile(pending.path, file, true);
         if (fileIdentity(file) === pending.identity && readBootLogContent(fd, file) === pending.content) unlinkSync(pending.path);
       });
     }
@@ -236,14 +239,20 @@ function captureLocalDebugLog(stateRoot: string) {
 
 export async function importLocalDebugLogViaWriter(stateRoot: string, append: (record: DebugTimelineAppend) => Promise<"inserted" | "existing">): Promise<number> {
   const { records, remove } = captureLocalDebugLog(stateRoot);
-  const receipts = await Promise.all(records.map(append));
-  if (receipts.some(receipt => receipt !== "inserted" && receipt !== "existing")) throw new Error("boot-log-import-verification-failed");
+  const receipts = await Promise.allSettled(records.map(async record => append(record)));
+  let refusal: PromiseRejectedResult | undefined;
+  for (const receipt of receipts) {
+    if (receipt.status === "rejected") {
+      if (!bootDiagnosticsRetained(receipt.reason)) throw receipt.reason;
+      refusal ??= receipt;
+    } else if (receipt.value !== "inserted" && receipt.value !== "existing") throw new Error("boot-log-import-verification-failed");
+  }
+  if (refusal !== undefined) throw refusal.reason;
   return remove();
 }
 
 function bootDiagnosticsRetained(error: unknown): boolean {
-  return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error
-    && (error.message === "boot-log-import-concurrent-write" || LogAppendRefusalSchema.safeParse(error.message).success));
+  return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error && LogAppendRefusalSchema.safeParse(error.message).success);
 }
 
 export async function importAvailableBootDiagnostics(stateRoot: string, append: Parameters<typeof importLocalDebugLogViaWriter>[1]): Promise<void> {

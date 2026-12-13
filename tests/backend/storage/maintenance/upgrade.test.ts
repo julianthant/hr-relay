@@ -58,7 +58,7 @@ for (const entry of ['service', 'command'] as const) it(`releases proved upgrade
       restore.assertHeld(); restore.release();
       assert.throws(() => restore.assertHeld(), /offline-maintenance-unissued/u);
     } else {
-      const result = await composeStorageCommand(rebuildRuntimeIsolation, ['upgrade', '--json'], systemClock, f.workspace, f.admission);
+      const result = await composeStorageCommand(rebuildRuntimeIsolation, ['upgrade', '--json'], systemClock, { admission: f.admission });
       assert.equal(result.exitCode, 1);
       const parsed: unknown = JSON.parse(result.output);
       assert.ok(typeof parsed === 'object' && parsed !== null);

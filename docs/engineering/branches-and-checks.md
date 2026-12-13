@@ -4,11 +4,11 @@ The [pull request instructions](../../AGENTS.md#pr-instructions) own branch nami
 
 ## Branch protection
 
-`development` requires `development` and `PR metadata` and accepts Task, fix, chore and Dependabot
-pull requests. Task, fix and chore branches start from `origin/development` and open one pull
+`development` requires `development` and `PR metadata` and accepts Task, Dependabot and
+[prefixed](../../AGENTS.md#pr-instructions) pull requests. Task and prefixed branches start from `origin/development` and open one pull
 request into `development`; Fleet opens a Task pull request after the reviewer's PUSH. Auto-merge uses merge commits, with no up-to-date rule.
 `staging` receives one pull request from `development` per coherent batch, with the `staging`
-check and no up-to-date rule. A red full check is repaired through a pull request into `development`.
+check and no up-to-date rule. A red check is repaired through a pull request into `development`.
 `main` receives `staging` or `hotfix/*` and requires the operator's release go. Branches block
 force pushes and deletion; squash and rebase merging are disabled. Drafts cannot merge.
 
@@ -19,30 +19,23 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `main` | `production` |
 
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
+
+I keep Fleet on `development` and deploy releases to a separate production worktree. The
+[release command](../../scripts/release/README.md) fetches the tag and updates `origin/main`
+before detaching HEAD at the verified commit. The operator performs the
+[one-time move](../../scripts/release/README.md#move-production-to-its-own-checkout).
 Cursor Bugbot reviews pushes and only comments. The [PR flow](../../AGENTS.md#pr-instructions)
 owns reviewer/coder responsibility, repairs and escalation. `needs-human` identifies work requiring
 the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the
-`feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture
-shards. A push to `development` runs every eligible affected integration test of the first-parent
-merge delta (`affected-tests.ts HEAD^1 HEAD --merge-delta`, with the merged tree's native and serial
-exclusions). A push to the scratch branch `feasibility/past-cap-demo` runs every test its diff affects
-through the same jobs.
-
-A red past-cap run reports its run ID, commit SHA, and each failed file with its shard job link. It
-comments on the lowest-numbered open `ci / past-cap-red-files` Bug or creates one when no match is
-open. The orchestrator adds the Bug to the Roadmap and closes duplicates if two runs file at once.
-If GitHub rejects a request with a cooldown that fits the job budget, the job retries once. If it
-cannot post the report, it fails with the red files in its log.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
-fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan on each push to `staging`. `Staging`
+fix, chore and Dependabot heads. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
-(`production.yml`) runs on pull requests into `main` and operator manual starts, with `portable`
-for staging releases and `release` for hotfix and manual releases. Production also runs CodeQL
-on pushes to `main`. Pull request runs are titled with their pull request title.
+(`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
+Production also runs CodeQL on pushes to `main`. Pull request runs are titled with their pull request title.
 
 `Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
@@ -62,7 +55,7 @@ The fast plan selects lint, static (typecheck and build), privacy, three unit sh
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
 eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
-Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
+Ready Staging and Production pull requests always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
 shards. On task pushes, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
 Other Markdown-only changes skip the test suites. The `development` result verifies successful
 selected shards, exactly skipped omitted work and all mandatory checks. On task pushes, the
@@ -73,48 +66,43 @@ Task pushes and non-Task development pull requests also run the `docs` job: `npm
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
 requires it. The [docs style guide](../style-guide.md) lists what it rejects.
 
-On each development pull request, the independent `PR metadata` job checks the head name, title
-and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
+On each development pull request, the independent `PR metadata` job checks the head name, title,
+workflow allowlist and [branch prefix scope](../reference/guards-and-tests.md#branch-prefix-scope). A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
 edit, synchronization, reopen, ready for review and label changes. Only the metadata job uses a
 runner on Task PR events. Their `development` result comes from the push at the PR head SHA.
 Non-Task PRs get the `development` result from fast checks on open, synchronization, reopen and
 ready for review. Edits and label changes rerun metadata alone.
 
-The Full workflow runs on every push to `staging` and on an operator dispatch from `staging`.
-Development has no full run. The orchestrator files one fix ticket for each failure in a red full run.
+No GitHub workflow runs on a push to `development` or `staging`. The
+[full-suite runner](../reference/guards-and-tests.md#full-suite-runner) covers `development` merges outside GitHub Actions.
 
-A full run uses the `full` plan (every unit, architecture and integration shard, lint, static,
-privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
-Its `full` job folds those results with the coverage result and writes the SHA and verdict to the run summary. A green full
-run is that job's success in a staging push or dispatched `full.yml` run at exactly that commit.
-
-Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
+Staging pull requests run the portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
 requests include perf and smoke even for Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs; smoke runs `npm run test:smoke`, perf runs `npm run test:perf`.
 Draft Staging and Production pull requests run lint, static, privacy and affected unit shards.
+A draft Production pull request also runs one macOS native shard when it selects unit tests.
 Manual releases omit perf and smoke and select all routine and native suites.
-Full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
 
-For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
-`full-proof` passes without a full run because the push to `staging` runs it.
+A ready staging-to-main pull request uses the `release` plan with every unit, architecture and
+integration shard and five macOS native shards, whatever the path filters select. Its Ubuntu and
+macOS shards collect coverage. The `coverage` job merges the artifacts and enforces the configured
+floors through `scripts/ci/full-coverage.ts`, and the shared proof requires that job's success.
 
-Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A full run never gates a ticket merge: a ticket lands with green task CI and any required PUSH verdict for its head. Each staging full-run failure gets a fix-forward ticket linked to the run. A staging-to-main release passes `full-proof` only when the staging head, or one of its
-parents, has a green full run and carries exactly the staging head's tree. The main-to-staging
-sync passes without a full run because main moves only through the production gate.
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A ticket lands with green task CI and any required PUSH verdict for its head. A staging-to-main release lands on a green `production` check. The main-to-staging
+sync runs the portable plan.
 
-Production retains its five macOS native shards on hotfix and manual releases, selected native unit and
+Production runs its five macOS native shards on staging, hotfix and manual releases, selected native unit and
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
 CI takes Node from `.node-version`, caches npm and preserves test timeouts, RAM and time-scale
 budgets. The [check rules](../../AGENTS.md#testing-instructions) own placement and release authorization.
-CodeQL runs in the full run, on hotfix pull requests and on pushes to main; `npm audit
---omit=dev --audit-level=high` runs in the full run and on main pull requests. CodeQL default
+CodeQL runs on pull requests into `main` and on pushes to `main`; `npm audit
+--omit=dev --audit-level=high` runs on pull requests into `main`. CodeQL default
 setup must be off.
 
-The `staging` gate needs `names`, `checks` and `full-proof`; `production` needs `checks`,
-`codeql`, `dependencies` and `full-proof`, requires `full-proof` for `staging` heads and `codeql`
-for `hotfix/*` heads, and refuses any other head.
+The `staging` gate needs `names` and `checks`. The `production` gate needs `checks`, `codeql` and
+`dependencies`, requires `codeql` and `dependencies` on `staging` and `hotfix/*` heads, and refuses any other head.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
 outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
 the shared plan and job results in their `development` gate. The fast kind skips the shared
@@ -151,8 +139,8 @@ After the `development`-to-`staging` pull request merges, the operator runs the 
 pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
 manual release step outside GitHub Actions and required status checks.
 
-Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
-`npm run profile:staging -- --source-person <production profile UUID>`. See the
+Refresh the copy with `npm run profile -- staging`. To repeat the workbook library import, use
+`npm run profile -- staging --source-person <production profile UUID>`. See the
 [staging copy setup](../../scripts/profiles/README.md).
 
 Follow the run and evidence instructions in the

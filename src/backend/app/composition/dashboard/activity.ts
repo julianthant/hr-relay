@@ -52,6 +52,48 @@ const lanePopulations = new WeakMap<AuthorityDatabase, {
   service: LocalPopulation;
 }>();
 
+function* collectActivity(service: LocalPopulation, sourceIdentity: string, request: z.output<typeof ActivityLaneRequestSchema>): Generator<void, string, void> {
+  try {
+    let body: string;
+    switch (request.kind) {
+      case "xlsx-document": {
+        const selection = OperatorXlsxActivityExportRequestSelectionSchema.parse(request.selection);
+        const report = yield* service.reports.readSelectedChunks(selection.from, selection.to, selection.snapshotToken);
+        yield;
+        body = JSON.stringify(activityDocumentOf(sourceIdentity, report, selection));
+        break;
+      }
+      case "report": {
+        const report = yield* service.reports.readChunks(request.from, request.to);
+        yield;
+        body = JSON.stringify(report);
+        break;
+      }
+      case "population": {
+        body = yield* populationJson(yield* service.readChunks(request.range));
+        break;
+      }
+      case "population-selected": {
+        const selected = yield* service.readSelectedChunks(request.range, request.token, request.browse);
+        const selection = yield* populationJson(selected.selection);
+        body = `{"selection":${selection},"browse":${JSON.stringify(selected.browse)}}`;
+        break;
+      }
+      case "population-export": {
+        const { selection: _selection, ...file } = yield* service.exportSelectedChunks(request.range, request.token);
+        yield;
+        body = JSON.stringify(file);
+        break;
+      }
+    }
+    return `${servedPrefix}${body}}`;
+  } catch (error) {
+    if (error instanceof ActivitySnapshotError) return JSON.stringify({ state: "snapshot-refused", code: error.code });
+    if (error instanceof ActivityPopulationError) return JSON.stringify({ state: "population-refused", code: error.code });
+    throw error;
+  }
+}
+
 export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
   lane: "navigation", priority: "background", sourceProof: "per-read", cache: false, ignoreSettingsCommands: true, jsonBody: true,
   tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "run_checkpoints", "gate_results", "commands", "command_audits",
@@ -74,49 +116,8 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
     }
     held.clock.nowMs = nowMs;
     const { service, sourceIdentity } = held;
-    const collect = function* (): Generator<void, string, void> {
-      try {
-        let body: string;
-        switch (request.kind) {
-          case "xlsx-document": {
-            const selection = OperatorXlsxActivityExportRequestSelectionSchema.parse(request.selection);
-            const report = yield* service.reports.readSelectedChunks(selection.from, selection.to, selection.snapshotToken);
-            yield;
-            body = JSON.stringify(activityDocumentOf(sourceIdentity, report, selection));
-            break;
-          }
-          case "report": {
-            const report = yield* service.reports.readChunks(request.from, request.to);
-            yield;
-            body = JSON.stringify(report);
-            break;
-          }
-          case "population": {
-            body = yield* populationJson(yield* service.readChunks(request.range));
-            break;
-          }
-          case "population-selected": {
-            const selected = yield* service.readSelectedChunks(request.range, request.token, request.browse);
-            const selection = yield* populationJson(selected.selection);
-            body = `{"selection":${selection},"browse":${JSON.stringify(selected.browse)}}`;
-            break;
-          }
-          case "population-export": {
-            const { selection: _selection, ...file } = yield* service.exportSelectedChunks(request.range, request.token);
-            yield;
-            body = JSON.stringify(file);
-            break;
-          }
-        }
-        return `${servedPrefix}${body}}`;
-      } catch (error) {
-        if (error instanceof ActivitySnapshotError) return JSON.stringify({ state: "snapshot-refused", code: error.code });
-        if (error instanceof ActivityPopulationError) return JSON.stringify({ state: "population-refused", code: error.code });
-        throw error;
-      }
-    };
-    if (timing === undefined) return yield* collect();
-    const iterator = collect();
+    const iterator = collectActivity(service, sourceIdentity, request);
+    if (timing === undefined) return yield* iterator;
     for (;;) {
       const result = timing.withReadSnapshot(() => {
         if (timing.activityTimingRevision() !== logRevision) throw new AuthoritySnapshotChangedError();

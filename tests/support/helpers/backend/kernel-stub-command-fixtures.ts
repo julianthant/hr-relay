@@ -23,19 +23,8 @@ export interface KernelStubHarness {
   readonly plannerIds: ReturnType<typeof sequentialIdFactory>;
 }
 
-export function createKernelStubCommandFixtures(input: {
-  readonly roots: string[];
-  readonly openDatabases: AuthorityDatabase[];
-  readonly profiles: { close(): Promise<void> }[];
-  readonly prefix: string;
-  readonly migrationOwner: string;
-  readonly resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined;
-}) {
+function commandFactory() {
   let commandSequence = 0;
-  const unrelated = (): never => { throw new Error("unrelated kernel effect reached"); };
-  const workerRuntime: CommandKernelDependencies["workerRuntime"] = { pool: unusedWorkerPool(unrelated) };
-  const writeResolution: CommandKernelDependencies["writeResolution"] = { recheck: unrelated, resolveAbsent: unrelated };
-
   function nextCommandId(): string {
     commandSequence += 1;
     const tail = String(commandSequence).padStart(4, "0");
@@ -53,6 +42,20 @@ export function createKernelStubCommandFixtures(input: {
       target: { runId, expectedVersion },
     } as const;
   }
+  return { nextCommandId, runCommand };
+}
+
+export function createKernelStubCommandFixtures(input: {
+  readonly roots: string[];
+  readonly openDatabases: AuthorityDatabase[];
+  readonly profiles: { close(): Promise<void> }[];
+  readonly prefix: string;
+  readonly migrationOwner: string;
+  readonly resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined;
+}) {
+  const unrelated = (): never => { throw new Error("unrelated kernel effect reached"); };
+  const workerRuntime: CommandKernelDependencies["workerRuntime"] = { pool: unusedWorkerPool(unrelated) };
+  const writeResolution: CommandKernelDependencies["writeResolution"] = { recheck: unrelated, resolveAbsent: unrelated };
 
   async function createHarness(options: { publishQueued?: RunRecordServiceDependencies["publishQueued"] } = {}): Promise<KernelStubHarness> {
     const clock = manualClock(new Date(NOW));
@@ -90,5 +93,5 @@ export function createKernelStubCommandFixtures(input: {
     return { database, kernel, clock, configIdentity, plannerIds: sequentialIdFactory("f") };
   }
 
-  return { createHarness, nextCommandId, runCommand };
+  return { createHarness, ...commandFactory() };
 }

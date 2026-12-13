@@ -5,7 +5,7 @@ import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentat
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, dsFocus, dsIcon } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";

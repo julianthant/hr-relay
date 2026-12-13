@@ -1,3 +1,4 @@
+import { testProcessImport } from "../../../support/compiled-process.js";
 import { takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import { withStoppedProfileMaintenanceSync, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
@@ -55,7 +56,7 @@ it("preserves the exact stopped-backup source witness after pending profile init
   const f = await createBoundProfileFixture({ pending: "storage" }), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   copyFileSync("package.json", join(f.workspace, "package.json"));
   try {
-    const input = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, args, clock, f.workspace, f.admission);
+    const input = (args: readonly string[]) => composeStorageCommand(rebuildRuntimeIsolation, args, clock, { admission: f.admission });
     assert.equal((await input(["upgrade", "--plan", "--json"])).exitCode, 0);
     assert.equal((await input(["upgrade", "--json"])).exitCode, 0);
     withStoppedProfileMaintenanceSync(f.admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, f.path, join(f.workspace, rebuildRuntimeIsolation.processLockRoot), clock));
@@ -106,7 +107,7 @@ it("refuses a source sidecar change during the shared binding read", async () =>
 
 
 it("admits the same genuine profile across a real peer's committed WAL change", async () => {
-  const f = await createBoundProfileFixture(), ready = join(f.workspace, "writer-ready"), commit = join(f.workspace, "commit"),
+  const f = await createBoundProfileFixture({ sharedMachine: true }), ready = join(f.workspace, "writer-ready"), commit = join(f.workspace, "commit"),
     committed = join(f.workspace, "committed"), finish = join(f.workspace, "finish");
   let crossed = false;
   const observer = vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
@@ -122,25 +123,38 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
     return actualSpawn(command, args, options);
   });
   syncBuiltinESMExports();
-  const writer = spawn(process.execPath, ["--input-type=commonjs", "-e", `
-    const { DatabaseSync } = require("node:sqlite");
-    const { existsSync, writeFileSync } = require("node:fs");
-    const [path, ready, commit, committed, finish] = process.argv.slice(1);
+  const writer = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
+    import { DatabaseSync } from "node:sqlite";
+    import { existsSync, writeFileSync } from "node:fs";
+    import { WorkerRuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+    import { acquireSharedRuntimeAdmission } from "./src/backend/storage/admission/admission.ts";
+    import { commitWithStoreWitness } from "./src/backend/storage/admission/stopped-store-witness.ts";
+    const [path, ready, commit, committed, finish, workspace, profileId, port] = process.argv.slice(1);
+    const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(port), () => process.exit(1));
+    const machine = acquireSharedRuntimeAdmission(workspace, lifetime);
+    const admission = machine.profiles.admitProfile(profileId);
     const db = new DatabaseSync(path);
     db.exec("PRAGMA wal_autocheckpoint=0; SELECT authority_generation FROM database_states");
     writeFileSync(ready, "ready");
     const timer = setInterval(() => {
       if (existsSync(commit) && !existsSync(committed)) {
-        db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+        db.exec("BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+        commitWithStoreWitness({ admission, database: db, path }, () => db.exec("COMMIT"));
         writeFileSync(committed, "committed");
       }
-      if (existsSync(finish)) { clearInterval(timer); db.close(); }
+      if (existsSync(finish)) {
+        clearInterval(timer); db.close(); admission.release(); machine.release(); process.exit(0);
+      }
     }, 5);
-  `, f.path, ready, commit, committed, finish], { stdio: ["ignore", "ignore", "pipe"] });
+  `, f.path, ready, commit, committed, finish, f.workspace, f.admission.profileBinding.profileId, String(f.lifetime.port)],
+  { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const exited = new Promise<number | null>((resolve, reject) => { writer.once("exit", resolve); writer.once("error", reject); });
-  let output = ""; writer.stderr.on("data", chunk => { output += String(chunk); });
+  let output = "";
+  assert.ok(writer.stderr);
+  writer.stderr.on("data", chunk => { output += String(chunk); });
   try {
     const deadline = performance.now() + 5_000;
+    await f.lifetime.share(writer);
     while (!existsSync(ready)) {
       if (performance.now() > deadline) throw new Error("fixture-peer-ready-not-proved");
       await new Promise(resolve => setTimeout(resolve, 5));
@@ -328,7 +342,6 @@ async function committedWalFixture(change: "valid" | "schema" | "application" = 
       if (change === "schema") database.exec("PRAGMA user_version=" + String(Number(schema) + 1));
       if (change === "application") database.exec("PRAGMA application_id=0");
       database.exec("COMMIT");
-      // Preserve committed WAL for recovery by exiting without SQLite close/checkpoint.
       process.exit(0);
     `, f.path, change, String(CURRENT_AUTHORITY_SCHEMA_VERSION)], { encoding: "utf8" });
     assert.equal(writer.signal, null); assert.equal(writer.status, 0, writer.stderr);

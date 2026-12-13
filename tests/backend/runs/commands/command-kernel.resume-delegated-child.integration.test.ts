@@ -269,7 +269,7 @@ describe("Resume on a batch root clears its delegated children's restart pauses"
     const tool = f.owner.plugin.tools.find(entry => entry.name === "propose_run_action");
     assert.ok(tool?.kind === "proposal");
     const source = accept();
-    const draft = await tool.prepare({ run: table.issue("R", batch.rootId, "Batch", batch.rootId, root.version), action: "resume", check: null }, context);
+    const draft = await tool.prepare({ run: table.issue("R", batch.rootId, "Batch", { expand: batch.rootId, version: root.version }), action: "resume", check: null }, context);
     const renderedMessageId = randomUUID();
     assert.ok(storage.history.settle(source, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       reply: { id: renderedMessageId, kind: "answer", parts: assistantProposalParts(draft), modelText: "x" } }, NOW));

@@ -2,7 +2,7 @@ import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Switch, Textarea, dsIcon } from "../../ds/ui.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
@@ -56,9 +56,9 @@ function DateControlRow({ control, errorBase, values, preview, locked, onValue }
   const problem = preview.dateProblems?.[control.field];
   const errorId = `${errorBase}-${control.field}`;
   return <RunListRow title={control.label} description={INPUT_NOTES[control.field]}>
-    <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" hideLabel disabled={locked} label={control.label} required={control.required} textEntry textDateFormat="MM/DD/YYYY"
+    <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" disabled={locked} label={{ text: control.label, hidden: true }} required={control.required}
       value={typeof values[control.field] === "string" ? String(values[control.field]) : ""} onChange={next => onValue?.(control.field, next)}
-      {...(problem === undefined ? {} : { errorId })} />
+      text={{ entry: true, ...(problem === undefined ? {} : { errorId }) }} />
       {problem !== undefined && <p id={errorId} role="alert" className="m-0 mt-1 text-caption text-ui-danger">{problem}</p>}</div>
   </RunListRow>;
 }

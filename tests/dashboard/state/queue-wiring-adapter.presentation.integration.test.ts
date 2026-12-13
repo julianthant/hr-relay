@@ -80,7 +80,7 @@ it("mounts a real multi-submission Lookup start as one presentation without chan
       onWells: () => undefined, setBatchGrouping: async () => undefined,
       runQueueAction: () => undefined });
     return createElement(QueuePanel, { surfaces: current.surfaces, state: current.viewState, handlers: current.queueHandlers,
-      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panelLabel: "Person Lookup", day: snapshot.day });
+      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup", day: snapshot.day } });
   }
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);

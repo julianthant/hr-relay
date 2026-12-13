@@ -20,6 +20,7 @@ const bar = (title: string, data: SessionsViewState, { open = true, operations, 
   ready: open ? BODY : '[aria-label="Session Panel"]',
   render: () => <StoryFrame theme={theme}><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS}
     {...(operations === undefined ? {} : { operations })} /></StoryFrame>, ...extra });
+
 const TOAST_TITLES = ["Workers added", "Worker removed", "Idle sessions refreshed"] as const;
 const TOAST_LINES = {
   title: [],
@@ -34,6 +35,7 @@ function RaiseToast({ count, lines = "title" }: { count: number; lines?: ToastLi
   useEffect(() => { if (mounted) TOAST_TITLES.slice(0, count).forEach((title, index) => { const description: string | undefined = TOAST_LINES[lines][index]; toast({ tone: "success", title, ...(description === undefined ? {} : { description }) }); }); }, [mounted, count, lines, toast]);
   return null;
 }
+
 function RaiseErrorStack() {
   const { toast } = useToasts();
   const [mounted, setMounted] = useState(false);
@@ -48,7 +50,7 @@ function RaiseErrorStack() {
 }
 const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: '[data-slot="toast-description"]', play: page => page.waitForTimeout(600),
   render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
-const withToast = (title: string, data: SessionsViewState, open = true, count = 1, play?: Story["play"], lines: ToastLines = "title"): Story => {
+const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, lines = "title" }: { open?: boolean; count?: number; play?: Story["play"]; lines?: ToastLines } = {}): Story => {
   const base = bar(title, data, { open });
   return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame><RaiseToast count={count} lines={lines} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
 };
@@ -124,18 +126,17 @@ const ICON = {
 } satisfies Record<string, Story>;
 
 const TOAST = {
-  collapsed: withToast("A result toast over the collapsed bar", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), false),
+  collapsed: withToast("A result toast over the collapsed bar", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), { open: false }),
   empty: withToast("A result toast over the empty panel", ready()),
   "one-row": withToast("A result toast over one idle card", ready(QUIET_IDLE[0])),
   several: withToast("A result toast over several cards", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
-  stack: withToast("Three toasts stacked at rest over the open panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), true, 3, page => page.waitForTimeout(600)),
-  "stack-described": withToast("Three toasts with a title and one line, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), true, 3, page => page.waitForTimeout(600), "described"),
-  "stack-wrapped": withToast("Three toasts whose line wraps, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), true, 3, page => page.waitForTimeout(600), "wrapped"),
-  "stack-hover": withToast("Three toasts expanded on hover, clear of the panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), true, 3,
-    async page => { await page.locator('[data-slot="toast"]').first().hover(); await page.waitForTimeout(600); }),
+  stack: withToast("Three toasts stacked at rest over the open panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600) }),
+  "stack-described": withToast("Three toasts with a title and one line, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "described" }),
+  "stack-wrapped": withToast("Three toasts whose line wraps, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "wrapped" }),
+  "stack-hover": withToast("Three toasts expanded on hover, clear of the panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: async page => { await page.locator('[data-slot="toast"]').first().hover(); await page.waitForTimeout(600); } }),
   "error-stack": errorStack("dark"),
   "error-stack-light": errorStack("light"),
-  "stack-collapsed": withToast("Three toasts stacked over the collapsed bar", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), false, 3, page => page.waitForTimeout(600)),
+  "stack-collapsed": withToast("Three toasts stacked over the collapsed bar", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: false, count: 3, play: page => page.waitForTimeout(600) }),
 } satisfies Record<string, Story>;
 
 export const SESSIONS_STORIES = defineSurface("sessions", { worker: WORKER, browser: BROWSER, bar: BAR, operation: OPERATION, combination: COMBINATION, icon: ICON, toast: TOAST });
