@@ -280,10 +280,10 @@ it("serves a person destination only for the current, admitted Lookup run", asyn
   const runId = row.envelope.runId, references = createAssistantReferenceTable(1);
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
     operatorText: "Show this person.", assertCurrent() {}, assertRetainedCurrent() {} };
-  const stale = references.issue("R", runId, "Lookup", runId, row.version + 1);
+  const stale = references.issue("R", runId, "Lookup", { expand: runId, version: row.version + 1 });
   await assert.rejects(tool.invoke({ target: { kind: "person", run: stale } }, context), readRefused("ASSISTANT_READ_STALE"));
   assert.equal(assistantNavigation(context), undefined);
-  const run = references.issue("R", runId, "Lookup", runId, row.version);
+  const run = references.issue("R", runId, "Lookup", { expand: runId, version: row.version });
   assert.deepEqual(await tool.invoke({ target: { kind: "person", run } }, context), { status: "ready" });
   const target = assistantNavigation(context);
   assert.ok(target?.kind === "person");
