@@ -23,6 +23,14 @@ import { workflowPreflightScope } from "../../runs/start/preflight-scope.js";
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { createRuntimePreflightRunners, type RuntimePreflightRunnerFactory } from "./runtime-runners.js";
 
+const REGISTRY_OBSERVATION_CHANGED = "runtime-control: profile-registry-observation-changed";
+function registryObservationChanged(error: unknown): boolean {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 8; cause = cause.cause, depth += 1) {
+    if (cause.message === REGISTRY_OBSERVATION_CHANGED) return true;
+  }
+  return false;
+}
+
 function resolveWorkflowDescriptor(
   resolver: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined },
   workflowId: string,
@@ -63,7 +71,12 @@ export function composeRuntimePreflight(input: Readonly<{
       const revision = checks.some(check => check.startsWith("secrets.")) ? protectedSecretRevision(input.protectedSecrets) : null;
       return canonicalJsonStringify([revision, duoReadiness]);
     }
-    catch { throw new PreflightAdmissionRefusal("unavailable", "Protected settings presence could not be verified."); }
+    catch (error) {
+      if (registryObservationChanged(error)) {
+        throw new PreflightAdmissionRefusal("stale", "Profile registry changed while preflight read it; re-check readiness.", { cause: error });
+      }
+      throw new PreflightAdmissionRefusal("unavailable", "Protected settings presence could not be verified.");
+    }
   };
   const runners = (scope: PreflightAdmissionScope) => {
     const config = readConfig(scope);
