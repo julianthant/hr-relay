@@ -88,7 +88,7 @@ export function seedTerminationDependencies(repositories: Pick<AuthorityReposito
   }
 }
 
-export function retainSelection(repositories: Pick<AuthorityRepositories, "commands" | "commandAudits">, run: RunRecord, intent: Parked,
+export function retainSelection(repositories: Pick<AuthorityRepositories, "commands" | "commandAudits">, { run, intent }: { run: RunRecord; intent: Parked },
   transactionId: string, options: Readonly<{ source?: "dashboard"; writeAttemptId?: string; rejected?: true; current?: true }> = {}) {
   const commandId = randomUUID(), auditId = randomUUID(), at = intent.updatedAt;
   const expectedVersion = options.current === true ? run.version : run.version - 2;

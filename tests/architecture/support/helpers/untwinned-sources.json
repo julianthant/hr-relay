@@ -3,7 +3,6 @@
   "src/backend/storage/sqlite/authority-run-evidence.ts": "Covered through write recovery in tests/backend/runtime/execution/durable-child-executor.write-recovery.integration.test.ts.",
   "src/backend/storage/sqlite/authority-stored-rows.ts": "Covered through the authority database in tests/backend/storage/sqlite/authority-database.baseline-contracts.integration.test.ts.",
   "src/dashboard/app/loaded-app.tsx": "Rendered through the dashboard app in tests/dashboard/app/dashboard-app.pause.test.ts.",
-  "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
   "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts."
 }

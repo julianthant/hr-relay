@@ -1,3 +1,4 @@
+import { stubSharePointForm, type FormOptions } from "./sharepoint-form.js";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import type { Page } from "playwright";
@@ -19,7 +20,7 @@ const payload = new Uint8Array([80, 75, 3]);
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-interface Options {
+interface Options extends FormOptions {
   cold?: boolean;
   directSso?: boolean;
   ssoUrl?: string;
@@ -34,10 +35,13 @@ interface Options {
   disposeFails?: boolean;
   onFileRead?: () => void;
   identityAfterMetadata?: unknown;
-  formValid?: boolean;
   fileName?: "Book.xlsx" | "Book.csv";
-  poison?: "method" | "target" | "button-action" | "button-method" | "button-target" | "duplicate" | "replacement";
   assertCurrent?: () => void;
+}
+
+function responseHeaders(file: boolean, options: Options): Headers {
+  return new Headers({ "content-type": file ? options.media ?? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/json",
+    ...(file && options.length !== undefined ? { "content-length": options.length } : {}) });
 }
 
 async function world(options: Options = {}) {
@@ -55,37 +59,7 @@ async function world(options: Options = {}) {
   const identity = { Id: 7, LoginName: "i:0#.f|membership|fixture-user@ucsd.edu" };
   vi.stubGlobal("location", { get href() { return original.harness.url(); }, get origin() { return URL.parse(original.harness.url())?.origin; },
     get pathname() { return URL.parse(original.harness.url())?.pathname; } });
-  class FormElement {
-    get action() { return options.formValid === false ? "https://elsewhere.invalid/" : original.harness.url(); }
-    readonly method = options.poison === "method" ? "get" : "post";
-    readonly target = options.poison === "target" ? "_blank" : "";
-  }
-  const form = new FormElement();
-  class Control {
-    readonly form = form;
-    getClientRects() { return [{}]; }
-    matches() { return false; }
-  }
-  class InputElement extends Control {
-    value = "";
-    isConnected = true;
-    dispatchEvent() { return true; }
-    constructor(readonly type: string) { super(); }
-  }
-  class ButtonElement extends Control {
-    readonly type = "submit";
-    readonly formTarget = options.poison === "button-target" ? "_blank" : "";
-    readonly formMethod = options.poison === "button-method" ? "get" : "";
-    hasAttribute() { return false; }
-    get formAction() { return options.poison === "button-action" ? "https://elsewhere.invalid/" : form.action; }
-  }
-  const userElement = new InputElement("text"), secretElement = new InputElement("password"), buttonElement = new ButtonElement();
-  const document = { querySelector: () => null, querySelectorAll: (selector: string) => selector.includes("ssousername")
-    ? userElement.isConnected ? [userElement] : [] : selector.includes("ssopassword") ? [secretElement] : [buttonElement] };
-  vi.stubGlobal("navigator", { serviceWorker: { controller: null, getRegistration: async () => undefined } });
-  vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
-  vi.stubGlobal("document", document); vi.stubGlobal("HTMLFormElement", FormElement);
-  vi.stubGlobal("HTMLInputElement", InputElement); vi.stubGlobal("HTMLButtonElement", ButtonElement);
+  const { form, userElement, secretElement, buttonElement } = stubSharePointForm(options, () => original.harness.url());
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     requests.push({ url, init });
     const file = url.endsWith("/$value"), metadata = url.includes("GetFileByServerRelativePath");
@@ -96,8 +70,7 @@ async function world(options: Options = {}) {
     let index = 0;
     return {
       status: file ? options.status ?? 200 : 200, redirected: false, url,
-      headers: new Headers({ "content-type": file ? options.media ?? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/json",
-        ...(file && options.length !== undefined ? { "content-length": options.length } : {}) }),
+      headers: responseHeaders(file, options),
       body: { getReader: () => ({
         async read(): Promise<ReadableStreamReadResult<Uint8Array>> {
           if (file) options.onFileRead?.();
@@ -126,7 +99,7 @@ async function world(options: Options = {}) {
           elementHandle: async () => ({ element,
             evaluateHandle: async () => ({ element: form, dispose: async () => { cleanup.push("sso-disposed"); } }),
             async evaluate(callback: (element: unknown, input: unknown) => Promise<boolean | string>,
-              input: { password: { element: InputElement }; button: { element: ButtonElement }; form: { element: FormElement };
+              input: { password: { element: typeof secretElement }; button: { element: typeof buttonElement }; form: { element: typeof form };
                 action: { kind: string; value?: string }; path: string; url: string }) {
               const { action } = input;
               const valid = await callback(element, { ...input, password: input.password.element, button: input.button.element,
