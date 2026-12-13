@@ -44,6 +44,7 @@ export function hasOnlyMissingNodeSamples(value: unknown): boolean {
     node.children.forEach(visit);
   };
   visit(shape.data.head);
+  if (new Set(shape.data.samples.map(sample => sample.ordinal)).size < shape.data.samples.length) return false;
   const samples = shape.data.samples.filter(sample => nodes.has(sample.nodeId));
   return samples.length < shape.data.samples.length && HeapProfileSchema.safeParse({ ...shape.data, samples }).success;
 }
