@@ -22,16 +22,15 @@ interface LifecycleInput {
 
 type View = Awaited<ReturnType<typeof readLifecycleView>>;
 
+const SnapshotHeaderSchema = ApplicationLifecycleSchema.omit({ targets: true });
+
 function snapshotOf(input: LifecycleInput, facts: View["facts"], quitting: boolean) {
-  const registered = (workflow: string) => input.workflowRegistered?.(workflow) !== false;
-  return ApplicationLifecycleSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
+  const header = SnapshotHeaderSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
     state: applicationStateOf({ quitting, admission: facts.admission }), pause: facts.pause,
-    targets: facts.runs.map(run => ({ runId: run.runId, expectedVersion: run.expectedVersion,
-      ...(run.pause === undefined ? {} : { pause: run.pause, resumeUnavailable: run.resumeUnavailable }),
-      pauseUnavailable: !registered(run.workflow) || run.pauseRefused })),
     update: input.updateHost === undefined ? "installer-unavailable" : facts.busy ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
-    ...(facts.runs.some(run => !run.parkedWrite && !registered(run.workflow)) ? { quitUnavailable: true } : {}),
+    ...(facts.quitUnavailable ? { quitUnavailable: true } : {}),
   });
+  return { ...header, targets: facts.targets };
 }
 
 function readDeadline(signal?: AbortSignal) {
@@ -78,7 +77,10 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
     });
   };
   return Object.freeze({
-    async snapshot(signal?: AbortSignal) { return snapshotOf(input, (await read(readDeadline(signal))).facts, quitting); },
+    async snapshot(signal?: AbortSignal) {
+      const view = await readLifecycleView(model, sequence(), readDeadline(signal), input.workflowRegistered ?? (() => true));
+      return snapshotOf(input, view.facts, quitting);
+    },
     quitAccepted() { if (!quitting && scheduled === undefined) scheduled = setTimeout(observeQuit, 0); },
     async installIdleUpdate() {
       if (input.updateHost === undefined) throw new ApplicationAdmissionRefusedError("application-update-installer-unavailable");

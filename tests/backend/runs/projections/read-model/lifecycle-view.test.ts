@@ -58,7 +58,11 @@ it("validates the final partial batch and preserves run order", async () => {
   const { host, publish, runs } = largeLifecycleHost();
   const signal = AbortSignal.timeout(5_000);
   publish(runs.slice(1));
-  expect((await readLifecycleView(host.readModel, 8, signal)).facts.runs).toEqual(runs.slice(1));
+  const { facts } = await readLifecycleView(host.readModel, 8, signal, () => false);
+  expect(facts.runs).toEqual(runs.slice(1));
+  expect(facts.targets.map(target => target.expectedVersion)).toEqual(runs.slice(1).map(run => run.expectedVersion));
+  expect(facts.targets.at(-1)?.pauseUnavailable).toBe(true);
+  expect(facts.quitUnavailable).toBe(true);
   publish([...runs, { ...runs[0], unexpected: true }]);
   await expect(readLifecycleView(host.readModel, 8, signal)).rejects.toMatchObject({ name: "ZodError" });
 });
