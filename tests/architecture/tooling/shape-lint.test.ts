@@ -118,7 +118,7 @@ describe("shape lint", () => {
       "electron/rest.ts": "export function f(a: number, ...tail: [number, number, number, number?]) {}",
       "scripts/rest.ts": "export function f(a: number, ...[b, c, d, e]: [number, number, number, number?]) {}",
       "tests/tail.ts": "export type Tail = [number, number, number, number?];",
-      "tests/rest.ts": 'import type { Tail } from "./tail.js";\\nexport function f(a: number, ...\\n  args\\n  : Tail) {}',
+      "tests/rest.ts": 'import type { Tail } from "./tail.js";\nexport function f(a: number, ...\n  args\n  : Tail) {}',
       "src/params-at-limit.ts": "export function f(a: number, b: number, c: number, d: number) {}",
       "tests/long-callback.test.ts": longTest,
       "tests/long-callback.test.tsx": longTest,
