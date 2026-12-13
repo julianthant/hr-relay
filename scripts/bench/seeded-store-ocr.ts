@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { READABLE_WORKFLOW_MODULES } from "../../src/backend/app/registries/workflow-registry.js";
 import type { ProfileRuntimeStorage } from "../../src/backend/profiles/profile-runtime.js";
@@ -15,7 +14,7 @@ import { createTimeoutDeadlineScheduler } from "../../src/backend/runtime/schedu
 import { WorkerSessionManager, withBoundRunConfigFingerprint } from "../../src/backend/runtime/workers/worker-sessions.js";
 import { logAppendError } from "../../src/backend/storage/events/log-mutations.js";
 import { createTimelineEmitter } from "../../src/backend/storage/events/timeline-emitter.js";
-import { openLogDatabases } from "../../src/backend/storage/sqlite/profile-local-databases.js";
+import { benchLogs } from "./bench-store.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { createWorkbookLibraryService } from "../../src/backend/workbooks/workbook-library-service.js";
 import { workerPoolVersion } from "../../src/models/run/worker-pool.js";
@@ -141,7 +140,7 @@ async function executeReview(context: ReturnType<ProfileRuntimeStorage["selected
 
 export async function seedOcrReview(context: ReturnType<ProfileRuntimeStorage["selectedContext"]>) {
   const root = context.admission.stateRoot;
-  const logs = openLogDatabases(join(root, "state.db"), root);
+  const logs = benchLogs(root);
   try {
     logs.reconcile(true);
     const unbind = context.database.bindLogPublisher(mutation => {
