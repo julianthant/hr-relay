@@ -170,25 +170,32 @@ function restoreDirectories(admission: RuntimeAdmission) {
   return { inspect, children, addProfile, identities, profiles };
 }
 
-function collectRoot(profileRoot: string, binding: BrowserRegistryMembership, rows: BrowserRegistryMembership["roots"], { children, addProfile }: ReturnType<typeof restoreDirectories>) {
-  for (const entry of children(profileRoot)) {
+function collectWorkerSlot(profileRoot: string, path: string, { children, addProfile }: ReturnType<typeof restoreDirectories>) {
+  for (const system of children(path)) {
+    if (!system.isDirectory() || !BrowserSystemIdSchema.safeParse(system.name).success) throw new ProfileRestoreBrowserCustodyUnprovedError();
+    addProfile(profileRoot, join(path, system.name));
+  }
+}
+
+function collectCommandRoot(profileRoot: string, path: string, { children, addProfile }: ReturnType<typeof restoreDirectories>) {
+  for (const child of children(path)) {
+    if (!child.isDirectory() || child.name !== "sharepoint") throw new ProfileRestoreBrowserCustodyUnprovedError();
+    addProfile(profileRoot, join(path, child.name));
+  }
+}
+
+function collectRoot(profileRoot: string, binding: BrowserRegistryMembership, rows: BrowserRegistryMembership["roots"], directories: ReturnType<typeof restoreDirectories>) {
+  for (const entry of directories.children(profileRoot)) {
     if (!entry.isDirectory()) throw new ProfileRestoreBrowserCustodyUnprovedError();
     const name = entry.name, path = join(profileRoot, name);
-    if (/^w[1-9]\d*$/u.test(name)) {
-      for (const system of children(path)) {
-        if (!system.isDirectory() || !BrowserSystemIdSchema.safeParse(system.name).success) throw new ProfileRestoreBrowserCustodyUnprovedError();
-        addProfile(profileRoot, join(path, system.name));
-      }
-    } else if (name === "commands") {
+    if (/^w[1-9]\d*$/u.test(name)) collectWorkerSlot(profileRoot, path, directories);
+    else if (name === "commands") {
       const command = rows.filter(row => row.owner.kind === "command" && join(binding.machineRoot, row.profileRoot) === profileRoot
         && join(binding.machineRoot, row.directory) === join(path, "sharepoint"));
       if (command.length !== 1) throw new ProfileRestoreBrowserCustodyUnprovedError();
-      for (const child of children(path)) {
-        if (!child.isDirectory() || child.name !== "sharepoint") throw new ProfileRestoreBrowserCustodyUnprovedError();
-        addProfile(profileRoot, join(path, child.name));
-      }
+      collectCommandRoot(profileRoot, path, directories);
     } else if (rows.some(row => (row.owner.kind === "signup" || row.owner.kind === "workflow-host") && join(binding.machineRoot, row.profileRoot) === profileRoot
-      && join(binding.machineRoot, row.directory) === path)) addProfile(profileRoot, path);
+      && join(binding.machineRoot, row.directory) === path)) directories.addProfile(profileRoot, path);
     else throw new ProfileRestoreBrowserCustodyUnprovedError();
   }
 }

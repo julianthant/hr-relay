@@ -38,8 +38,7 @@ export const FixedLayoutEntrySchema = z.discriminatedUnion("kind", [
     inode: z.number().int().nonnegative(), mode: z.number().int().nonnegative(), size: z.number().int().nonnegative(), digest: DigestSchema }),
 ]);
 export type FixedLayoutEntry = z.infer<typeof FixedLayoutEntrySchema>;
-const FixedLayoutRewriteSchema = z.strictObject({ path: RelativePathSchema, before: DigestSchema, after: DigestSchema });
-export type FixedLayoutRewrite = z.infer<typeof FixedLayoutRewriteSchema>;
+export type FixedLayoutRewrite = { path: string; before: string; after: string };
 
 export function fixedLayoutEntries(root: string): readonly FixedLayoutEntry[] {
   const ancestry = new Map<string, DirectoryIdentity>();
