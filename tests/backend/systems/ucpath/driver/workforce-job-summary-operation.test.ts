@@ -114,6 +114,13 @@ describe("pickRowInEffect", () => {
     const picked = pickRowInEffect(pairJobSummaryGrid(tie.workLocation, tie.jobInformation), undefined);
     assert.equal(picked.jobInformation[1], "STDT 2");
   });
+
+  it("picks the later grid row when date and sequence match, regardless of input order", () => {
+    const tie = gridsFor("0", { dates: ["03/29/2026", "03/29/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["", ""], seqs: ["1", "1"] });
+    const tiedRows = pairJobSummaryGrid(tie.workLocation, tie.jobInformation);
+    assert.equal(pickRowInEffect(tiedRows, undefined).jobInformation[1], "STDT 3");
+    assert.equal(pickRowInEffect([...tiedRows].reverse(), undefined).jobInformation[1], "STDT 3");
+  });
 });
 
 describe("deriveWorkforceJobRow", () => {

@@ -4,8 +4,8 @@ The [pull request instructions](../../AGENTS.md#pr-instructions) own branch nami
 
 ## Branch protection
 
-`development` requires `development` and `PR metadata` and accepts Task, fix, chore and Dependabot
-pull requests. Task, fix and chore branches start from `origin/development` and open one pull
+`development` requires `development` and `PR metadata` and accepts Task, Dependabot and
+[prefixed](../../AGENTS.md#pr-instructions) pull requests. Task and prefixed branches start from `origin/development` and open one pull
 request into `development`; Fleet opens a Task pull request after the reviewer's PUSH. Auto-merge uses merge commits, with no up-to-date rule.
 `staging` receives one pull request from `development` per coherent batch, with the `staging`
 check and no up-to-date rule. A red full check is repaired through a pull request into `development`.
@@ -73,8 +73,8 @@ Task pushes and non-Task development pull requests also run the `docs` job: `npm
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
 requires it. The [docs style guide](../style-guide.md) lists what it rejects.
 
-On each development pull request, the independent `PR metadata` job checks the head name, title
-and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
+On each development pull request, the independent `PR metadata` job checks the head name, title,
+workflow allowlist and [branch prefix scope](../reference/guards-and-tests.md#branch-prefix-scope). A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
 edit, synchronization, reopen, ready for review and label changes. Only the metadata job uses a
 runner on Task PR events. Their `development` result comes from the push at the PR head SHA.
 Non-Task PRs get the `development` result from fast checks on open, synchronization, reopen and
@@ -151,8 +151,8 @@ After the `development`-to-`staging` pull request merges, the operator runs the 
 pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
 manual release step outside GitHub Actions and required status checks.
 
-Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
-`npm run profile:staging -- --source-person <production profile UUID>`. See the
+Refresh the copy with `npm run profile -- staging`. To repeat the workbook library import, use
+`npm run profile -- staging --source-person <production profile UUID>`. See the
 [staging copy setup](../../scripts/profiles/README.md).
 
 Follow the run and evidence instructions in the

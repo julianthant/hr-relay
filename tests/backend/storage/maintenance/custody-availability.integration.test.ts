@@ -91,7 +91,7 @@ function parkedUnknown(database: AuthorityDatabase, path: string, stateRoot: str
     { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
   const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
   seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, 2, snapshot);
+    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
   fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
   const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
   const claim = runClaim(run); assert.ok(claim);
@@ -389,7 +389,7 @@ it("refuses authenticated Windows account deletion without logging out and keeps
   try {
     const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     const active = PublicProfileStateSchema.parse(await login.json()); assert.ok(active.state === "active");
-    const credential = login.headers.get("x-relay-session"); assert.ok(credential);
+    const credential = login.headers.get("x-relay-session"); assert.ok(credential); await vi.waitFor(() => { using state = new DatabaseSync(f.path, { readOnly: true }); assert.ok(state.prepare("SELECT 1 FROM notification_states WHERE id='wal-growth'").get()); }, { timeout: 5_000 });
     const durableAccountFiles = () => Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) =>
       path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm")));
     const before = durableAccountFiles(), profile = f.machine.readProfileRegistry();
@@ -656,7 +656,7 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
   try {
     host.platform = "win32";
     const result = await composeStorageCommand(rebuildRuntimeIsolation,
-      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, f.workspace, machine);
+      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, { admission: machine });
     assert.equal(result.exitCode, 1);
     assert.deepEqual(files(f.workspace), before, "refused command must not create upgrade copies or change sources");
     if (json) assert.deepEqual(JSON.parse(result.output), { state: "refused-or-incomplete", code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
@@ -674,7 +674,7 @@ it("keeps the current Windows machine-control command a no-work success", async 
   const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace);
   try {
-    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, f.workspace, machine);
+    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, { admission: machine });
     assert.equal(result.exitCode, 0);
     assert.deepEqual(JSON.parse(result.output), { state: "current", runtimeAccess: "unchanged", profileCount: 1 });
     assert.deepEqual(files(f.workspace), before);

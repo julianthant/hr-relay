@@ -1,5 +1,4 @@
 import { testProcessImport } from "../../../support/compiled-process.js";
-
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,57 +10,21 @@ import { resolveWorkflowDryRunCanary, TEST_TARGET_REGISTRY } from "../../../../s
 import { TEST_DATA_CONFIG_PATH, TEST_DATA_INPUT_NAMES, TEST_DATA_LOCAL_CONFIG_PATH, TEST_DATA_LOCAL_MAXIMUM_BYTES, TestDataConfigError, TestDataLocalConfigError, TestDataLocalConfigSchema, TestDataSharedConfigSchema } from "../../../../src/models/config/test-data.js";
 import { KualiDocumentNumberSchema } from "../../../../src/models/ui/kuali-document-identity.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
-
 import * as runtimeIsolation from "../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { checkPersonLookupCanaryUnderReleaseLock } from "../../../../src/cli.js";
-
 import { TEST_DATA_USAGE } from "../../../../src/backend/runs/provenance/test-data-usage.js";
-import { composeTestDataCommand, type TestDataComposeDependencies } from "../../../support/helpers/synthetic-storage-admission.js";
+import { configFixture, cliFixture, type rosterRow } from "./registry-data-fixture.js";
 
 const { rebuildRuntimeIsolation } = runtimeIsolation;
-
-{
-
-const REPO_ROOT = process.cwd();
-const VALUE_ID_1 = "10000000-0000-4000-8000-000000000001";
-const VALUE_ID_2 = "10000000-0000-4000-8000-000000000002";
-const VALUE_ID_3 = "10000000-0000-4000-8000-000000000003";
-const NOW = "2026-09-07T00:00:00.000Z";
-const SYNTHETIC_DOCUMENT = "4000001";
-const SYNTHETIC_EID = "10000001";
-
-const roots: string[] = [];
-const _afterEachFixture0 = () => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-};
-
-function scratch(prefix: string): string {
-  const root = mkdtempSync(join_m0(realpathSync(tmpdir()), prefix));
-  roots.push(root);
-  return root;
-}
-
-function localDocument(inputs: Record<string, unknown> = {}, files: Record<string, string> = {}): string {
-  return `${JSON.stringify({ schemaVersion: 1, inputs, files }, null, 2)}\n`;
-}
-
-function writePrivate(root: string, body: string, mode = 0o600): string {
-  mkdirSync(join_m0(root, "config"), { recursive: true });
-  const path = join_m0(root, "config", "test-data.local.json");
-  writeFileSync(path, body, { mode });
-  chmodSync(path, mode);
-  return path;
-}
-
-const configuredInputs = {
-  separationsKualiFinalizationCanaryDocumentNumber: { valueId: VALUE_ID_1, value: SYNTHETIC_DOCUMENT, updatedAt: NOW },
-  personLookupCanaryEid: { valueId: VALUE_ID_2, value: SYNTHETIC_EID, updatedAt: NOW },
-};
+const {
+  REPO_ROOT, VALUE_ID_1, VALUE_ID_2, VALUE_ID_3, NOW, SYNTHETIC_DOCUMENT, SYNTHETIC_EID,
+  removeScratchRoots, scratch, localDocument, writePrivate, configuredInputs, readOutcome, candidates,
+} = configFixture;
 
 describe("shared test-data config", () => {
-afterEach(_afterEachFixture0);
+  afterEach(removeScratchRoots);
 
   it("is the tracked, frozen owner of the public subject registry, files and samples", () => {
     assert.equal(TEST_DATA_CONFIG_PATH, "config/test-data.json");
@@ -69,7 +32,6 @@ afterEach(_afterEachFixture0);
     assert.equal(realpathSync(TEST_DATA.repoRoot), realpathSync(REPO_ROOT));
     assert.equal(Object.isFrozen(TEST_DATA), true);
     assert.equal(Object.isFrozen(TEST_DATA.samples.eids), true);
-    // The registry export and the shared config expose ONE registry.
     assert.deepEqual(TEST_DATA.subjects, TEST_TARGET_REGISTRY);
     assert.equal(existsSync(join_m0(REPO_ROOT, "config", "test-subjects.json")), false, "the old registry file is retired");
     assert.deepEqual(TEST_DATA.files.map(({ name, kind }) => ({ name, kind })), [{ name: "synthetic-sample-pdf", kind: "pdf" }]);
@@ -97,8 +59,6 @@ afterEach(_afterEachFixture0);
   });
 
   it("reads the same bytes from a different working directory and from a separate checkout copy", () => {
-    // Different CWD: the module resolves from import.meta.url, so a child process
-    // started elsewhere reads the identical asset.
     const elsewhere = scratch("hrauto-test-data-cwd-");
     const child = spawnSync(process.execPath, ["--import", testProcessImport(), "--input-type=module", "--eval", `
       import { TEST_DATA, readTestDataFileBytes } from ${JSON.stringify(join_m0(REPO_ROOT, "src", "backend", "app", "registries", "test-data.ts"))};
@@ -109,7 +69,6 @@ afterEach(_afterEachFixture0);
     const expected = readTestDataFileBytes(TEST_DATA, "synthetic-sample-pdf").bytes;
     assert.deepEqual(JSON.parse(child.stdout), { length: expected.byteLength, head: "%PDF-" });
 
-    // Separate checkout copy: the declared relative path follows the copied config.
     const copy = scratch("hrauto-test-data-copy-");
     mkdirSync(join_m0(copy, "config"));
     mkdirSync(join_m0(copy, "tests", "support", "fixtures", "documents"), { recursive: true });
@@ -142,7 +101,6 @@ afterEach(_afterEachFixture0);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/text.pdf"), "probe"), /probe is not a PDF document/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/directory.pdf"), "probe"), /probe is not a regular file/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/escape.pdf"), "probe"), /probe resolves outside the repository/u);
-    // A declared path that leaves the repository is a config defect before any read.
     assert.throws(() => sharedFor("../../../../../../elsewhere.pdf"), TestDataConfigError);
     assert.throws(() => sharedFor("/etc/hosts"), TestDataConfigError);
   });
@@ -152,7 +110,6 @@ afterEach(_afterEachFixture0);
     assert.equal(TestDataSharedConfigSchema.safeParse({ ...base, extra: true }).success, false);
     assert.equal(TestDataSharedConfigSchema.safeParse({ ...base, samples: { ...(base.samples as object), eids: ["10000001", "10000001"] } }).success, false);
     assert.equal(TestDataSharedConfigSchema.safeParse({ ...base, samples: { ...(base.samples as object), eids: ["not-an-eid"] } }).success, false);
-    // A malformed subject is the registry's own strict-schema refusal; it never becomes a partial registry.
     assert.throws(
       () => parseTestDataSharedConfig({ ...base, subjects: { schemaVersion: 2, targets: [{ label: "x" }] } }, join_m0(REPO_ROOT, TEST_DATA_CONFIG_PATH), []),
       (error: unknown) => error instanceof Error && !(error instanceof TestDataConfigError),
@@ -165,7 +122,7 @@ afterEach(_afterEachFixture0);
 });
 
 describe("private test-data file", () => {
-afterEach(_afterEachFixture0);
+  afterEach(removeScratchRoots);
 
   it("treats an absent file as a truthful absent state, never a default", () => {
     const root = scratch("hrauto-test-data-absent-");
@@ -249,7 +206,6 @@ afterEach(_afterEachFixture0);
     assert.throws(() => assertNoDuplicateKeys('{"a":1,"b":{"a":2,"a":3}}', "probe"), /probe repeats key a/u);
     assert.doesNotThrow(() => assertNoDuplicateKeys('{"a":{"x":1},"b":{"x":2},"c":[{"x":1},{"x":2}],"d":"x\\"x"}', "probe"));
     assert.throws(() => assertNoDuplicateKeys('{"a":"unterminated', "probe"), /unterminated string/u);
-    // Keys are compared decoded: distinct bytes that JSON.parse would fold into ONE key are duplicates.
     assert.throws(() => assertNoDuplicateKeys('{"valueId":1,"value\\u0049d":2}', "probe"), /probe repeats key valueId/u);
     assert.throws(() => assertNoDuplicateKeys('{"a\\"b":1,"a\\u0022b":2}', "probe"), /probe repeats key a"b/u);
     assert.doesNotThrow(() => assertNoDuplicateKeys('{"a\\u0031":1,"a\\u0032":2}', "probe"));
@@ -281,7 +237,6 @@ afterEach(_afterEachFixture0);
         for (const secret of secrets) assert.equal((error as Error).message.includes(secret), false, secret);
         return true;
       }, body);
-      // A captured source surfaces the same refusal on its first read, by key only.
       assert.throws(() => createTestDataInputSource(casePath).read("personLookupCanaryEid"), TestDataLocalConfigError);
     }
   });
@@ -295,12 +250,7 @@ afterEach(_afterEachFixture0);
 });
 
 describe("private merge planner and writer", () => {
-afterEach(_afterEachFixture0);
-
-  const candidates = [
-    { name: "separationsKualiFinalizationCanaryDocumentNumber" as const, valueId: VALUE_ID_1, value: SYNTHETIC_DOCUMENT, updatedAt: NOW },
-    { name: "personLookupCanaryEid" as const, valueId: VALUE_ID_2, value: SYNTHETIC_EID, updatedAt: NOW },
-  ];
+  afterEach(removeScratchRoots);
 
   it("creates a missing destination, adds to an existing one, and is idempotent on equal entries", () => {
     const absent = { state: "absent" as const, path: "/synthetic/config/test-data.local.json" };
@@ -374,7 +324,6 @@ afterEach(_afterEachFixture0);
       close: closeSync,
       writeExclusive: (target, bytes, mode) => {
         writeFileSync(target, bytes, { mode, flag: "wx" });
-        // Another writer replaces the destination between staging and rename.
         writeFileSync(path, localDocument({
           personLookupCanaryEid: { valueId: VALUE_ID_3, value: "10000002", updatedAt: NOW },
         }), { mode: 0o600 });
@@ -401,43 +350,6 @@ afterEach(_afterEachFixture0);
   });
 });
 
-function readOutcome(body: string) {
-  const root = scratch("hrauto-test-data-outcome-");
-  return readTestDataLocalConfig(writePrivate(root, body));
-}
-}
-
-{
-
-const REPO_ROOT = process.cwd();
-const VALUE_EID = "d0000000-0000-4000-8000-000000000002";
-const SYNTHETIC_DOCUMENT = "4000001";
-const SYNTHETIC_EID = "10000001";
-const NOW = "2026-09-06T12:00:00.000Z";
-const MANIFESTS: TestDataComposeDependencies["loadManifests"] = async () => [
-  { workflow: "separations", cases: [{ subjectLabel: "finalization-canary", subjectKind: "full-chain-dry-run" }] },
-  { workflow: "person-lookup", cases: [{ subjectLabel: "person-lookup-canary", subjectKind: "search-by-eid" }] },
-];
-const roots: string[] = [];
-const _afterEachFixture0 = () => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); };
-
-function checkout(): string {
-  const root = mkdtempSync(join_m0(tmpdir(), "hr-test-data-command-"));
-  roots.push(root);
-  mkdirSync(join_m0(root, "config"), { mode: 0o755 });
-  mkdirSync(join_m0(root, "tests", "support", "fixtures", "documents"), { recursive: true });
-  cpSync(join_m0(REPO_ROOT, "config", "test-data.json"), join_m0(root, "config", "test-data.json"));
-  cpSync(join_m0(REPO_ROOT, "tests", "support", "fixtures", "documents", "synthetic-sample.pdf"), join_m0(root, "tests", "support", "fixtures", "documents", "synthetic-sample.pdf"));
-  mkdirSync(join_m0(root, rebuildRuntimeIsolation.stateRoot), { mode: 0o700, recursive: true });
-  return root;
-}
-
-async function run(root: string, args: readonly string[]) {
-  const outcome = await composeTestDataCommand(rebuildRuntimeIsolation, args, root, { loadManifests: MANIFESTS, now: () => new Date("2026-09-07T09:00:00.000Z") });
-  assert.equal(outcome.output.endsWith("\n"), true);
-  return { exitCode: outcome.exitCode, report: JSON.parse(outcome.output) as Record<string, unknown> & { status: string } };
-}
-
 function noValues(report: unknown): void {
   const text = JSON.stringify(report);
   assert.equal(text.includes(SYNTHETIC_DOCUMENT), false, "document number leaked");
@@ -445,7 +357,8 @@ function noValues(report: unknown): void {
 }
 
 describe("cli test-data", () => {
-afterEach(_afterEachFixture0);
+  const { VALUE_EID, NOW, roots, removeCliRoots, checkout, run, cases } = cliFixture;
+  afterEach(removeCliRoots);
 
   it("checks the fixed release canary while borrowing a real lifetime lock", async () => {
     const root = checkout();
@@ -544,7 +457,6 @@ afterEach(_afterEachFixture0);
       inputs: TEST_DATA_INPUT_NAMES.map((name) => ({ name, present: name === "personLookupCanaryEid" })) });
     assert.deepEqual(ready.report.subjects, [{ label: "person-lookup-canary", workflow: "person-lookup", state: "ready" }]);
 
-    // Every declared arm is reported: the standalone finalization arm stays a blocked manifest witness by design.
     const otherArm = await run(root, ["check", "--json", "--subject", "finalization-canary"]);
     assert.equal(otherArm.exitCode, 1);
     const arms = otherArm.report.subjects as { workflow: string; state: string; reason?: string }[];
@@ -612,21 +524,6 @@ afterEach(_afterEachFixture0);
       assert.match(JSON.stringify(result.report.subjects), reason);
     }
   });
-
-  const rosterRow = { libraryId: "fixture-library", expectedVersion: 1, sheetId: "fixture-sheet", rowId: "fixture-row" };
-  const cases = [
-    { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
-      startInput: { documentPath: "/fixture/contact.pdf" } },
-    { workflow: "onboarding", kind: "saved-roster-row", label: "onboarding-canary", values: { onboardingCanaryRosterRow: rosterRow },
-      startInput: { rosterRow } },
-    { workflow: "work-study", kind: "paypath-employee", label: "work-study-canary", values: { workStudyCanaryEid: SYNTHETIC_EID },
-      startInput: { emplId: SYNTHETIC_EID } },
-    { workflow: "crm-doc-download", kind: "document-search-by-eid", label: "crm-doc-download-canary", values: { crmDocDownloadCanaryEid: SYNTHETIC_EID },
-      startInput: { people: SYNTHETIC_EID } },
-    { workflow: "i9-check-start", kind: "packet-and-action-history", label: "i9-check-canary", values: {
-      i9CheckCanaryPdf: "/fixture/packet.pdf", i9CheckCanaryActionHistory: "/fixture/action-history.xlsx",
-    }, startInput: { documentPath: "/fixture/packet.pdf", referenceWorkbookPath: "/fixture/action-history.xlsx" } },
-  ] as const;
 
   it.each(cases)("admits $label only with all of its private Start inputs", async ({ workflow, kind, label, values, startInput }) => {
     const root = checkout();
@@ -698,4 +595,3 @@ afterEach(_afterEachFixture0);
     assert.equal(result.state, "blocked");
   });
 });
-}

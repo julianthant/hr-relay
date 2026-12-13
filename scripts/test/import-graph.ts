@@ -53,8 +53,7 @@ export class ImportGraph {
     this.root = root;
   }
 
-  private readonly parsedBlobs = new Map<string, readonly string[]>();
-  private readonly parsedReferences = new Map<string, readonly string[]>();
+  private readonly parsedBlobs = new Map<string, { imports: readonly string[]; references: readonly string[] }>();
   readonly git = (args: string[], input?: string) =>
     execFileSync("git", args, { cwd: this.root, input, maxBuffer: 128 * 1024 * 1024 });
   readonly commit = (ref: string) =>
@@ -85,14 +84,12 @@ export class ImportGraph {
       const end = newline + 1 + Number(header?.[2]);
       if (header?.[1] !== blob || data[end] !== 10) throw new Error(`Invalid Git blob response for ${path}`);
       const text = data.toString("utf8", newline + 1, end);
-      this.parsedBlobs.set(key, runtimeSpecifiers(path, text));
-      this.parsedReferences.set(key, pathReferenceLiterals(text));
+      this.parsedBlobs.set(key, { imports: runtimeSpecifiers(path, text), references: pathReferenceLiterals(text) });
       start = end + 1;
     }
   }
 
-  reverseImports(sha: string, files: FileTree): Importers {
-    this.readNewSpecifiers(files);
+  private resolutionOptions(sha: string, files: FileTree): ts.CompilerOptions {
     const options: ts.CompilerOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true };
     if (files.has("tsconfig.json")) {
       const parsed = ts.parseConfigFileTextToJson("tsconfig.json", this.git(["show", `${sha}:tsconfig.json`]).toString());
@@ -104,6 +101,12 @@ export class ImportGraph {
       }
       Object.assign(options, converted.options);
     }
+    return options;
+  }
+
+  reverseImports(sha: string, files: FileTree): Importers {
+    this.readNewSpecifiers(files);
+    const options = this.resolutionOptions(sha, files);
     const host = {
       fileExists: (file: string) => files.has(file.slice(1)),
       getCurrentDirectory: () => "/",
@@ -111,8 +114,13 @@ export class ImportGraph {
     };
     const cache = ts.createModuleResolutionCache("/", file => file, options);
     const result = new Map<string, string[]>();
+    const references = new Map<string, readonly string[]>();
     for (const [file, blob] of files) {
-      for (const specifier of this.parsedBlobs.get(blob + posix.extname(file)) ?? []) {
+      if (!sourcePattern.test(file) || declarationPattern.test(file)) continue;
+      const parsed = this.parsedBlobs.get(blob + posix.extname(file));
+      if (!parsed) throw new Error(`Missing parsed source: ${file}`);
+      references.set(file, parsed.references);
+      for (const specifier of parsed.imports) {
         const resolved = ts.resolveModuleName(specifier, "/" + file, options, host, cache).resolvedModule?.resolvedFileName.slice(1);
         const exact = specifier.startsWith(".") ? posix.join(posix.dirname(file), specifier) : "";
         const dependency = resolved && !declarationPattern.test(resolved) ? resolved : exact;
@@ -122,7 +130,7 @@ export class ImportGraph {
         else result.set(dependency, [file]);
       }
     }
-    addPathReferences(result, files, file => this.parsedReferences.get(files.get(file) + posix.extname(file)) ?? []);
+    addPathReferences(result, files, file => references.get(file));
     return result;
   }
 }

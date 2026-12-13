@@ -113,7 +113,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(result.dependencies.map(({ nodeId }) => nodeId), ["search-identity", "crm-identity", "matching", "crm-selected-record", "crm-results", "active-status", "crm-dates"]);
     assert.equal(result.dependencies[6]?.state, "not-run");
@@ -132,7 +132,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", { ...ACTIVE, datesEid: "10873698" }) },
         { state: "resolved", nodeId: "crm-dates", checkpoint: checkpoint("crm-dates", CRM_DATES) },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(result.dependencies.map(({ state }) => state), ["resolved", "resolved", "not-run", "not-run", "not-run", "resolved", "resolved"]);
   });
@@ -141,21 +141,21 @@ describe("factory-authenticated terminal run results", () => {
     const active = { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) };
     const skipped = { state: "not-run", nodeId: "crm-dates", reason: "condition-false" };
     assert.throws(
-      () => buildRunResult({ ...personLookupDescriptor }, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped], CLOCK),
+      () => buildRunResult({ ...personLookupDescriptor }, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped], { clock: CLOCK }),
       /exact object returned by defineWorkflowDescriptor/,
     );
-    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active], CLOCK), /missing=crm-dates/);
+    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active], { clock: CLOCK }), /missing=crm-dates/);
     assert.throws(
-      () => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, { ...skipped, nodeId: "searching" }], CLOCK),
+      () => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, { ...skipped, nodeId: "searching" }], { clock: CLOCK }),
       /extra=searching/,
     );
-    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, skipped], CLOCK), /duplicate/);
+    assert.throws(() => buildRunResult(personLookupDescriptor, runningRun(), [...personLookupTerminalIdentityEvidence(runningRun()), active, skipped, skipped], { clock: CLOCK }), /duplicate/);
     assert.throws(
       () => buildRunResult(personLookupDescriptor, runningRun(), [
         ...personLookupTerminalIdentityEvidence(runningRun()).filter(entry => entry.nodeId !== "search-identity"),
         { state: "not-run", nodeId: "search-identity", reason: "condition-false" },
         active, skipped,
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /unconditional.*cannot be marked not-run/,
     );
     assert.throws(
@@ -163,7 +163,7 @@ describe("factory-authenticated terminal run results", () => {
         ...personLookupTerminalIdentityEvidence(runningRun()),
         active,
         { ...skipped, reason: "branch-not-selected" },
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /does not match authenticated reason condition-false/,
     );
     assert.throws(
@@ -171,7 +171,7 @@ describe("factory-authenticated terminal run results", () => {
         ...personLookupTerminalIdentityEvidence(runningRun()),
         { ...active, checkpoint: { ...active.checkpoint, contractFingerprint: HASH_A } },
         skipped,
-      ], CLOCK),
+      ], { clock: CLOCK }),
       /checkpoint descriptor binding does not match/,
     );
   });
@@ -185,7 +185,7 @@ describe("factory-authenticated terminal run results", () => {
         { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
         { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.throws(() => RunResultRecordSchema.parse({
       ...result,
@@ -236,13 +236,13 @@ describe("canonical awaited child terminal evidence", () => {
       ...personLookupTerminalIdentityEvidence(child),
       { state: "resolved", nodeId: "active-status", checkpoint: checkpoint("active-status", ACTIVE) },
       { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
-    ], CLOCK);
+    ], { clock: CLOCK });
     return { state: "child-resolved", nodeId: "child", parentRunId: parentRun().envelope.runId, edgeId: "fixture-child-result-edge",
       childRun: { runId: child.envelope.runId, itemId: child.envelope.itemId, workflowId: child.envelope.workflow,
         attempt: child.envelope.attempt, descriptorVersion: child.envelope.descriptorVersion, contractFingerprint: child.envelope.contractFingerprint, lifecycle: "done" }, result: record };
   };
   it("derives from the retained child result and binds its exact terminal identity", () => {
-    const { record } = buildRunResult(parentDescriptor, parentRun(), [evidence()], CLOCK);
+    const { record } = buildRunResult(parentDescriptor, parentRun(), [evidence()], { clock: CLOCK });
     assert.deepEqual(record.result.value, { state: "done" });
     assert.equal(record.dependencies[0]?.state, "child-resolved");
     assert.ok(record.dependencies[0]?.state === "child-resolved");
@@ -258,7 +258,7 @@ describe("canonical awaited child terminal evidence", () => {
       { ...valid, childRun: { ...valid.childRun, lifecycle: "unknown" } },
       { ...valid, result: { ...valid.result, resultDigest: HASH_A } },
       { ...valid, result: { ...valid.result, attempt: 2 } } ]) {
-      assert.throws(() => buildRunResult(parentDescriptor, parentRun(), [invalid], CLOCK));
+      assert.throws(() => buildRunResult(parentDescriptor, parentRun(), [invalid], { clock: CLOCK }));
     }
   });
 });

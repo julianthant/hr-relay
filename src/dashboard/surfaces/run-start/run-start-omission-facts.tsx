@@ -79,7 +79,7 @@ export function StepOmissionFactsForm({
         }
         return (
           <Field key={field.key} {...commonField}>
-            {field.kind === "us-date" || field.kind === "iso-date" ? <DateInput label={field.label} textEntry textDateFormat="MM/DD/YYYY" value={text} disabled={disabled} onChange={next => onChange(field.key, next)} /> : <Input
+            {field.kind === "us-date" || field.kind === "iso-date" ? <DateInput label={field.label} text={{ entry: true }} value={text} disabled={disabled} onChange={next => onChange(field.key, next)} /> : <Input
               value={text}
               {...(field.kind === "eid" ? { placeholder: "12345678", inputMode: "numeric" as const } : {})}
               {...(field.kind === "integer" ? { inputMode: "numeric" as const } : {})}

@@ -17,7 +17,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NotificationTriggerEventSchema, StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { type createBoundProfileFixture, openBoundDatabaseFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, type createBoundProfileFixture, openBoundDatabaseFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 const AT = "2026-11-10T20:00:00.000Z";
 const FINGERPRINT = "a".repeat(64);
@@ -133,6 +133,7 @@ describe("retired integrity notice", () => {
       }
       database.close();
       const legacyId = plantLegacyNotice(path, keptId, kind);
+      prepareUnenrolledPredecessor(profile.machine, profileId);
       profile.admission.release(); profile.machine.release();
       await initializeRegisteredPersonStores(profile.workspace, profile.lifetime, { primaryDisplay: null }, clock);
       assertCleaned(path, keptId, legacyId);

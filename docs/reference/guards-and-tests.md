@@ -241,6 +241,14 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 | 1 | at least one file is red | written |
 | 2 | the run could not start or finish (arguments, HEAD mismatch, preparation, a missing or inconsistent report) | absent |
 
+Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
+each path to a single project and run exact specifications. Confirmation rejects duplicate or
+missing results and files with no completed cases. A skipped or pending case prevents a green
+receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
+The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
+report parsing there, including summary counts and the JSON success flag. Existing duration and
+past-cap artifact readers retain their current fields.
+
 The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ```json
@@ -308,9 +316,12 @@ classifies every changed test path, including a path with no case change, with
 matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
 prefix. A parameterized declaration must fail for every
 collected row. A passing, skipped or missing result fails the job unless an exception covers it.
-A case is red when Vitest records it as failed and no `beforeEach` or `afterEach` hook state is
-`fail` or unfinished. A failed hook is not proof, even when the callback also fails, and the summary
-names the hook (`hook-failed (afterEach)`). A listed file that cannot import or collect on the base
+The result must match the collected ID, module, declaration line and column, and full case name.
+Proof runs override configured and per-test retries and repeats with zero. The disposable overlay
+records handler entry after fixture resolution. A red result requires one entry, the same error
+escaping the handler and the test function, and exactly one recorded error. Setup, teardown,
+suite and module errors invalidate proof. Unattributed failures report `ambiguous` and exit 1.
+The summary retains known hook names, for example `ambiguous: hook-failed (afterEach)`. A listed file that cannot import or collect on the base
 counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
 needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
 with its reason.
@@ -441,6 +452,38 @@ and refusal arms, rather than sampling a few shapes.
 The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
+Before review, commit the task changes and check the draft from the worktree root.
+Supply the ticket number and the path to the main checkout’s draft.
+
+```sh
+npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
+```
+
+Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+A directory includes its descendants.
+Quote globs so Git receives the same pattern Fleet uses. The command compares
+`HEAD` with its merge base with `origin/development`. It lists every changed path outside those
+patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
+one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
+Leave a blank line before it after a list or quote and before any following horizontal rule.
+Put each declaration and reason on its own line in a top-level paragraph. Headings, lists,
+quotes and their continuations do not count. The check reads visible text, including decoded
+character references. It ignores code, HTML, reference definitions, link destinations,
+image attributes and titles.
+
+- For an existing JSON object in `tests/architecture/` or `docs/guard-inventory.json`,
+  list each added, removed or changed top-level key once, even in owned files.
+  Use `<path>#/<key>`, escaping `~` as `~0` and `/` as `~1` within the key.
+  For example, use `docs/guard-inventory.json#/guards` for a guard change and
+  `tests/architecture/tooling/helpers/source-size-ceilings.json#/files` for a file ceiling
+  reduction. A nested edit or array reorder counts as a change to its top-level key.
+- Give the filename alone for a root array, an added or removed JSON file, or any other
+  changed architecture file, including TypeScript helpers and fixtures. Reviewers check
+  individual rows and counts in the diff.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its key
+  declarations. For example, use `Reason: Update the import after moving the module.`
+  One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
+
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
 remain assigned to the finalizer; a resource refusal leaves a check unrun.
@@ -464,6 +507,24 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
+child process imports, listeners, temporary directories and clone setup for the
+[clone lifecycle](../../scripts/bench/profile-clone.ts) and its
+[launcher](../../scripts/bench/profile-launch.ts). It rejects fixed local ports elsewhere in
+benchmark scripts. The lifecycle rebases settings before the callback runs. The launcher
+filters the child environment and obtains the port from child readiness or the bound server.
+
+[Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
+launcher and child with synthetic workspaces. A matching closure receipt releases the working
+copy even when a timing gate fails. A started child without proof of closure keeps its copy
+for [manual verification](../../scripts/bench/README.md).
+
+The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
+pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
+publish. The command executor publishes only the current day request, even when an older
+unslotted readback succeeds last. An unchanged authority reuses
+the successful heartbeat retry. The stale-key control must repeat the walk and fail the reuse check.
+
 The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
 restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
 Read deadlines abort the underlying request.
@@ -472,9 +533,14 @@ Read deadlines abort the underlying request.
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
 shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
-`// @vitest-environment <name>` directive. A kept comment
-must match the approved path and exact text in
+`// @vitest-environment <name>` directive. Leave directives out of
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+Each exception needs the repository `path`, exact one-line comment `text` including delimiters,
+an HTTPS `source` URL for the fact and the Relay issue-comment URL for the operator `ruling`.
+The guard checks new and retained entries, including unchanged files. Each entry must be unique
+and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
+verify the linked evidence and approval. CI checks URL format offline.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title
@@ -485,8 +551,9 @@ Review still checks changes to assertion helpers, computed titles and expected v
 Record an operator-approved exception in
 [`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
 using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
-`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
-violation leaves the comparison, because unused entries fail the check.
+`ruling`. Each entry applies to one violation in the current comparison. An unused entry fails
+the check only when its test file appears in the diff against the base. Follow the
+[cleanup rule](../../tests/architecture/AGENTS.md#baselines) for consumed entries.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
@@ -510,8 +577,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `fix/<kebab>-<kebab>`, `chore/<kebab>-<kebab>`, `hotfix/<kebab>-<kebab>`, and `design/<kebab>`. A development pull request head must be `fix/*`, `chore/*`,
-`dependabot/*`, or `task/<kebab>/<kebab>`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -526,12 +593,30 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-`docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+The `docs-impact` check compares committed changes since the merge base with `origin/development`
+to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
+including references to deleted files and both names of a renamed file. Each reference resolves to
+one path. The check searches for paths under the section or row owner in both revisions before
+falling back to the repository root. A shortened path can identify a file or
+directory when its suffix is unique. Moving or removing the directory flags its reference.
+Editing a file inside the directory keeps the directory reference valid.
+The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
+`scripts/ci/names-check.ts`. A change to any other file named in the same passage still
+flags it. Update each reported passage.
+If the page still describes the behavior, give a specific reason of at least three words on its own
+line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
+Start at column zero and write the explanation in prose. The check reports the line number for
+TODOs, template prompts and any use of `Docs unaffected` outside a declaration, including in
+lists, code examples and HTML comments.
+The PR metadata job checks the task body against the proposed merge and its first parent.
+
+With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
 half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
 and fails on:
 
 - `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
-  placeholder such as `npm run profile:<staging|development>` matches any script with that prefix.
+  placeholder such as `npm run test:<suite>` matches any script with that prefix.
 - a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
 - a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
   or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
@@ -557,6 +642,10 @@ also fails a function named `use*` declared in a surface or app `.tsx` file, exp
 live in the sibling `*-model.ts`.
 
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
+
+In `scripts/bench/` and `scripts/test/`, shape lint rejects `?? 0`, `|| 0` and `?? []` so missing
+measurements and incomplete runs stay visible. Check for missing samples before grading a run.
+Initialize counters and groups explicitly when the first observation arrives.
 
 The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
 `tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
@@ -589,6 +678,20 @@ frozen entry that no longer matches fails. Architecture shards for development c
 to the manifest against development: a frozen re-export-only file must already only re-export there,
 and a frozen pair must already be an import there; a pair whose target development already listed as
 private is refused, so those lists only shrink.
+
+### Branch prefix scope
+
+`branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
+development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+
+| Prefix | Rule |
+| --- | --- |
+| `ci/` | The pull request carries the `needs-human` label. |
+| `docs/` | Every changed file is Markdown or sits under `docs/`. |
+| `test/` | No file under `src/` changes. |
+| `refactor/` | Every line with `expect` or `assert` in a changed test file survives unchanged. A line may move between test files. |
+
+The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 
@@ -712,6 +815,14 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+Startup checks scan stored runs, failures and receipts once per inspection. Each nonempty page
+executes one failure query and one receipt query, reusing both statements on the same connection.
+Each returned receipt still requires a settlement check. Lifecycle snapshots load each requested
+run or manifest once and exclude commands that mention it only in unrelated nested fields.
+The guard counts one projection decode per candidate. Only selected commands and their required
+pause and audit rows may incur full payload decodes. The fixture pins SQLite reads per table, prepares and
+executions per normalized statement, JSON parses per column and Zod validations per row schema.
+An unexpected statement, schema or unattributed JSON parse fails the comparison.
 
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner

@@ -4,7 +4,8 @@ import { terminalDone, depsOf, observedDepsOf, observedEvent } from "../../../su
 import assert from "node:assert/strict";
 
 import { afterAll, afterEach, describe, it } from "vitest";
-import { buildRunSection, createRunNoteScanCache, type RunNoteScanEntry } from "../../../../src/backend/runs/queries/run-detail.js";
+import { createRunNoteScanCache } from "../../../../src/backend/runs/queries/run-logs.js";
+import { buildRunSection, type RunNoteScanEntry } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { type RunRecord } from "../../../../src/models/run/record.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
@@ -25,7 +26,6 @@ afterEach(async () => {
   for (const w of worlds.splice(0)) await w.dispose();
 });
 
-/** A settled `done` run, fold and authority agreeing, as the projector sees one. */
 
 
 function countAuthorityReads<Result>(
@@ -87,7 +87,6 @@ function boundReceipt(w: DashboardWorld, receipt: RunEvidenceReceipt): RunEviden
 }
 
 describe("member preview slices before joining", () => {
-  /** A group of `members` members, each titled so the preview can be read. */
   function groupOf(w: DashboardWorld, members: number): void {
     queuedEventOf(w, { seed: 1, shape: "operation", title: "Termination batch" });
     for (let index = 0; index < members; index += 1) {

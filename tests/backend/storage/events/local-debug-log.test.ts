@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, vi } from "vitest";
-import { appendLocalDebug, appendProfileSelectionChange, importLocalDebugLogViaWriter, mirrorDebugEvent, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, appendProfileSelectionChange, importAvailableBootDiagnostics, importLocalDebugLogViaWriter, mirrorDebugEvent, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../src/models/profiles/profile.js";
 import type { DebugTimelineAppend } from "../../../../src/backend/storage/events/log-mutations.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -144,5 +144,62 @@ it("reopens the active spool when its already opened append target is retired", 
     appendFault("concurrent");
     assert.equal(await importLocalDebugLogViaWriter(root, append), 2);
     assert.deepEqual(records.map(record => record.payload.kind === "debug" && record.payload.event.area), ["original", "concurrent"]);
+  } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it.skipIf(process.platform === "win32").each([
+  ["logs", "capture"], ["logs/boot.jsonl", "capture"], ["logs", "cleanup"], ["logs/boot.jsonl", "cleanup"],
+] as const)("refuses a group-writable %s during boot log %s", async (member, phase) => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-custody-"));
+  try {
+    appendLocalDebug({ stateRoot: root, build: "test", now: AT, event: { category: "boot", phase: "failed", pinned: false } });
+    const path = join(root, "logs/boot.jsonl"), before = fs.readFileSync(path);
+    const loosen = () => fs.chmodSync(join(root, member), member === "logs" ? 0o770 : 0o660);
+    if (phase === "capture") loosen();
+    const { records, append } = fixture();
+    await assert.rejects(importLocalDebugLogViaWriter(root, record => {
+      if (phase === "cleanup") loosen();
+      return append(record);
+    }), /boot-log-path-unsafe/u);
+    assert.equal(records.length, phase === "capture" ? 0 : 1);
+    assert.deepEqual(fs.readFileSync(path), before);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["rejected", "thrown"] as const)("surfaces a writer failure alongside a %s boot refusal", async mode => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-refusals-"));
+  try {
+    for (const area of ["first", "second"]) appendLocalDebug({ stateRoot: root, build: "test", now: AT,
+      event: { category: "boot", phase: "failed", area, pinned: false } });
+    const before = readLocalDebugLog(root);
+    const failure = new Error("log-writer-unavailable");
+    const writer = Promise.withResolvers<never>();
+    const imported = importAvailableBootDiagnostics(root, record => {
+      if (record.payload.event.area === "first") return writer.promise;
+      const refusal = new Error("timeline-event-identity-conflict");
+      if (mode === "thrown") throw refusal;
+      return Promise.reject(refusal);
+    });
+    const failedWrite = assert.rejects(writer.promise, error => error === failure);
+    writer.reject(failure);
+    await failedWrite;
+    await assert.rejects(imported, error => error === failure);
+    assert.deepEqual(readLocalDebugLog(root), before);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.runIf(process.platform === "win32")("allows ordinary reads while the Windows boot spool append lock is held", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-lock-"));
+  const sync = fs.fsyncSync;
+  let observed = false;
+  const spy = vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+    sync(fd);
+    assert.equal(readLocalDebugLog(root).state, "present");
+    observed = true;
+  });
+  syncBuiltinESMExports();
+  try {
+    appendLocalDebug({ stateRoot: root, build: "test", now: AT, event: { category: "boot", phase: "failed", pinned: false } });
+    assert.ok(observed);
   } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });

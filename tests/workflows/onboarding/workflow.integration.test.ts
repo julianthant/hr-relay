@@ -1,3 +1,4 @@
+import { readCrmHirePlan } from "./crm-hire-plan.js";
 import { expectedReferenceStages } from "../../support/fixtures/reference-check-graph.js";
 import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
@@ -22,12 +23,7 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import { compileWorkflow, workflowExplorerDeclaration } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../../src/workflow-kit/workflow.js";
 import { crmStore } from "../../../src/backend/systems/crm/task-registry.js";
-import { createDeterministicCrmOnboardingDriver } from "../../../src/backend/systems/crm/driver/fake.js";
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
-import { CrmReadOnboardingRecord } from "../../../src/models/systems/crm/read-onboarding-record.js";
-import { CrmReadOnboardingDates } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { readHireDataTask } from "../../../src/backend/systems/crm/tasks/read-hire-data.js";
-import { readHirePlanTask } from "../../../src/workflows/onboarding/tasks/read-hire-plan.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
 import { i9LookupInput, i9LookupItemId } from "../../../src/workflows/onboarding/steps/i9-search/step.js";
 import { SearchPersonMatch, SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
@@ -45,7 +41,6 @@ import { I9LookupWorkflowInputSchema } from "../../../src/models/workflows/i9-lo
 import { readI9LookupTask } from "../../../src/workflows/onboarding/tasks/read-i9-lookup.js";
 import { TaskRefusal, createSeparationTaskFixtures } from "../../support/helpers/separation-task-fixtures.js";
 import { classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf } from "../../../src/models/trust/evidence-classification.js";
-import { DataPointSchema } from "../../../src/rules/workflow/task-provenance.js";
 import { FingerprintSchema, GateIdSchema, IsoInstantSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
@@ -63,21 +58,7 @@ const plan = OnboardingReadHirePlan.output.parse(OnboardingReadHirePlan.example)
 
 describe("onboarding workflow", () => {
   it("onboarding/crm-extraction — binds the real CRM task output to the snapshot-backed hire plan", async () => {
-    const source = nodes.find(node => node.id === "crm-source");
-    const planNode = nodes.find(node => node.id === "hire-plan");
-    assert.ok(source?.kind === "task" && planNode?.kind === "task");
-    const driver = createDeterministicCrmOnboardingDriver({ record: CrmReadOnboardingRecord.example,
-      dates: CrmReadOnboardingDates.example, hireData: CrmReadHireData.example });
-    const read = await readHireDataTask.impl.run({ input: CrmReadHireData.input.parse(source.bind({ input: ONBOARDING_INPUT_EXAMPLE, outputs: {} })),
-      ctx: { driver, signal: new AbortController().signal,
-        log: { debug: () => undefined, info: () => undefined, warn: () => undefined },
-        captureScreenshot: async () => { throw new Error("CRM fixture has no screenshot surface"); },
-        fail: (code: string, message: string): never => { throw new TaskRefusal(code, message); },
-        recordData: points => { for (const point of Array.isArray(points) ? points : [points]) DataPointSchema.parse(point); },
-      } });
-    const planContext = createSeparationTaskFixtures().taskContext();
-    const result = await readHirePlanTask.impl.run({ input: OnboardingReadHirePlan.input.parse(planNode.bind({ input: ONBOARDING_INPUT_EXAMPLE,
-      outputs: { "crm-source": read } })), ctx: planContext.ctx });
+    const result = await readCrmHirePlan(nodes);
     assert.deepEqual(result, plan);
     assert.deepEqual(result.roster, ONBOARDING_INPUT_EXAMPLE.roster.row.binding);
   });
@@ -547,7 +528,6 @@ describe("onboarding roster names in a real run", () => {
   });
 
   it("answers the all-dropped hire review through the served arms, composing the gate result from the run's own match", async () => {
-    // 10800002 carries the hire's own name; the others are under another name and are never offered.
     const dropped = ["10800003", "10800001", "10800002"].map(emplId => ({ emplId, name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));
     const personMatch = SearchPersonMatchOutputSchema.parse({ hits: dropped, confirmed: [], dropped: dropped.map(hit => ({ ...hit, reason: "Last name does not match" })) });
     const f = await runWorld.executionFixture(false, { match: "unique", dryRun: true, personMatch }), root = f.start();
@@ -581,7 +561,6 @@ describe("onboarding roster names in a real run", () => {
   });
 
   it("refuses a new hire and every other-name pick for a concurrent hire over dropped matches, serving only the manual rehire path", async () => {
-    // 10800002 differs from the hire's name only in punctuation, which the UCPath hire query refuses.
     const dropped = [{ emplId: "10800001", name: "Other, Person" }, { emplId: "10800002", name: "HIRE,FIXTURE" }];
     const personMatch = SearchPersonMatchOutputSchema.parse({ hits: dropped, confirmed: [], dropped: dropped.map(hit => ({ ...hit, reason: "Last name does not match" })) });
     const f = await runWorld.executionFixture(false, { match: "unique", dryRun: true, mode: "rehire", personMatch }), root = f.start();

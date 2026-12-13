@@ -89,7 +89,9 @@ function distancesFrom(changed: readonly string[], importers: Importers): Map<st
   const distances = new Map(changed.map(file => [file, 0]));
   const queue = [...distances];
   for (const [file, distance] of queue) {
-    for (const importer of importers.get(file) ?? []) {
+    const incoming = importers.get(file);
+    if (!incoming) continue;
+    for (const importer of incoming) {
       if (distances.has(importer)) continue;
       distances.set(importer, distance + 1);
       queue.push([importer, distance + 1]);

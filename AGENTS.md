@@ -16,8 +16,8 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 ## Setup commands
 
-- Install with `npm ci`. Start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`.
-- CLI: `npm run cli`. Dashboard preview: `npm run preview -- --scenario everyday`
+- Install with `npm ci`. In a staging or development checkout, start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`. A detached copy must record its branch via `npm run profile -- <branch>`.
+- Start production with `npm run dashboard:prod`. Use `npm run preview -- --scenario everyday` in a task worktree and `npm run cli` for the CLI.
 - Names: `npm run names:check` before the first push and before opening a PR
 - Privacy: `npm run privacy:check` before publication
 
@@ -113,8 +113,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Thing | Name |
 | --- | --- |
 | Ticket branch | `task/<feature>/<lane>`: from `origin/development`, one PR straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
-| Standalone fix | `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
-| Chore | `chore/<area>-<change>`: tooling, tests or docs with no product change; from `origin/development`, one PR into `development` |
+| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
+| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
@@ -133,7 +133,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Separate backend and UI lanes for one area; merge the backend first.
 - Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
   Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
-  Never rebase, force-push or merge a PR by hand.
+  Never rebase, force-push or merge a PR by hand. Start each PR body from its target's template: [the default](.github/pull_request_template.md) for `development`, [`staging.md`](.github/PULL_REQUEST_TEMPLATE/staging.md) for `staging` and [`production.md`](.github/PULL_REQUEST_TEMPLATE/production.md) for `main`; in the browser, add `?template=staging.md` or `?template=production.md` to the compare URL.
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Before requesting live or mock sign-off, verify each ticket acceptance item on the exact surface the operator will judge and report the evidence. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Refer workflow or CI configuration edits, HR write-path changes, weakened guards and expanded scope to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
@@ -153,7 +153,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full suite. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
-- At the operator's request, update isolated copies with `npm run profile:staging` and `npm run profile:development`.
+- At the operator's request, update isolated copies with `npm run profile -- staging` and `npm run profile -- development`.
 
 ## Security considerations
 

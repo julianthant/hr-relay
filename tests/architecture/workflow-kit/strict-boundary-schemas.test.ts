@@ -7,6 +7,7 @@ import { z } from "zod";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { BOUNDARY_SCHEMA_FIXTURES } from "./boundary-schema-fixtures.js";
 import { assertDiscoveredBoundarySchemasAreStrict, strictnessViolations } from "./boundary-schema-scan.js";
+import { EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST } from "./boundary-operational-interfaces.js";
 
 type Segment = string | number;
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -28,232 +29,6 @@ function addUnknown(value: unknown, target: readonly Segment[], depth = 0): unkn
 function pathText(path: readonly Segment[]): string {
   return path.map(String).join(".");
 }
-
-const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
-  "src/models/events/timeline.ts:TimelineRepository",
-  "src/models/validation/contract-boundary.ts:ContractSchemaLeaf",
-  "src/models/validation/proof-shape.ts:ProofShapeField",
-  "src/models/validation/proof-shape.ts:ProofShape",
-  "src/models/validation/rerun-values.ts:RerunMappingView",
-  "src/models/validation/schema-path.ts:ResolvedSchemaPath",
-  "src/models/validation/schema-path.ts:SchemaPathFailure",
-  "src/models/config/credential-store.ts:CredentialStore",
-  "src/backend/app/composition/runtime-composition.ts:RebuildRuntimeStart",
-  "src/backend/app/composition/runtime-composition.ts:RunningDashboard",
-  "src/backend/app/composition/runtime-composition.ts:RuntimeShutdownSignals",
-  "src/rules/validation/canonical-json.ts:JsonObject",
-  "src/rules/time/clock.ts:Clock",
-  "src/rules/time/clock.ts:TestClock",
-  "src/rules/identity/identifiers.ts:IdFactory",
-  "src/models/preflight/preflight.ts:BuildPreflightReportInput",
-  "src/models/preflight/preflight.ts:PreflightDeadlineHandle",
-  "src/models/preflight/preflight.ts:PreflightDeadlineScheduler",
-  "src/models/preflight/preflight.ts:PreflightRunner",
-  "src/rules/preflight/preflight-admission.ts:PreflightAdmission",
-  "src/models/preflight/preflight.ts:PreflightRunnerContext",
-
-  "src/models/workflow/node-condition.ts:NodeConditionOperandSpec",
-  "src/models/workflow/node-condition.ts:NodeConditionSpec",
-  "src/models/ui/driver.ts:MutationCapability",
-  "src/models/ui/driver.ts:CommitCapableSystemDriver",
-  "src/models/ui/driver.ts:SystemDriver",
-  "src/models/ui/ucpath-person-org.ts:UcpathPersonOrgScreens",
-  "src/models/ui/ucpath-person-org.ts:UcpathPersonOrgStates",
-  "src/models/ui/ucpath-person-org.ts:UcpathPersonOrgFields",
-  "src/models/ui/ucpath-person-org.ts:UcpathPersonOrgObservations",
-  "src/models/ui/ucpath-person-org.ts:UcpathPersonOrgDriver",
-
-  "src/models/ui/ucpath-smart-hr-termination.ts:UcpathSmartHrScreens",
-  "src/models/ui/ucpath-smart-hr-termination.ts:UcpathSmartHrStates",
-  "src/models/ui/ucpath-smart-hr-termination.ts:UcpathSmartHrObservations",
-  "src/models/ui/ucpath-smart-hr-termination.ts:UcpathSmartHrTerminationDriver",
-
-  "src/models/ui/ucpath-emergency-contact.ts:UcpathEmergencyContactDriver",
-  "src/models/ui/ucpath-emergency-contact.ts:UcpathContactObservations",
-  "src/models/ui/ucpath-driver.ts:UcpathStoreDriver",
-  "src/models/task/task-contract.ts:ReadTaskContract",
-  "src/models/task/task-contract.ts:PrepareTaskContract",
-  "src/models/task/task-contract.ts:CommitTaskContract",
-  "src/models/task/task-contract.ts:SealedReadContract",
-  "src/models/task/task-contract.ts:SealedPrepareContract",
-  "src/models/task/task-contract.ts:SealedCommitContract",
-  "src/models/task/task-contract.ts:AnyReadTaskContract",
-  "src/models/task/task-contract.ts:AnyPrepareTaskContract",
-  "src/models/task/task-contract.ts:AnyCommitTaskContract",
-  "src/models/task/task-contract.ts:AnyTaskContract",
-  "src/models/task/write-safety.ts:CanonicalJsonSchema",
-  "src/models/task/write-safety.ts:ProbeVerdict",
-  "src/models/task/write-safety.ts:ProofCheck",
-  "src/models/task/write-safety.ts:ReceiptCheck",
-  "src/models/task/write-safety.ts:SaveVerifyCheck",
-  "src/models/task/write-safety.ts:UploadVerifyCheck",
-  "src/models/task/write-safety.ts:CompletionCheck",
-  "src/models/task/write-safety.ts:Idempotency",
-  "src/models/task/write-safety.ts:WriteSafety",
-  "src/rules/identity/ids.ts:LiteralTaskId",
-  "src/models/sessions/session.ts:SessionNeed",
-  "src/models/workflow/canonical-input.ts:CanonicalInputSchema",
-
-  "src/models/config/test-data.ts:TestDataLocalInputEntry",
-  "src/models/config/test-data.ts:TestDataInputSource",
-  "src/models/workflow/graph.ts:ProofOf",
-  "src/models/workflow/graph.ts:WorkflowRef",
-  "src/models/workflow/graph.ts:AnyWorkflowRef",
-  "src/models/workflow/graph.ts:RuntimeScope",
-  "src/models/workflow/graph.ts:WorkflowGateSource",
-  "src/models/workflow/graph.ts:ExternalGateSource",
-  "src/models/workflow/graph.ts:GraphNodeBase",
-  "src/models/workflow/graph.ts:TaskStepNode",
-  "src/models/workflow/graph.ts:TypedTransactionOutcome",
-  "src/models/workflow/graph.ts:TransactionNode",
-  "src/models/workflow/graph.ts:BranchNode",
-  "src/models/workflow/graph.ts:ParallelNode",
-  "src/models/workflow/graph.ts:ChildRunOutcome",
-  "src/models/workflow/graph.ts:ChildRunNode",
-  "src/models/workflow/graph.ts:OperatorGateNode",
-  "src/models/workflow/graph.ts:ChildrenGateNode",
-  "src/models/workflow/graph.ts:ExternalGateNode",
-  "src/models/workflow/graph.ts:AnyGateNode",
-  "src/models/workflow/graph.ts:RuntimeFlowNode",
-  "src/models/workflow/delegation.ts:PlannedChild",
-  "src/models/workflow/delegation.ts:DelegationPlan",
-  "src/models/workflow/delegation.ts:DelegationFanOutRequest",
-  "src/models/workflow/delegation.ts:DelegationJoin",
-  "src/models/workflow/completion.ts:NamedPredicate",
-  "src/models/workflow/completion.ts:PerRecordStage",
-  "src/models/workflow/completion.ts:PerDocumentStage",
-  "src/models/workflow/completion.ts:AnyFanOutStage",
-  "src/models/workflow/completion.ts:FanOutStages",
-  "src/models/workflow/completion.ts:StagedFanOut",
-  "src/models/workflow/completion.ts:CompleteThenEnqueue",
-  "src/models/workflow/completion.ts:CompletionProgram",
-  "src/models/workflow/completion.ts:CompletionRevealKey",
-  "src/models/workflow/completion.ts:SealedCompletionProgram",
-  "src/models/workflow/checkpoint.ts:CheckpointLoad",
-  "src/models/workflow/checkpoint.ts:ReplayedCheckpoint",
-  "src/models/workflow/checkpoint.ts:FreshnessWalkInput",
-  "src/models/fields/registry.ts:CanonicalField",
-  "src/models/fields/cell-coercion.ts:CellLocation",
-  "src/models/intake/projection.ts:IntakeProjection",
-  "src/models/intake/validate.ts:IntakeValidationInput",
-  "src/models/intake/validate.ts:ValidatedRow",
-  "src/models/intake/validate.ts:IntakeValidationResult",
-
-  "src/models/intake/enqueue.ts:IntakeEnqueueSessionView",
-  "src/models/intake/enqueue.ts:IntakeEnqueuePlan",
-  "src/models/intake/enqueue.ts:IntakeEnqueuePlanInput",
-  "src/models/workflow/step-omission.ts:StepOmissionProduceContext",
-  "src/models/workflow/step-omission.ts:StepManualDeclaration",
-  "src/models/workflow/step-omission.ts:StepOmissionSpec",
-  "src/models/workflow/step-omission.ts:StepOmissionGraphView",
-  "src/models/workflow/step-omission.ts:StepOmissionRefusal",
-  "src/models/workflow/step-omission.ts:StepOmissionPlan",
-  "src/models/workflow/step-omission.ts:StepOmissionCascadeRow",
-
-  "src/models/config/authority-schema-versions.ts:SupportedStoppedAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:UpgradeableAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:OpenableAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:UnboundPredecessorAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:BoundAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:EvidenceSchemaAuthorityVersion",
-  "src/models/config/authority-schema-versions.ts:RecognizedAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:BaselineFromAuthoritySchemaVersion",
-  "src/models/config/authority-schema-versions.ts:MaintenanceAuthoritySchemaVersion",
-  "src/models/config/credential-store.ts:CredentialEntryWriter",
-  "src/models/config/dashboard-workflow-sources.ts:WorkflowSourcePolicy",
-  "src/models/config/define-runtime-isolation.ts:RuntimeIsolation",
-  "src/backend/app/config/launch-workspace.ts:ApplicationDataHostFacts",
-  "src/models/dashboard/assistant/attachments.ts:AssistantAttachmentMediaType",
-  "src/models/dashboard/assistant/proposals.ts:AssistantToolTier",
-  "src/models/dashboard/assistant/vocabulary.ts:AssistantFailureCode",
-  "src/models/dashboard/explorer-review-spec.ts:ExplorerSpecGate",
-  "src/models/dashboard/queue-members.ts:QueueRecordMember",
-  "src/models/dashboard/subscription.ts:NotificationArrival",
-  "src/models/dashboard/workbook-library.ts:WorkflowWorkbookRequirementInput",
-  "src/models/dashboard/workbook-library.ts:WorkflowWorkbookSelectionInput",
-  "src/models/dashboard/workbook-library.ts:WorkbookCompatibilitySource",
-  "src/models/failures/error-catalog.ts:ErrorCatalogCode",
-  "src/models/failures/error-catalog.ts:ErrorCatalogFailure",
-  "src/models/failures/error-catalog.ts:ErrorCatalogMessage",
-  "src/models/failures/error-catalog.ts:ErrorCatalogFormattingFault",
-  "src/models/failures/error-catalog.ts:ErrorCatalogResolution",
-  "src/models/failures/error-origins.ts:ErrorOriginKey",
-  "src/models/failures/error-origins.ts:ErrorOriginSelection",
-  "src/models/failures/error-origins.ts:ErrorCause",
-  "src/models/fields/workbook-fields.ts:SpreadsheetFieldType",
-  "src/models/fields/workbook-fields.ts:SpreadsheetField",
-  "src/models/notifications/notifications.ts:NotificationPark",
-  "src/models/notifications/notifications.ts:NotificationStandingSources",
-  "src/models/profiles/profile.ts:ProfileDetailsChange",
-  "src/models/profiles/profile.ts:ProfileDetailsPatch",
-  "src/models/profiles/profile.ts:ProfileDetailsRefusalCode",
-  "src/models/profiles/profile.ts:ProfileOperation",
-  "src/models/profiles/public-profile.ts:ProfileRequestKind",
-  "src/models/profiles/public-profile.ts:ProfilePendingState",
-  "src/models/profiles/public-profile.ts:ProfilePendingOperation",
-  "src/models/run/result.ts:RunPreviewResult",
-  "src/models/run/result.ts:RunPreviewStep",
-  "src/models/run/result.ts:DelegationEvidenceResolution",
-  "src/models/storage/evidence-schema-admission.ts:EvidenceSchemaReader",
-  "src/backend/storage/sqlite/run-store-contracts.ts:RunAdmission",
-  "src/rules/commands/command-lifecycle.ts:CommandEffect",
-  "src/rules/commands/command-lifecycle.ts:NativeCommandAudit",
-  "src/rules/commands/command-lifecycle.ts:BulkChildClass",
-  "src/rules/commands/command-lifecycle.ts:CommandRowCurrent",
-  "src/rules/commands/command-lifecycle.ts:CommandRowEvent",
-  "src/rules/commands/command-lifecycle.ts:CommandRowStep",
-  "src/rules/commands/commands.ts:CapacityRequest",
-  "src/rules/write-safety/write-transitions.ts:WriteStateKey",
-  "src/rules/write-safety/write-transitions.ts:WriteEvent",
-  "src/rules/write-safety/write-transitions.ts:WriteEventType",
-  "src/rules/write-safety/write-transitions.ts:WriteRefusal",
-  "src/rules/write-safety/write-transitions.ts:WriteTransition",
-  "src/backend/transports/http/routes/activity-types.ts:ActivityRouteDeps",
-  "src/backend/transports/http/routes/api-types.ts:DashboardAppDeps",
-  "src/backend/transports/http/routes/api-types.ts:DashboardApp",
-  "src/backend/transports/http/routes/chatgpt-account.ts:ChatGptAccountRouteDeps",
-  "src/backend/transports/http/routes/commands-types.ts:CommandsRouteDeps",
-  "src/backend/transports/http/routes/explorer-types.ts:ExplorerRouteDeps",
-  "src/backend/transports/http/routes/intake-types.ts:IntakeRouteDeps",
-  "src/backend/transports/http/routes/ocr.ts:OcrRouteDeps",
-  "src/backend/transports/http/routes/operator-mutation-ingress.ts:OperatorIngressBodyPolicy",
-  "src/backend/transports/http/routes/queue-types.ts:QueueDayRequest",
-  "src/backend/transports/http/routes/queue-types.ts:QueueRouteDeps",
-  "src/backend/transports/http/routes/run-detail-types.ts:RunDetailRouteDeps",
-  "src/backend/transports/http/routes/settings-preflight-types.ts:SettingsPreflightRouteDeps",
-  "src/backend/transports/http/routes/settings-types.ts:SettingsRouteDeps",
-  "src/backend/transports/http/routes/shell-types.ts:ShellRouteDeps",
-  "src/backend/transports/http/routes/storage-types.ts:StorageRouteDeps",
-  "src/backend/transports/http/routes/trust-types.ts:TrustRouteDeps",
-  "src/backend/transports/http/routes/verified-byte-response.ts:VerifiedByteRouteProfile",
-  "src/backend/transports/http/routes/verified-byte-response.ts:VerifiedByteResponseInput",
-  "src/backend/transports/http/routes/workbooks.ts:WorkbooksRouteDeps",
-  "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransferInput",
-  "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransferResult",
-  "src/models/systems/sharepoint/workbook-download.ts:SharePointBrowserTransport",
-  "src/models/ui/i9-creation.ts:I9CreationDriver",
-  "src/models/ui/i9.ts:I9Driver",
-  "src/models/ui/onbase.ts:OnbaseDriver",
-  "src/models/ui/ucpath-hire.ts:UcpathHireDriver",
-  "src/models/ui/ucpath-paypath.ts:UcpathPayPathObservations",
-  "src/models/ui/ucpath-paypath.ts:UcpathPayPathRefusalCode",
-  "src/models/ui/ucpath-paypath.ts:UcpathPayPathDriver",
-  "src/models/workflow/dry-run.ts:DryRunBinding",
-  "src/models/workflow/dry-run.ts:DryRunScope",
-  "src/models/workflow/graph.ts:ChildRunIdentityContext",
-  "src/models/workflow/ingress.ts:TypedDateControl",
-  "src/models/workflow/ingress.ts:TypedInputDraft",
-  "src/models/workflow/presentation.ts:OperatorFieldDisplay",
-  "src/models/workflow/presentation.ts:WorkflowOperatorField",
-  "src/models/workflow/review-spec.ts:WorkflowStepReview",
-  "src/models/workflow/step-omission.ts:StepOmissionInput",
-  "src/models/workflow/step-omission.ts:StepManualIssue",
-  "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowModuleBindingView",
-  "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowDefinitionModuleView",
-  "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowDefinitionRegistration",
-  "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowIntakeView",
-  "src/workflow-kit/validation/workflow-module-audit.ts:WorkflowRoleView",
-]);
 
 const ZOD_INTROSPECTION_IMPLEMENTATIONS = new Set([
   "src/models/validation/canonical-input-schema.ts",
@@ -322,12 +97,14 @@ export function boundarySourceViolations(path: string, content: string): readonl
     if (index === -1) violations.push(`${path}: ${message}`);
     else reviewed.splice(index, 1);
   }
-  function visit(node: ts.Node): void {
+  function inspectInterfaceAndAny(node: ts.Node): void {
     if (ts.isInterfaceDeclaration(node) && node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) {
       const identity = `${path}:${node.name.text}`;
       if (!EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST.has(identity)) violations.push(`${identity}: exported boundary interface has no schema`);
     }
     if (node.kind === ts.SyntaxKind.AnyKeyword) violations.push(`${path}: any is forbidden at a boundary`);
+  }
+  function inspectAlias(node: ts.Node): void {
     if (ts.isTypeAliasDeclaration(node) && node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) {
       const identity = `${path}:${node.name.text}`;
       const type = node.type;
@@ -339,6 +116,8 @@ export function boundarySourceViolations(path: string, content: string): readonl
         violations.push(`${identity}: exported boundary type is not schema-derived`);
       }
     }
+  }
+  function inspectRecord(node: ts.Node): void {
     if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === "Record"
       && node.typeArguments?.length === 2) {
       const value = node.typeArguments[1];
@@ -350,12 +129,16 @@ export function boundarySourceViolations(path: string, content: string): readonl
         report(node, "decision-bearing open Record is forbidden at a boundary");
       }
     }
+  }
+  function inspectAssertion(node: ts.Node): void {
     const constAssertion = ts.isAsExpression(node) && ts.isTypeReferenceNode(node.type)
       && ts.isIdentifier(node.type.typeName) && node.type.typeName.text === "const";
     if (!ZOD_INTROSPECTION_IMPLEMENTATIONS.has(path)
       && ((ts.isAsExpression(node) && !constAssertion) || ts.isTypeAssertionExpression(node))) {
       report(node, "unchecked type assertion at a boundary");
     }
+  }
+  function inspectCall(node: ts.Node): void {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const call = node.expression;
       if (ts.isIdentifier(call.expression) && call.expression.text === "z" && call.name.text === "object") {
@@ -368,6 +151,13 @@ export function boundarySourceViolations(path: string, content: string): readonl
         report(node, "parse cannot default malformed boundary input to an empty object");
       }
     }
+  }
+  function visit(node: ts.Node): void {
+    inspectInterfaceAndAny(node);
+    inspectAlias(node);
+    inspectRecord(node);
+    inspectAssertion(node);
+    inspectCall(node);
     ts.forEachChild(node, visit);
   }
   visit(source);
@@ -451,7 +241,6 @@ describe("strict boundary schemas", () => {
     ].join("\n");
     assert.equal(boundarySourceViolations("src/models/new-boundary.ts", fixture).length >= 5, true);
   });
-
 
   it("keeps relocated validation classifications exact to their reviewed files and types", () => {
     const path = "src/models/validation/new-boundary.ts";

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { compareNotificationRows, notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
-import { NotificationWireSchema, upsertListedRow, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
+import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
+import { NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { ActorIdSchema, FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, NotificationIdSchema } from "../../../../rules/identity/ids.js";
 import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema, type NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
@@ -18,12 +18,11 @@ import type { createDashboardApp } from "../../../transports/http/routes/api.js"
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
-
+import { notificationStream, laneList } from "./notification-stream.js";
 type NotificationWiringInput = Pick<DashboardRuntimeResources, "database" | "clock" | "lifecycle"> & { descriptors: typeof notificationDescriptors };
 const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "run_state_facts"] as const;
 const SHARED_ROW_EVIDENCE = ["notification_states", "commands", "command_audits"] as const;
 const LIST_SOURCES = ["notifications", ...SHARED_ROW_EVIDENCE, ...RUN_EVIDENCE] as const;
-
 export function composeNotificationReads(database: NotificationWiringInput["database"], history: NotificationWiringInput["database"] = database) {
   const native = database.authority.notifications;
   const list = (actor: string): readonly ServedNotificationRecord[] => {
@@ -38,7 +37,6 @@ export function composeNotificationReads(database: NotificationWiringInput["data
   return { list, collection: (actor: string, operation: NotificationCollectionOperation) =>
     database.withAuthorityReadSnapshot(() => native.collection(actor, operation)) };
 }
-
 export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">, descriptors: { resolve(workflowId: string): unknown }) {
   return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get, descriptors,
     host: run => history.withAuthorityReadSnapshot(() => ocrHostRun(history.authority, run)),
@@ -46,11 +44,9 @@ export function createHistoryNotificationTarget(history: AuthorityDatabase, read
     workerWorkflow: workerId => history.authority.workerSlots.get(workerId)?.workflow,
     bulk: bulkCommandId => { const acceptance = history.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: history.authority.commands.listBulkChildren(bulkCommandId) }; } });
 }
-
 type NotificationProjectionInput = Pick<NotificationWiringInput, "database" | "descriptors"> & {
   lifecycle: Pick<RunRecordService, "read">;
 };
-
 function createProjectionDependencies({ database, lifecycle, descriptors }: NotificationProjectionInput) {
   const runEvidence = database.changes.trackAuthorityRuns(RUN_EVIDENCE);
   const commandById = (id: string) => database.authority.commands.get(id);
@@ -95,7 +91,6 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
     }) };
   };
 }
-
 export function composeNotificationPublications(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "notificationInbox">
   & { target: ReturnType<typeof composeNotificationRoutes>["target"] }): NonNullable<Parameters<typeof composeShell>[0]["notificationPublications"]> {
   const { database, clock, notificationInbox, target } = input;
@@ -125,7 +120,6 @@ export function composeNotificationPublications(input: NotificationWiringInput &
       return { publication: { sourceId: FingerprintSchema.parse(publication.sourceId), actorId, durable: publication.durable, notification }, listed };
     }) };
 }
-
 function createNotificationListProjector(input: NotificationProjectionInput, list: ReturnType<typeof composeNotificationReads>["list"]) {
   const { database } = input;
   const projectionDependencies = createProjectionDependencies(input);
@@ -170,16 +164,13 @@ function createNotificationListProjector(input: NotificationProjectionInput, lis
   };
   return { project, position, retained, within };
 }
-
 const NotificationLaneRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("list"), actor: ActorIdSchema }),
   z.strictObject({ kind: z.literal("collection"), actor: ActorIdSchema, operation: NotificationCollectionOperationSchema }),
   z.strictObject({ kind: z.literal("target"), id: NotificationIdSchema, actor: ActorIdSchema }),
 ]);
-
 export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
 const laneProjectors = new WeakMap<AuthorityDatabase, ReturnType<typeof createNotificationListProjector>>();
-
 const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
   lane: "navigation", priority: "interactive", args: NotificationLaneRequestSchema,
   run({ native, history, nowMs }, request) {
@@ -195,10 +186,8 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
     return z.array(NotificationWireSchema).parse(projector.project(request.actor, nowMs));
   },
 });
-
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
-
 export function composeNotificationRoutes(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "assertCurrent" | "notificationObserver"> & {
   notificationTarget: ReturnType<typeof createNotificationTargetQuery>;
   notificationReads?: ReturnType<typeof composeNotificationReads>;
@@ -207,40 +196,10 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
 }): NotificationRoutes & { streamList: NotificationListSource; pollList: () => Promise<void> | void } {
   const { database, clock, assertCurrent, notificationObserver, notificationTarget, readLanes } = input;
   const { list, collection } = input.notificationReads ?? composeNotificationReads(database);
-  const { project, position, retained, within } = createNotificationListProjector(input, list);
+  const projector = createNotificationListProjector(input, list);
+  const { project, retained } = projector;
   const snapshot = (actor: string) => database.withAuthorityReadSnapshot(() => project(actor, clock.nowMs()));
-  let streamed: readonly NotificationWire[] | undefined;
-  let pollFailure: Error | undefined;
-  let pollPending: Promise<void> | undefined;
-  let decoded: { body: string; rows: NotificationWire[] } | undefined;
-  const laneRead = async (request: z.input<typeof NotificationLaneRequestSchema>, signal?: AbortSignal) => {
-    if (readLanes === undefined) throw new Error("notification-lane-missing");
-    const parsed = NotificationLaneRequestSchema.parse(request);
-    return (await readLanes.read(notificationLaneRead, parsed, signal === undefined ? {} : { signal })).body;
-  };
-  const listListeners = new Set<() => void>();
-  const readLaneList = async () => {
-    const body = await laneRead({ kind: "list", actor: LOCAL_OPERATOR_ACTOR_ID });
-    if (decoded?.body === body) return decoded.rows;
-    const rows = z.array(NotificationWireSchema).parse(JSON.parse(body));
-    decoded = { body, rows };
-    return rows;
-  };
-  const notify = () => { for (const listener of listListeners) listener(); };
-  const settlePoll = (rows: NotificationWire[]) => {
-    const changed = pollFailure !== undefined || !isDeepStrictEqual(rows, streamed);
-    pollFailure = undefined;
-    streamed = rows;
-    if (changed) notify();
-  };
-  const reportPollFailure = (error: unknown) => {
-    if (!(error instanceof Error)) throw error;
-    if (pollFailure === undefined) {
-      pollFailure = error;
-      input.reportListReadFailure?.();
-    }
-    notify();
-  };
+  const laneRead = notificationLane(readLanes);
   return {
     withSnapshot: (actor, respond) => database.withAuthorityReadSnapshot(() => {
       const rows = project(actor, clock.nowMs());
@@ -265,43 +224,17 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
       },
       target: (id: string, actor: string) => laneRead({ kind: "target", id, actor }),
     } }),
-    streamList: {
-      read: readLanes === undefined ? () => {
-        const rows = snapshot(LOCAL_OPERATOR_ACTOR_ID);
-        streamed ??= rows;
-        return rows;
-      } : async () => {
-        const rows = await readLaneList();
-        streamed ??= rows;
-        return rows;
-      },
-      notePublication: row => {
-        if (streamed !== undefined) streamed = [...upsertListedRow(streamed, row)].sort(compareNotificationRows);
-      },
-      onChange: listener => { listListeners.add(listener); return () => { listListeners.delete(listener); }; },
-    },
-    pollList: () => {
-      if (streamed === undefined || listListeners.size === 0) return;
-      if (readLanes !== undefined) {
-        if (pollPending !== undefined) return pollPending;
-        const before = streamed;
-        pollPending = readLaneList().then(rows => {
-          if (streamed === before) settlePoll(rows);
-        }, (error: unknown) => {
-          if (streamed === before) reportPollFailure(error);
-        }).finally(() => { pollPending = undefined; });
-        return pollPending;
-      }
-      const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
-      let rows: NotificationWire[];
-      try {
-        if (pollFailure === undefined && prior?.rows === streamed && prior.position === position() && within(prior, clock.nowMs())) return;
-        rows = snapshot(LOCAL_OPERATOR_ACTOR_ID);
-      } catch (error) {
-        reportPollFailure(error);
-        return;
-      }
-      settlePoll(rows);
-    },
+    ...notificationStream({ lane: readLanes !== undefined, snapshot, readLaneList: laneList(() => laneRead({ kind: "list", actor: LOCAL_OPERATOR_ACTOR_ID })), reportListReadFailure: input.reportListReadFailure,
+      current: rows => {
+        const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
+        return prior?.rows === rows && prior.position === projector.position() && projector.within(prior, clock.nowMs());
+      } }),
+  };
+}
+function notificationLane(readLanes: Pick<DashboardReadLanes, "read"> | undefined) {
+  return async (request: z.input<typeof NotificationLaneRequestSchema>, signal?: AbortSignal) => {
+    if (readLanes === undefined) throw new Error("notification-lane-missing");
+    const parsed = NotificationLaneRequestSchema.parse(request);
+    return (await readLanes.read(notificationLaneRead, parsed, signal === undefined ? {} : { signal })).body;
   };
 }

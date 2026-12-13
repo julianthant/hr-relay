@@ -156,13 +156,12 @@ function identityComparisonCheckpoint(): RunCheckpointRecord {
       "comparison",
       MatchIdentityOutputSchema,
       value,
-      leaves(value, "").map((path) => FactProvenanceSchema.parse({
+      { provenance: leaves(value, "").map((path) => FactProvenanceSchema.parse({
         path: ContractFieldPathSchema.parse(path),
         source: "derived",
         observedAt: EARLIER,
         originalObservedAt: EARLIER,
-      })),
-      EARLIER,
+      })), writtenAt: EARLIER },
     ),
     workflowId: separationsIdentityCheckDescriptor.id,
     descriptorVersion: separationsIdentityCheckDescriptor.version,

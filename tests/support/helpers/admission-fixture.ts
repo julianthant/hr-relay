@@ -116,12 +116,14 @@ export function rewriteAuthenticatedCredentialFixture(machineRoot: string, profi
   writeFileSync(path, canonicalJsonStringify({ ...header, ciphertext: ciphertext.toString("base64"), tag: cipher.getAuthTag().toString("base64") }), { mode: 0o600 });
 }
 
-const failedBoundProfileFixtures = new Set<Readonly<{
-  workspace: string;
-  admissions: readonly RuntimeAdmission[];
-  primary: unknown;
-  lifetime: RuntimeLifetimeLock;
-}>>();
+const failedBoundProfileFixtures = new Set<Readonly<{ workspace: string; admissions: readonly RuntimeAdmission[]; primary: unknown; lifetime: RuntimeLifetimeLock }>>();
+
+export function prepareUnenrolledPredecessor(machine: RuntimeAdmission, profileId: string): void {
+  const name = `stopped-store-${profileId}`, context = machine.readInstallationContext();
+  if (!context) throw new Error("fixture-installation-required");
+  rmSync(join(machine.stateRoot, "machine", name + ".json"));
+  for (const suffix of [".pin", ".enrolled"]) rmSync(join(context.workspace, ".tracker", "control", name + suffix));
+}
 
 type ProfileOptions = { pending?: "storage" | "onboarding"; sharedMachine?: true; workspace?: string; lifetime?: RuntimeLifetimeLock; email?: string };
 type ProfileContext = { workspace: string; lifetime: RuntimeLifetimeLock; ownsLifetime: boolean; options: ProfileOptions; ownedAdmissions: RuntimeAdmission[] };
@@ -216,8 +218,7 @@ export async function createBoundProfileFixture(options: ProfileOptions = {}) {
   }
 }
 
-export type BoundProfileStorageFixture = Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>,
-  "workspace" | "stateRoot" | "path" | "machine" | "admission" | "close">;
+export type BoundProfileStorageFixture = Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>, "workspace" | "stateRoot" | "path" | "machine" | "admission" | "close">;
 
 export function createProfileFixtureSet() {
   const fixtures = new Set<Awaited<ReturnType<typeof createBoundProfileFixture>>>();

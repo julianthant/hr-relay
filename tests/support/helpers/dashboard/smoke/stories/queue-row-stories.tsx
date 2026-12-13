@@ -19,7 +19,7 @@ function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfa
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={outcomes} day={QUEUE_STORY_DAY} isToday panelLabel={QUEUE_STORY_WORKFLOW_LABEL}
+      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: NO_WELLS, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
         handlers={{ onSelect: select }} actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} />
     </div>

@@ -17,6 +17,7 @@ import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvir
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
+import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, CopySigninError, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
 
 const profile = "development";
@@ -27,7 +28,7 @@ export function checkoutGit(checkout: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", checkout, ...args], { env: workerBootstrapEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function developmentCopyCheckout(): string {
+function developmentCopyCheckout(namedProfile: string | undefined) {
   const checkout = join(userInfo().homedir, "Projects", "hr-relay-dev");
   const commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   if (realpathSync(checkout) !== checkout || !lstatSync(join(checkout, ".git")).isFile()
@@ -36,7 +37,11 @@ function developmentCopyCheckout(): string {
     || checkoutGit(checkout, ["status", "--porcelain"]) !== "") {
     throw new CopySigninError("copy-signin-headless-worktree-refused");
   }
-  return checkout;
+  const branchProfile = resolveCheckoutProfile(checkout);
+  if (branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
+    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${branchProfile}`);
+  }
+  return { checkout, branchProfile };
 }
 
 function enrolledRow(registry: ProfileRegistryDocument) {
@@ -83,13 +88,13 @@ export interface HeadlessCopySession extends CopyProfile {
   readonly signal: AbortSignal;
 }
 
-function dashboardProcesses(checkout: string, parent?: AbortSignal) {
+function dashboardProcesses(checkout: string, branchProfile: typeof profile, parent?: AbortSignal) {
   const stop = new AbortController();
   const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
-  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
+  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: branchProfile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
-  return { checkout, env, children, signal, stop, nonce, stopping: false };
+  return { checkout, branchProfile, env, children, signal, stop, nonce, stopping: false };
 }
 
 type Processes = ReturnType<typeof dashboardProcesses>;
@@ -121,7 +126,7 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   const { signal, stop, nonce } = processes;
   signal.throwIfAborted();
   const preload = backendPreload === undefined ? [] : ["--import", backendPreload.href];
-  const backend = launch(processes, ["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
+  const backend = launch(processes, ["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", processes.branchProfile], true);
   const ready = Promise.withResolvers<void>();
   backend.child.on("message", (message: unknown) => {
     if (message === null || typeof message !== "object" || !("type" in message)) return;
@@ -134,7 +139,7 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   await waitForFrontend(ports.frontendPort, nonce, signal);
 }
 
-async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, signal: AbortSignal) {
+async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, { signal, branchProfile }: Processes) {
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort("blockedbyclient"));
   await context.routeWebSocket(/.*/u, socket => {
     if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
@@ -161,7 +166,7 @@ async function signInPage(context: BrowserContext, origin: string, selected: Cop
     }
     return state;
   };
-  await driveCopySignin(profile, {
+  await driveCopySignin(branchProfile, {
     async readProfileSession() { return check(await dashboard.readProfileSession()); },
     async resumeProfile() { return check(await dashboard.resumeProfile()); },
     async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
@@ -180,27 +185,29 @@ function requireHead(checkout: string, head: string, expected: string) {
   }
 }
 
-function checkedCheckout(expectedSha?: string) {
-  const checkout = developmentCopyCheckout();
+function checkedCheckout(checkout: string, expectedSha?: string) {
   const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
   requireHead(checkout, head, expectedSha ?? head);
   const backendEntry = join(checkout, "scripts", "profiles", "copy-signin.ts");
   const viteEntry = join(checkout, "node_modules", "vite", "bin", "vite.js");
   if (realpathSync(backendEntry) !== backendEntry || realpathSync(viteEntry) !== viteEntry) throw new CopySigninError("copy-signin-headless-worktree-refused");
-  return { checkout, backendEntry, viteEntry, head };
+  return { backendEntry, viteEntry, head };
 }
 
-export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: {
+type HeadlessCopyOptions = {
   readonly signal?: AbortSignal;
   readonly beforeStart?: (profile: CopyProfile) => void;
   readonly expectedSha?: string;
   readonly backendPreload?: URL;
-} = {}): Promise<T> {
+};
+
+export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: HeadlessCopyOptions = {}, namedProfile?: string): Promise<T> {
   options.signal?.throwIfAborted();
-  const workspace = applicationDataWorkspace(undefined, profile);
+  const { checkout, branchProfile } = developmentCopyCheckout(namedProfile);
+  const workspace = applicationDataWorkspace(undefined, branchProfile);
   const selected = await enrolledProfile(workspace, options.beforeStart);
-  const { checkout, backendEntry, viteEntry, head } = checkedCheckout(options.expectedSha);
-  const processes = dashboardProcesses(checkout, options.signal);
+  const { backendEntry, viteEntry, head } = checkedCheckout(checkout, options.expectedSha);
+  const processes = dashboardProcesses(checkout, branchProfile, options.signal);
   const { signal, stop, children } = processes;
   const halt = () => haltDashboard(processes);
   signal.addEventListener("abort", halt, { once: true });
@@ -222,7 +229,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     });
     context.once("close", () => { stop.abort(new CopySigninError("copy-signin-headless-browser-stopped")); });
     signal.throwIfAborted();
-    const page = await signInPage(context, origin, selected, signal);
+    const page = await signInPage(context, origin, selected, processes);
     signal.throwIfAborted();
     result = await use({ context, page, origin, signal, ...selected });
     signal.throwIfAborted();

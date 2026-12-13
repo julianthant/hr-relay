@@ -7,8 +7,8 @@ A restore rolls back changes made after the backup, including newer healthy runs
 open the database and read its catalog and profile metadata, a later corruption or integrity
 failure holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and keeps the database in place.
 
-A missing database enters restore admission. Restore requires the live source's identity, write
-intents, attempts, parked runs, retained evidence and tombstones. It refuses a candidate that would
-lose that evidence. An absent or unreadable source that cannot supply proof holds the person.
+Restore must prove the source identity and preserve write intents, attempts, parked runs,
+retained evidence and tombstones. For a missing or unopenable database, startup requires the
+[stopped-store witness](storage-stopped-store-witness.md). A failed proof holds the person.
 
 Current contract: [Startup repair](../reference/clock-config-secrets.md#current-authority-schema-and-boot-states).

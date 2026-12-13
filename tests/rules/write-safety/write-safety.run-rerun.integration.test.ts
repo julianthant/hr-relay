@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createMountedRerunWorld } from "../../support/helpers/dashboard/mounted-rerun-world.js";
+import { createRestoreFenceIndex } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import { RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
@@ -8,6 +9,15 @@ import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-fixt
 
 const { setup, press, pressOnce, mount, unmount, cleanup } = createMountedRerunWorld();
 afterEach(cleanup);
+
+it("reads native SQLite write fences in the mounted rerun realm", () => {
+  const index = createRestoreFenceIndex();
+  try {
+    index.append(1, "write", "receipt ✓");
+    index.seal();
+    assert.deepEqual([...index.orderedRows(1)], [{ key: "write", canonical: "receipt ✓" }]);
+  } finally { index.dispose(); }
+});
 
 describe("mounted Rerun uses source authority and the ordinary launch host", () => {
   it("a changed business key renews the exact warning while an edited memo preserves it", async () => {

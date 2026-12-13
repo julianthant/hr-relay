@@ -104,17 +104,17 @@ function dependencyCheckpoints(): Readonly<{
     { direction: "read", field: "selection", value: person.selection },
   ]);
   const searchEvidence = searchCollector.finalizeRead(person);
-  const search = checkpointFrom("searching", SearchPersonOrg.output, person, searchEvidence.provenance);
+  const search = checkpointFrom("searching", SearchPersonOrg.output, person, { provenance: searchEvidence.provenance });
 
   const input = PersonLookupInput.parse({ emplId: candidate.emplId });
   const identity = resolvePersonLookupIdentity({ input, person });
   const initialCollector = collector("search-identity", ReadResolvedIdentity.id, [search]);
   initialCollector.recordData(Object.entries(identity).map(([field,value]) => ({ direction: "read" as const, field, value })));
-  const initial = checkpointFrom("search-identity", ReadResolvedIdentity.output, identity, initialCollector.finalizeRead(identity).provenance);
+  const initial = checkpointFrom("search-identity", ReadResolvedIdentity.output, identity, { provenance: initialCollector.finalizeRead(identity).provenance });
   const discovery = { state: "checked" as const, records: [{ recordId: "ONB-40213", recordUrl: "https://example.invalid/record", emplId: candidate.emplId, name: candidate.name, department: candidate.department, firstDayOfService: "", dateSigned: "" }] };
   const crmCollector = collector("cross-verify", CrmSearchOnboardingRecords.id, [initial, search], EARLIER);
   crmCollector.recordData(Object.entries(discovery).map(([field,value]) => ({ direction: "read" as const, field, value })));
-  const crm = checkpointFrom("cross-verify", CrmSearchOnboardingRecords.output, discovery, crmCollector.finalizeRead(discovery).provenance, EARLIER);
+  const crm = checkpointFrom("cross-verify", CrmSearchOnboardingRecords.output, discovery, { provenance: crmCollector.finalizeRead(discovery).provenance, writtenAt: EARLIER });
   return Object.freeze({ search, crm, initial });
 }
 

@@ -72,17 +72,17 @@ describe("resolveTerminalDependencies under step omission", () => {
     const evidence = [RESOLVED_READ, RESOLVED_FOLD, NOT_RUN_SKIP];
     const hash = vi.spyOn(schemaBoundValue, "deriveSchemaHash");
     try {
-      const first = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, CLOCK).record;
-      const second = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, CLOCK).record;
+      const first = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, { clock: CLOCK }).record;
+      const second = buildRunResult(stepOmissionTerminalDescriptor, run, evidence, { clock: CLOCK }).record;
       assert.deepEqual(second, first);
       assert.throws(() => buildRunResult(stepOmissionTerminalDescriptor, run, [
         { ...RESOLVED_READ, checkpoint: { ...RESOLVED_READ.checkpoint, output: { schemaHash: HASH_B, value: { eid: "10873698", present: true } } } },
         RESOLVED_FOLD, NOT_RUN_SKIP,
-      ], CLOCK), /checkpoint output schema/);
+      ], { clock: CLOCK }), /checkpoint output schema/);
       assert.throws(() => buildRunResult(stepOmissionTerminalDescriptor, run, [
         { ...RESOLVED_READ, checkpoint: { ...RESOLVED_READ.checkpoint, output: { schemaHash: OUTPUT_HASH, value: { eid: "10873698", present: "invalid" } } } },
         RESOLVED_FOLD, NOT_RUN_SKIP,
-      ], CLOCK));
+      ], { clock: CLOCK }));
       assert.equal(hash.mock.calls.length, 0);
     } finally { hash.mockRestore(); }
   });
@@ -99,7 +99,7 @@ describe("resolveTerminalDependencies under step omission", () => {
         RESOLVED_FOLD,
         NOT_RUN_SKIP,
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     assert.deepEqual(record.dependencies.map((dependency) => [dependency.nodeId, dependency.state]), [
       ["read", "asserted"],
@@ -121,7 +121,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           },
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency fold is not producible by any step omission and cannot be asserted/,
     );
@@ -140,7 +140,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read asserted output schema .* does not match/,
     );
@@ -159,7 +159,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read is asserted for step "folding", but its declared omittable step is "reading"/,
     );
@@ -178,7 +178,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read is asserted for step "reading", which this run did not omit/,
     );
@@ -194,7 +194,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           { state: "not-run", nodeId: "fold", reason: "step-omitted" },
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency fold belongs to no omittable step and cannot be marked step-omitted/,
     );
@@ -210,7 +210,7 @@ describe("resolveTerminalDependencies under step omission", () => {
           RESOLVED_FOLD,
           NOT_RUN_SKIP,
         ],
-        CLOCK,
+        { clock: CLOCK },
       ),
       /dependency read cannot be marked not-run as operator-asserted; an asserted node carries its output in the asserted evidence arm/,
     );

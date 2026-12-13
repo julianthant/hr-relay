@@ -18,6 +18,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
 | `helpers/backend/predecessor-separations-rerun.ts` | Owns a disposable persisted Separations parent and completed Kuali transaction for certified Rerun and stopped-upgrade proofs; caller owns cleanup. |
@@ -49,6 +50,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/fixture-day.ts` | fixture day |
 | `fixtures/dashboard/fixture-detail.ts` | fixture detail |
 | `fixtures/dashboard/fixture-diagnostic.ts` | fixture diagnostic |
+| `fixtures/dashboard/fixture-empty-day.ts` | empty served day wire and its date for day-hook suites |
 | `fixtures/dashboard/fixture-explorer.ts` | fixture explorer |
 | `fixtures/dashboard/fixture-gate.ts` | fixture gate |
 | `fixtures/dashboard/fixture-identity.ts` | fixture identity |
@@ -102,6 +104,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
+| `fixtures/dashboard/run-dialog-machine-fixtures.ts` | synthetic Run dialog plans, commands, warnings and events with the transition helpers its model suites share |
+| `fixtures/dashboard/run-launch-draft-fixtures.ts` | synthetic launch-draft workflows, rerun snapshot and copied-value candidates |
 | `fixtures/run-lifecycle-fixtures.ts` | run lifecycle fixtures |
 | `fixtures/run-operations.ts` | run operations |
 | `fixtures/settings-operation-fixtures.ts` | settings operation fixtures |
@@ -257,6 +261,10 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/separation-start-fixtures.ts` | separation start fixtures |
 
 | `helpers/dashboard/client-day-fixtures.ts` | client day fixtures |
+| `helpers/dashboard/day-subscription-harness.ts` | day-stream envelopes and a fake transport harness for subscription phase suites |
+| `helpers/dashboard/activity-wiring-fixtures.ts` | Activity population selections, browse results and a scripted Activity client |
+| `helpers/dashboard/inbox-wiring-harness.ts` | notification rows, a scripted inbox command server and the mounted inbox wiring harness |
+| `helpers/dashboard/spreadsheet-wiring-harness.ts` | saved workbook records and a scripted workbook library client |
 | `helpers/dashboard/awaiting-queue-fixtures.ts` | awaiting queue fixtures |
 | `helpers/backend/stream-backpressure-fixtures.ts` | stream backpressure fixtures |
 | `helpers/storage/backup-fixtures.ts` | backup fixtures |

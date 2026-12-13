@@ -6,6 +6,7 @@ import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
+import * as profileSession from "../../../../../src/backend/profiles/profile-session.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityWriterBusyError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
@@ -181,6 +182,7 @@ it("leaves the session signed in when closing a re-enrolment for logout cannot p
 });
 
 it("serves a writer-lock commit refusal as the typed busy wait without a fault, while an unexpected failure still records one", async () => {
+  using sessions = vi.spyOn(profileSession, "createProfileSession");
   let database: AuthorityDatabase | undefined;
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
@@ -201,17 +203,26 @@ it("serves a writer-lock commit refusal as the typed busy wait without a fault, 
       const log = readLocalDebugLog(started.f.machine.stateRoot);
       return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
     };
+    const fence = sessions.mock.calls.find(([input]) => input.idleFence !== undefined)?.[0].idleFence;
+    assert.ok(fence);
+    const withIdleProfile = fence.withIdleProfile.bind(fence);
+    let insideFence = false;
+    using _fence = vi.spyOn(fence, "withIdleProfile").mockImplementation((profileId, body) => {
+      insideFence = true;
+      try { return withIdleProfile(profileId, body); }
+      finally { insideFence = false; }
+    });
     const transaction = database.withAuthorityTransaction.bind(database);
     for (const [failure, expected] of [
       [new AuthorityWriterBusyError({ cause: new Error("database is locked") }), "busy"],
       [new Error("synthetic-fence-failure"), "fault"],
     ] as const) {
       const before = faults();
-      let thrown = false;
       using _transaction = vi.spyOn(database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
-        if (!thrown) { thrown = true; throw failure; }
+        if (insideFence) throw failure;
         return transaction(...args);
       });
+      assert.equal(database.withAuthorityTransaction(() => "competing"), "competing");
       const response = await post("/api/v1/profile/duo/reenrol/commit", { operationId: begun.operationId }, credential);
       const body = PublicProfileStateSchema.parse(await response.json());
       if (expected === "busy") {

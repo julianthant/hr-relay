@@ -47,7 +47,7 @@ export interface RuntimeSideContract {
 }
 
 export interface OperationalIsolationContract {
-  readonly schemaVersion: 3;
+  readonly schemaVersion: 4;
   readonly legacy: RuntimeSideContract;
   readonly rebuild: RuntimeSideContract;
 }

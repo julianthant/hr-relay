@@ -23,6 +23,20 @@ vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", () => ({
 }));
 vi.mock("@napi-rs/keyring", () => ({ Entry: class {} }));
 
+vi.mock("../../../src/backend/app/composition/startup-person-stores.js", () => ({ upgradeRegisteredPersonStores: vi.fn() }));
+vi.mock("../../../src/backend/app/host/primary-display.js", () => ({ probePrimaryDisplay: () => ({ state: "unavailable", reason: "no-display" }) }));
+vi.mock("../../../src/backend/storage/admission/bootstrap-admission.js", () => ({
+  acquireEntrypointAdmission: (workspace: string) => ({
+    readProfileRegistry: () => ({ activeProfileId: "synthetic" }),
+    profiles: { admitProfile: () => ({ stateRoot: workspace, release: vi.fn() }) },
+    release: vi.fn(),
+  }),
+}));
+vi.mock("../../../src/backend/storage/sqlite/readonly-authority-snapshot.js", () => ({
+  openReadOnlyDatabase: () => ({ prepare: () => ({ get: () => undefined }), close: vi.fn() }),
+}));
+vi.mock("../../../scripts/verify/disposable-clone-settings.js", () => ({ rebaseCloneSettings: () => [] }));
+
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 function temporaryBenchRoot() {
