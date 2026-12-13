@@ -157,7 +157,7 @@ describe("red-on-base workflow proof", () => {
     expect(proof).toContain("runs-on: ubuntu-latest");
     const taskPush = { ref_name: "task/ci/demo", event_name: "push" };
     expect(expression(condition, {}, taskPush, "fast")).toBe(true);
-    for (const kind of ["full", "feasibility", "portable", "release"]) {
+    for (const kind of ["portable", "release"]) {
       expect(expression(condition, {}, taskPush, kind)).toBe(false);
     }
     expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);

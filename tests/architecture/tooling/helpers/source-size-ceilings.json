@@ -163,7 +163,6 @@
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 450,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 648,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 566,
-    "tests/architecture/storage/fixtures/table-sql-owner/exceptions.ts": 337,
     "tests/architecture/storage/table-sql-owner.test.ts": 526,
     "tests/architecture/tooling/guard-manifest.test.ts": 784,
     "tests/architecture/tooling/helpers/ratchet-arms.ts": 603,

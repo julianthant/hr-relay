@@ -428,9 +428,11 @@ it("pages ordered observations and diagnostics across run states and retained ev
 });
 
 it("reads a retained failure after the same run is reopened, paused, and running again", async () => {
+  const started = performance.now();
   const world = createEmergencyContactRetryWorld();
   try {
-    const f = await world.startAfterMemberFailure();
+    const f = await world.startAfterMemberFailure({ failedMemberOnly: true });
+    const ready = performance.now();
     const signal = new AbortController().signal;
     f.control.failAccounting = true;
     expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("failed");
@@ -441,11 +443,15 @@ it("reads a retained failure after the same run is reopened, paused, and running
     const [expected] = expectedFailureObservations([failure]);
     const observedFailure = () => readPagedScan(f.database).observations.filter(({ event }) => event.kind === "run-failed" && event.runId === runId);
 
+    const failed = performance.now();
     f.control.failAccounting = false;
     expect(f.canonical.kernel.execute(f.runCommand("retry", failedChild)).state).toBe("applied");
     expect(f.current()).toMatchObject({ lifecycle: { state: "queued" }, pause: { state: "paused" } });
+    const paused = performance.now();
     expect(observedFailure()).toEqual([expected]);
+    const scanned = performance.now();
     expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
+    const retried = performance.now();
     expect(f.canonical.kernel.execute(f.runCommand("resume", f.current())).state).toBe("applied");
 
     let runningObservations: NotificationObservation[] | undefined;
@@ -456,6 +462,11 @@ it("reads a retained failure after the same run is reopened, paused, and running
     };
     expect((await f.canonical.step(f.parentRun, signal)).outcome.state).toBe("done");
     expect(runningObservations).toEqual([expected]);
+    console.info("Notification reopen phases (ms)", JSON.stringify({
+      setup: Math.round(ready - started), accountingFailure: Math.round(failed - ready),
+      reopen: Math.round(paused - failed), pausedScan: Math.round(scanned - paused),
+      retry: Math.round(retried - scanned), resumeAndScan: Math.round(performance.now() - retried),
+    }));
   } finally { await world.cleanup(); }
 }, scaledMs(30_000));
 
