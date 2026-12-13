@@ -42,6 +42,12 @@ function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
     env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
     timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
+  }).catch((error: unknown) => {
+    if (error instanceof Error && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("RUNTIME_CUSTODY_UNCERTAIN")) {
+      const shape = args.includes("--tsx") ? "tsx" : "bundle";
+      process.stderr.write(`Error: seeded checkpoint ${shape} RUNTIME_CUSTODY_UNCERTAIN\n`);
+    }
+    throw error;
   });
 }
 
