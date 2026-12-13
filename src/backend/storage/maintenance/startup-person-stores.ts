@@ -12,7 +12,12 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../sourc
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
 import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
-import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion, isStartupProfileHeld, startupStandingForProfile, startupStandingsFor, advanceStartupStanding, isStartupHeld, startupHolds, machineWideStartupFailure, heldStepCode, logHeldPerson, type StartupContext, type StartupRun, type StartupPersonStoreDependencies } from "./startup-standing.js";
+import {
+  AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion,
+  isStartupProfileHeld, startupStandingForProfile, startupStandingsFor, advanceStartupStanding,
+  isStartupHeld, startupHolds, machineWideStartupFailure, heldStepCode, logHeldPerson, type StartupContext,
+  type StartupRun, type StartupPersonStoreDependencies
+} from "./startup-standing.js";
 import { prepareStartupUpgrades, inspectAndUpgradeRegisteredPersonStores } from "./startup-store-repair.js";
 import { prepareLayout } from "./startup-layout.js";
 import { resumePendingAutomaticRestore, restoreNewestPersonBackup } from "./startup-store-restore.js";
@@ -93,7 +98,8 @@ async function resumeSessions(context: StartupRun) {
   if (registrationProofs !== undefined && registrationProofs.length !== 0) {
     await recoverOnboarding(context, registrationProofs);
   }
-  const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine => machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readDuoReenrolCommitProfileIds());
+  const reenrolCommits = readyReenrolCommits ?? await withStoppedMachineStorage(workspace, lifetime, async machine =>
+    machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readDuoReenrolCommitProfileIds());
   if (reenrolCommits.length !== 0) reconcileReenrolment(context);
 }
 

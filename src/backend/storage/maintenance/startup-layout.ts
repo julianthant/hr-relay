@@ -13,7 +13,11 @@ import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { file as layoutFile, hash as layoutHash } from "./existing-data-backup-files.js";
-import { activateFixedLayoutProfiles, assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries, FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished, readFixedLayoutIntent, type FixedLayoutActivation } from "./fixed-layout.js";
+import {
+  activateFixedLayoutProfiles, assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
+  FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished,
+  readFixedLayoutIntent, type FixedLayoutActivation
+} from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { resumePendingAutomaticRestore } from "./startup-store-restore.js";
@@ -47,7 +51,8 @@ function needsMigration(sourceWorkspace: string, targetWorkspace: string, isolat
     if (sourceData !== undefined) throw new Error("fixed-layout-source-established-missing-control");
     const tracker = join(targetWorkspace, ".tracker");
     if (lstatSync(tracker, { throwIfNoEntry: false }) !== undefined && readdirSync(tracker).length !== 0) throw new Error("fixed-layout-target-membership-unknown");
-    createFixedLayoutDirectory(targetWorkspace); return false;
+    createFixedLayoutDirectory(targetWorkspace);
+    return false;
   }
   return true;
 }
@@ -75,7 +80,9 @@ function profileActivation(context: LayoutContext, admission: RuntimeAdmission, 
   const { priorActive, settings, settingsUpdate, targetRoot } = activationSettings(saved, database, admission, { targetWorkspace, profileId });
   const resolved = resolveConfigWithProvenance(settings, hostFacts, clock, { stateRoot: targetRoot, artifactRoot: join(targetRoot, "artifacts") });
   const snapshot = ConfigSnapshotRecordSchema.parse({ configSnapshotId: randomUUID(), revision: saved.revision + (settingsUpdate === undefined ? 0 : 1),
-    config: resolved.config, preferences: resolved.preferences, preferencesFingerprint: resolved.preferencesFingerprint, provenance: resolved.provenance, fingerprint: resolved.fingerprint, capturedAt: clock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID });
+    config: resolved.config, preferences: resolved.preferences, preferencesFingerprint: resolved.preferencesFingerprint,
+    provenance: resolved.provenance, fingerprint: resolved.fingerprint,
+    capturedAt: clock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID });
   return { profileId, sourceRoot: admission.stateRoot, authorityPath: join(targetRoot, "state.db"), backupFileName: manifest.backupFileName,
     backupSha256: manifest.sha256, backupManifestSha256: layoutHash(layoutFile(join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`), "managed data").bytes),
     preAuthorityGeneration: manifest.authorityGeneration, preAuthorityContentFingerprint: manifest.authorityContentFingerprint,

@@ -15,7 +15,11 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
-import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion, startupStandingsFor, advanceStartupStanding, isStartupHeld, machineWideStartupFailure, logHeldPerson, logRefusalReason, type StartupContext, type StartupRun } from "./startup-standing.js";
+import {
+  AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion, startupStandingsFor,
+  advanceStartupStanding, isStartupHeld, machineWideStartupFailure, logHeldPerson, logRefusalReason,
+  type StartupContext, type StartupRun
+} from "./startup-standing.js";
 import { repairRegisteredPerson, StartupProjectionRepairError } from "./startup-store-restore.js";
 
 function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string): void {
