@@ -32,7 +32,10 @@ function probeReceive(child: ChildProcess, signal: AbortSignal): ProbeReceive {
       child.off("message", reply);
       deadline.removeEventListener("abort", abort);
     };
-    const abort = () => { cleanup(); reject(new Error(send === "speed-day" ? "speed-profile-day-timeout" : "speed-profile-log-timeout")); };
+    const abort = () => {
+      cleanup();
+      reject(new Error(send === "speed-day" ? "speed-profile-day-timeout" : "speed-profile-log-timeout"));
+    };
     const reply = (message: unknown) => {
       if (typeof message !== "object" || message === null || !("type" in message) || message.type !== type) return;
       cleanup();

@@ -99,7 +99,10 @@ export async function withPackagedBrowser<T>(input: BrowserInput, use: (session:
   const app = await _electron.launch({ executablePath: serveEntry, env, timeout: 120_000,
     args: [`--user-data-dir=${join(probeSocket, "electron")}`, `--speed-store=${workspace}`, `--speed-probe=${probeSocket}`, "--use-mock-keychain",
       ...(existsSync(join(probeSocket, "idle-mode")) ? ["--speed-idle"] : [])] })
-    .catch((error: unknown) => { input.retainClone(); throw error; });
+    .catch((error: unknown) => {
+      input.retainClone();
+      throw error;
+    });
   try {
     const page = await app.firstWindow();
     const idle = existsSync(join(probeSocket, "idle-mode"));
@@ -132,5 +135,8 @@ async function closePackagedBrowser(app: ElectronApplication, retain: () => void
   try {
     try { await request(app, "speedQuit", []); }
     finally { await app.close(); }
-  } catch (error) { retain(); throw error; }
+  } catch (error) {
+    retain();
+    throw error;
+  }
 }

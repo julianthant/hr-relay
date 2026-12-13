@@ -41,7 +41,10 @@ async function launchesFor(store: CheckpointStore, plan: Plan) {
   const { options } = plan;
   if (options.packaged) {
     const { withSpeedPackage } = await import("./speed-profile-package.js");
-    return withSpeedPackage((entry, retain) => runSeries({ ...store, retainClone() { retain(); store.retainClone(); } },
+    return withSpeedPackage((entry, retain) => runSeries({ ...store, retainClone() {
+      retain();
+      store.retainClone();
+    } },
       plan, { entry, execArgv: [], packaged: true }));
   }
   return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch));
@@ -77,7 +80,10 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) 
         const log: Samples = {};
         const speed = new SpeedSession(log, { idle: false, day: false, entry: false, run });
         await launch({ ...base, ...isolated, output: isolated.workspace, kind: "timed", speed,
-          retainClone() { isolated.retainClone(); store.retainClone(); } });
+          retainClone() {
+            isolated.retainClone();
+            store.retainClone();
+          } });
         for (const key of ["log-delivery", "log-publication"] as const) {
           const value = log[key]?.[0];
           if (value === undefined) throw new Error("speed-profile-log-receipt-missing");
@@ -108,5 +114,8 @@ export async function measureSpeed(options: SpeedOptions, signal: AbortSignal, r
     }, observe, needsLogPush(options));
     samples["upgrade-admission"] = stages.filter(stage => stage.name === "admission").map(stage => stage.ms);
     return { rows: reportRows(options.metrics, launches, samples, noPendingUpgrade), stages, load: stop() };
-  } catch (error) { stop(); throw error; }
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }
