@@ -23,20 +23,15 @@ import {
   pendingSetNode,
   receiptNode,
 } from "./nodes.js";
-import { buildTerminationProof } from "./proof.js";
+import { terminationProofBase, type TerminationProofSpec } from "./proof.js";
 
 export {
-  PENDING_SET_NODE,
   PENDING_TERMINATION_STEP,
   RECEIPT_NODE,
   SWEEP_NODE,
   TERMINATION_NODE,
   UCPATH_TRANSACTION_STEP,
-  clearPendingNode,
-  fileTerminationNode,
-  pendingSetNode,
 } from "./nodes.js";
-export { SeparationsUcpathTerminationCanonicalInput, SeparationsUcpathTerminationInput } from "./proof.js";
 
 type Author = WorkflowAuthor<typeof SeparationsInput>;
 type Extraction = ReturnType<typeof buildExtraction>;
@@ -146,5 +141,16 @@ export function buildTermination(author: Author, { extraction, jobs, timecard, i
 
 export const separationsUcpathTerminationDefinition = defineStep({
   group: UCPATH_TRANSACTION_STEP, build: buildTermination,
-  proof: { id: "separations-ucpath-termination", order: 3, build: buildTerminationProof },
+  proof: {
+    id: "separations-ucpath-termination", order: 3, build: (): TerminationProofSpec => ({
+      ...terminationProofBase(),
+      identity: {
+        matchKey: (input) => `separations-ucpath-termination:${input.emplId}:${input.effectiveDate}`,
+      },
+      presentation: {
+        title: (input) => `${input.employeeName} (${input.emplId})`,
+        subtitle: (input) => `Termination effective ${input.effectiveDate}`,
+      },
+    }),
+  },
 });

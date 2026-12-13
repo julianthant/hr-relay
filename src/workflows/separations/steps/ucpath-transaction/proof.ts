@@ -54,8 +54,8 @@ const TerminationInputShape = {
   lastDateWorked: UcpathUsDateSchema,
   initiatorComments: z.string().min(1),
 } as const;
-export const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
-export const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
+const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
+const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
   SeparationsUcpathTerminationInput,
   z.strictObject(TerminationInputShape),
   [
@@ -227,7 +227,9 @@ function authorProofSteps(author: ProofAuthor) {
   };
 }
 
-export function buildTerminationProof(): StepProofSpec<ProofInput, typeof SeparationsUcpathTerminationResultSchema> {
+export type TerminationProofSpec = StepProofSpec<ProofInput, typeof SeparationsUcpathTerminationResultSchema>;
+
+export function terminationProofBase(): Omit<TerminationProofSpec, "identity" | "presentation"> {
   return {
     version: 1,
     code: "st",
@@ -245,13 +247,6 @@ export function buildTerminationProof(): StepProofSpec<ProofInput, typeof Separa
     surfaces: {},
     verdicts: PROOF_VERDICTS,
     details: PROOF_DETAILS,
-    identity: {
-      matchKey: (input) => `separations-ucpath-termination:${input.emplId}:${input.effectiveDate}`,
-    },
-    presentation: {
-      title: (input) => `${input.employeeName} (${input.emplId})`,
-      subtitle: (input) => `Termination effective ${input.effectiveDate}`,
-    },
     nodePurposes: PROOF_NODE_PURPOSES,
     scenarios: PROOF_SCENARIOS,
     input: SeparationsUcpathTerminationInput,

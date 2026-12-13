@@ -187,7 +187,6 @@ export const separationsWorkflow = defineWorkflow({
   },
   input: SeparationsInput,
   role: defineWorkflowRole({ kind: "composition" }),
-  // The reference check reads the Employee ID the subject node resolves, so it shows under Verify employee identity.
   rows: [
     { key: "kuali-extraction", label: "Read Kuali document", members: [{ step: "kuali-extraction" }], target: { step: "kuali-extraction" } },
     { key: "identity-check", label: "Verify employee identity", members: [{ step: "identity-check" }, { step: "reference-check" }], target: { step: "identity-check" } },
