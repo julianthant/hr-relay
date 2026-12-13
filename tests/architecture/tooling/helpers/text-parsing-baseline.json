@@ -28,5 +28,6 @@
   "tests/architecture/tooling/names-check.test.ts": 8,
   "tests/architecture/tooling/source-size-ceilings.test.ts": 1,
   "tests/architecture/tooling/test-artifact-ownership.test.ts": 1,
+  "tests/architecture/tooling/touched-file-comments.test.ts": 1,
   "tests/architecture/workflow-kit/scenario-coverage.test.ts": 1
 }

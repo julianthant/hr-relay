@@ -466,5 +466,6 @@
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/tooling/names-check.test.ts"],"count":8,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/tooling/source-size-ceilings.test.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/tooling/test-artifact-ownership.test.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
+  {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/tooling/touched-file-comments.test.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7680255803"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/workflow-kit/scenario-coverage.test.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"}
 ]
