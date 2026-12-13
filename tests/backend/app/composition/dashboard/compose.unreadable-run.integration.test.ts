@@ -30,6 +30,7 @@ const AT = "2026-10-21T12:00:00.000Z";
 const DAY = searchPartitionDay(new Date(AT));
 const OPEN = { busyTimeoutMs: 250, migrationOwner: "unreadable-run-composition" };
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+const ActivitySchema = z.object({ rows: z.array(z.object({ id: z.string() }).passthrough()) });
 const StartupSchema = z.object({ runs: z.array(z.object({ envelope: z.object({ runId: z.string() }) })) });
 
 async function attachArchive(fixture: Fixture) {
@@ -51,6 +52,25 @@ async function attachArchive(fixture: Fixture) {
   } finally { await source.close(); }
 }
 
+function seedRunReferences(writer: AuthorityDatabase, runIds: readonly string[]) {
+  for (const [index, runId] of runIds.entries()) writer.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator",
+    dedupeFingerprint: (index === 0 ? "c" : "d").repeat(64), trigger: "failed", channel: "ping", status: "unread", snooze: { state: "not-snoozed" },
+    title: "Fixture notice", summary: "Fixture run notice", links: [{ kind: "run", runId }], count: 1, lastSeenAt: AT, version: 1, createdAt: AT, updatedAt: AT });
+  writer.bindAssistantEpoch(() => 1);
+  const history = writer.authority.assistantHistory, conversationId = randomUUID(), actionId = randomUUID(), fingerprint = "a".repeat(64);
+  history.apply({ operation: "create", conversationId, title: "Fixture chat" }, AT);
+  const accepted = history.accept({ conversationId, messageId: randomUUID(), text: "Fixture question", modelText: "Fixture question", now: AT,
+    expectedRevision: 1, subjectRef: null, attachments: [], proposalAnswer: null });
+  if (accepted.state !== "accepted") throw new Error("fixture turn refused");
+  const sessions = writer.authority.assistantProposals.sessions;
+  expect(sessions.claim({ actionId, acceptedTurn: accepted.acceptedTurn, approvalMode: "ask", dryRun: false, contractFingerprint: fingerprint,
+    requestDigest: fingerprint, claimedAt: AT, command: { commandId: randomUUID(), requestedAt: AT, requestedBy: "local-operator", source: "assistant",
+      family: "start", type: "start-run", target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
+      payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
+        canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } } })).toBe(true);
+  sessions.settle(actionId, { state: "started", runIds: [...runIds] });
+}
+
 async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
   const damaged = runRecordOf({ seed: 931, enqueuedAt: AT, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 932, enqueuedAt: AT });
@@ -68,6 +88,7 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
     expect(writer.authority.runCheckpoints.insert({ workflowId: workflow, itemId, nodeId: "crm-dates", attempt, claimGeneration: damaged.claimGeneration,
       runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) }, descriptorVersion, contractFingerprint, implFingerprint: HASH_A,
       provenance: [], writtenAt: AT }).state).toBe("inserted");
+    seedRunReferences(writer, [runId, healthy.envelope.runId]);
   }
   fixture.admission.release();
   fixture.machine.release();
@@ -113,6 +134,14 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   }, { timeout: 10_000 });
   for (const id of runs.healthy) await expect(client.runDetail(id)).resolves.toMatchObject({ runId: id });
   await expect(client.searchRuns({ q: "" })).resolves.toMatchObject({ snapshot: expect.any(Object) });
+  const notices = await client.notificationSnapshot();
+  expect(notices).toHaveLength(2);
+  expect(notices.filter(notice => notice.context.state === "unavailable")).toHaveLength(1);
+  const activity = ActivitySchema.parse(await (await fetch(`${baseUrl}/api/v1/assistant/activity`)).json()).rows;
+  const unreadable = activity.find(row => row.id === runs.damaged);
+  expect(unreadable).toMatchObject({ id: runs.damaged });
+  expect(unreadable).not.toHaveProperty("target");
+  expect(activity.find(row => row.id === runs.healthy[0])).toMatchObject({ target: { kind: "run", runId: runs.healthy[0] } });
   for (const path of [`/api/v1/runs/${runs.damaged}`, `/api/v1/runs/panels?ids=${runs.damaged}`]) {
     const response = await fetch(`${baseUrl}${path}`);
     expect(await response.text(), path).toContain("RUN_UNREADABLE");
