@@ -1,5 +1,3 @@
-import { TERMINATION_NODE } from "./nodes.js";
-
 export const PROOF_VERDICTS = [
   { key: "no-active-job", label: "No active job in UCPath", tone: "warning", tag: true },
   { key: "concurrent-jobs", label: "Concurrent active jobs", tone: "warning", tag: true },
@@ -28,7 +26,7 @@ export const PROOF_DETAILS = [
   {
     key: "transaction-id",
     label: "Transaction",
-    source: { nodeId: TERMINATION_NODE, fieldPath: "receipt.transactionId" },
+    source: { nodeId: "file-termination", fieldPath: "receipt.transactionId" },
     display: "text",
   },
 ] as const;

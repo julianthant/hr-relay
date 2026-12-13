@@ -2,18 +2,9 @@ import { z } from "zod";
 import { UcpathReadJobSummary } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import {
-  KualiDocumentNumberSchema
-} from "../../../../models/ui/kuali-document-identity.js";
-import {
-  KualiEidFieldSchema,
-  KualiOptionFieldSchema,
-} from "../../../../models/ui/kuali-separation-document.js";
-import {
   UcpathPendingSweepSettlementProofSchema,
   UcpathTerminationProofSchema,
-  UcpathUsDateSchema,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import { defineCanonicalInput } from "../../../../models/workflow/canonical-input.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../models/workflow/presentation.js";
 import { SeparationsMatchIdentity } from "../../../../models/workflows/separations/match-identity.js";
 import {
@@ -21,59 +12,22 @@ import {
 } from "../../../../models/workflows/separations/match-termination-type.js";
 import { SeparationsVerifyIdentityApproval } from "../../../../models/workflows/separations/verify-identity-approval.js";
 import { VerifiedWriteDispositionSchema } from "../../../../models/write-safety/write-resolution.js";
-import { EidSchema } from "../../../../rules/identity/ids.js";
 import {
   IdentityApprovalResultSchema,
   ResolvedIdentitySubjectSchema,
-  IdentityEidSourceSchema,
   noSeparationWritePlan,
 } from "../../../../rules/separations/index.js";
 import type { StepProofSpec, WorkflowAuthor, WorkflowEntryScope } from "../../../../workflow-kit/workflow-definition.js";
-import {
-  PENDING_SET_NODE,
+import type {
   PENDING_TERMINATION_STEP,
-  SWEEP_NODE,
-  TERMINATION_NODE,
+  SeparationsUcpathTerminationInput,
   UCPATH_TRANSACTION_STEP,
   clearPendingNode,
   fileTerminationNode,
   pendingSetNode,
-} from "./nodes.js";
+} from "./step.js";
 import { PROOF_DETAILS, PROOF_NODE_PURPOSES, PROOF_SCENARIOS, PROOF_VERDICTS } from "./proof-catalog.js";
 
-const TerminationInputShape = {
-  documentNumber: KualiDocumentNumberSchema,
-  employeeName: z.string().min(1),
-  emplId: EidSchema,
-  emplIdSource: IdentityEidSourceSchema,
-  documentEid: KualiEidFieldSchema,
-  terminationType: KualiOptionFieldSchema,
-  observedTerminationTypeOptions: z.array(z.string().min(1)).min(1),
-  emplRecord: z.string().min(1),
-  effectiveDate: UcpathUsDateSchema,
-  lastDateWorked: UcpathUsDateSchema,
-  initiatorComments: z.string().min(1),
-} as const;
-const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
-const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
-  SeparationsUcpathTerminationInput,
-  z.strictObject(TerminationInputShape),
-  [
-    {
-      documentNumber: "4510",
-      employeeName: "Sampleworker, Casefixture",
-      emplId: "10873698",
-      emplIdSource: "document-eid",
-      documentEid: { state: "present", value: "10873698" },
-      terminationType: { state: "present", value: "Graduated/No longer a Student" },
-      observedTerminationTypeOptions: ["- - -", "Graduated/No longer a Student"],
-      emplRecord: "0",
-      effectiveDate: "06/11/2026",
-      lastDateWorked: "06/10/2026",
-      initiatorComments: "Separation filed from Kuali RRSS document 4510.",
-    },
-  ],
-);
 const SeparationsUcpathTerminationResultSchema = z.strictObject({
   documentNumber: z.string().min(1),
   approved: ResolvedIdentitySubjectSchema,
@@ -90,6 +44,13 @@ const SeparationsUcpathTerminationResultSchema = z.strictObject({
 type ProofInput = typeof SeparationsUcpathTerminationInput;
 type ProofAuthor = WorkflowAuthor<ProofInput>;
 type Reads = ReturnType<typeof authorReads>;
+type TerminationProofNodes = Readonly<{
+  pendingStep: typeof PENDING_TERMINATION_STEP;
+  transactionStep: typeof UCPATH_TRANSACTION_STEP;
+  pendingSet: typeof pendingSetNode;
+  clearPending: typeof clearPendingNode;
+  fileTermination: typeof fileTerminationNode;
+}>;
 type Approval = ReturnType<typeof authorApproval>;
 
 function authorReads({ task }: ProofAuthor) {
@@ -163,21 +124,21 @@ function authorApproval({ task, gate }: ProofAuthor, { jobSummary, nameSearch, t
   return { comparison, identityGate, approval };
 }
 
-function authorFiling({ task, transaction }: ProofAuthor, { approval }: Approval, { terminationType }: Reads) {
-  const pendingSet = task(pendingSetNode, [approval], ({ outputs }) => ({
+function authorFiling({ task, transaction }: ProofAuthor, { approval }: Approval, { terminationType }: Reads, nodes: TerminationProofNodes) {
+  const pendingSet = task(nodes.pendingSet, [approval], ({ outputs }) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
   }));
-  const clearPending = transaction(clearPendingNode, [approval, pendingSet], {
+  const clearPending = transaction(nodes.clearPending, [approval, pendingSet], {
     prepareBind: ({ outputs }) => ({
       emplId: outputs["approval"].approved.emplId,
       expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs[PENDING_SET_NODE],
+      observedSet: outputs["pending-set"],
     }),
     commitBind: ({ outputs }) => ({
       emplId: outputs["approval"].approved.emplId,
       expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs[PENDING_SET_NODE],
+      observedSet: outputs["pending-set"],
     }),
   });
   const filingDependencies = [approval, terminationType, clearPending] as const;
@@ -191,22 +152,22 @@ function authorFiling({ task, transaction }: ProofAuthor, { approval }: Approval
     lastDateWorked: input.lastDateWorked,
     initiatorComments: input.initiatorComments,
   });
-  const fileTermination = transaction(fileTerminationNode, filingDependencies, {
+  const fileTermination = transaction(nodes.fileTermination, filingDependencies, {
     prepareBind: filingTarget,
     commitBind: filingTarget,
   });
   return { pendingSet, clearPending, fileTermination };
 }
 
-function authorProofSteps(author: ProofAuthor) {
+function authorProofSteps(author: ProofAuthor, nodes: TerminationProofNodes) {
   const reads = authorReads(author);
   const identity = authorApproval(author, reads);
-  const { pendingSet, clearPending, fileTermination } = authorFiling(author, identity, reads);
+  const { pendingSet, clearPending, fileTermination } = authorFiling(author, identity, reads, nodes);
   const { jobSummary, nameSearch, terminationType } = reads, { comparison, identityGate, approval } = identity;
   return {
     steps: [
-      [PENDING_TERMINATION_STEP, [jobSummary, nameSearch, terminationType, comparison, identityGate, approval, pendingSet, clearPending]],
-      [UCPATH_TRANSACTION_STEP, [fileTermination]],
+      [nodes.pendingStep, [jobSummary, nameSearch, terminationType, comparison, identityGate, approval, pendingSet, clearPending]],
+      [nodes.transactionStep, [fileTermination]],
     ] as const,
     result: author.result(
       SeparationsUcpathTerminationResultSchema,
@@ -215,12 +176,12 @@ function authorProofSteps(author: ProofAuthor) {
         documentNumber: outputs["approval"].documentNumber,
         approved: outputs["approval"].approved,
         pendingSweep: {
-          disposition: outputs[SWEEP_NODE].disposition,
-          proof: outputs[SWEEP_NODE].output.cleared,
+          disposition: outputs["clear-pending"].disposition,
+          proof: outputs["clear-pending"].output.cleared,
         },
         termination: {
-          disposition: outputs[TERMINATION_NODE].disposition,
-          proof: outputs[TERMINATION_NODE].output.receipt,
+          disposition: outputs["file-termination"].disposition,
+          proof: outputs["file-termination"].output.receipt,
         },
       }),
     ),
@@ -229,7 +190,9 @@ function authorProofSteps(author: ProofAuthor) {
 
 export type TerminationProofSpec = StepProofSpec<ProofInput, typeof SeparationsUcpathTerminationResultSchema>;
 
-export function terminationProofBase(): Omit<TerminationProofSpec, "identity" | "presentation"> {
+export function terminationProofBase(
+  nodes: TerminationProofNodes,
+): Omit<TerminationProofSpec, "identity" | "presentation" | "input" | "canonicalInput"> {
   return {
     version: 1,
     code: "st",
@@ -239,7 +202,6 @@ export function terminationProofBase(): Omit<TerminationProofSpec, "identity" | 
       + "files the termination through the Smart HR wizard.",
     icon: "ShieldCheck",
     category: "separation",
-    canonicalInput: SeparationsUcpathTerminationCanonicalInput,
     inputSubject: "eid",
     surface: { shape: "single" },
     enqueue: "reject-active",
@@ -249,7 +211,6 @@ export function terminationProofBase(): Omit<TerminationProofSpec, "identity" | 
     details: PROOF_DETAILS,
     nodePurposes: PROOF_NODE_PURPOSES,
     scenarios: PROOF_SCENARIOS,
-    input: SeparationsUcpathTerminationInput,
-    steps: authorProofSteps,
+    steps: (author) => authorProofSteps(author, nodes),
   };
 }

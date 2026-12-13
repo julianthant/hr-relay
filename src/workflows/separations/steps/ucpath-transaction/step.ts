@@ -1,44 +1,95 @@
 import { z } from "zod";
-import { KualiTransactionNumberSchema } from "../../../../models/ui/kuali-separation-document.js";
+import { UcpathCreateTermination } from "../../../../models/systems/ucpath/create-termination.js";
+import {
+  UcpathDeletePendingTerminations,
+} from "../../../../models/systems/ucpath/delete-pending-terminations.js";
+import {
+  UcpathReadPendingTerminationSet,
+} from "../../../../models/systems/ucpath/read-pending-termination-set.js";
+import {
+  UcpathStagePendingTerminationSweep,
+} from "../../../../models/systems/ucpath/stage-pending-termination-sweep.js";
+import { UcpathStageTermination } from "../../../../models/systems/ucpath/stage-termination.js";
+import { KualiDocumentNumberSchema } from "../../../../models/ui/kuali-document-identity.js";
+import {
+  KualiEidFieldSchema,
+  KualiOptionFieldSchema,
+  KualiTransactionNumberSchema,
+} from "../../../../models/ui/kuali-separation-document.js";
 import { UcpathUsDateSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { defineCanonicalInput } from "../../../../models/workflow/canonical-input.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../../../models/workflows/separations/verify-identity-approval.js";
-import { TERMINATION_RECEIPT_ACCEPTED_STATUSES, assertTerminationReceipt } from "../../../../rules/separations/index.js";
+import {
+  SeparationsVerifyTerminationReceipt,
+} from "../../../../models/workflows/separations/verify-termination-receipt.js";
+import { EidSchema } from "../../../../rules/identity/ids.js";
+import {
+  IdentityEidSourceSchema,
+  TERMINATION_RECEIPT_ACCEPTED_STATUSES,
+  assertTerminationReceipt,
+} from "../../../../rules/separations/index.js";
 import type { WorkflowAuthor, WorkflowEntryScope } from "../../../../workflow-kit/workflow-definition.js";
-import { defineStep } from "../../../../workflow-kit/workflow-definition.js";
+import { defineStep, defineStepEntries } from "../../../../workflow-kit/workflow-definition.js";
+import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";
 import type { SeparationsCanonicalInput, SeparationsInput } from "../../workflow.js";
 import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
 import { PENDING_TERMINATION_DISPLAY, UCPATH_TRANSACTION_DISPLAY } from "./display.js";
-import {
-  PENDING_SET_NODE,
-  PENDING_TERMINATION_STEP,
-  RECEIPT_NODE,
-  SWEEP_NODE,
-  TERMINATION_NODE,
-  UCPATH_TRANSACTION_STEP,
-  clearPendingNode,
-  fileTerminationNode,
-  pendingSetNode,
-  receiptNode,
-} from "./nodes.js";
 import { terminationProofBase, type TerminationProofSpec } from "./proof.js";
-
-export {
-  PENDING_TERMINATION_STEP,
-  RECEIPT_NODE,
-  SWEEP_NODE,
-  TERMINATION_NODE,
-  UCPATH_TRANSACTION_STEP,
-} from "./nodes.js";
-
 type Author = WorkflowAuthor<typeof SeparationsInput>;
 type Extraction = ReturnType<typeof buildExtraction>;
 type Jobs = ReturnType<typeof readJobs>;
 type Timecard = ReturnType<typeof buildTimecard>;
 type Identity = ReturnType<typeof buildIdentity>;
-type Upstream = Readonly<{ extraction: Extraction; jobs: Jobs; timecard: Timecard; identity: Identity }>;
+type Upstream = [extraction: Extraction, jobs: Jobs, timecard: Timecard, identity: Identity];
+
+export const PENDING_TERMINATION_STEP = defineWorkflowStep({
+  key: "pending-termination",
+  label: "Pending terminations",
+});
+
+export const UCPATH_TRANSACTION_STEP = defineWorkflowStep({
+  key: "ucpath-transaction",
+  label: "UCPath transaction",
+});
+
+export const PENDING_SET_NODE = "pending-set";
+export const SWEEP_NODE = "clear-pending";
+export const TERMINATION_NODE = "file-termination";
+export const RECEIPT_NODE = "receipt";
+
+const pendingTerminationEntries = defineStepEntries(PENDING_TERMINATION_STEP);
+const ucpathTransactionEntries = defineStepEntries(UCPATH_TRANSACTION_STEP);
+
+export const pendingSetNode = pendingTerminationEntries.task(PENDING_SET_NODE, UcpathReadPendingTerminationSet, {
+  label: "Read Exact Pending Set",
+  replay: "checkpoint",
+});
+
+export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE, {
+  label: "Clear Pending Terminations",
+  prepare: UcpathStagePendingTerminationSweep,
+  commit: UcpathDeletePendingTerminations,
+  dryRun: "stop-after-prepare",
+  probePolicy: "always",
+  probeToFenceMaxMs: 90_000,
+});
+
+export const fileTerminationNode = ucpathTransactionEntries.transaction(TERMINATION_NODE, {
+  label: "File Termination",
+  prepare: UcpathStageTermination,
+  commit: UcpathCreateTermination,
+  dryRun: "stop-after-prepare",
+  probePolicy: "always",
+  probeToFenceMaxMs: 120_000,
+});
+
+const receiptNode = ucpathTransactionEntries.task(RECEIPT_NODE, SeparationsVerifyTerminationReceipt, {
+  label: "Termination Receipt",
+  replay: "always-rerun",
+});
 
 export const PENDING_TERMINATION_OMISSION: StepManualDeclaration = {
   form: { fields: [] },
@@ -84,6 +135,40 @@ export const UCPATH_TRANSACTION_OMISSION: StepManualDeclaration = {
     : [{ field: "transactionNumber", message: "Enter T followed by 6–12 digits." }],
 };
 
+const TerminationInputShape = {
+  documentNumber: KualiDocumentNumberSchema,
+  employeeName: z.string().min(1),
+  emplId: EidSchema,
+  emplIdSource: IdentityEidSourceSchema,
+  documentEid: KualiEidFieldSchema,
+  terminationType: KualiOptionFieldSchema,
+  observedTerminationTypeOptions: z.array(z.string().min(1)).min(1),
+  emplRecord: z.string().min(1),
+  effectiveDate: UcpathUsDateSchema,
+  lastDateWorked: UcpathUsDateSchema,
+  initiatorComments: z.string().min(1),
+} as const;
+export const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
+export const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
+  SeparationsUcpathTerminationInput,
+  z.strictObject(TerminationInputShape),
+  [
+    {
+      documentNumber: "4510",
+      employeeName: "Sampleworker, Casefixture",
+      emplId: "10873698",
+      emplIdSource: "document-eid",
+      documentEid: { state: "present", value: "10873698" },
+      terminationType: { state: "present", value: "Graduated/No longer a Student" },
+      observedTerminationTypeOptions: ["- - -", "Graduated/No longer a Student"],
+      emplRecord: "0",
+      effectiveDate: "06/11/2026",
+      lastDateWorked: "06/10/2026",
+      initiatorComments: "Separation filed from Kuali RRSS document 4510.",
+    },
+  ],
+);
+
 function authorPendingSweep({ task, transaction }: Author, approval: Identity["approval"]) {
   const pendingSet = task(pendingSetNode, [approval], ({ outputs }) => ({
     emplId: outputs["approval"].approved.emplId,
@@ -104,7 +189,7 @@ function authorPendingSweep({ task, transaction }: Author, approval: Identity["a
   return { pendingSet, clearPending };
 }
 
-export function buildTermination(author: Author, { extraction, jobs, timecard, identity }: Upstream) {
+export function buildTermination(author: Author, ...[extraction, jobs, timecard, identity]: Upstream) {
   const { task, transaction, group } = author;
   const { terminationType } = extraction, { employment } = jobs, { dates } = timecard, { approval } = identity;
   const { pendingSet, clearPending } = authorPendingSweep(author, approval);
@@ -143,7 +228,15 @@ export const separationsUcpathTerminationDefinition = defineStep({
   group: UCPATH_TRANSACTION_STEP, build: buildTermination,
   proof: {
     id: "separations-ucpath-termination", order: 3, build: (): TerminationProofSpec => ({
-      ...terminationProofBase(),
+      ...terminationProofBase({
+        pendingStep: PENDING_TERMINATION_STEP,
+        transactionStep: UCPATH_TRANSACTION_STEP,
+        pendingSet: pendingSetNode,
+        clearPending: clearPendingNode,
+        fileTermination: fileTerminationNode,
+      }),
+      input: SeparationsUcpathTerminationInput,
+      canonicalInput: SeparationsUcpathTerminationCanonicalInput,
       identity: {
         matchKey: (input) => `separations-ucpath-termination:${input.emplId}:${input.effectiveDate}`,
       },

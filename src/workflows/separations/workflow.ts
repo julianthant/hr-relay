@@ -187,6 +187,7 @@ export const separationsWorkflow = defineWorkflow({
   },
   input: SeparationsInput,
   role: defineWorkflowRole({ kind: "composition" }),
+  // The reference check reads the Employee ID the subject node resolves, so it shows under Verify employee identity.
   rows: [
     { key: "kuali-extraction", label: "Read Kuali document", members: [{ step: "kuali-extraction" }], target: { step: "kuali-extraction" } },
     { key: "identity-check", label: "Verify employee identity", members: [{ step: "identity-check" }, { step: "reference-check" }], target: { step: "identity-check" } },
@@ -227,7 +228,7 @@ export const separationsWorkflow = defineWorkflow({
     const jobs = separationsIdentityCheckDefinition.readJobs(author, extraction, resolved);
     const timecard = separationsKronosTimecardDefinition.build(author, extraction, resolved);
     const identity = separationsIdentityCheckDefinition.build(author, extraction, resolved, jobs, timecard);
-    const termination = separationsUcpathTerminationDefinition.build(author, { extraction, jobs, timecard, identity });
+    const termination = separationsUcpathTerminationDefinition.build(author, extraction, jobs, timecard, identity);
     const finalization = separationsKualiFinalizationDefinition.build(author, extraction, jobs, timecard, identity, termination);
     const { approval } = identity, { employment, departmentOption } = jobs, { dates } = timecard;
     const { receipt, clearPending, fileTermination } = termination, { finalizeKuali } = finalization;
