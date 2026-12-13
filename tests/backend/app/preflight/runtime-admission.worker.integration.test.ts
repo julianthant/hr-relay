@@ -11,6 +11,7 @@ import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identit
 import { PreflightAdmissionRefusal, PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { PreflightRunnerTimeoutError } from "../../../../src/models/preflight/preflight.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { fail } from "../../../../src/backend/storage/admission/installation/control-files.js";
 import { assertBlockedRefusal, createRuntimeAdmissionFixture } from "../../../support/helpers/backend/runtime-admission-fixture.js";
 
 const { harness, dispose, close } = createRuntimeAdmissionFixture();
@@ -218,6 +219,53 @@ it("returns a blocked refusal when preparation cannot verify readiness", async (
       workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
     const request = { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) };
     armed = true;
+    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
+    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
+    assert.equal(preparations, 0);
+    assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
+    assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+  } finally { await dispose(); }
+});
+
+async function queuedClaim(h: Awaited<ReturnType<typeof harness>>) {
+  await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress);
+  assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
+  const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0]; assert.ok(original);
+  const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
+    workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
+  return { original, request: { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) } };
+}
+
+const registryObservationChanged = (): Error => {
+  try { return fail("profile-registry-observation-changed"); }
+  catch (error) { assert.ok(error instanceof Error); return error; }
+};
+
+it("re-prepares and claims when a concurrent profile registry change is held open through the first preparation", async () => {
+  let preparations = 0;
+  const seen: number[] = [];
+  try {
+    const h = await harness();
+    const { original, request } = await queuedClaim(h);
+    h.failProtectedReads(registryObservationChanged());
+    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
+      onObservationChanged: attempt => { seen.push(attempt); h.failProtectedReads(undefined); },
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async run => {
+        preparations++;
+        assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), original);
+      } });
+    assert.equal(result.state, "applied", JSON.stringify(result));
+    assert.deepEqual(seen, [1]); assert.equal(preparations, 1);
+  } finally { await dispose(); }
+});
+
+it("refuses the claim as blocked when the protected store stays unreadable", async () => {
+  let preparations = 0;
+  try {
+    const h = await harness();
+    const { original, request } = await queuedClaim(h);
+    h.failProtectedReads(new Error("protected store unreadable"));
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
     assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
