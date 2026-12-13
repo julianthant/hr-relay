@@ -164,7 +164,8 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       });
       app.listen(0, "127.0.0.1");
       await once(app, "listening");
-      const address = app.address(); assert.ok(address !== null && typeof address !== "string");
+      const address = app.address();
+      assert.ok(address !== null && typeof address !== "string");
       await Promise.all([once(app, "connection", { signal }), openRelayWindow(directory, address.port)]);
       await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
     } finally {
