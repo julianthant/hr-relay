@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createHeapProbe, heapProfileFile, heapThreadSlug, readHeapBreakdown, type HeapBreakdown,
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
-import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 
 const MiB = 1024 * 1024;
 const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
