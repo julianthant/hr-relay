@@ -201,11 +201,13 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
     const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(admission => {
       const original = [readFileSync(witness), readFileSync(pin)] as const;
       const result = activate(admission);
-      const journal = readFixedLayoutIntent(target); assert.ok(journal);
+      const journal = readFixedLayoutIntent(target);
+      assert.ok(journal);
       assertFixedLayoutConfiguring(journal);
       const image = requireStoreWitness({ control, stateRoot, binding });
       if (change === "rollback") {
-        writeFileSync(witness, original[0]); writeFileSync(pin, original[1]);
+        writeFileSync(witness, original[0]);
+        writeFileSync(pin, original[1]);
       } else if (change === "invalid MAC") {
         writeFileSync(witness, JSON.stringify({ value: image, mac: "0".repeat(64) }));
       } else if (change === "unrelated file") {
@@ -215,7 +217,8 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
         const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
         const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
           mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
-        writeFileSync(witness, signed("witness", next)); writeFileSync(pin, signed("pin", { current: next }));
+        writeFileSync(witness, signed("witness", next));
+        writeFileSync(pin, signed("pin", { current: next }));
         if (change === "generation +2") {
           using db = new DatabaseSync(join(admission.stateRoot, "state.db"));
           db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
@@ -227,7 +230,12 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
     try {
       await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), { message: "fixed-layout-entry-changed" });
       assert.equal(changed, true);
-    } finally { publish.mockRestore(); await lifetime.close(); await f.profile.close(); rmSync(target, { recursive: true, force: true }); }
+    } finally {
+      publish.mockRestore();
+      await lifetime.close();
+      await f.profile.close();
+      rmSync(target, { recursive: true, force: true });
+    }
   });
 
 it("resumes configuring at the next startup using the recorded backup and transaction identity", async () => {

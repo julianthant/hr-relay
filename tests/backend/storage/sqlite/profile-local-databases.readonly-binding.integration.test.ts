@@ -149,7 +149,9 @@ it("admits the same genuine profile across a real peer's committed WAL change", 
   `, f.path, ready, commit, committed, finish, f.workspace, f.admission.profileBinding.profileId, String(f.lifetime.port)],
   { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const exited = new Promise<number | null>((resolve, reject) => { writer.once("exit", resolve); writer.once("error", reject); });
-  let output = ""; assert.ok(writer.stderr); writer.stderr.on("data", chunk => { output += String(chunk); });
+  let output = "";
+  assert.ok(writer.stderr);
+  writer.stderr.on("data", chunk => { output += String(chunk); });
   try {
     const deadline = performance.now() + 5_000;
     await f.lifetime.share(writer);

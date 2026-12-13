@@ -181,7 +181,8 @@ describe("profile restore continuity", () => {
       const after = requireStoreWitness(store, paths.authorityPath), files = independent();
       assert.notEqual(after.epoch, before.epoch);
       assert.equal(after.fences, before.fences);
-      assert.ok(files[name]); assert.notEqual(files[name], independentBefore[name]);
+      assert.ok(files[name]);
+      assert.notEqual(files[name], independentBefore[name]);
       assert.deepEqual(files, { ...independentBefore, [name]: files[name] });
       assert.deepEqual(readFileSync(join(paths.stateRoot, "credentials", "protected.json")), protectedBytes);
       paths.renewAfterRestore();
@@ -638,7 +639,6 @@ describe("profile restore continuity", () => {
   });
 
 });
-
 
 it("releases consumed restore ownership if stopped-facade derivation fails before payload effects", async () => {
   const f = await world();

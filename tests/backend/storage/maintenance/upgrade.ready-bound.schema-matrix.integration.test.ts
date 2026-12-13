@@ -27,7 +27,10 @@ it("refuses a schema rollback that retains the enrolled current witness", async 
   try {
     const profileId = profile.admission.profileBinding.profileId;
     profile.admission.release();
-    { using raw = new DatabaseSync(profile.path); restoreSchema42AssistantStorage(raw); }
+    {
+      using raw = new DatabaseSync(profile.path);
+      restoreSchema42AssistantStorage(raw);
+    }
     await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, hostFacts, systemClock), witnessRefusal);
   } finally { await profile.close(); }
 });

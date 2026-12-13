@@ -499,7 +499,9 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }));
       const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
-      source.close(); prepareUnenrolledPredecessor(f.machine, profileId); historicalTen(f.path);
+      source.close();
+      prepareUnenrolledPredecessor(f.machine, profileId);
+      historicalTen(f.path);
       let operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
       const old = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
       const fingerprint = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, 10).authorityContentFingerprint);
