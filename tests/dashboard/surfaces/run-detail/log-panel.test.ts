@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { readFileSync as readFileSync_m1 } from "node:fs";
 import { resolve as resolve_m1 } from "node:path";
