@@ -72,7 +72,7 @@ it("keeps same-named trace frames apart by URL and both coordinates, even on one
   const local = { functionName: "load", url: "file:///checkout/src/a.ts", lineNumber: 0 };
   const nodes = [{ id: 1, callFrame: frame("(root)") }, node(2, 1, { functionName: "render" }), node(3, 2, { functionName: "render", lineNumber: 9, columnNumber: 4 }),
     node(4, 1, { ...local, columnNumber: 4 }), node(5, 4, local)];
-  const profile = parseTraceProfile([header, traceChunk({ cpuProfile: { nodes, samples: [3, 2, 5] }, timeDeltas: [1000, 2000, 4000] })]);
+  const profile = parseTraceProfile([header, traceChunk({ cpuProfile: { nodes, samples: [3, 2, 5] }, timeDeltas: [1000, 2000, 4000] }), finish]);
   expect(topInclusive(profile, { checkout })).toEqual([{ name: "load (src/a.ts)", ms: 4 }, { name: "load (src/a.ts)", ms: 4 }, { name: "render", ms: 3 }, { name: "render", ms: 1 }]);
 });
 
@@ -88,6 +88,7 @@ const identity = { pid: 7, id: 1 };
 const header = { ...identity, name: "Profile", args: { data: { startTime: 0 } } };
 const traceNode = { id: 2, callFrame: frame("render") };
 const traceChunk = (data: unknown) => ({ ...identity, name: "ProfileChunk", args: { data } });
+const finish = traceChunk({ endTime: 10000 });
 const sampleChunk = traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [1000] });
 const root = traceChunk({ cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }] } });
 const render = traceChunk({ cpuProfile: { nodes: [{ ...traceNode, parent: 1 }] } });
@@ -123,7 +124,7 @@ it.each([
 ] as const)("refuses an Inspector frame missing its %s and defaults only a trace frame's absent position", (_reason, callFrame, trace) => {
   const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2] }, { id: 2, callFrame }];
   expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [100] })).toThrow("checkpoint-profile-invalid");
-  const parse = () => parseTraceProfile([header, root, traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } }), sampleChunk]);
+  const parse = () => parseTraceProfile([header, root, traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } }), sampleChunk, finish]);
   if (typeof trace === "string") expect(parse).toThrow(trace); else expect(parse().samples[0]?.stack.callFrame).toEqual(trace);
 });
 
@@ -155,7 +156,7 @@ it.each([
 });
 
 it("resolves trace samples across chunks before ranking threads", () => {
-  const events = [header, sampleChunk, render, root];
+  const events = [header, sampleChunk, render, root, finish];
   expect(topInclusive(parseTraceProfile(events), { checkout })).toEqual([{ name: "render", ms: 1 }]);
   expect(() => parseTraceProfile([...events, { ...header, id: 2 }, { ...sampleChunk, id: 2 }])).toThrow("checkpoint-profile-node-missing");
 });
@@ -164,7 +165,7 @@ it("requires the sampled stack to resolve before attributing a trace", () => {
   const sample = traceChunk({ cpuProfile: { nodes: [{ id: 3, parent: 2, callFrame: frame("render") }], samples: [3] }, timeDeltas: [1000] });
   const parent = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame: frame("dispatch") }] } });
   expect(() => parseTraceProfile([header, sample, parent])).toThrow("checkpoint-profile-node-missing: 1");
-  expect(topInclusive(parseTraceProfile([header, sample, parent, root]), { checkout })).toEqual([
+  expect(topInclusive(parseTraceProfile([header, sample, parent, root, finish]), { checkout })).toEqual([
     { name: "render", ms: 1 }, { name: "dispatch", ms: 1 },
   ]);
 });
@@ -193,6 +194,7 @@ it("reads the busiest sampled thread from trace events", () => {
     chunk("0x1", [2, 2], [100, 300], "render"),
     { ...header, id: "0x2" },
     chunk("0x2", [2], [50], "quiet"),
+    { ...finish, id: "0x1" }, { ...finish, id: "0x2" },
     { name: "RunTask", pid: 7 },
   ]);
   expect(profile.startUs).toBe(50);
