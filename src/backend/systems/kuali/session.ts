@@ -23,11 +23,8 @@ import {
 const SYSTEM = "kuali" as const;
 
 const KUALI_APP_HOST = "ucsd.kualibuild.com";
-// Application menu chrome proves a Kuali session; the host alone does not.
 const KUALI_APP_CONTROL_SELECTOR = '[role="menuitem"], [role="menubar"]';
-// Kuali SPA chrome appears after domcontentloaded; wait for its authenticated marker.
 const KUALI_APP_CONTROL_RENDER_MS = 15_000;
-/** The TritON sign-in form; if it is on screen we are not in the application. */
 const SSO_FORM_SELECTOR = 'input#ssousername, input[name="j_username"], input[type="password"]';
 
 
@@ -39,7 +36,6 @@ function isAuthenticatedKualiUrl(rawUrl: string): boolean {
     && (path.startsWith("/app/") || path.startsWith("/build/space/"));
 }
 
-// Kuali has no verified authentication-only cookie; prove session with application chrome and absent SSO controls.
 export const verifyKualiAuthenticatedApplication: AuthenticatedApplicationVerifier = async (
   context,
 ): Promise<AuthenticationProbe> => verifyUcsdAuthenticatedApplication(SYSTEM, context.page, {
@@ -55,8 +51,6 @@ export const verifyKualiAuthenticatedApplication: AuthenticatedApplicationVerifi
       context.assertCurrent();
     } catch (error) {
       context.assertCurrent();
-      // Not a swallow: the timeout IS the observation, and it reports the
-      // fact as NOT holding, which refuses the login.
       return {
         holds: false,
         detail: `no Kuali Build application chrome rendered within ${String(KUALI_APP_CONTROL_RENDER_MS)}ms `
@@ -104,8 +98,7 @@ export const kualiLoginRecipe = defineVerifiedLoginRecipe({
         SYSTEM,
         "navigate-login-entry",
         "the Kuali Build space entry route did not load",
-        page.url(),
-        { cause: error },
+        { observedUrl: page.url(), options: { cause: error } },
       );
     }
 
@@ -123,8 +116,10 @@ export const kualiLoginRecipe = defineVerifiedLoginRecipe({
       SYSTEM,
       context,
       token,
-      isAuthenticatedKualiUrl,
-      config.timeouts.duoApprovalSeconds * 1_000,
+      {
+        landed: isAuthenticatedKualiUrl,
+        timeoutMs: config.timeouts.duoApprovalSeconds * 1_000,
+      },
     );
     context.assertCurrent();
   },

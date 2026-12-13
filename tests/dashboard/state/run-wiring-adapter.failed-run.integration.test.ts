@@ -27,7 +27,6 @@ import { personLookupModule } from "../../support/helpers/registered-workflows.j
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-// The first browser step throws and its page cannot be captured.
 const throwing = defineTask(ucpathDriver, SearchPersonOrg, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   async run() { throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" }); },
@@ -35,7 +34,6 @@ const throwing = defineTask(ucpathDriver, SearchPersonOrg, {
 
 type Refusal = Readonly<{ reason: "page-closed" | "verification-failed"; detail?: string }>;
 
-/** Runs the throwing step to failure and serves its run logs the way the dashboard reads them. */
 async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ capture: () => Promise<void> }>) {
   const base = happySessionHarness();
   const h = await world.executorHarness({ ...(screenshotCapture === undefined ? {} : { screenshotCapture }),
@@ -61,12 +59,11 @@ async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ c
   const runId = claimed.run.envelope.runId;
   const queued = projection.runFold(runId)?.queued?.ts;
   assert.ok(queued !== undefined, "the run was queued");
-  // The queue day is the server-local day, which can sit either side of the UTC date.
   const row = [-1, 0, 1].map(offset => new Date(Date.parse(queued) + offset * 86_400_000).toISOString().slice(0, 10))
     .flatMap(day => projection.buildDashboardDayWire(day).queueSurfaces).find(candidate => candidate.runId === runId);
   assert.ok(row, "the failed run is on its day's queue");
   const client = { runDetail: (id: string, signal?: AbortSignal) => readRunDetail(deps, id, signal),
-    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, cursor, signal) } as unknown as DashboardClient;
+    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, { cursorInput: cursor, signal }) } as unknown as DashboardClient;
 
   const snapshot = await readRunLogs(client, { row, workflowLabel: "Person Lookup" }, new AbortController().signal);
   const logs = projectRunLogs(snapshot, { artifactUrl: id => `/artifacts/${id}` });
@@ -89,7 +86,6 @@ it("serves a run that failed in its first browser step with its planned steps an
   assert.equal(failure.decision.title, "Search for person", "the card is titled with the step's plain name");
   assert.equal(failure.decision.attemptedAction, "Search for person");
   assert.deepEqual(failure.decision.served?.options.map(option => option.label), ["Retry step"], "the card offers the served retry");
-  // No capture service is wired here, so the browser refuses the screenshot with an Error.
   assert.equal(failure.decision.unavailableCapture, "No screenshot: the browser could not take it.");
   assert.equal(logs.timeline.find(stage => stage.id === "searching")?.stepId !== undefined, true, "the failed stage jumps to its failure card");
 });

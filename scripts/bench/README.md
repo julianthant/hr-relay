@@ -62,11 +62,78 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 
 `dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
 
-Use `--seeded` for speed tickets: it is not blocked by a schema change, a busy Development copy or
-the Mac custody queue. Use `staging` or `development` for final acceptance (#2531): only a copy
-carries real history, and a seeded G2 report records `freshCopy: false`, so G4 refuses it as G2
-evidence. `--seeded` is G2 only; G4 and the other benches keep their copy modes. `--seeded` and an installed
-copy use the same per-lane first-read gate, described with the G2 command below.
+A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
+evidence. Both data modes use the same per-lane first-read gate.
+
+## Operator speed profile
+
+Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
+profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
+
+On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
+`fleet custody started timing-window-mac2 --operator` before the build and again before measuring.
+Fleet verifies the operator session against the held window and records the start once. Missing
+or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
+The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
+and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
+afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
+or issue. For real data use the stopped, signed-in Development copy or the private snapshot
+described above. The command builds the dashboard itself.
+
+```sh
+npm run speed:profile
+npm run speed:profile -- --seeded --only restart --only quit
+npm run speed:profile -- --packaged --seeded
+```
+
+The default uses the backend bundle with Chromium. `--packaged` builds the native Mac app for
+this architecture and instruments a private copy of its Electron shell and Node sidecar. It disables
+updates, refuses workflow starts and measures in the app window. Both modes use private stores.
+`--seeded` accepts the checkpoint size options. Repeat `--only` to select rows. Startup, screen
+and shutdown probes share the checkpoint walk. Settings and upgrade admission alone require
+no screen history. The idle window and log push run only when selected.
+
+The command prints the head SHA, host load at start and peak, and one table. A private
+`report.json` contains the data mode, sources, observations, percentiles, counts, verdicts and
+upgrade stages. The command prints its path. A missed target or missing required sample fails
+the run. Startup inspection identifies pending migrations before collecting stage timings. A current store,
+including one finishing logout, reports upgrade admission as **unmeasured (no pending upgrade)**.
+Missing stage evidence for a pending migration stops the run.
+For dashboard metrics, five timed launches follow first use. Each timed launch opens each screen and makes three
+warm passes. The limits come from `speed-profile-report.ts`.
+
+| Metric | Measurement | Target |
+| --- | --- | --- |
+| `app-ready` | Packaged launch until the Log in button is visible, with `--packaged` only | Under 3 s |
+| `backend-ready` | Launcher start to backend ready | p95 ≤ 1,000 ms |
+| `warm-start` | Launcher start to dashboard BFF listening after upgrade preparation | Under 3 s |
+| `restart` | Previous SIGTERM through backup completion and the next launch to backend ready | Under 3 s |
+| `upgrade-admission` | Real pending upgrade on the private clone, from admission to backup closure. Each startup upgrade stage runs to the next marker or end of preparation | Under 5 s for admission |
+| `click` | Warm Assistant launcher click to painted conversation | p95 ≤ 100 ms |
+| `first-read` | First visible read per checkpoint screen, including Queue | p95 ≤ 1,000 ms |
+| `warm-read` | Later visible reads per screen | p95 ≤ 150 ms |
+| `day-snapshot` | First day request to serialized snapshot, with deferred month counts confirmed after Queue timing ends and before navigation | p95 ≤ 300 ms |
+| `entry-evaluation` | Start to end of the built dashboard entry module body in the browser | Under 50 ms |
+| `authority-open` | Selected authority open on the backend main thread, counting thread CPU across the asynchronous open | Under 50 ms |
+| `list-turn` | Synchronous canonical run-list page reads after ready | Under 50 ms |
+| `settings-build` | G6 editor build CPU across 20 reads, each must build | Maximum ≤ 5 ms |
+| `backend-stall` | Longest checkpoint timer delay from ready to SIGTERM | None over 50 ms |
+| `browser-stall` | Longest browser long task in the checkpoint walk | None over 50 ms |
+| `idle-stall` | Backend timer lateness in ten minutes without a client | None over 20 ms |
+| `idle-cpu` | Whole backend process CPU over that window as a percentage of one core | Mean under 2% |
+| `rss-ready` | Backend resident memory at ready | p95 ≤ 700 MiB |
+| `rss-added` | Peak resident memory above ready through quit | p95 ≤ 600 MiB |
+| `log-delivery` | One-window G4 batch start to receipt of all ordered notes | Maximum ≤ 500 ms |
+| `log-publication` | Longest synchronous publication for that batch | Maximum ≤ 20 ms |
+| `quit` | SIGTERM to backend exit | p95 ≤ 10,000 ms |
+
+The log probe looks up a terminal native dry run read-only and refuses a missing target.
+After the restart series, each of five G4 batches launches on a newly built seeded store or a fresh Development
+clone. Each launch uses that store’s sign-in and run targets. The backend commits notes only there, so no batch
+inherits notes from an earlier sample.
+When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
+the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
+first labelled log entry on a copy. Compare only runs with the same data mode and endpoint.
 
 ## Dashboard checkpoint
 
@@ -98,13 +165,13 @@ heap profiles hold page data, so keep the directory private and post only the ta
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
-| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its own response headers, if received by first Queue paint | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
-| Backend RSS split | At ready and at the highest RSS reading, re-read after each 16 MiB of growth: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
+| Backend RSS split | At ready and after each 16 MiB of RSS growth, with a peak split only when sampled at that RSS: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
 | Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
 | Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
@@ -115,13 +182,35 @@ backend ready outside the table. The profiled launch is left out of the table. I
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
-day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
+unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
+If any timed launch lacks that response, the stream aggregate is unmeasured and the command exits 1. Queue paint timings remain available.
+The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
+ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
+must supply a function name, URL, line and column. Names and URLs may be empty strings.
+Backend and read-lane CPU profiles require an end time. Browser traces can
+omit the end marker. When present, it closes the profile once. Sample intervals are nonnegative whole microseconds
+and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
-thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
-thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
+thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
+of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+Successive growth requests have distinct files. The command validates every allocation profile before publication.
+The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
+
+Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
+from the ready request. Each read takes RSS and main-thread counters together before requesting allocation profiles.
+When peak RSS falls between heap reads or first occurs at quit, the report marks
+the peak split unmeasured and shows the last growth breakdown at its own RSS if one exists. A timed
+aggregate needs a peak breakdown from every launch. The finisher CPU profile must contain valid samples.
+Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
+sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
+Both comparison checkouts must support the same run ledger, including their first launches.
+Choose an empty output directory. Attribution reads only this run’s completed entries.
+If a browser trace fails to finish within 60 seconds of the end request or the session
+is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
-measure has no sample.
+required measure has no sample.
 
 The finisher runs the production `storage finish-shutdown-backup` command with keychain writes refused. It checks the
 serving backend's build id before opening the clone, so its quit-time receipt can be reused by that build. Every
@@ -131,12 +220,11 @@ is kept when a finisher does not finish.
 
 ### Seeded checkpoint and comparison
 
-Per-ticket speed timings run the checkpoint on a seeded store. It builds a disposable Development store at the current
+The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
-The timing window on the Mac still applies; Development-copy custody does not. The real-data checkpoint on a copy stays
-for final acceptance (#2531).
+The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3

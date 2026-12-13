@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { ArrowDownToLine, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { logPlainText, matchRanges, visualLogSteps, type LogEntry, type LogStep } from "./log-feed-model.js";
 import { LogDecisionBlock, type DecisionAnswerHandler } from "./log-decision.js";
 import { ServedDraftsContext } from "./log-decision-model.js";

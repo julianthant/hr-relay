@@ -16,7 +16,6 @@ import { useApplicationLifecycle } from "../state/application-lifecycle-model.js
 import { ConnectionNotices } from "./connection-notices.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
-import { dsLayer } from "../ds/theme/tokens.js";
 import { readWorkflowSource, servesWorkflowRuns, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
@@ -38,8 +37,9 @@ import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
 type FrontendBootstrapWire,
 } from "../../models/dashboard/bootstrap.js";
-import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,useDemoTheme,useToasts } from "../ds/ui.js";
-import { DashboardCommandBindingProvider, useDashboardClient, useDashboardCommandExecutor } from "../state/client-context.js";
+import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,dsLayer,useDemoTheme,useToasts } from "../ds/ui.js";
+import { DashboardCommandBindingProvider } from "../state/client-context.js";
+import { useDashboardClient, useDashboardCommandExecutor } from "../state/client-context-model.js";
 import type { CommandOutcome, RetainedCommandRequest, CommandExecutionOptions, CommandExecutionScope } from "./commands/command-executor.js";
 import { createServedClock, ServedClockContext, useClockView } from "../state/served-clock.js";
 import { OperatorLabelContext } from "../state/operator-label.js";
@@ -788,11 +788,13 @@ export function LoadedApp({
     return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
-  const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
-  const railAccount = useMemo(() => accountPage === undefined ? undefined : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername }, [accountPage]);
-  const onRailSettings = useCallback(() => openSettings(), [openSettings]);
-  const onRailLogout = useCallback(() => setLogoutOpen(true), []);
-  const railSessionControls = useMemo(() => <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />, [sessionsOpen, setSessionsOpen]);
+  const railProfile = useMemo(() => ({
+    account: accountPage === undefined ? undefined : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername },
+    onSettings: () => openSettings(), onLogout: () => setLogoutOpen(true), sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
+  }), [accountPage, openSettings, sessionsOpen, setSessionsOpen]);
+  const railWorkflows = useMemo(() => ({
+    workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: (id: string) => { selectWorkflow(id); }, onStart: openStartFor, canStart: canStartRun,
+  }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, selectWorkflow, openStartFor, canStartRun]);
   const harness = workflowComposition.harness;
   const LogPreview = harness?.LogPreview;
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: dateError, rows: queueRows, workflowLabel: workflowLabelOf });
@@ -950,10 +952,8 @@ export function LoadedApp({
         target.focus({ preventScroll: true });
       }} className={`${dsLayer.skipFocus} sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:rounded-lg focus:bg-ui-panel focus:px-4 focus:py-2 focus:text-ui-primary focus:outline-2 focus:outline-ui-info`}>Skip to run logs</a> : null}
       <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkspaceRail workflows={authority.catalog} counts={servedWorkflowCounts} active={activeWorkflowId}
-        onSelect={onRailSelect} settingsOpen={settingsOpen} inbox={railInbox} onOpenNotification={onInboxNotification} searchData={searchData} onSearch={onSearch} onSearchAction={onSearchAction}
-        account={railAccount} onSettings={onRailSettings} onLogout={onRailLogout} sessionControls={railSessionControls}
-        onStartRun={openStartFor} canStartRun={canStartRun} />
+      <WorkspaceRail rail={railWorkflows} profile={railProfile} settingsOpen={settingsOpen}
+        inbox={railInbox} onOpenNotification={onInboxNotification} searchData={searchData} onSearch={onSearch} onSearchAction={onSearchAction} />
 
       <main
         id={DASHBOARD_MAIN_REGION_ID}

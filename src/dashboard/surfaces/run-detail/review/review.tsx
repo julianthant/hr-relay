@@ -1,13 +1,13 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ZoomIn, ZoomOut, Maximize, Minimize } from "lucide-react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
 import { Badge, Button, Panel, PanelBody, Checkbox, Field, IconButton, Input, Select, Skeleton, Textarea, dsFocus, Notice, FailureNotice } from "../../../ds/ui.js";
 import { LogSkeleton, LoadingRegion } from "../../shared/loading/loading.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import { displayExtractedDate } from "../../../lib/date-format.js";
 import { ReviewEscape } from "./review-escape.js";

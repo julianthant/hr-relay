@@ -12,8 +12,14 @@ const reportSchema = z.strictObject({
     z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
     z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
   ])),
+  skipped: z.array(z.string().min(1)),
+  caseErrors: z.array(z.strictObject({ name: z.string().min(1), error: z.string().min(1) })),
   runErrors: z.array(z.string().min(1)),
 });
+const skipListSchema = z.array(z.strictObject({
+  file: z.string().startsWith("tests/"), title: z.string().min(1), platform: z.enum(["darwin", "linux", "win32"]),
+}));
+type SkipList = ReadonlyMap<string, ReadonlyMap<string, string>>;
 const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
 export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
@@ -131,21 +137,41 @@ function observedState(test: TestCase, task: RunnerTask): string {
 }
 
 export function readReport(report: string, files: readonly string[], root: string): ReportRow[] {
-  const { testResults, runErrors } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
-  if (runErrors.length) throw new Error(`Vitest reported ${runErrors.length} run error(s):\n${runErrors.join("\n")}`);
+  const { testResults, runErrors, caseErrors, skipped } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
+  if (skipped.length) process.stdout.write(`Vitest: ${skipped.length} skipped (platform)\n${skipped.join("\n")}\n`);
+  const pathOf = (name: string) => relative(root, resolve(root, name.replaceAll("\\", "/"))).replaceAll("\\", "/");
   const selected = new Set(files);
   const rows = new Map<string, ReportRow>();
   for (const row of testResults) {
-    const path = relative(root, resolve(root, row.name.replaceAll("\\", "/"))).replaceAll("\\", "/");
+    const path = pathOf(row.name);
     if (!selected.has(path)) throw new Error(`Vitest reported an unselected file: ${path}`);
     if (rows.has(path)) throw new Error(`Vitest reported a duplicate file: ${path}`);
     rows.set(path, row);
   }
+  const red = new Map([...rows].flatMap(([path, row]) => row.status === "failed" ? [[path, row.error.split("\n")[0]]] : []));
+  const errors = [...runErrors, ...caseErrors.map(({ name, error }) => `${pathOf(name)}: ${error}`)];
+  if (runErrors.length || caseErrors.some(({ name }) => !red.has(pathOf(name)))) {
+    const redRows = [...red].map(([path, error]) => `\n${path}: ${error}`).join("");
+    throw new Error(`Vitest reported ${errors.length} run error(s):\n${errors.join("\n")}${redRows && `\nRed files:${redRows}`}`);
+  }
+  if (errors.length) process.stderr.write(`Vitest reported ${errors.length} error(s) in red files:\n${errors.join("\n")}\n`);
   return files.map(path => {
     const row = rows.get(path);
     if (!row) throw new Error(`Vitest reported no result for ${path}`);
     return row;
   });
+}
+
+function readSkipList(root: string): SkipList {
+  const list = new Map<string, Map<string, string>>();
+  const entries = skipListSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/platform-skips.json"), "utf8")));
+  for (const { file, title, platform } of entries) {
+    let titles = list.get(file);
+    if (!titles) list.set(file, titles = new Map<typeof title, typeof platform>());
+    if (titles.has(title)) throw new Error(`Duplicate platform skip: ${file}: ${title}`);
+    titles.set(title, platform);
+  }
+  return list;
 }
 
 function firstError(errors: readonly SerializedError[]): string | undefined {
@@ -175,33 +201,62 @@ function erroredFiles(error: SerializedError): string[] {
   const path = error["VITEST_TEST_PATH"];
   if (typeof path === "string") return [path];
   const crash = causeChain(error).map(link => crashedFiles.exec(link.message)?.[1]).find(files => files !== undefined);
-  return crash?.split(", ") ?? [];
+  return crash === undefined ? [] : crash.split(", ");
 }
 
 function unhandledText(error: SerializedError): string {
   return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
 }
 
-function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string[]): void {
+function hookBlocked(task: RunnerTask, current: TestSuite | TestModule): boolean {
+  const hooks = task(current).result?.hooks;
+  if ((["beforeAll", "aroundAll"] as const).some(name => ![undefined, "pass"].includes(hooks?.[name]))) return true;
+  return current.type !== "module" && hookBlocked(task, current.parent);
+}
+
+function caseError(test: TestCase, task: RunnerTask, platform: string | undefined): string | undefined {
+  const { state } = test.result();
+  const idle = state === "skipped" || state === "pending";
+  if (platform !== undefined && platform !== process.platform) {
+    return idle ? undefined : `${state} on ${process.platform}, listed for ${platform}`;
+  }
+  if (idle) return hookBlocked(task, test.parent) ? undefined : state;
+  const outcome = observedState(test, task);
+  return outcome === "passed" || test.module.state() === "failed" ? undefined : outcome;
+}
+
+type Grades = { skipped: string[]; caseErrors: { name: string; error: string }[] };
+
+function checkTests(module: TestModule, tests: TestCase[], context: { task: RunnerTask; skips: SkipList }, grades: Grades): void {
+  const file = relative(process.cwd(), module.moduleId).replaceAll("\\", "/");
+  const listed = context.skips.get(file);
+  const collected = new Set<string>();
   for (const test of tests) {
-    const outcome = observedState(test, task);
-    if (outcome !== "passed") runErrors.push(`${test.module.moduleId}: ${test.fullName}: ${outcome}`);
+    collected.add(test.fullName);
+    const platform = listed?.get(test.fullName);
+    const error = caseError(test, context.task, platform);
+    if (error !== undefined) grades.caseErrors.push({ name: module.moduleId, error: `${test.fullName}: ${error}` });
+    else if (platform !== undefined && platform !== process.platform) grades.skipped.push(`${file}: ${test.fullName}`);
+  }
+  if (listed) for (const [title, platform] of listed) {
+    if (!collected.has(title)) grades.caseErrors.push({ name: module.moduleId, error: `${title}: listed for ${platform}, not collected` });
   }
 }
 
-function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[], task: RunnerTask) {
+function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[], context: { task: RunnerTask; skips: SkipList }) {
   const rows = new Map<string, ReportRow>();
   const unfinished = new Map<string, string>();
   const runErrors: string[] = [];
+  const grades: Grades = { skipped: [], caseErrors: [] };
   for (const { module, tests } of modulesOf({ testModules })) {
     const name = module.moduleId;
     const state = module.state();
+    if (["failed", "passed", "skipped"].includes(state)) checkTests(module, tests, context, grades);
     if (state === "failed") {
       const error = taskError(module);
       if (!error) runErrors.push(`Vitest reported ${name} failed without an error`);
       else rows.set(name, { name, status: "failed", error });
-    } else if (state === "passed" && tests.length) {
-      checkPassedTests(tests, task, runErrors);
+    } else if ((state === "passed" || state === "skipped") && tests.length) {
       rows.set(name, { name, status: "passed", error: null });
     } else unfinished.set(name, state === "passed" ? "no collected tests" : state);
   }
@@ -214,21 +269,22 @@ function runReport(testModules: readonly TestModule[], unhandledErrors: readonly
     }
   }
   for (const [name, state] of unfinished) runErrors.push(`Vitest did not finish ${name}: ${state}`);
-  return { testResults: [...rows.values()], runErrors };
+  return { testResults: [...rows.values()], runErrors, ...grades };
 }
 
 export async function writeVitestReport(args: readonly string[], projects: string[]) {
   const [report, ...files] = args;
   if (!report || files.length === 0) throw new Error("Vitest needs a report path and selected files");
+  const skips = readSkipList(process.cwd());
   const { createVitest, experimental_getRunnerTask } = await import("vitest/node");
   const reporter: Reporter = {
     onTestRunEnd(testModules, unhandledErrors, reason) {
       if (reason === "interrupted") return;
-      writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors, experimental_getRunnerTask)));
+      writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors, { task: experimental_getRunnerTask, skips })));
     },
   };
-  const runner = await createVitest({ run: true, watch: false, project: projects, maxWorkers: 3,
-    passWithNoTests: false, reporters: ["verbose", reporter] });
+  const runner = await createVitest({ run: true, watch: false, allowOnly: false,
+    project: projects, maxWorkers: 3, passWithNoTests: false, reporters: ["verbose", reporter] });
   try {
     await runner.standalone();
     const specs = files.map(file => {
