@@ -1,4 +1,4 @@
-import { RunUnreadableError } from "../../../storage/sqlite/authority-errors.js";
+import { readConfinedRun } from "../../../storage/sqlite/authority-errors.js";
 import { TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
@@ -90,17 +90,15 @@ class QueueRowRead {
   }
 
   readRun(runId: string): RunRecord {
-    try {
+    return readConfinedRun({ runId, keyed: () => this.#deps.reader.read(runId), read: () => {
       const run = this.findRun(runId);
       if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
       return run;
-    } catch (error) {
-      if (!(error instanceof RunUnreadableError)) throw error;
-      const run = error.queueRecord(runId);
+    }, identity: run => {
       this.unreadable.add(run);
       this.rememberRun(run);
       return run;
-    }
+    } });
   }
 
   parentFact(run: RunRecord): QueueParent | null {

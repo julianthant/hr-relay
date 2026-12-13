@@ -908,8 +908,9 @@ terminal run. Full SQLite integrity, foreign keys, schema, profile binding and s
 checks must pass. The run must have no shared item, delegation, write dependency or replay.
 Each damaged checkpoint needs its own recorded timeline event with matching identity and time.
 Only the output hash may disagree. Relay leaves the bytes in place, refuses reads of that run
-with `RUN_UNREADABLE` and keeps other runs available. It repeats the proof on reopen and after
-changes. Backup verification stays strict. A second damaged owner or any unproved dependency
+with `RUN_UNREADABLE` and keeps other runs available. Collection reads, such as dashboard
+model pages and Queue days, list that run as an identity without checkpoints or evidence.
+It repeats the proof on reopen and after changes. Backup verification stays strict. A second damaged owner or any unproved dependency
 holds the person.
 
 An exactly missing `run_search` projection is recreated from the current DDL and

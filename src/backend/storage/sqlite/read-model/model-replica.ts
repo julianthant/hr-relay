@@ -55,7 +55,9 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   }
   const id = runKey(key);
   if (id !== undefined) {
-    if (!entities.archived.has(id)) return entities.runs.get(id) ?? null;
+    const entity = entities.runs.get(id);
+    if (entity?.unreadable === true) return { refused: "RUN_UNREADABLE" };
+    if (!entities.archived.has(id)) return entity ?? null;
     return currentHistoryView(replica, () => {
       const run = replica.history.authority.runs.get(id);
       if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");

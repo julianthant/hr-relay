@@ -48,6 +48,26 @@ export class RunUnreadableError extends Error {
   }
 }
 
+function refusedIdentity(refusal: RunUnreadableError, runId: string, keyed: () => unknown): RunRecord {
+  try { return refusal.queueRecord(runId); }
+  catch (error) { if (error !== refusal) throw error; }
+  try { keyed(); }
+  catch (error) {
+    if (error instanceof RunUnreadableError) return error.queueRecord(runId);
+    throw error;
+  }
+  throw refusal;
+}
+
+export function readConfinedRun<Result>(input: Readonly<{ runId: string; read: () => Result; keyed: () => unknown;
+  identity: (run: RunRecord) => Result }>): Result {
+  try { return input.read(); }
+  catch (error) {
+    if (!(error instanceof RunUnreadableError)) throw error;
+    return input.identity(refusedIdentity(error, input.runId, input.keyed));
+  }
+}
+
 export class AuthoritySnapshotChangedError extends Error {
   readonly code = "STORAGE_SNAPSHOT_CHANGED";
   constructor() {
