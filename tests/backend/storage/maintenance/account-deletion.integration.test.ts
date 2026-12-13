@@ -25,6 +25,14 @@ import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/b
 import { finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import * as notificationHealthOwner from "../../../../src/backend/app/composition/dashboard/notification-health.js";
+import { readNotificationHealth } from "../../../../src/backend/app/composition/dashboard/notification-health.js";
+import { StartupObservationSchema, startupObservations } from "../../../../src/backend/app/composition/dashboard/startup-observation.js";
+
+vi.mock("../../../../src/backend/app/composition/dashboard/notification-health.js", async importOriginal => {
+  const actual = await importOriginal<typeof notificationHealthOwner>();
+  return { ...actual, readNotificationHealth: vi.fn(actual.readNotificationHealth) };
+});
 
 async function fixture() {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "account-deletion-")));
@@ -121,6 +129,26 @@ async function routeFixture() {
   return { f, base };
 }
 
+function notificationFirstPasses() {
+  const waiters: ((outcome: string) => void)[] = [];
+  const observe = (message: unknown) => {
+    const { phase, outcome } = StartupObservationSchema.parse(message);
+    if (phase === "notification-observer") for (const resolve of waiters.splice(0)) resolve(outcome);
+  };
+  startupObservations.subscribe(observe);
+  onTestFinished(() => { startupObservations.unsubscribe(observe); });
+  return () => new Promise<string>(resolve => { waiters.push(resolve); });
+}
+
+function holdStorageHealthReads() {
+  const read = vi.mocked(readNotificationHealth), passThrough = read.getMockImplementation();
+  assert.ok(passThrough);
+  onTestFinished(() => { read.mockImplementation(passThrough); });
+  const hold = Promise.withResolvers<void>();
+  read.mockImplementation(async input => { await hold.promise; return passThrough(input); });
+  return () => { hold.resolve(); };
+}
+
 it("serves confirmed account deletion through the guarded dashboard route and signals an empty machine", async () => {
   const { f, base } = await routeFixture();
   const post = (path: string, body: unknown, credential?: string, origin = base) => fetch(`${base}/api/v1/profile/${path}`, {
@@ -155,10 +183,13 @@ it("serves confirmed account deletion through the guarded dashboard route and si
 for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses stale shared-credential deletion after ${replacement} without touching either account`, async () => {
   const { f, base } = await routeFixture();
   const { tabA, tabB } = sharedProfileCookieTabs(base);
+  const nextFirstPass = notificationFirstPasses(), oldPass = nextFirstPass();
   const old = PublicProfileStateSchema.parse(await (await tabA.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).json());
   assert.ok(old.state === "active");
+  assert.equal(await oldPass, "completed");
   const confirmation = { confirmed: true, expectedProfileId: old.profileId, expectedEpoch: old.epoch };
   assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.post("logout", {})).json()), { state: "signed-out", signUpRequired: false });
+  const releaseHealth = holdStorageHealthReads(), nextPass = nextFirstPass();
   const next = PublicProfileStateSchema.parse(await (await tabB.post("sign-in", {
     email: replacement === "other-profile" ? "other@ucsd.edu" : "fixture@ucsd.edu", password: "disposable-fixture-password",
   })).json());
@@ -173,6 +204,8 @@ for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses s
     keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
   const before = snapshot(); assert.equal(existsSync(f.retained), true); assert.equal(existsSync(f.otherRetained), true);
   const control = join(f.workspace, ".tracker", "control"), controlBefore = fixedLayoutEntries(control);
+  releaseHealth();
+  assert.equal(await nextPass, "completed");
 
   const response = await tabA.post("delete-account", confirmation);
 
