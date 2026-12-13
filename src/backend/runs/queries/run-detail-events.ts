@@ -49,7 +49,7 @@ export function readDetailTimeline({ deps, authority, row, descriptorView, evide
   if (!olderDescriptor) return { timeline, descriptorDrift, nativeRecords };
   const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
     timeline: deps.timeline, authority: evidence,
-  }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
+  }, { row, records: skipTimeline ? undefined : nativeRecords, allowHistoricalNodes: descriptorDrift });
   if (descriptorView?.timeline !== undefined && historicalNodes.size > 0) {
     const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
     timeline = projectRunTimeline(descriptorView.timeline, [...historicalNodes].map(id => ({

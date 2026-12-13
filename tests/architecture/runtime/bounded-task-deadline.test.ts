@@ -13,6 +13,17 @@ function executionSource(): string {
     "run-execution-outcome.ts",
     "run-execution-plan.ts",
     "run-execution-task.ts",
+    "run-claim-control.ts",
+    "run-execution-state.ts",
+    "run-interruption.ts",
+    "run-plan-context.ts",
+    "run-plan-task.ts",
+    "run-walk-child.ts",
+    "run-walk-replay.ts",
+    "run-walk-state.ts",
+    "run-walk-transaction.ts",
+    "task-attempts.ts",
+    "task-evidence.ts",
     "run-execution-walk.ts",
     "run-execution-write.ts",
   ].map(file => readFileSync(join(REPO_ROOT, "src/backend/runtime/execution", file), "utf8")).join("\n");
@@ -90,8 +101,6 @@ describe("bounded task deadline", () => {
       /z\.number\(\)\.int\(\)\.positive\(\)\.parse\(deps\.taskDeadlineMs\)/.test(source),
       "the executor must validate the bound before any node runs",
     );
-    // Both invocation arms (pure/service and browser-leased) go through the
-    // abort race against the deadline-armed controller signal.
     assert.deepEqual(deadlineInvocationIssues(source), []);
     assert.ok(
       /deps\.scheduler\.schedule\(\s*clock\.monotonicMs\(\) \+ deps\.taskDeadlineMs/.test(source),

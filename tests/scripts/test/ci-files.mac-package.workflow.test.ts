@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
+import { expression, job } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
-const gate = workflow.split("\n  development:\n")[1];
+const gate = job(workflow, "development").split("      - name: Require every fast proof\n")[1];
 assert.ok(gate, "Missing Development gate");
 const mac = workflow.match(/^ {2}mac-package:\n([\s\S]+?)^ {2}mac-update-pair:\n/mu)?.[1];
 assert.ok(mac, "Missing macOS package job");
@@ -26,6 +28,49 @@ it("selects the macOS package proof only for packaging paths on task pushes", ()
     expect(job).toContain("needs: package-paths");
     expect(job).toContain("if: needs.package-paths.outputs.changed == 'true'");
   }
+});
+
+it("runs Windows proofs only for Windows inputs on task pushes", () => {
+  const paths = job(workflow, "package-paths");
+  expect(paths).toContain("windows: ${{ steps.filter.outputs.windows }}");
+  const filter = paths.match(/^ {12}windows:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
+  assert.ok(filter);
+  const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
+  const windows = job(workflow, "windows");
+  expect(windows).toContain("needs: package-paths");
+  expect(windows).toContain("runs-on: windows-latest");
+  expect(windows).not.toContain("${{ runner.temp }}");
+  expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);
+  expect(windows).toContain('export TEMP="$temp" TMP="$temp" TMPDIR="$temp"');
+  expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
+  const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
+  assert.ok(condition);
+  const starts = (file: string) => expression(condition, {
+    "package-paths": { outputs: { windows: String(patterns.some(pattern => matchesGlob(file, pattern))) } },
+  }, {});
+  for (const file of ["relay.cmd", "scripts/dev/relay.ts", "src/backend/storage/windows-private-path.ts",
+    "src/backend/transports/http/native-path-picker.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts",
+    "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts", "scripts/test/ci-files.ts",
+    ".github/workflows/development.yml"]) expect(starts(file), file).toBe(true);
+  for (const file of ["README.md", "src/dashboard/app/main.tsx", "scripts/build/mac-package.ts",
+    "tests/backend/storage/private-path.macos-native.integration.test.ts"]) expect(starts(file), file).toBe(false);
+});
+
+it.each([
+  ["true", "success", 0], ["false", "skipped", 0], ["true", "skipped", 1], ["true", "failure", 1],
+  ["true", "cancelled", 1], ["true", "", 1], ["false", "success", 1], ["", "skipped", 1],
+] as const)("checks Windows filter %s and proof %s", (changed, result, status) => {
+  const step = job(workflow, "development").split("      - name: Require the Windows proof\n")[1];
+  assert.ok(step);
+  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}");
+  expect(step).toContain("WINDOWS_RESULT: ${{ needs.windows.result }}");
+  const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script);
+  const execution = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    env: { ...process.env, WINDOWS_CHANGED: changed, WINDOWS_RESULT: result }, encoding: "utf8",
+  });
+  expect(execution.error).toBeUndefined();
+  expect(execution.status, execution.stderr).toBe(status);
 });
 
 it("uploads one arm64 update pair built on a native macOS runner", () => {

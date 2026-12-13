@@ -559,7 +559,7 @@ describe("task screenshot persistence before checkpoint", () => {
           ...["reason", "captureFailure"].map(key => ({ key, value: failure === "unavailable" ? "secret-controls-present" : failure === "persist" ? "TypeError" : "Error" }))]);
         assert.doesNotMatch(JSON.stringify(warnings), /private/);
         const section = buildRunLogsSection({ timeline, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
-          claimed.run.envelope.runId, undefined, settledRun);
+          claimed.run.envelope.runId, undefined, { authority: settledRun });
         assert.ok(section.section === "logs");
         const warningRows = section.payload.rows?.filter(row => row.kind === "note" && row.note.level === "warning");
         assert.equal(warningRows?.length, 1);
@@ -600,7 +600,7 @@ it("persists a task screenshot into Logs without operation proof", async () => {
     assert.ok(stored[0].payload.kind === "note");
     assert.equal(stored[0].payload.note.action?.operation, undefined);
     const section = buildRunLogsSection({ timeline, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
-      claimed.run.envelope.runId, undefined, claimed.run);
+      claimed.run.envelope.runId, undefined, { authority: claimed.run });
     assert.ok(section.section === "logs");
     const row = section.payload.rows?.[0];
     assert.ok(row?.kind === "note");
@@ -677,7 +677,7 @@ describe("refused sign-in bundle", () => {
     const capture = createRunDiagnosticCapture({ service });
     const taskId = TaskIdSchema.parse("ucpath/search-person-org");
     for (const row of SIGN_IN_REFUSAL_PROBES) {
-      const login = new BrowserLoginError("ucpath", "verify-landing", row.detail, row.observedUrl, undefined, undefined, "application-route");
+      const login = new BrowserLoginError("ucpath", "verify-landing", row.detail, { observedUrl: row.observedUrl, check: "application-route" });
       const failure = buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
         failureId: "10000000-0000-4000-8000-000000000007", nodeId: NodeIdSchema.parse("searching"), taskId,
         error: new TaskError(taskId, login.code, login.message, { cause: login }), occurredAt: "2026-08-29T08:00:00.000Z" });
