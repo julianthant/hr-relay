@@ -20,6 +20,7 @@ import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subj
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
+import { readConfinedRun } from "../../storage/sqlite/authority-errors.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -580,10 +581,9 @@ export function createAuthorityCrossDateSearchService(input: {
     authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: exportPageSize === undefined ? database.getMeta().authorityGeneration
         : exportGeneration ??= database.getMeta().authorityGeneration,
-      searchRuns: searchInput => database.authority.runs.search(searchInput),
-      getRun: id => database.authority.runs.get(id),
-      displayTitle: run => {
-        const { runId, workflow, itemId, shape } = run.envelope;
+      searchRuns: searchInput => database.authority.runs.search(searchInput), getRun: id => database.authority.runs.get(id),
+      displayTitle: run => readConfinedRun({ runId: run.envelope.runId, keyed: () => database.authority.runs.get(run.envelope.runId),
+        identity: ({ envelope }) => queuedTitle(envelope.runId) ?? envelope.runId, read: () => { const { runId, workflow, itemId, shape } = run.envelope;
         const descriptor = descriptors.resolve(workflow);
         return run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
           const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
@@ -593,7 +593,7 @@ export function createAuthorityCrossDateSearchService(input: {
               { latestCheckpoint: (workflowId, item, node, owner) => database.authority.runCheckpoints.latest(workflowId, item, node, owner) })
             ?? queuedTitle(runId) ?? runId;
         })();
-      },
+      } }),
     })) },
   }, exportPageSize);
 }

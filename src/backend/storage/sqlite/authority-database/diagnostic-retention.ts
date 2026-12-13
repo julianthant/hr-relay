@@ -8,6 +8,7 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import { inspectArtifactDeletionFile, pendingDiagnosticArtifacts, removeArtifactDeletionFile } from "../../artifacts/content-addressed-artifact-writer.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
+import { readConfinedRun } from "../authority-errors.js";
 
 type DiagnosticRetentionConnection = Readonly<{
   admission: RuntimeAdmission;
@@ -21,9 +22,11 @@ type DiagnosticRetentionConnection = Readonly<{
 }>;
 
 function evidenceSettled(connection: Pick<DiagnosticRetentionConnection, "readRun" | "listWriteIntents">, runId: string): boolean {
-  const run = connection.readRun(runId);
-  if (run === undefined) throw new Error("diagnostic-retention-run-missing");
-  return run.lifecycle.state === "terminal" && !connection.listWriteIntents(runId).some(intent => intent.status !== "committed");
+  return readConfinedRun({ runId, keyed: () => connection.readRun(runId), identity: () => false, read: () => {
+    const run = connection.readRun(runId);
+    if (run === undefined) throw new Error("diagnostic-retention-run-missing");
+    return run.lifecycle.state === "terminal" && !connection.listWriteIntents(runId).some(intent => intent.status !== "committed");
+  } });
 }
 
 function readOwned(connection: Pick<DiagnosticRetentionConnection, "readBundle">, bundleId: string): DiagnosticBundle {
