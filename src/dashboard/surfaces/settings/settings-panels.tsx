@@ -2,7 +2,8 @@ import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel, dsFocus, dsIcon, dsText } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
 import { SheetsV2 } from "../spreadsheets/design/sheets-v2.js";

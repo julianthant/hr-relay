@@ -4,11 +4,8 @@ import {
   Badge,
   ToastProvider,
   TooltipProvider,
-  dsFocus,
-  dsFg,
-  dsMotion,
-  dsText,
 } from "../ds/ui.js";
+import { dsFocus, dsFg, dsMotion, dsText } from "../ds/theme/tokens.js";
 import { StatusSection } from "./sections/status.js";
 import { ActionsSection } from "./sections/actions.js";
 import { DisplaySection } from "./sections/display.js";

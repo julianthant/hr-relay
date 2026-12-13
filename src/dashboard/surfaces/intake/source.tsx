@@ -5,16 +5,14 @@ import {
   Badge,
   Banner,
   Button,
-  dsIcon,
-  dsMotion,
-  dsText,
   Field,
   LockedValue,
   MetaLine,
   SectionLabel,
   Select,
-  useDsEnterTransition,
 } from "../../ds/ui.js";
+import { dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
+import { useDsEnterTransition } from "../../ds/primitives/enter-transition-model.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, pluralize, shortHash } from "../shared/status/format.js";

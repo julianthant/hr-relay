@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags, writeLibrary, writeTags } from './sheets-v2-writes.js';
-import { useToasts } from '../../../ds/ui.js';
+import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { LibraryChangeResult, useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';

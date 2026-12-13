@@ -1,7 +1,7 @@
 import type { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 import { ArrowUpRight, ChevronsUp, ClipboardList, PauseCircle, Pause, Play, Pencil, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { IconActionButton } from "./icon-action-button.js";
-import { dsIcon } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire, ActionIconKey, ActionIntent } from "../../../../models/dashboard/actions.js";
 import type { ActionTarget, DashboardActionHandler } from "./actions.js";
 import { isToggle } from "./action-toggle-model.js";

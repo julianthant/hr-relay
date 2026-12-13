@@ -3,7 +3,8 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
-import { BareButton, dsBorder, dsFocus, dsIcon, dsMotion, dsRadius, dsSurface, dsText } from "../../ds/ui.js";
+import { BareButton } from "../../ds/ui.js";
+import { dsBorder, dsFocus, dsIcon, dsMotion, dsRadius, dsSurface, dsText } from "../../ds/theme/tokens.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { FooterActions, OutcomeActionButton, type DashboardActionHandler } from "../shared/actions/actions.js";
@@ -22,7 +23,6 @@ import {
 } from "./queue-model.js";
 import { rowPresentation, splitRowTitle, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
-
 
 function QueueProgress({ steps }: { steps: RowView["steps"] }) {
   return (
