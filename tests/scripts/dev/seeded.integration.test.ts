@@ -30,13 +30,18 @@ function seeded(cwd: string, temporary: string, ...args: string[]) {
   });
   return {
     closed,
-    stop: () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGINT"); return closed; },
+    stop: () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGINT");
+      return closed;
+    },
     async ready() {
-      return await vi.waitUntil(() => {
+      const url = await vi.waitUntil(() => {
         assert.equal(child.exitCode, null, stdout + stderr);
         assert.equal(child.signalCode, null, stdout + stderr);
         return /http:\/\/127\.0\.0\.1:\d+\//u.exec(stripVTControlCharacters(stdout))?.[0];
       }, { timeout: 170_000 });
+      assert.ok(url, stdout + stderr);
+      return url;
     },
   };
 }

@@ -129,7 +129,10 @@ function recordFlow(node: ts.Identifier, scope: Scope, effects: () => Effects): 
 
 function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFacts): void {
   const [source] = relativeModule(path, node.moduleSpecifier);
-  if (source !== undefined) { facts.reexports.push(source); effectsFor(facts.blocks, AT_LOAD).loads.push(source); }
+  if (source !== undefined) {
+    facts.reexports.push(source);
+    effectsFor(facts.blocks, AT_LOAD).loads.push(source);
+  }
   const clause = node.exportClause;
   if ((node.moduleSpecifier !== undefined && source === undefined) || clause === undefined || !ts.isNamedExports(clause)) return;
   for (const element of clause.elements) {
@@ -199,7 +202,10 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
   const name = member ? call.slice(MEMBER.length) : call;
   const imported = member ? undefined : facts.imports.get(name);
   const constructed = [name, ...(imported === undefined ? [] : exportNames(walk.modules, imported))].find(candidate => CONSTRUCTORS.has(candidate));
-  if (constructed !== undefined) { walk.violations.add(`${path}: ${constructed}`); return; }
+  if (constructed !== undefined) {
+    walk.violations.add(`${path}: ${constructed}`);
+    return;
+  }
   if (member) {
     walk.members.add(name);
     walk.members.add(`${name}#${path}`);
@@ -226,7 +232,8 @@ export function seededStartupViolations(read: ReadSource): string[] {
   const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), members: new Set(), violations: new Set() };
   const load = (path: string): void => {
     if (walk.modules.has(path)) return;
-    walk.modules.set(path, moduleFacts(path, read(path))); walk.reached.add(`${path}#${AT_LOAD}`);
+    walk.modules.set(path, moduleFacts(path, read(path)));
+    walk.reached.add(`${path}#${AT_LOAD}`);
   };
   load(SEEDED_ROOT);
   let previousCount = 0;

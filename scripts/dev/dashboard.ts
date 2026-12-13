@@ -123,7 +123,10 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
       }
     }
     try { releaseSeeded(); }
-    catch { writeError("[dashboard] could not clean up the seeded launch directories.\n"); result = 1; }
+    catch {
+      writeError("[dashboard] could not clean up the seeded launch directories.\n");
+      result = 1;
+    }
     finish(result);
   }
 

@@ -54,7 +54,10 @@ function startSeeded(storeDirectory: string, [backendPort, lockPort, frontendPor
   const done = runDevDashboard({ seeded: { storeDirectory, backendPort, lockPort, frontendPort },
     ...(webArgs === undefined ? {} : { webArgs }), signals, writeError: error => { errors.push(error); } });
   return { backend: `http://127.0.0.1:${backendPort}`, origin: `http://127.0.0.1:${frontendPort}`, lockPort,
-    stop: () => { signals.emit("SIGTERM"); return done; },
+    stop: () => {
+      signals.emit("SIGTERM");
+      return done;
+    },
     async ready() {
       return await Promise.race([
         done.then(code => { throw new SeededExitedEarlyError(`seeded exited ${code}: ${errors.join("")}`); }),

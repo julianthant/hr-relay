@@ -138,8 +138,14 @@ async function startSeeded(directory: string, cleanups: Cleanup[], options: Seed
   };
   let last: unknown;
   while (Date.now() < deadline) {
-    try { await read("/api/v1/profile/state"); return { base, read, stop }; }
-    catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
+    try {
+      await read("/api/v1/profile/state");
+      return { base, read, stop };
+    }
+    catch (error) {
+      last = error;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
   }
   throw thrown(last);
 }
@@ -184,7 +190,10 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   let stream = "";
   try { stream = await readEventStream(reader); }
   catch (error) { if (!controller.signal.aborted) throw thrown(error); }
-  finally { clearTimeout(timer); await reader.cancel().catch(() => undefined); }
+  finally {
+    clearTimeout(timer);
+    await reader.cancel().catch(() => undefined);
+  }
   return stream;
 }
 
@@ -198,7 +207,10 @@ const exitFailureEntry = `
 function failingRelease(error: Error): typeof reserveSeededFolders {
   return (seeded, nonce) => {
     const release = reserveSeededFolders(seeded, nonce);
-    return () => { release(); throw error; };
+    return () => {
+      release();
+      throw error;
+    };
   };
 }
 
@@ -232,7 +244,10 @@ it("keeps the read assertion, failed exit and seed removal failure in order", as
   await assert.rejects(withSeeded(async start => {
     const seeded = await start();
     assert.equal(await seeded.read("/api/v1/profile/state"), null, "injected read failure");
-  }, { entry: exitFailureEntry, remove(directory) { removeSeed(directory); throw removal; } }), (error: unknown) => {
+  }, { entry: exitFailureEntry, remove(directory) {
+    removeSeed(directory);
+    throw removal;
+  } }), (error: unknown) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 3);
     const primary: unknown = error.errors[0];

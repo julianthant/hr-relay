@@ -78,7 +78,10 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   });
   cleanups.push(() => hub.close());
   const identity = createSoloRequestIdentityCheckpoint({ id: "local-operator", label: actorLabel() });
-  app.use("*", (c, next) => { c.set("requestActorId", identity.identify(c.req.raw)); return next(); });
+  app.use("*", (c, next) => {
+    c.set("requestActorId", identity.identify(c.req.raw));
+    return next();
+  });
   registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
   registerRunDetailRoutes(app, { runDetail });
   mountSeededSectionReads(app, store, { clock, setHash, runDetail });
