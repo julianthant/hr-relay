@@ -220,7 +220,9 @@ it("burns a real inherited process allocation when that process exits before rel
       return await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
     }
     const [first, peer] = await concurrentReservations();
-    assert.equal(peer.stderr, ""); assert.equal(peer.status, 0); assert.equal(peer.signal, null);
+    assert.equal(peer.stderr, "");
+    assert.equal(peer.status, 0);
+    assert.equal(peer.signal, null);
     assert.equal(first.stderr, "");
     const concurrent = JSON.parse(peer.stdout) as { pid: number; count: number };
     const crashed = await run("dead process reservation", "crash"), next = await run("fresh process after death", "close");
