@@ -58,7 +58,6 @@ export interface CrossDateSearchQueryDeps {
   readonly descriptors: {
     resolve(workflowId: string): CrossDateSearchDescriptorView | undefined;
   };
-  /** Every workflow `descriptors` resolves; a stored row of any other workflow is never matched by its workflow ID or subject. */
   readonly registeredWorkflows?: readonly string[];
   readonly authority: {
     readSnapshot<Result>(read: (snapshot: CrossDateSearchAuthoritySnapshot) => Result): Result;
@@ -104,7 +103,6 @@ const CrossDateSearchCursorPayloadSchema = z.strictObject({
     enqueuedAt: IsoInstantSchema,
     runId: RunIdSchema,
   }),
-  // The pages already served, chained, as read at `generation`.
   served: z.strictObject({
     generation: NonNegativeIntSchema,
     pages: z.number().int().positive(),
@@ -207,7 +205,6 @@ function snapshotTokenRefusal(message: string): never {
   return searchSelectionRefusal("snapshotToken", message);
 }
 
-/** The host carries messages for lane errors. Preserve the HTTP validation contract for selection refusals. */
 export function withSearchSelectionRefusals<Result>(read: () => Result): Result {
   try { return read(); }
   catch (error) {
@@ -407,7 +404,6 @@ function resultOf(
       ? { state: "present", value: canonicalUtcInstant(record.lifecycle.endedAt) }
       : { state: "absent", reason: `run ${record.envelope.runId} is ${record.lifecycle.state}, not terminal` },
     match: matchOf(matchRank),
-    // The retained index derives a retired run's subject from its stored checkpoints.
     metadata: workflow.state === "registered" ? metadata : { ...metadata, subject: { state: "unavailable", reason: "withheld" } },
   }, record, getRun);
 }
@@ -468,8 +464,6 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
             },
           };
         };
-        // Every authority write advances the generation, so a cursor continues a later generation
-        // only when the pages it already served read back unchanged there.
         let readAhead: { rows: ReturnType<typeof readRows>; offset: number } | undefined;
         if (cursor !== undefined && cursor.served.generation !== authorityGeneration) {
           let digest: z.infer<typeof FingerprintSchema> | null = null;
@@ -572,7 +566,6 @@ export function createAuthorityCrossDateSearchService(input: {
   descriptors: { resolve(id: string): AnyWorkflowDescriptor | undefined };
   registeredWorkflows?: readonly string[];
   queuedTitle: (runId: string) => string | undefined;
-  /** Only for an export whose lane proves all its source tables unchanged between pages. */
   exportPageSize?: number;
 }): CrossDateSearchQueryService {
   const { database, sourceIdentity, clock, cursorSigningKey, descriptors, registeredWorkflows, queuedTitle, exportPageSize } = input;

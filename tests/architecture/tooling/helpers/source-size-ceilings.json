@@ -21,7 +21,7 @@
     "src/backend/runs/queries/diagnostic-bundle.ts": 417,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1011,
     "src/backend/runs/queries/run-logs.ts": 549,
-    "src/backend/runs/queries/search.ts": 599,
+    "src/backend/runs/queries/search.ts": 592,
     "src/backend/runtime/browser/browser-session-factory.ts": 859,
     "src/backend/runtime/browser/full-page-capture.ts": 547,
     "src/backend/runtime/browser/onboarding-duo-provider.ts": 1074,
