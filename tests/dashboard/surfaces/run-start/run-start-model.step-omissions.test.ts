@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { foldStepOmissionFacts } from "../../../../src/dashboard/surfaces/run-start/run-start-omission-fold.js";
 import {
-  foldStepOmissionFacts, forcedStepOmissions, handOffStepOmissions, initialStepOmissionDraft, omittedStepViews, toggleStepSelection,
-  type StepOmissionStepView,
-} from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+  forcedStepOmissions, handOffStepOmissions, initialStepOmissionDraft, omittedStepViews, toggleStepSelection, type StepOmissionStepView,
+} from "../../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { StepOmissionFormSchema, type StepOmissionForm } from "../../../../src/models/workflow/step-omission.js";
 
 const EVERY_KIND: StepOmissionForm = StepOmissionFormSchema.parse({
