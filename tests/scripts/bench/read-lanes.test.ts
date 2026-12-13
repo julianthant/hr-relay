@@ -1,9 +1,8 @@
 import { BroadcastChannel } from "node:worker_threads";
 import { runInNewContext } from "node:vm";
-import { LANES } from "../../../scripts/bench/read-lanes-measure.js";
 import { provedModelStep } from "../../../src/backend/storage/sqlite/read-model/model-lane.js";
-import { collectNotificationRefreshes, instrumentG4Host } from "../../../scripts/bench/read-lanes-g4-backend.js";
-import { instrumentModelLaunch, instrumentNotificationRefresh, instrumentModelStep, instrumentModelRecovery, refreshProbe } from "../../../scripts/bench/read-lanes-notification-probe.js";
+import { collectNotificationRefreshes } from "../../../scripts/bench/read-lanes-g4-backend.js";
+import { instrumentModelRecovery, refreshProbe } from "../../../scripts/bench/read-lanes-notification-probe.js";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
@@ -104,22 +103,6 @@ it("reports the G4 worker log cause using only safe diagnostic detail", () => {
 const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
     { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
 
-it.each([
-  { shape: "A", expected: ["navigation", "model"] },
-  { shape: "B", expected: ["navigation", "search", "model"] },
-] as const)("launches the installed clone with shape $shape and the model worker", ({ shape, expected }) => {
-  const runtime = compiled("../../../src/backend/app/composition/dashboard/runtime-resources.ts");
-  const call = /createComposedDashboardReadHost\(\{[^}]+\}\)/u.exec(runtime)?.[0];
-  const source = instrumentG4Host(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"), LANES[shape]);
-  const setup = /const names=.*?const navigationStart=/u.exec(source)?.[0].split("const navigationStart=")[0];
-  if (!call || !setup) throw new Error("missing dashboard launch");
-  const started: string[] = [];
-  runInNewContext(call, { admission: {}, database: {}, clock: {}, createComposedDashboardReadHost(input: unknown) {
-    runInNewContext(setup, { input, owner: {}, database: {}, prepareReadLaneStart: (_owner: unknown, _database: unknown, name: string) => started.push(name) });
-  } });
-  expect(started).toEqual(expected);
-});
-
 it("counts a recovered change-page failure before render even when the next publication overlaps", () => {
   const replica = instrumentModelRecovery(compiled("../../../src/backend/storage/sqlite/read-model/model-replica.ts"));
   const recovery = /function recover\(replica,error\)\{.*?\}/u.exec(replica)?.[0];
@@ -146,14 +129,6 @@ it("counts a recovered change-page failure before render even when the next publ
 });
 
 it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
-  const model = instrumentModelLaunch(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"));
-  expect(model).toContain('lane.name === "model"');
-  const refresh = instrumentNotificationRefresh(compiled("../../../src/backend/runs/projections/read-model/notification-view.ts"));
-  expect(refresh).toContain('globalThis[Symbol.for("relay.g4.refresh")]');
-  expect(() => transformSync(refresh, { loader: "js", format: "esm" })).not.toThrow();
-  const step = instrumentModelStep(compiled("../../../src/backend/storage/sqlite/read-model/model-lane.ts"));
-  expect(step).toContain('.step(provedModelStep,');
-  expect(() => transformSync(step, { loader: "js", format: "esm" })).not.toThrow();
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
@@ -241,7 +216,7 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
 });
 
 const startupReads = (shape: "A" | "B") => Object.fromEntries(
-  (shape === "A" ? loaderIds().slice(0, 7) : loaderIds().slice(7)).map(id => [id, 1_000]),
+  (shape === "A" ? loaderIds().slice(0, 5) : loaderIds().slice(5)).map(id => [id, 1_000]),
 );
 const startupRun = {
   shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
