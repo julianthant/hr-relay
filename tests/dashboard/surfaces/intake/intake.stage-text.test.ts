@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { intakeReadinessBlockers } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { intakeReadinessBlockers } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import { IntakeWorkspace } from "../../../../src/dashboard/surfaces/intake/intake.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import {
