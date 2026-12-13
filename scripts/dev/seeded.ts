@@ -14,26 +14,14 @@ import { dashboardConfig } from "./vite.dashboard.config.ts";
 await build({ ...dashboardConfig(process.argv[1], process.argv[2]), configFile: false, envDir: false, logLevel: "warn", clearScreen: false });
 `;
 
-const SERVE = `
-import { EventEmitter } from "node:events";
-import { fileURLToPath } from "node:url";
-import { join } from "node:path";
-import { runDevDashboard } from "./scripts/dev/dashboard.ts";
-const [bundle, binding, profile] = process.argv.slice(1);
-const signals = new EventEmitter();
-const done = runDevDashboard({
-  seeded: JSON.parse(binding), profile, signals,
-  webArgs: [join(process.cwd(), "node_modules/vite/bin/vite.js"), "preview",
-    "--config", "vite.dashboard.config.ts", "--outDir", bundle],
-});
-const stop = () => signals.emit("SIGTERM");
-process.on("message", stop);
-process.once("disconnect", stop);
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-process.exitCode = await done;
-if (process.connected) process.disconnect();
-`;
+const SEEDED_SERVE_ENTRY = "scripts/dev/seeded-serve.ts";
+
+class SeededRefUnsupportedError extends Error {
+  constructor(ref: string, commit: string) {
+    super(`Seeded ref ${JSON.stringify(ref)} (${commit.slice(0, 10)}) has no ${SEEDED_SERVE_ENTRY}, so it cannot serve seeded data. Choose a ref that includes seeded support.`);
+    this.name = "SeededRefUnsupportedError";
+  }
+}
 
 class SeededRefNotFoundError extends Error {
   constructor(ref: string, refs: string) {
@@ -59,6 +47,13 @@ function resolveRef(cwd: string, ref: string): string {
   if (result.status === 0) return result.stdout.trim();
   if (result.status !== 1) throw new Error(`seeded-git-rev-parse: ${result.stderr.trim() || result.signal || result.status}`);
   throw new SeededRefNotFoundError(ref, gitOutput(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"]));
+}
+
+function requireSeededServeEntry(cwd: string, ref: string, commit: string): string {
+  const result = git(cwd, ["cat-file", "-e", `${commit}:${SEEDED_SERVE_ENTRY}`]);
+  if (result.status === 0) return commit;
+  if (result.status !== 128) throw new Error(`seeded-git-cat-file: ${result.stderr.trim() || result.signal || result.status}`);
+  throw new SeededRefUnsupportedError(ref, commit);
 }
 
 async function allocate(storeDirectory: string): Promise<SeededLaunch> {
@@ -128,7 +123,7 @@ async function buildAndServe(step: Step, temporary: string, { scenario, ref, pro
   await runNode(["--input-type=module", "--eval", BUILD, "--", bundle, ref ?? branch], step);
   if (step.signal.aborted) return;
   const binding = await allocate(store);
-  await runNode(["--input-type=module", "--eval", SERVE, "--", bundle, JSON.stringify(binding), profile], { ...step, ipc: true });
+  await runNode([SEEDED_SERVE_ENTRY, bundle, JSON.stringify(binding), profile], { ...step, ipc: true });
 }
 
 export type SeededRequest = Readonly<{
@@ -140,7 +135,7 @@ export type SeededRequest = Readonly<{
 
 export async function runSeededDashboard(values: SeededRequest): Promise<void> {
   const source = gitOutput(fileURLToPath(new URL("../..", import.meta.url)), ["rev-parse", "--show-toplevel"]);
-  const commit = values.ref === undefined ? undefined : resolveRef(source, values.ref);
+  const commit = values.ref === undefined ? undefined : requireSeededServeEntry(source, values.ref, resolveRef(source, values.ref));
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: undefined,
     [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined, LOCALAPPDATA: windowsLocalApplicationData() };
   const controller = new AbortController();
