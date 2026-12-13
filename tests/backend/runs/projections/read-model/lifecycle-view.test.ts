@@ -22,3 +22,43 @@ it("fails with the catalogued model error if the deadline expires during rebuild
   deadline.abort();
   await expect(reading).rejects.toMatchObject({ name: "DashboardReadModelError", code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
 });
+
+function largeLifecycleHost() {
+  const host = createReadModel(() => {});
+  const run = { runId: "a1000000-0000-4000-8000-000000000002", expectedVersion: 1, workflow: "person-lookup",
+    parkedWrite: false, resumeUnavailable: false, pauseRefused: false };
+  const publish = (runs: unknown[]) => host.publish({ state: "live", seq: 8, acknowledged: 0, removed: [],
+    views: [{ key: "lifecycle", pinned: false, body: JSON.stringify({ runtimeGeneration: 1, admission: "open",
+      pause: "running", busy: runs.length > 0, quitHeld: false, quitReady: true, runs }) }] });
+  const runs = Array.from({ length: 4096 }, (_, index) => ({ ...run, expectedVersion: index + 1 }));
+  publish(runs);
+  return { host, publish, runs };
+}
+
+it("discards partially validated runs when a rebuild replaces the same sequence between batches", async () => {
+  const { host, publish } = largeLifecycleHost();
+  const reading = readLifecycleView(host.readModel, 8, AbortSignal.timeout(5_000));
+  setImmediate(() => {
+    host.publish({ state: "rebuilding" });
+    publish([]);
+  });
+  await expect(reading).resolves.toMatchObject({ seq: 8, facts: { busy: false, runs: [] } });
+});
+
+it("preserves the model refusal and cause when a deadline interrupts validation", async () => {
+  const { host } = largeLifecycleHost();
+  const deadline = new AbortController();
+  const reading = readLifecycleView(host.readModel, 8, deadline.signal);
+  const reason = new Error("deadline");
+  setImmediate(() => deadline.abort(reason));
+  await expect(reading).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE", cause: reason });
+});
+
+it("validates the final partial batch and preserves run order", async () => {
+  const { host, publish, runs } = largeLifecycleHost();
+  const signal = AbortSignal.timeout(5_000);
+  publish(runs.slice(1));
+  expect((await readLifecycleView(host.readModel, 8, signal)).facts.runs).toEqual(runs.slice(1));
+  publish([...runs, { ...runs[0], unexpected: true }]);
+  await expect(readLifecycleView(host.readModel, 8, signal)).rejects.toMatchObject({ name: "ZodError" });
+});
