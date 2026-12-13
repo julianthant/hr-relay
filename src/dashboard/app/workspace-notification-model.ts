@@ -79,7 +79,10 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     const { day, rows, canOpenRegisteredWorkflow } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
-    if (row !== undefined && !canOpenRegisteredWorkflow(row.workflowId, row)) { refused(workflowUnavailableText()); return; }
+    if (row !== undefined && !canOpenRegisteredWorkflow(row.workflowId, row)) {
+      refused(workflowUnavailableText());
+      return;
+    }
     const origin = routeRef.current;
     openResolvedRun({
       resolve: () => resolveRun === undefined ? resolveRunNavigation(client, destination, origin, context.current.canOpenRegisteredWorkflow)
@@ -111,10 +114,16 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
       case "local-command-result": {
         const entry = commandResults.find(result => result.id === destination.id);
         if (entry === undefined) { opened(); return; }
-        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, request, () => { consumeResult(entry.id); opened(); }, refused);
+        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, request, () => {
+          consumeResult(entry.id);
+          opened();
+        }, refused);
         return;
       }
-      case "local-bulk-result": review(); opened(); return;
+      case "local-bulk-result":
+        review();
+        opened();
+        return;
       case "settings":
         leaveSettings(() => { setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target }); opened(); });
         return;
@@ -123,7 +132,10 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
       case "bulk-result": {
         const outcome = storedBulkOutcome(destination, context.current.rows);
         if (outcome === undefined) refused(notificationTargetUnavailable());
-        else { review(outcome); opened(); }
+        else {
+          review(outcome);
+          opened();
+        }
         return;
       }
       default: openRun(destination, request, opened, refused);

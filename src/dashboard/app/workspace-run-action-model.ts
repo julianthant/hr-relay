@@ -69,12 +69,21 @@ function useConfirmRequest({ commandScope, dayView: { served, clock }, rows, wor
   const { executor, scope } = commandScope, { labelOf } = workflow, { activeWorkflowId } = rows;
   return useCallback((action: CommandAction, target: ActionTarget, source: CommandSource): void => {
     const surface = rowOf(served, target.runId);
-    if (action.command === "rename" && surface === undefined) { toast(RUN_NOT_SHOWN); return; }
-    if (unresolvedRunCommand(executor.retainedAttempts(), scope.actorId, target.runId, action.command) !== undefined) { toast(STILL_UNCONFIRMED); return; }
+    if (action.command === "rename" && surface === undefined) {
+      toast(RUN_NOT_SHOWN);
+      return;
+    }
+    if (unresolvedRunCommand(executor.retainedAttempts(), scope.actorId, target.runId, action.command) !== undefined) {
+      toast(STILL_UNCONFIRMED);
+      return;
+    }
     const requestedAt = clock.now();
     const request = { scope, action, target, source, commandId: crypto.randomUUID(), requestedAt,
       triggerElement: document.activeElement instanceof HTMLElement ? document.activeElement : null };
-    if (action.command === "rename" && surface !== undefined) { setRename({ ...request, surface, nowIso: requestedAt }); return; }
+    if (action.command === "rename" && surface !== undefined) {
+      setRename({ ...request, surface, nowIso: requestedAt });
+      return;
+    }
     setCommand({ ...request, subject: surface?.title ?? `run ${target.runId}`, traceId: surface?.traceId ?? target.runId,
       workflowLabel: labelOf(String(surface?.workflowId ?? activeWorkflowId)) });
   }, [executor, scope, served, clock, labelOf, activeWorkflowId, toast, setCommand, setRename]);
@@ -84,7 +93,10 @@ function useBatchGrouping({ executor, scope: { actorId } }: WorkspaceScope, exec
   return useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
-    if (retained !== undefined) { toast(STILL_UNCONFIRMED); return; }
+    if (retained !== undefined) {
+      toast(STILL_UNCONFIRMED);
+      return;
+    }
     const request = WorkflowBatchCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: clock.now(),
       requestedBy: actorId, source: "dashboard", family: "workflow-batch", type: "set-batch-grouping",
       target: { batchId: batch.id, expectedVersion: batch.version }, payload: { groupInQueue } });
@@ -95,11 +107,17 @@ function useBatchGrouping({ executor, scope: { actorId } }: WorkspaceScope, exec
 function useTitleRename(served: WorkspaceDay["served"], dispatch: WorkspaceCommands["dispatch"], toast: ShowToast) {
   return useCallback((runId: string, name: string): void => {
     const surface = rowOf(served, runId);
-    if (surface === undefined) { toast(RUN_NOT_SHOWN); return; }
+    if (surface === undefined) {
+      toast(RUN_NOT_SHOWN);
+      return;
+    }
     const renameAnswer = queueRenameDraft(surface, name);
     if (renameAnswer === undefined) return;
     const action = surface.actions.find((entry): entry is CommandAction => entry.kind === "command" && entry.command === "rename");
-    if (action === undefined) { toast(commandRefusedToast("COMMAND_REFUSED")); return; }
+    if (action === undefined) {
+      toast(commandRefusedToast("COMMAND_REFUSED"));
+      return;
+    }
     void dispatch(action, { runId: surface.runId, expectedVersion: action.expectedVersion }, { renameAnswer, source: "queue" });
   }, [served, dispatch, toast]);
 }

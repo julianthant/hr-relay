@@ -93,13 +93,22 @@ export function useWorkspaceCommands(input: ShellCommandInput) {
   const { commandResults, recordRefusal, consumeResult } = useRefusalFeed(input);
   const { execute, labels } = useShellExecution(input, recordRefusal);
   const dispatch = useCallback((action: CommandAction, target: ActionTarget, answers: DispatchAnswers = {}): Promise<boolean | void> => {
-    if (unresolvedRunCommand(executor.retainedAttempts(), actorId, target.runId, action.command) !== undefined) { toast(STILL_UNCONFIRMED); return Promise.resolve(); }
+    if (unresolvedRunCommand(executor.retainedAttempts(), actorId, target.runId, action.command) !== undefined) {
+      toast(STILL_UNCONFIRMED);
+      return Promise.resolve();
+    }
     const composed = composeCommandRequest(action, target, { actorId, source: answers.source ?? "queue",
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(), renameAnswer: answers.renameAnswer,
       queueMemberRetry: action.key === "retry-member" ? served?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
-    if (composed.state === "refused") { toast(commandRefusedToast("COMMAND_REFUSED")); return Promise.resolve(); }
+    if (composed.state === "refused") {
+      toast(commandRefusedToast("COMMAND_REFUSED"));
+      return Promise.resolve();
+    }
     const request = safeParseCommand(composed.request);
-    if (!request.success) { toast(commandRefusedToast("COMMAND_DISPATCH_FAILED")); return Promise.resolve(); }
+    if (!request.success) {
+      toast(commandRefusedToast("COMMAND_DISPATCH_FAILED"));
+      return Promise.resolve();
+    }
     return execute(request.data, action.label);
   }, [actorId, clock, served, executor, execute, toast]);
   return { execute, dispatch, labels, commandResults, consumeResult };

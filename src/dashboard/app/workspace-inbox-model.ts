@@ -49,7 +49,10 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
       if (action === "read" || action === "unread") mark(id, action === "read");
       return true;
     },
-    readAll: async () => { setRead(previous => withId(previous, ...ids)); await inbox.readAll(); },
+    readAll: async () => {
+      setRead(previous => withId(previous, ...ids));
+      await inbox.readAll();
+    },
     clear: async id => {
       if (!ids.has(id)) return inbox.clear(id);
       if (notices.some(notice => notice.id === id && notice.standing === true)) return false;

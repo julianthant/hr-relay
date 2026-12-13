@@ -29,7 +29,10 @@ function WorkspaceNotices({ workspace: { route, takeover, boot, application, day
 
 function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, openNotification, toast } }: { workspace: Workspace }) {
   const selectBulkRun = (runId: string): void => {
-    if (bulk.opened === null) { navigation.selectRun(runId); return; }
+    if (bulk.opened === null) {
+      navigation.selectRun(runId);
+      return;
+    }
     const day = bulk.opened.days?.get(runId);
     const refuse = (message: string) => toast({ tone: "danger", key: "run-unavailable", title: "Run unavailable", description: message });
     if (day === undefined) { refuse(notificationTargetUnavailable()); return; }

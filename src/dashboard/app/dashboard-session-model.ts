@@ -69,7 +69,8 @@ function useOnboardingExit(profile: PublicProfileState | undefined, onboardingRo
   useEffect(() => {
     if (profile?.state === PROFILE_ONBOARDING_STATE) onboarded.current = profile.profileId;
     else if (profile?.state === "active" && profile.duoState === "ready" && (onboarded.current === profile.profileId || onboardingRoute !== undefined)) {
-      onboarded.current = undefined; setRoute({ start: false });
+      onboarded.current = undefined;
+      setRoute({ start: false });
     } else if (profile?.state === "signed-out") onboarded.current = undefined;
   }, [profile, setRoute, onboardingRoute]);
 }
@@ -86,7 +87,10 @@ export function useSessionPreferences({ client, active }: DashboardSession, prev
   const request = useMemo(() => ({ client, profileId, epoch, mode } as const), [client, profileId, epoch, mode]);
   const preferences = useMemo(() => preview ?? createPersonPreferences(request.mode), [request, preview]);
   const previous = useRef(preferences);
-  if (previous.current !== preferences) { previous.current.clear(); previous.current = preferences; }
+  if (previous.current !== preferences) {
+    previous.current.clear();
+    previous.current = preferences;
+  }
   return preferences;
 }
 

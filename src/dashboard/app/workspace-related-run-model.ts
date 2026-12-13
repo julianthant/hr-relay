@@ -71,7 +71,10 @@ export function useRelatedRunOpening({ commandScope, dayView, catalog, rows, wor
       resolve: () => resolveRelatedRun(client, { canSelectWorkflowId, dataSources }, link, origin),
       current: () => requests.current === request && currentScope.current === scope && routeRef.current === origin && linkStillServed(servedRef.current, link),
       open: result => {
-        if (result.state === "refused") { toast({ tone: "danger", title: "Workflow unavailable", description: result.message }); return; }
+        if (result.state === "refused") {
+          toast({ tone: "danger", title: "Workflow unavailable", description: result.message });
+          return;
+        }
         if (canSelectWorkflowId(target.workflowId) && !activate(target.workflowId)) return;
         setRoute({ ...result.route, view: { ...result.route.view, queueMember: undefined } });
       },

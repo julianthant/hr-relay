@@ -46,7 +46,10 @@ class RouteHistory {
   readonly setRoute: RouteSetter = (next, mode = "push") => {
     const route = typeof next === "function" ? next(this.pendingWrite?.route ?? this.queuedWrite?.route ?? this.accepted) : next;
     this.intent += 1;
-    if (this.traversal !== undefined) { this.queuedWrite = { route, mode }; return; }
+    if (this.traversal !== undefined) {
+      this.queuedWrite = { route, mode };
+      return;
+    }
     const scheduled = this.pendingWrite !== undefined;
     this.pendingWrite = { route, mode: this.pendingWrite?.mode === "push" ? "push" : mode };
     if (!scheduled) queueMicrotask(() => {
@@ -57,7 +60,10 @@ class RouteHistory {
   };
 
   readonly native: NativeRouteHistory = {
-    accept: target => { this.traversal = undefined; this.settle(target); },
+    accept: target => {
+      this.traversal = undefined;
+      this.settle(target);
+    },
     restore: (target, afterRestore) => {
       const delta = this.cursor - target.cursor;
       if (delta === 0) { afterRestore(); return; }
@@ -82,7 +88,10 @@ class RouteHistory {
     const cursor = cursorOf(window.history.state);
     if (cursor === undefined) throw new Error("dashboard history entry has no route cursor");
     const { traversal } = this;
-    if (traversal?.cursor === cursor) { this.finish(traversal, { route, cursor }); return; }
+    if (traversal?.cursor === cursor) {
+      this.finish(traversal, { route, cursor });
+      return;
+    }
     if (traversal === undefined && cursor === this.cursor && routeToSearch(route) === routeToSearch(this.accepted)) return;
     const target = { route, cursor, intent: ++this.intent };
     if (handler === undefined) this.settle(target);

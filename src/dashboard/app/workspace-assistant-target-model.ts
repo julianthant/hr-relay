@@ -39,8 +39,14 @@ export function useAssistantTargetOpening({ commandScope, navigation, activeWork
   }, [client, scope, currentScope, openRunAt, routeRef, toast]);
   return useCallback((target: AssistantDataTarget): void => {
     requests.current += 1;
-    if (target.kind === "run") { openRunAt(target.runId, target.day, target.section); return; }
-    if (target.kind === "person") { openPerson(target.identityRef.runId); return; }
+    if (target.kind === "run") {
+      openRunAt(target.runId, target.day, target.section);
+      return;
+    }
+    if (target.kind === "person") {
+      openPerson(target.identityRef.runId);
+      return;
+    }
     if (target.kind === "day" && target.day > today) { toast({ tone: "danger", title: "Choose a day through today." }); return; }
     leaveSettings(() => setRoute(current => routeForPage(current, target, activeWorkflowId)));
   }, [activeWorkflowId, openPerson, openRunAt, leaveSettings, setRoute, toast, today]);

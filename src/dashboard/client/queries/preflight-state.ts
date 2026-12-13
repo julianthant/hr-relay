@@ -45,7 +45,10 @@ function createPreflightObserver(identity: PreflightReadinessIdentity) {
   return {
     snapshot: (): PreflightReadinessState => state,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    invalidate: (): void => { epoch += 1; publish(unavailable(ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text, lastCompleted)); },
+    invalidate: (): void => {
+      epoch += 1;
+      publish(unavailable(ERROR_CATALOG.PREFLIGHT_RUNTIME_CHANGED.text, lastCompleted));
+    },
     observe: async (read: PreflightRead): Promise<void> => {
       const started = ++epoch;
       publish(runningState(state, lastCompleted));
@@ -81,7 +84,10 @@ export function createPreflightReadinessResource(client: PreflightQueries, ident
   return Object.freeze({
     snapshot: observer.snapshot,
     subscribe: observer.subscribe,
-    invalidate() { pending = undefined; observer.invalidate(); },
+    invalidate() {
+      pending = undefined;
+      observer.invalidate();
+    },
     read: () => pending ?? start(() => readWithDeadline(() => client.readPreflight(identity.selection), "PREFLIGHT_READ_UNAVAILABLE")),
     rerun: (request: unknown) => {
       pending = undefined;
