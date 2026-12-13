@@ -67,23 +67,21 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
 }
 
 async function withMeasureAuthority<Value>(workspace: string, run: (database: StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        using database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "read-lanes-bench" }, systemClock, undefined, undefined, undefined, credentials);
+        using database = benchAuthority(admission, "read-lanes-bench", credentials);
         return await run(database, admission);
       } finally { admission.release(); }
     } finally { machine.release(); }

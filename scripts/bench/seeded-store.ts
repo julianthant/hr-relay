@@ -1,7 +1,9 @@
-import { benchDirectory, buildBenchStore, spawnSeededBench } from "./profile-launch.js";
+import { benchDatabase } from "./bench-sqlite.js";
+import { inBenchWorkspace } from "./bench-workspace.js";
+import { buildBenchStore, spawnSeededBench } from "./profile-launch.js";
 import assert from "node:assert/strict";
-import { readdirSync, rmSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { readdirSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
@@ -21,8 +23,8 @@ import { runRecordColumns } from "../../src/backend/storage/sqlite/run-record-ro
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
-import { runReadBenchOnClone } from "./profile-clone.js";
-import { bindSeededWorkspace, SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
+import { runReadBenchOnClone, withBenchClone } from "./profile-clone.js";
+import { bindSeededWorkspace } from "./seeded-store-binding.js";
 import { SeededStoreSizeSchema, seededSizeFromOptions, type SeededStoreSize, type SeededValues } from "./seeded-store-options.js";
 import { setSeededSignin } from "./seeded-store-signin.js";
 
@@ -148,7 +150,7 @@ function rebuildNativeSearch(database: DatabaseSync, now: string): void {
 function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date, logPush: boolean): void {
   const profileId = basename(join(statePath, ".."));
   const templates = nativeTemplates(now, profileId, size, logPush);
-  const database = new DatabaseSync(statePath);
+  const database = benchDatabase(statePath);
   try {
     database.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
     const snapshot = z.strictObject({ id: ConfigSnapshotIdSchema }).parse(database.prepare("SELECT id FROM settings_snapshots ORDER BY id LIMIT 1").get());
@@ -168,7 +170,7 @@ function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date, l
 }
 
 type ComposeProfileRuntime = typeof import("../../src/backend/app/composition/profile-runtime.js").composeProfileRuntime;
-type StoreAdmission = ReturnType<typeof import("../../src/backend/storage/admission/bootstrap-admission.js").acquireEntrypointAdmission>;
+type StoreAdmission = ReturnType<typeof import("./bench-store.js").benchAdmission>;
 
 async function selectSeededProfile(compose: ComposeProfileRuntime, admission: StoreAdmission, signinDirectory: string | undefined): Promise<void> {
   const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
@@ -185,14 +187,14 @@ async function selectSeededProfile(compose: ComposeProfileRuntime, admission: St
 }
 
 async function initializeSettingsSnapshot(directory: string, signin: boolean): Promise<void> {
-  const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
+  const [{ composeProfileRuntime }, { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(directory, "exclusive", lock);
+    const admission = benchAdmission(directory, "exclusive", lock);
     try {
       await selectSeededProfile(composeProfileRuntime, admission, signin ? directory : undefined);
     } finally { admission.release(); }
@@ -249,15 +251,10 @@ export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize,
 }
 
 export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
-  const directory = benchDirectory(SEEDED_STORE_PREFIX);
-  let retained = false;
-  try {
+  return withBenchClone({ source: "seed", run: async (directory, retain) => {
     buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
-    return await run(directory, () => { retained = true; });
-  } finally {
-    if (retained) process.stderr.write(`Seeded store retained for closure verification at ${directory}\n`);
-    else rmSync(directory, { recursive: true, force: true });
-  }
+    return run(directory, retain);
+  } });
 }
 
 export async function runReadBench(input: Readonly<{ profile: "staging" | "development"; entry: string; values: SeededValues;
@@ -271,7 +268,7 @@ export async function runReadBench(input: Readonly<{ profile: "staging" | "devel
     await withSeededStore(seededSizeFromOptions(input.values), directory => spawnOnStore(input.entry, directory));
     return;
   }
-  const passed = await input.run(bound);
+  const passed = await inBenchWorkspace(bound, () => input.run(bound));
   process.exitCode = passed === false ? 1 : 0;
 }
 
@@ -280,5 +277,5 @@ if (isDirectExecution(import.meta.url)) {
   const logPush = extra[0] === LOG_PUSH_FLAG;
   const signin = extra.length === 1 && (extra[0] === CHECKPOINT_SIGNIN_FLAG || logPush);
   if (directory === undefined || raw === undefined || extra.length > (signin ? 1 : 0)) throw new Error("seeded-store-arguments: expected a store directory, a size and an optional checkpoint sign-in flag");
-  await buildSeededStore(directory, SeededStoreSizeSchema.parse(JSON.parse(raw)), signin, logPush);
+  await inBenchWorkspace(directory, () => buildSeededStore(directory, SeededStoreSizeSchema.parse(JSON.parse(raw)), signin, logPush));
 }
