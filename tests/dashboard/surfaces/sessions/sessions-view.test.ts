@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
-import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewOperation } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import { AddWorkers } from "../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 

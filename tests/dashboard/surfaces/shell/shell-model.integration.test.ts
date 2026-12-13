@@ -6,15 +6,14 @@ composePlanWorkerCountCommand,
 composeSpawnWorkerCommand
 } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import {
-
 buildSessionPoolGroups,
 planPoolIntent,
 poolIndexOfWorkerId,
 poolMemberWorkerId,
 poolSlotIsUnmet,
 type SessionPoolGroup,
-type WorkerCardWire,
-} from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
+} from "../../../../src/dashboard/surfaces/sessions/session-pool-model.js";
+import type { WorkerCardWire } from "../../../../src/dashboard/surfaces/sessions/worker-wire.js";
 import { WorkerCardWireSchema, DashboardDayWireSchema,type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
 import { WorkerSlotRecordSchema,workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
