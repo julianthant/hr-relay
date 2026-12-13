@@ -1,4 +1,3 @@
-
 export interface ImageGeometry {
   readonly width: number;
   readonly height: number;
@@ -22,18 +21,8 @@ function readJpegGeometry(artifactId: string, bytes: Uint8Array): ImageGeometry 
     cursor += 1;
     if (marker === undefined || marker === 0xd9) break;
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-    if (cursor + 2 > bytes.length) throw new Error(`diagnostic image ${artifactId} ends where a JPEG segment length was expected`);
-    const length = (bytes[cursor] << 8) | bytes[cursor + 1];
-    if (length < 2 || cursor + length > bytes.length) {
-      throw new Error(`diagnostic image ${artifactId} declares a JPEG segment that runs past its end`);
-    }
-    if (JPEG_SOF_MARKERS.has(marker)) {
-      if (length < 8) throw new Error(`diagnostic image ${artifactId} has a truncated JPEG frame header`);
-      const height = (bytes[cursor + 3] << 8) | bytes[cursor + 4];
-      const width = (bytes[cursor + 5] << 8) | bytes[cursor + 6];
-      if (width <= 0 || height <= 0) throw new Error(`diagnostic image ${artifactId} declares invalid JPEG dimensions`);
-      return { width, height };
-    }
+    const length = jpegSegmentLength(artifactId, bytes, cursor);
+    if (JPEG_SOF_MARKERS.has(marker)) return jpegFrame(artifactId, bytes, cursor, length);
     cursor += length;
   }
   throw new Error(`diagnostic image ${artifactId} carries no JPEG frame header`);
@@ -56,4 +45,21 @@ export function readImageGeometry(artifactId: string, mediaType: string, bytes: 
   if (mediaType === "image/jpeg") return readJpegGeometry(artifactId, bytes);
   if (mediaType === "image/png") return readPngGeometry(artifactId, bytes);
   throw new Error(`diagnostic image ${artifactId} has unsupported media type ${mediaType}`);
+}
+
+function jpegSegmentLength(artifactId: string, bytes: Uint8Array, cursor: number) {
+  if (cursor + 2 > bytes.length) throw new Error(`diagnostic image ${artifactId} ends where a JPEG segment length was expected`);
+  const length = (bytes[cursor] << 8) | bytes[cursor + 1];
+  if (length < 2 || cursor + length > bytes.length) {
+    throw new Error(`diagnostic image ${artifactId} declares a JPEG segment that runs past its end`);
+  }
+  return length;
+}
+
+function jpegFrame(artifactId: string, bytes: Uint8Array, cursor: number, length: number) {
+  if (length < 8) throw new Error(`diagnostic image ${artifactId} has a truncated JPEG frame header`);
+  const height = (bytes[cursor + 3] << 8) | bytes[cursor + 4];
+  const width = (bytes[cursor + 5] << 8) | bytes[cursor + 6];
+  if (width <= 0 || height <= 0) throw new Error(`diagnostic image ${artifactId} declares invalid JPEG dimensions`);
+  return { width, height };
 }

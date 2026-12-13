@@ -121,7 +121,7 @@ it.each(cases)("derives the notification wire for $event.kind", ({ event, wire }
   const source = notificationSourceEventOf(record, { notificationId, actorId, adopted: false, event });
 
   assert.deepEqual(source, expectedSource);
-  assert.deepEqual(notificationWireOf(record, Date.parse(updatedAt), undefined, source), {
+  assert.deepEqual(notificationWireOf(record, Date.parse(updatedAt), { sourceEvent: source }), {
     ...wire,
     notificationId,
     actorId,

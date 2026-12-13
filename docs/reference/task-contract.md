@@ -319,7 +319,7 @@ The timecard driver returns observed page identity, applied range, raw rows, and
 
 `readVirtualizedGrid` in `src/backend/systems/new-kronos/driver/grid-scroll.ts` collects virtualized
 rows and refuses incomplete or out-of-window coverage. Both collection and the pure fold use
-`timecardRangeCoverage` in `src/rules/kronos/separation-timecard.ts`.
+`timecardRangeCoverage` in `src/rules/kronos/timecard-range.ts`.
 A widget reaching its scroll limit does not prove a complete set.
 
 `driver/interpreter.ts` reads headers from the same data container as the body cells,

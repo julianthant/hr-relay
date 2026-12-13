@@ -59,7 +59,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
   cleanups.push(h.dispose);
   const cases: { runId: string; commandId: string; version: number }[] = [];
   for (const eid of ["10800001", "10800002", "10800003"]) {
-    let run = h.start(h.proposal(undefined, undefined, false, eid));
+    let run = h.start(h.proposal(undefined, undefined, false, { eid }));
     for (let index = 0; index < 3; index++) {
       run = requireLifecycleApplied(h.lifecycle.pause({ commandId: h.ids.uuid(), runId: run.envelope.runId, expectedVersion: run.version }));
       const commandId = h.ids.uuid();
@@ -139,7 +139,7 @@ function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
   const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
   cleanups.push(h.dispose);
-  const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, eid)).envelope.runId);
+  const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, { eid })).envelope.runId);
   const journal = h.database.authority.lifecycleJournal;
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   const keys = fixtureOrigins(raw, ids);
