@@ -102,15 +102,6 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
     ? { title: "Includes dry-run people — rehearsals read the systems and write nothing." } : undefined;
 }
 
-function headerChips(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
-  return {
-    workflow: WORKFLOW_CHIP,
-    test: testChip(surface, batch),
-    rehearsal: rehearsalChip(surface, batch),
-    warning: warningChip(surface, status, batch),
-  };
-}
-
 function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {
   return (pauseControl?.state === "paused" || pauseControl?.state === "pause-pending") && pauseControl.command === undefined;
 }
@@ -160,7 +151,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   const starting = batch === undefined && isStarting(surface);
   return {
     badge: badgePresentation(surface, status, starting),
-    chips: headerChips(surface, status, batch),
+    chips: { workflow: WORKFLOW_CHIP, test: testChip(surface, batch), rehearsal: rehearsalChip(surface, batch), warning: warningChip(surface, status, batch) },
     batchCount: batch === undefined ? undefined : batchCountPresentation(batch),
     ...stepsPresentation(surface, status, batch),
     subline: {

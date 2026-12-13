@@ -15,13 +15,6 @@ export function lookupBatchId(surface: QueueSurfaceWire): string | undefined {
     ? surface.session.sessionId : undefined;
 }
 
-function compareChronologically(left: QueueSurfaceWire, right: QueueSurfaceWire): number {
-  const byStart = Date.parse(left.startedAt) - Date.parse(right.startedAt);
-  if (byStart !== 0) return byStart;
-  if (left.runId < right.runId) return -1;
-  return left.runId > right.runId ? 1 : 0;
-}
-
 function buildGroup(key: string, unsorted: readonly QueueSurfaceWire[]): QueueItemGroup {
   const backendAttempts = new Set<number>();
   for (const surface of unsorted) {
@@ -29,7 +22,8 @@ function buildGroup(key: string, unsorted: readonly QueueSurfaceWire[]): QueueIt
     if (backendAttempts.has(surface.attempt)) throw new Error(`queue item has duplicate attempt: ${key}`);
     backendAttempts.add(surface.attempt);
   }
-  const chronological = [...unsorted].sort(compareChronologically);
+  const chronological = [...unsorted].sort((left, right) =>
+    Date.parse(left.startedAt) - Date.parse(right.startedAt) || (left.runId < right.runId ? -1 : left.runId > right.runId ? 1 : 0));
   const dayNumberByRunId = new Map(chronological.map((surface, index) => [String(surface.runId), index + 1]));
   const attempts = chronological.toReversed();
   const representative = attempts[0];
@@ -46,15 +40,6 @@ export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): reado
     else attempts.push(surface);
   }
   return [...groups].map(([key, unsorted]) => buildGroup(key, unsorted));
-}
-
-function addBatchMates(surfaces: readonly QueueSurfaceWire[], includedItems: Set<string>): void {
-  const batches = new Set(surfaces.filter(surface => includedItems.has(queueItemKey(surface)))
-    .map(lookupBatchId).filter(id => id !== undefined));
-  for (const surface of surfaces) {
-    const batchId = lookupBatchId(surface);
-    if (batchId !== undefined && batches.has(batchId)) includedItems.add(queueItemKey(surface));
-  }
 }
 
 function addChildren(surfaces: readonly QueueSurfaceWire[], includedItems: Set<string>): boolean {
@@ -96,7 +81,12 @@ export function filterQueueSurfaces(
   const includedItems = new Set(
     groupQueueAttempts(surfaces.filter(matches)).map((group) => group.key),
   );
-  addBatchMates(surfaces, includedItems);
+  const batches = new Set(surfaces.filter(surface => includedItems.has(queueItemKey(surface)))
+    .map(lookupBatchId).filter(id => id !== undefined));
+  for (const surface of surfaces) {
+    const batchId = lookupBatchId(surface);
+    if (batchId !== undefined && batches.has(batchId)) includedItems.add(queueItemKey(surface));
+  }
   let changed = true;
   while (changed) {
     const grew = addChildren(surfaces, includedItems);

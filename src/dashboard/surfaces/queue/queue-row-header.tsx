@@ -11,47 +11,7 @@ import { queueRowTitleTooltip } from "./queue-model.js";
 import { splitRowTitle } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
-function renameHandler({ surface, batch, handlers }: QueueRowProps) {
-  const { onRenameTitle } = handlers;
-  return batch === undefined && onRenameTitle !== undefined
-    && surface.actions.some((action) => action.kind === "command" && action.command === "rename")
-    ? onRenameTitle : undefined;
-}
-
-function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, state } = row;
-  const { title, workflowLabel, view } = derived;
-  const titleTooltip = batch === undefined ? queueRowTitleTooltip(surface) : undefined;
-  const titleParts = splitRowTitle(title);
-  const renameTitle = renameHandler(row);
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-[var(--ds-space-snug)]">
-      <RenameableTitle
-        data-demo-row-title
-        name={title}
-        {...(renameTitle === undefined ? {} : { onRename: (name: string) => renameTitle(surface.runId, name) })}
-        inputClassName={dsText.title}
-        className={cn(
-          dsText.title,
-          "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
-        )}
-        title={titleTooltip ?? title}
-      >
-        <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
-        {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
-      </RenameableTitle>
-      {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
-        <span className={view.chips.workflow}>
-          {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function RowLabels({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { outcome, surface, membersOf, state } = row;
-  const { view, members } = derived;
+function rowLabels({ outcome, surface, membersOf, state }: QueueRowProps, { view, members }: RowDerived) {
   const { chips, batchCount } = view;
   return (
     <div data-queue-labels className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-[var(--ds-space-snug)]">
@@ -72,10 +32,37 @@ function RowLabels({ row, derived }: { row: QueueRowProps; derived: RowDerived }
 }
 
 export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  const { surface, batch, state, handlers } = row;
+  const { title, workflowLabel, view } = derived;
+  const { chips } = view;
+  const titleParts = splitRowTitle(title);
+  const renameTitle = batch === undefined && handlers.onRenameTitle !== undefined
+    && surface.actions.some((action) => action.kind === "command" && action.command === "rename")
+    ? handlers.onRenameTitle : undefined;
   return (
     <div className="flex min-w-0 items-center gap-x-[var(--ds-space-base)]">
-      <RowTitle row={row} derived={derived} />
-      <RowLabels row={row} derived={derived} />
+      <div className="flex min-w-0 flex-1 items-center gap-[var(--ds-space-snug)]">
+        <RenameableTitle
+          data-demo-row-title
+          name={title}
+          {...(renameTitle === undefined ? {} : { onRename: (name: string) => renameTitle(surface.runId, name) })}
+          inputClassName={dsText.title}
+          className={cn(
+            dsText.title,
+            "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
+          )}
+          title={(batch === undefined ? queueRowTitleTooltip(surface) : undefined) ?? title}
+        >
+          <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
+          {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
+        </RenameableTitle>
+        {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
+          <span className={chips.workflow}>
+            {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
+          </span>
+        )}
+      </div>
+      {rowLabels(row, derived)}
     </div>
   );
 }

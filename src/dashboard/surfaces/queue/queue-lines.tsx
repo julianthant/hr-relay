@@ -1,4 +1,4 @@
-import { memo, type Ref } from "react";
+import { Fragment, memo, type Ref } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { dsBorder, dsRadius, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
@@ -10,24 +10,25 @@ import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import { QueueRow } from "./queue-row.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-export interface QueueLineContext {
-  readonly state: QueueViewState;
-  readonly handlers: QueueHandlers;
-  readonly actionsOf: QueueActionsOf;
-  readonly workflowLabelOf: (workflowId: string) => string;
-  readonly outcomes: ReadonlyMap<string, QueueBusinessOutcome> | undefined;
-  readonly itemByRunId: ReadonlyMap<string, QueueItemGroup>;
-  readonly membersOf: ReadonlyMap<string, QueueSurfaceWire[]>;
-  readonly day: string;
-  readonly isToday: boolean;
-  readonly grouped: boolean;
-  readonly digest: QueueDigest;
-}
+export type QueueLineContext = readonly [
+  day: string,
+  isToday: boolean,
+  grouped: boolean,
+  digest: QueueDigest,
+  state: QueueViewState,
+  handlers: QueueHandlers,
+  actionsOf: QueueActionsOf,
+  workflowLabelOf: (workflowId: string) => string,
+  outcomes: ReadonlyMap<string, QueueBusinessOutcome> | undefined,
+  itemByRunId: ReadonlyMap<string, QueueItemGroup>,
+  membersOf: ReadonlyMap<string, QueueSurfaceWire[]>,
+];
+
+const QUEUE_WINDOW_FROM = 100;
 
 const MemoQueueRow = memo(QueueRow, queueRowPropsEqual);
 
-function DigestLine({ ctx }: { ctx: QueueLineContext }) {
-  const { digest, grouped, isToday, day } = ctx;
+function digestLine([day, isToday, grouped, [done, warned, failed, cancelled]]: QueueLineContext) {
   return <div data-queue-digest
     className={cn(
       dsText.meta,
@@ -40,15 +41,15 @@ function DigestLine({ ctx }: { ctx: QueueLineContext }) {
   >
     <span className="font-semibold text-[color:var(--ds-fg-secondary)]">{isToday ? "Today:" : `${dayLabel(day)}:`}</span>
     <span title={grouped ? "Completed Queue rows; each Lookup batch counts once. Run totals remain in the status filters." : undefined}>
-      <span className="font-semibold text-[color:var(--ds-success-fg)]">{digest.done}</span> completed
+      <span className="font-semibold text-[color:var(--ds-success-fg)]">{done}</span> completed
     </span>
-    {digest.warned > 0 && <span className="text-[color:var(--ds-status-waiting-fg)]"><span className="font-semibold">{digest.warned}</span> with warnings</span>}
-    {digest.failed > 0 && <span className="text-[color:var(--ds-status-failed-fg)]"><span className="font-semibold">{digest.failed}</span> failed</span>}
-    {digest.cancelled > 0 && <span><span className="font-semibold">{digest.cancelled}</span> cancelled</span>}
+    {warned > 0 && <span className="text-[color:var(--ds-status-waiting-fg)]"><span className="font-semibold">{warned}</span> with warnings</span>}
+    {failed > 0 && <span className="text-[color:var(--ds-status-failed-fg)]"><span className="font-semibold">{failed}</span> failed</span>}
+    {cancelled > 0 && <span><span className="font-semibold">{cancelled}</span> cancelled</span>}
   </div>;
 }
 
-function BandLine({ band, ctx }: { band: Extract<QueueLine, { kind: "band" }>["band"]; ctx: QueueLineContext }) {
+function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"], isToday: boolean, grouped: boolean) {
   return <div data-queue-band={band.key}
     className={cn(
       dsText.caps,
@@ -58,9 +59,9 @@ function BandLine({ band, ctx }: { band: Extract<QueueLine, { kind: "band" }>["b
         : "!text-[color:var(--ds-fg-muted)]",
     )}
   >
-    {band.key === "finished" && !ctx.isToday ? "Finished" : band.label}
+    {band.key === "finished" && !isToday ? "Finished" : band.label}
     <span
-      title={ctx.grouped ? "Displayed rows; each Lookup batch counts once." : undefined}
+      title={grouped ? "Displayed rows; each Lookup batch counts once." : undefined}
       className={cn(
         dsText.nums,
         dsText.micro,
@@ -74,8 +75,8 @@ function BandLine({ band, ctx }: { band: Extract<QueueLine, { kind: "band" }>["b
   </div>;
 }
 
-function RowLine({ surface, ctx }: { surface: Extract<QueueLine, { kind: "row" }>["surface"]; ctx: QueueLineContext }) {
-  const { state, handlers, actionsOf, workflowLabelOf, itemByRunId, membersOf } = ctx;
+function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: QueueLineContext) {
+  const [, , , , state, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf] = ctx;
   if ("kind" in surface) return <MemoQueueRow batch={surface} surface={surface.representative}
     state={state} handlers={handlers} actionsOf={actionsOf} workflowLabelOf={workflowLabelOf} />;
   const item = itemByRunId.get(String(surface.runId));
@@ -84,7 +85,7 @@ function RowLine({ surface, ctx }: { surface: Extract<QueueLine, { kind: "row" }
   const visible = selectedAttempt ?? item.representative;
   return <MemoQueueRow
     surface={visible}
-    outcome={ctx.outcomes?.get(String(visible.runId))}
+    outcome={outcomes?.get(String(visible.runId))}
     itemGroup={item}
     members={membersOf.get(String(visible.runId)) ?? NO_MEMBERS}
     membersOf={membersOf}
@@ -95,28 +96,27 @@ function RowLine({ surface, ctx }: { surface: Extract<QueueLine, { kind: "row" }
   />;
 }
 
-function QueueLineView({ line, ctx }: { line: QueueLine; ctx: QueueLineContext }) {
-  if (line.kind === "digest") return <DigestLine ctx={ctx} />;
-  if (line.kind === "band") return <BandLine band={line.band} ctx={ctx} />;
-  return <RowLine surface={line.surface} ctx={ctx} />;
+function queueLineView(line: QueueLine, ctx: QueueLineContext) {
+  if (line.kind === "digest") return digestLine(ctx);
+  if (line.kind === "band") return bandLine(line.band, ctx[1], ctx[2]);
+  return rowLine(line.surface, ctx);
 }
 
 function queueItemKeyOf(_: number, line: QueueLine, ctx: QueueLineContext): string {
-  return queueLineKey(line, ctx.itemByRunId);
+  return queueLineKey(line, ctx[9]);
 }
 
 function queueItemContent(_: number, line: QueueLine, ctx: QueueLineContext) {
-  return <div className="flow-root"><QueueLineView line={line} ctx={ctx} /></div>;
+  return <div className="flow-root">{queueLineView(line, ctx)}</div>;
 }
 
-export function QueueLineList({ lines, ctx, windowed, scroller, listRef }: {
+export function QueueLineList({ lines, ctx, scroller, listRef }: {
   lines: readonly QueueLine[];
   ctx: QueueLineContext;
-  windowed: boolean;
   scroller: HTMLDivElement | null;
   listRef: Ref<VirtuosoHandle>;
 }) {
-  if (!windowed) return <>{lines.map(line => <QueueLineView key={queueLineKey(line, ctx.itemByRunId)} line={line} ctx={ctx} />)}</>;
+  if (lines.length <= QUEUE_WINDOW_FROM) return <>{lines.map(line => <Fragment key={queueLineKey(line, ctx[9])}>{queueLineView(line, ctx)}</Fragment>)}</>;
   if (scroller === null) return null;
   return <Virtuoso ref={listRef} customScrollParent={scroller} data={lines} context={ctx} increaseViewportBy={400}
     computeItemKey={queueItemKeyOf} itemContent={queueItemContent} />;

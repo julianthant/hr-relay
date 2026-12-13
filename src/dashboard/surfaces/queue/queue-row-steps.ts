@@ -15,19 +15,13 @@ const STEP_TONE: Record<PipelineStep["state"], string> = {
   cancelled: "bg-[var(--ds-status-cancelled-mark)]",
 };
 
-function stepTitle(step: PipelineStep): string {
-  const duration = step.durationSec === undefined ? "" : ` ${formatDuration(step.durationSec)}`;
-  const executions = step.executions === undefined ? "" : ` ×${String(step.executions)}`;
-  return `${step.label}${duration}${executions} (${step.state})`;
-}
-
 export function stepsPresentation(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
   const progress = status === "running" && batch === undefined && surface.surfaceKind !== "operation";
   const moving = surface.pauseControl?.state !== "paused" && !isNeedsDuo(surface);
   return {
     steps: progress ? surface.pipeline.map(step => ({
       id: step.id,
-      title: stepTitle(step),
+      title: `${step.label}${step.durationSec === undefined ? "" : ` ${formatDuration(step.durationSec)}`}${step.executions === undefined ? "" : ` ×${String(step.executions)}`} (${step.state})`,
       tone: STEP_TONE[step.state],
       moving: moving && step.state === "active",
     })) : [],

@@ -11,12 +11,7 @@ type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly 
 
 export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "digest" } | { kind: "row"; surface: DisplayRow };
 
-export interface QueueDigest {
-  readonly done: number;
-  readonly warned: number;
-  readonly failed: number;
-  readonly cancelled: number;
-}
+export type QueueDigest = readonly [done: number, warned: number, failed: number, cancelled: number];
 
 export function queueLines(bands: readonly QueueBandGroup[], showDigest: boolean): QueueLine[] {
   return bands.flatMap(band => band.rows.length === 0 ? [] : [
@@ -30,12 +25,7 @@ export function queueDigest(displayTop: readonly DisplayRow[]): QueueDigest {
   const finished = displayTop.filter((surface) => bandOf(dsStatusOf(surface.status)) === "finished");
   const digestOf = (status: ProposedStatus): number =>
     finished.filter((surface) => dsStatusOf(surface.status) === status).length;
-  return {
-    done: digestOf("verifiedDone"),
-    warned: digestOf("doneWarnings"),
-    failed: digestOf("failed"),
-    cancelled: digestOf("cancelled"),
-  };
+  return [digestOf("verifiedDone"), digestOf("doneWarnings"), digestOf("failed"), digestOf("cancelled")];
 }
 
 export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): boolean {

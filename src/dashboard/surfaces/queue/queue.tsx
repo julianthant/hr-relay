@@ -38,9 +38,7 @@ export interface QueueHandlers {
 
 export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: string };
 
-const QUEUE_WINDOW_FROM = 100;
-
-function QueueEmpty({ filter, panelLabel, onStartRun }: { filter: QueueFilterScope | undefined; panelLabel: string; onStartRun: (() => void) | undefined }) {
+function queueEmpty(filter: QueueFilterScope | undefined, panelLabel: string, onStartRun: (() => void) | undefined) {
   return (
     <EmptyState
       className="mx-[var(--ds-space-cozy)] mt-[var(--ds-space-cozy)]"
@@ -103,12 +101,12 @@ export const QueuePanel = memo(function QueuePanel({
     if (index >= 0) list.current?.scrollIntoView({ index, behavior: "auto" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
-  const ctx: QueueLineContext = { state, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf, day, isToday,
-    grouped: displayTop.some(row => "kind" in row), digest: queueDigest(displayTop) };
+  const ctx: QueueLineContext = [day, isToday, displayTop.some(row => "kind" in row), queueDigest(displayTop),
+    state, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf];
   const body = (
     <div ref={setScroller} data-queue-scroll className="min-h-0 flex-1 overflow-y-auto pb-3">
-      {top.length === 0 && <QueueEmpty filter={filter} panelLabel={panelLabel} onStartRun={onStartRun} />}
-      <QueueLineList lines={lines} ctx={ctx} windowed={lines.length > QUEUE_WINDOW_FROM} scroller={scroller} listRef={list} />
+      {top.length === 0 && queueEmpty(filter, panelLabel, onStartRun)}
+      <QueueLineList lines={lines} ctx={ctx} scroller={scroller} listRef={list} />
     </div>
   );
   return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>

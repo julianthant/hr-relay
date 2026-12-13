@@ -3,16 +3,14 @@ import { cn } from "../../lib/utils.js";
 import { formatTime } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
 import { dsBorder, dsIcon, dsText } from "../../ds/ui.js";
-import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
-import { FooterActions, type DashboardActionHandler } from "../shared/actions/actions.js";
+import { FooterActions } from "../shared/actions/actions.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { runTiming } from "../shared/status/format.js";
 import { runDisplayId } from "../shared/status/run-display-model.js";
 import { QueueAttemptSelector } from "./queue-chips.js";
-import type { QueueActionsOf } from "./queue-members-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { queueRowTitle, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { queueRowTitle } from "./queue-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTiming>[0]; nowIso: string }) {
@@ -20,25 +18,13 @@ function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTimi
   return <span className="shrink-0 whitespace-nowrap" title={runTiming(surface, nowIso, isTerminalQueueStatus)?.title}>{text}</span>;
 }
 
-function RowFooterLine({
-  surface,
-  actions,
-  onAction,
-  nowIso,
-  itemGroup,
-  onSelect,
-  onPreviewAction,
-  retryFailed = [],
-}: {
-  surface: QueueSurfaceWire;
-  itemGroup?: QueueItemGroup;
-  onSelect: (runId: string) => void;
-  actions: readonly ActionDescriptorWire[];
-  onAction?: DashboardActionHandler;
-  nowIso: string;
-  onPreviewAction?: (action: 'retry' | 'delete') => void;
-  retryFailed?: readonly (() => void)[];
-}) {
+function rowFooterLine(row: QueueRowProps, derived: RowDerived) {
+  const { surface, itemGroup, handlers } = row;
+  const { onAction, onPreviewAction } = handlers;
+  const nowIso = row.state.nowIso;
+  const retryFailed: readonly (() => void)[] = surface.surfaceKind !== "operation" ? [] : derived.members.flatMap(member => derived.actionsOf(member)
+    .filter(action => action.kind === "command" && action.key === "retry-member")
+    .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
   const timed = !(isTerminalQueueStatus(surface.status) && surface.endedAt.state === "absent")
     && runTiming(surface, nowIso, isTerminalQueueStatus) !== undefined;
   return (
@@ -64,7 +50,7 @@ function RowFooterLine({
           surface={surface}
           item={itemGroup}
           selectedRunId={String(surface.runId)}
-          onSelect={onSelect}
+          onSelect={handlers.onSelect}
         />
         <span className="min-w-0 truncate text-[color:var(--ds-fg-secondary)] max-[1099px]:hidden" title={surface.traceId}>
           {runDisplayId(surface.runId, surface.traceId)}
@@ -76,9 +62,9 @@ function RowFooterLine({
           label={`Retry ${retryFailed.length} failed`} title={`Retry the ${retryFailed.length} failed ${retryFailed.length === 1 ? "person" : "people"} only`}
           onClick={event => { event.stopPropagation(); retryFailed.forEach(run => run()); }} />}
         <FooterActions
-          actions={actions}
+          actions={derived.actions}
           target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
-          onPreviewAction={onPreviewAction}
+          {...(onPreviewAction === undefined ? {} : { onPreviewAction: (action: 'retry' | 'delete') => onPreviewAction(action, [surface.runId]) })}
           {...(onAction === undefined ? {} : { onAction })}
         />
       </div>
@@ -86,13 +72,10 @@ function RowFooterLine({
   );
 }
 
-function BatchFooterLine({ batch, selectedRunId, nowIso, actionsOf, onAction }: {
-  batch: QueueBatch;
-  selectedRunId: string | undefined;
-  nowIso: string;
-  actionsOf: QueueActionsOf;
-  onAction: DashboardActionHandler | undefined;
-}) {
+function batchFooterLine(row: QueueRowProps, derived: RowDerived, batch: QueueBatch) {
+  const { onAction } = row.handlers;
+  const { nowIso, selectedRunId } = row.state;
+  const { actionsOf } = derived;
   const member = batch.items.flatMap(item => item.attempts).find(attempt => attempt.runId === selectedRunId);
   const name = member === undefined ? undefined : queueRowTitle(member);
   return <div data-queue-row-footer className={cn(dsText.meta, "tabular-nums", dsBorder.subtle,
@@ -115,27 +98,6 @@ function BatchFooterLine({ batch, selectedRunId, nowIso, actionsOf, onAction }: 
   </div>;
 }
 
-function retryFailedRuns(surface: QueueSurfaceWire, derived: RowDerived, onAction: DashboardActionHandler | undefined) {
-  if (surface.surfaceKind !== "operation") return [];
-  return derived.members.flatMap(member => derived.actionsOf(member)
-    .filter(action => action.kind === "command" && action.key === "retry-member")
-    .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
-}
-
 export function QueueRowFooter({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, itemGroup, state, handlers } = row;
-  const { onAction, onPreviewAction } = handlers;
-  if (batch !== undefined) {
-    return <BatchFooterLine batch={batch} selectedRunId={state.selectedRunId} nowIso={state.nowIso} actionsOf={derived.actionsOf} onAction={onAction} />;
-  }
-  return <RowFooterLine
-    surface={surface}
-    actions={derived.actions}
-    {...(onPreviewAction === undefined ? {} : { onPreviewAction: (action: 'retry' | 'delete') => onPreviewAction(action, [surface.runId]) })}
-    {...(onAction === undefined ? {} : { onAction })}
-    nowIso={state.nowIso}
-    itemGroup={itemGroup}
-    onSelect={handlers.onSelect}
-    retryFailed={retryFailedRuns(surface, derived, onAction)}
-  />;
+  return row.batch === undefined ? rowFooterLine(row, derived) : batchFooterLine(row, derived, row.batch);
 }
