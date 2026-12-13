@@ -49,24 +49,26 @@ export function lookupTyped(table: CandidateTableWire, typed: string): string | 
   const value = typed.trim();
   return table.typed?.lookup === true && new RegExp(table.typed.pattern, "u").test(value) ? value : undefined;
 }
+function candidateAnswerValid(table: CandidateTableWire, answer: LogDecisionAnswer): boolean {
+  const picked = answer.candidate !== undefined && table.rows.some(row => row.id === answer.candidate);
+  const typed = answer.typed !== undefined && answer.typed.trim() !== ""
+    && (typedPickRow(table, answer.typed) !== undefined || lookupTyped(table, answer.typed) !== undefined);
+  return picked !== typed;
+}
+function dateAnswerValid(value: string | undefined): boolean {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 export function decisionAnswerValid(option: DecisionOptionWire, answer: LogDecisionAnswer): boolean {
   const input = option.input;
   switch (input?.kind) {
-    case "candidate": {
-      const picked = answer.candidate !== undefined && input.table.rows.some(row => row.id === answer.candidate);
-      const typed = answer.typed !== undefined && answer.typed.trim() !== ""
-        && (typedPickRow(input.table, answer.typed) !== undefined || lookupTyped(input.table, answer.typed) !== undefined);
-      return picked !== typed;
-    }
+    case "candidate": return candidateAnswerValid(input.table, answer);
     case "text": {
       const text = answer.text?.trim() ?? "";
       return text.length > 0 && (input.pattern === undefined || new RegExp(input.pattern, "u").test(text));
     }
-    case "date": {
-      if (!answer.date || !/^\d{4}-\d{2}-\d{2}$/u.test(answer.date)) return false;
-      const date = new Date(`${answer.date}T00:00:00Z`);
-      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === answer.date;
-    }
+    case "date": return dateAnswerValid(answer.date);
     case undefined: return true;
   }
 }
