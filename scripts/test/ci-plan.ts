@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { fileRunBug, findOpenIssue, ghSend, pastCapRunBug, readPastCapReports } from "./past-cap-bug.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const suiteNames = ["unit", "integration", "architecture"] as const;
-const workflowSchema = z.enum(["fast", "feasibility", "portable", "release", "full"]);
+const workflowSchema = z.enum(["fast", "portable", "release"]);
 const contextSchema = z.object({
   workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
@@ -16,7 +15,7 @@ const matrixSchema = z.object({ include: z.array(z.object({
   files: z.array(z.string().startsWith("tests/")).min(1).optional(),
 })) });
 export const ciPlanSchema = z.object({
-  workflow: workflowSchema, fullRelease: z.boolean(),
+  workflow: workflowSchema, fullRelease: z.boolean(), coverage: z.boolean(),
   lint: z.boolean(), perf: z.boolean(), smoke: z.boolean(),
   unit: z.boolean(), integration: z.boolean(), architecture: z.boolean(),
   ubuntu: matrixSchema, macos: matrixSchema,
@@ -29,23 +28,10 @@ export function createCiPlan(input: unknown): CiPlan {
   const context = contextSchema.parse(input);
   const jobs = (suite: z.infer<typeof matrixSchema>["include"][number]["suite"], shards: number) =>
     Array.from({ length: shards }, (_, i) => ({ suite, shard: i + 1, shards }));
-  if (context.workflow === "feasibility") {
-    if (context.event !== "push" || !context.head.startsWith("feasibility/") || context.affected !== undefined) {
-      throw new Error("Feasibility CI requires a push to a feasibility branch without affected-test selection.");
-    }
-    const ubuntu = jobs("architecture", 2);
-    return ciPlanSchema.parse({ workflow: context.workflow, fullRelease: false,
-      lint: false, perf: false, smoke: false, unit: false, integration: false, architecture: true,
-      ubuntu: { include: ubuntu }, macos: { include: [] }, testJobs: ubuntu.length,
-    });
-  }
   const manual = context.event === "workflow_dispatch";
   const fast = context.workflow === "fast";
-  const full = context.workflow === "full";
-  if (full && (!(manual || context.event === "push") || context.head !== "staging")) {
-    throw new Error("Full CI runs only on the staging push or dispatch.");
-  }
-  if (context.event === "push" && !full && !(fast && context.head.startsWith("task/"))) {
+  const release = context.workflow === "release";
+  if (context.event === "push" && !(fast && context.head.startsWith("task/"))) {
     throw new Error("Push CI runs only fast checks on task branches.");
   }
   if (fast && (manual || context.base !== "development")) {
@@ -54,20 +40,22 @@ export function createCiPlan(input: unknown): CiPlan {
   if (fast !== (context.affected !== undefined)) {
     throw new Error("Only fast CI takes the affected integration plan.");
   }
-  if (context.workflow === "portable" && (manual || (context.base !== "staging" && !(context.base === "main" && context.head === "staging")))) {
-    throw new Error("Portable CI requires a staging or staging-to-main pull request.");
+  if (context.workflow === "portable" && (manual || context.base !== "staging")) {
+    throw new Error("Portable CI requires a staging pull request.");
   }
-  if (context.workflow === "release" && !manual && context.base !== "main") {
+  if (release && !manual && context.base !== "main") {
     throw new Error("Release CI requires a main pull request or manual release.");
   }
   const taskPush = context.event === "push";
   const requiredFilters = ["shared", ...suiteNames, ...(taskPush ? ["smoke"] : [])];
-  if (!manual && !full && requiredFilters.some(name => !["true", "false"].includes(context.filters[name]))) {
+  if (!manual && requiredFilters.some(name => !["true", "false"].includes(context.filters[name]))) {
     throw new Error("Path-filter outputs are incomplete or invalid.");
   }
-  const fullRelease = full || (context.workflow === "release" && (manual || context.head.startsWith("hotfix/")));
+  const stagingCut = release && !manual && context.head === "staging";
+  const coverage = stagingCut && !context.draft;
+  const fullRelease = release && (manual || stagingCut || context.head.startsWith("hotfix/"));
   const enabled = (suite: typeof suiteNames[number]) =>
-    manual || full || context.filters.shared === "true" || context.filters[suite] === "true";
+    manual || coverage || context.filters.shared === "true" || context.filters[suite] === "true";
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
   const affected = context.draft || !context.affected ? [] : context.affected.shards;
   if (fast) selected.integration = affected.length > 0;
@@ -83,10 +71,10 @@ export function createCiPlan(input: unknown): CiPlan {
   ];
   const nativeShards = selected.integration ? 5 : selected.unit ? 1 : 0;
   const macos = fullRelease ? jobs("native", nativeShards) : [];
-  return ciPlanSchema.parse({ ...selected, workflow: context.workflow, fullRelease,
+  return ciPlanSchema.parse({ ...selected, workflow: context.workflow, fullRelease, coverage,
     lint: !fast || !context.draft,
-    perf: !fast && (full || !manual) && !context.draft,
-    smoke: (full || !manual) && !context.draft && (!fast || (taskPush && context.filters.smoke === "true")),
+    perf: !fast && !manual && !context.draft,
+    smoke: !manual && !context.draft && (!fast || (taskPush && context.filters.smoke === "true")),
     ubuntu: { include: ubuntu }, macos: { include: macos },
     testJobs: ubuntu.length + macos.length,
   });
@@ -104,7 +92,7 @@ export function verifyUnitProof(input: unknown, outcomes: unknown): void {
   requireResult(results, "changes", "success");
   if (plan.unit) {
     requireResult(results, "ubuntu", "success");
-    if (plan.workflow === "release" || plan.workflow === "full") {
+    if (plan.workflow === "release") {
       requireResult(results, "macos", plan.fullRelease ? "success" : "skipped");
     }
   }
@@ -120,10 +108,11 @@ export function verifyProofs(input: unknown, outcomes: unknown): void {
     for (const job of ["macos", "unit-proofs", "unit"]) requireResult(results, job, "skipped");
   }
   requireResult(results, "ubuntu", plan.unit || plan.integration || plan.architecture ? "success" : "skipped");
-  if (plan.workflow === "release" || plan.workflow === "full") {
+  if (plan.workflow === "release") {
     requireResult(results, "unit-proofs", "success");
     requireResult(results, "macos", plan.fullRelease && (plan.unit || plan.integration) ? "success" : "skipped");
   }
+  if (plan.coverage) requireResult(results, "coverage", "success");
   for (const job of ["perf", "smoke"] as const) requireResult(results, job, plan[job] ? "success" : "skipped");
   verifyUnitProof(plan, results);
 }
@@ -166,23 +155,6 @@ export function hasTimingArtifact(input: unknown): boolean {
     .some(artifact => artifact.name === "ci-timings" && !artifact.expired);
 }
 
-async function fileRunBugCommand(input: unknown) {
-  const { reportsDir, repo, deadlineMs, ...rest } = z.object({ reportsDir: z.string(), repo: z.string(), deadlineMs: z.number() }).passthrough().parse(input);
-  const { files, bug } = pastCapRunBug({ ...rest, reports: readPastCapReports(reportsDir) });
-  if (files.length === 0) throw new Error("Past-cap tests failed without a failed test report.");
-  let sent = false;
-  try {
-    sent = await fileRunBug({ bug, openIssue: findOpenIssue(repo, bug.title), send: ghSend(repo),
-      sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => deadlineMs - Date.now() });
-  } finally {
-    if (!sent) {
-      process.exitCode = 1;
-      process.stderr.write(`Could not file ${bug.title}. Red files:\n${files.join("\n")}\n`);
-    }
-  }
-  return { files, filed: sent };
-}
-
 if (isDirectExecution(import.meta.url)) {
   const [command, payload, outcomes] = process.argv.slice(2);
   const input: unknown = JSON.parse(payload ?? "");
@@ -191,7 +163,6 @@ if (isDirectExecution(import.meta.url)) {
   else if (command === "workflows") result = registeredTimingWorkflows(input);
   else if (command === "history") result = timingRunIds(input);
   else if (command === "artifact") result = hasTimingArtifact(input);
-  else if (command === "file-run-bug") result = await fileRunBugCommand(input);
   else if (command === "publish") result = publishTimings(input, JSON.parse(outcomes ?? ""));
   else if (command === "unit-proof" || command === "proofs" || command === "verify") {
     const plan = input;
