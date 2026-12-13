@@ -1,0 +1,51 @@
+import type { AssistantHistoryView } from '../../../models/dashboard/assistant.js';
+import { systemClock } from '../../../rules/time/clock.js';
+import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
+import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
+
+const DAY_MS = 86_400_000;
+
+function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
+  const created = new Date(createdAt);
+  const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(created).setHours(0, 0, 0, 0)) / DAY_MS);
+  const minutes = Math.max(0, Math.floor((now - created.getTime()) / 60_000));
+  return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
+}
+
+export async function createChat(store: HistoryStore): Promise<string> {
+  const id = crypto.randomUUID();
+  await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  await reload(store);
+  return id;
+}
+
+export function historyChats(store: HistoryStore): HubChatsPort {
+  const target = (id: string) => ({ conversationId: id, expectedRevision: requireRevision(store, id) });
+  return {
+    source: 'local',
+    read: () => store.view.chats.map(chat => chatOf(chat, systemClock.nowMs())),
+    selectedId: () => store.view.selectedId ?? store.view.chats[0]?.id,
+    async select(id) {
+      await write(store, { operation: 'select', ...target(id) });
+      await refresh(store, id);
+      store.view = { ...store.view, selectedId: id };
+      changed(store);
+    },
+    async create() {
+      const id = await createChat(store);
+      const created = store.view.chats.find(chat => chat.id === id);
+      if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
+      return chatOf(created, systemClock.nowMs());
+    },
+    async rename(id, name) {
+      const title = name.trim();
+      if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
+      await write(store, { operation: 'rename', ...target(id), title });
+      await refresh(store, id);
+    },
+    async remove(id) {
+      await write(store, { operation: 'clear', ...target(id) });
+      await reload(store);
+    },
+  };
+}
