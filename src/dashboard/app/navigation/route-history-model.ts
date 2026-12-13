@@ -72,7 +72,10 @@ class RouteHistory {
     replay: target => {
       if (target.intent !== undefined && target.intent !== this.intent) return;
       const delta = target.cursor - this.cursor;
-      if (delta === 0) { this.settle(target); return; }
+      if (delta === 0) {
+        this.settle(target);
+        return;
+      }
       this.traverse(delta, { cursor: target.cursor, kind: "accept", route: target.route });
     },
   };
