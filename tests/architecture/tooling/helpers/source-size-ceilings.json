@@ -23,7 +23,7 @@
     "src/backend/runs/queries/run-logs.ts": 549,
     "src/backend/runs/queries/search.ts": 599,
     "src/backend/runtime/browser/browser-session-factory.ts": 859,
-    "src/backend/runtime/browser/full-page-capture.ts": 547,
+    "src/backend/runtime/browser/full-page-capture.ts": 538,
     "src/backend/runtime/browser/onboarding-duo-provider.ts": 1074,
     "src/backend/runtime/execution/run-execution-plan.ts": 523,
     "src/backend/runtime/execution/run-execution-task.ts": 719,
