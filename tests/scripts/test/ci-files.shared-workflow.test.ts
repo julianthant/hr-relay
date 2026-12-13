@@ -109,7 +109,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(() => expectNodeVersionPins(malformed, "malformed.yml")).toThrow("malformed.yml setup-node step 2");
   });
 
-  it("executes each entry's actual shared selection adapter", () => {
+  it("executes the shared selection adapter for staging, release and manual entries", () => {
     expect(selectUsingAdapter("portable", "pull_request", { base: "staging", head: "development" }, filters)).toEqual(planFor("portable"));
     expect(() => selectUsingAdapter("portable", "pull_request", { base: "main", head: "staging" }, filters)).toThrow("Portable CI requires a staging pull request.");
     expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "staging" }, { ...filters, shared: "false" }))
@@ -287,7 +287,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(publication(source, omitted, quiet)).toBe("upload=false\n");
   });
 
-  it("requires both selected native groups and preserves legitimate work omissions", () => {
+  it("requires the selected native group and preserves legitimate work omissions", () => {
     const plan = planFor("release");
     expect(summary(checks, "integration", plan, { outcomes: releaseResults })).toBe("success");
     for (const platform of ["macos"]) {

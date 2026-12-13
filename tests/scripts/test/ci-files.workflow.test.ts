@@ -18,11 +18,11 @@ describe("development task push", () => {
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: fast");
-    expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
+    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(null);
     const gate = job(development, "development");
-    expect(gate).not.toMatch(/^ {4}name:/mu);
+    expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
     expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair]");
-    expect(gate).toContain("if: ${{ !cancelled() }}");
+    expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
   });
@@ -267,7 +267,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(summary(production, "production", planFor("release"), { outcomes: skipped, context: { event_name: "push", head_ref: "" } })).toBe("skipped");
   });
 
-  it.each(["failure", "cancelled"])("fails the staging gate when a needed job is %s", result => {
+  it.each(["failure", "cancelled"])("fails the staging gate when names or checks is %s", result => {
     const pull = { event_name: "pull_request", event: { action: "synchronize" } };
     const plan = planFor("portable");
     const ok = { names: { result: "success" }, checks: { result: "success" } };

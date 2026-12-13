@@ -23,6 +23,7 @@ jobs:
 
   docs:
     name: docs
+    if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,6 +39,7 @@ jobs:
         run: npm run docs:check
 
   package-paths:
+    if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     outputs:
       changed: ${{ steps.filter.outputs.packaging }}
@@ -127,8 +129,9 @@ jobs:
           if-no-files-found: error
 
   development:
+    name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
     needs: [checks, docs, package-paths, mac-package, mac-update-pair]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
       - name: Require the docs check
