@@ -198,10 +198,12 @@ export function topInclusive(profile: SampledProfile, options: {
     if (window !== undefined && (atUs < window.fromUs || atUs > window.toUs)) return;
     const seen = new Set<string>();
     for (let node: Stack | undefined = stack; node !== undefined; node = node.parent) {
-      const label = own(node.callFrame.url) ? frameLabel(node.callFrame, checkout) : undefined;
-      if (label === undefined || seen.has(label)) continue;
-      seen.add(label);
-      totals.set(label, { name: label, micros: (totals.get(label)?.micros ?? 0) + delta });
+      const { functionName, url, lineNumber, columnNumber } = node.callFrame;
+      const name = own(url) ? frameLabel(node.callFrame, checkout) : undefined;
+      const key = JSON.stringify([functionName, url, lineNumber, columnNumber]);
+      if (name === undefined || seen.has(key)) continue;
+      seen.add(key);
+      totals.set(key, { name, micros: (totals.get(key)?.micros ?? 0) + delta });
     }
   });
   return [...totals.values()].sort((a, b) => b.micros - a.micros).slice(0, limit).map(({ name, micros }) => ({ name, ms: Math.round(micros / 100) / 10 }));
