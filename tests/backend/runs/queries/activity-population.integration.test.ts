@@ -1,6 +1,6 @@
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-import { projectActivityPopulation } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
+import { projectActivityPopulation } from "../../../../src/dashboard/state/activity-population.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "csv-parse/sync";

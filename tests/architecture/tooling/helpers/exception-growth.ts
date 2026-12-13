@@ -1,13 +1,70 @@
+import { createHash } from "node:crypto";
 import ts from "typescript";
-import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl } from "./exception-entries.js";
+import { z } from "zod";
+import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl, type SourceChange } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
   if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
   return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
 }
 
-export function auditModuleGrowth(before: string, after: string, targets: readonly string[], ledger: unknown) {
-  const { prior, current } = moduleEntries(before, after, targets);
+function syntax(node: ts.Node): string {
+  const children = node.getChildren().filter(child => !ts.isJSDoc(child));
+  if (!children.length) return JSON.stringify([node.kind, node.getText()]);
+  return node.kind + "(" + children.map(syntax).join(",") + ")";
+}
+
+function catchSources(path: string, text: string) {
+  const sources = new Map<string, { kind: string; hash: string; structure: string }>();
+  const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    if (ts.isTryStatement(node) && node.catchClause) {
+      record(node, "try");
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "catch") {
+      const handler = node.arguments[0];
+      if (handler && (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))) record(node, "promise");
+    }
+    ts.forEachChild(node, visit);
+  }
+  function record(node: ts.Node, kind: string) {
+    const hash = createHash("sha256").update(node.getText()).digest("hex");
+    sources.set(JSON.stringify([path, kind, hash]), { kind, hash, structure: syntax(node) });
+  }
+  visit(tree);
+  return sources;
+}
+
+const catchKey = z.array(z.string()).length(3);
+
+function changedCatches(delta: readonly SourceChange[], pins: Map<string, number>, side: "before" | "after") {
+  const paths = new Set([...pins.keys()].map(id => catchKey.parse(JSON.parse(id))[0]));
+  return delta.filter(change => paths.has(change.path)).flatMap(change => {
+    const source = catchSources(change.path, change[side]);
+    const other = catchSources(change.path, side === "before" ? change.after : change.before);
+    return [...source].filter(([id]) => pins.has(id) && !other.has(id));
+  });
+}
+
+export function auditCatchGrowth(path: string, change: { before: string; after: string; delta: readonly SourceChange[] }, ledger: unknown) {
+  const prior = exceptionEntries(path, change.before);
+  const current = exceptionEntries(path, change.after);
+  const removed = changedCatches(change.delta, prior, "before").filter(([id]) => !current.has(id));
+  const added = changedCatches(change.delta, current, "after").filter(([id]) => !prior.has(id));
+  for (const field of ["hash", "structure"] as const) {
+    for (const [id, next] of added) {
+      if (!current.has(id)) continue;
+      const index = removed.findIndex(([key, old]) => prior.get(key) === current.get(id)
+        && old.kind === next.kind && old[field] === next[field]);
+      if (index < 0) continue;
+      removed.splice(index, 1);
+      current.delete(id);
+    }
+  }
+  return compareEntries(path, prior, current, ledger);
+}
+
+export function auditModuleGrowth(before: string, after: string, scope: Parameters<typeof moduleEntries>[2], ledger: unknown) {
+  const { prior, current } = moduleEntries(before, after, scope);
   return compareEntries("tests/architecture/tooling/helpers/module-interfaces.json", prior, current, ledger);
 }
 
@@ -132,14 +189,22 @@ function shapeFindings(path: string, source: string) {
   return findings;
 }
 
-export function auditShapeChanges(path: string, before: string, after: string): string[] {
-  const previous = shapeFindings(path, before);
-  return shapeFindings(path, after).filter(finding => {
-    const index = previous.indexOf(finding);
-    if (index < 0) return true;
-    previous.splice(index, 1);
-    return false;
-  }).map(finding => `${path}: ${finding}`);
+function consume(findings: string[], finding: string) {
+  const index = findings.indexOf(finding);
+  if (index < 0) return false;
+  findings.splice(index, 1);
+  return true;
+}
+
+export function auditShapeDelta(changes: readonly SourceChange[]) {
+  const removed: string[] = [];
+  const additions = changes.flatMap(({ path, before, after }) => {
+    const previous = shapeFindings(path, before);
+    const added = shapeFindings(path, after).filter(finding => !consume(previous, finding));
+    removed.push(...previous.filter(finding => !finding.startsWith("fixture re-export ")));
+    return added.map(finding => ({ path, finding }));
+  });
+  return additions.filter(({ finding }) => !consume(removed, finding)).map(({ path, finding }) => path + ": " + finding);
 }
 
 interface ListChange {
