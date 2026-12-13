@@ -37,7 +37,6 @@ export interface RelayLauncherOptions {
   readonly directory?: string;
   readonly lockPort?: number;
   readonly bind?: Server;
-  readonly outdir?: string;
   readonly backendArguments?: readonly string[];
   readonly prepare?: (bind: Server) => Promise<void>;
   readonly openWindow?: (directory: string) => Promise<void>;
@@ -115,7 +114,7 @@ class Launcher {
     try {
       await this.options.prepare?.(bind);
       this.child = spawn(process.execPath, this.options.backendArguments
-        ?? (this.options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(this.options.outdir, "relay-backend.js")]),
+        ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = this.child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {

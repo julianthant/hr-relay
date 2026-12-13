@@ -42,6 +42,10 @@ function bind(port: number, answer: (socket: Socket) => void): Promise<Server | 
 
 export const GENERATION = /^[a-f0-9]{64}$/u;
 
+export function backendBundle(checkout: string, outdir = join(checkout, "dist", "backend")) {
+  return { outdir, entry: (generation: string) => join(outdir, generation, "relay-backend.js") };
+}
+
 export function publishedGeneration(outdir: string): string | undefined {
   try { const id = readFileSync(join(outdir, "current"), "utf8").split("\n")[0] ?? ""; return GENERATION.test(id) ? join(outdir, id) : undefined; }
   catch { return undefined; }
@@ -89,12 +93,12 @@ function ownerGeneration(port: number, timeout: number): Promise<string | undefi
 }
 
 function startOptions(options: RelayStartOptions) {
-  const outdir = options.outdir ?? join(ROOT, "dist", "backend");
+  const { outdir, entry } = backendBundle(ROOT, options.outdir);
   const lockPort = options.lockPort ?? profileLauncherPort();
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
   const { load: launcher = generationLauncher, ...launcherOptions } = options;
-  return { outdir, lockPort, write, writeError, launcher, launcherOptions };
+  return { outdir, entry, lockPort, write, writeError, launcher, launcherOptions };
 }
 
 export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
@@ -149,14 +153,15 @@ function requireProductionRelease(): void {
 }
 
 async function startOwner(args: readonly string[], start: ReturnType<typeof startOptions>, lock: Server, publish: (id: string | undefined) => void) {
-  const { outdir, lockPort, write, writeError, launcher, launcherOptions } = start;
+  const { outdir, entry, lockPort, write, writeError, launcher, launcherOptions } = start;
   if (args[0] === "stop") { publish(undefined); lock.close(); writeError("Relay is not running."); return 1; }
   let generation: string;
   try { generation = await compile(lock, lockPort, outdir, write); }
   catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
   const bundled = await launcher(join(outdir, generation));
   publish(generation);
-  return await bundled.runRelayCommand(args, { ...launcherOptions, outdir: join(outdir, generation), bind: lock });
+  const backendArguments = launcherOptions.backendArguments ?? [entry(generation)];
+  return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

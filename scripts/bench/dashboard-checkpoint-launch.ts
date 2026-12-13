@@ -36,11 +36,11 @@ export function trackLoad(): () => HostLoad {
   };
 }
 
-async function walkScreens(input: LaunchInput, session: import("./clone-browser.js").BenchBrowserSession) {
+async function walkScreens(input: LaunchInput, session: import("./clone-browser.js").BenchBrowserSession, directory: string) {
   await input.speed?.beforeWalk(session);
   const result = await walkCheckpointScreens(session, input.targets, {
     captures: input.captures, afterQueue: input.speed?.afterQueue.bind(input.speed),
-    warmReads: input.warmReads, traceDirectory: input.kind === "profiled" ? input.output : undefined,
+    warmReads: input.warmReads, profileDirectory: input.kind === "profiled" ? directory : undefined,
   });
   await input.speed?.afterWalk(session);
   return result;
@@ -68,7 +68,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
     started = true;
     const walk = await browser({ workspace, checkout, profileId, signal, retainClone: retain,
       speed: input.speed, probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(signin === undefined ? {} : { seeded: signin }) },
-    session => walkScreens(input, session));
+    session => walkScreens(input, session, directory));
     input.speed?.collect(directory, launchEpochMs);
     const probe = readProbe(directory, captures);
     const launch = { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
