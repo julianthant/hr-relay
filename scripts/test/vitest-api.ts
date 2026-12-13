@@ -175,7 +175,7 @@ function erroredFiles(error: SerializedError): string[] {
   const path = error["VITEST_TEST_PATH"];
   if (typeof path === "string") return [path];
   const crash = causeChain(error).map(link => crashedFiles.exec(link.message)?.[1]).find(files => files !== undefined);
-  return crash?.split(", ") ?? [];
+  return crash === undefined ? [] : crash.split(", ");
 }
 
 function unhandledText(error: SerializedError): string {

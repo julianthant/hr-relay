@@ -3,6 +3,7 @@ import { rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { CHECKPOINT_BUILD_ENTRY } from "./dashboard-checkpoint-build.js";
+import type { Ledger } from "./dashboard-checkpoint-captures.js";
 import { pairLaunchOrder, type CompareSide, type HostLoad } from "./dashboard-checkpoint-compare.js";
 import { freeLockPort, trackLoad, walkLaunch, type ServeEntry } from "./dashboard-checkpoint-launch.js";
 import type { CheckpointLaunch } from "./dashboard-checkpoint-report.js";
@@ -14,7 +15,7 @@ const ServeEntrySchema = z.strictObject({ entry: z.string().min(1), execArgv: z.
 
 type Checkout = Readonly<{ path: string; retain: () => void }>;
 type Side = Readonly<{ checkout: string; serve: ServeEntry; store: CheckpointStore; lockPort: number }>;
-type PairInput = Readonly<{ base: string; head: string; size: SeededStoreSize; shape: "bundle" | "tsx"; pairs: number; warmReads: number;
+type PairInput = Readonly<{ captures: Ledger; base: string; head: string; size: SeededStoreSize; shape: "bundle" | "tsx"; pairs: number; warmReads: number;
   output: string; signal: AbortSignal }>;
 export type PairResult = Readonly<{ base: readonly CheckpointLaunch[]; head: readonly CheckpointLaunch[]; load: HostLoad }>;
 
@@ -53,7 +54,7 @@ async function launchSides(sides: Readonly<Record<CompareSide, Side>>, input: Pa
   const launched: Record<CompareSide, CheckpointLaunch[]> = { base: [], head: [] };
   const launch = async (side: CompareSide, kind: "first-use" | "timed") => {
     const { checkout, serve, store, lockPort } = sides[side];
-    const pending = await walkLaunch({ kind, serve, checkout, ...store, warmReads: input.warmReads, output: input.output, signal: input.signal, lockPort });
+    const pending = await walkLaunch({ captures: input.captures, kind, serve, checkout, ...store, warmReads: input.warmReads, output: input.output, signal: input.signal, lockPort });
     return await pending.finish();
   };
   for (const side of ["base", "head"] as const) await launch(side, "first-use");

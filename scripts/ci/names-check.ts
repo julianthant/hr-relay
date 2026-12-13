@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const KEBAB = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const DEVELOPMENT_PREFIXES = ["feat", "fix", "chore", "ci", "docs", "refactor", "perf", "test", "deps", "revert"];
+const TYPED_PREFIXES = [...DEVELOPMENT_PREFIXES, "hotfix", "spike"];
 const CONVENTIONAL_AREA = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test|wip)(?:\([^)]*\))?$/u;
 
 interface Request {
@@ -74,20 +76,19 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (branch === "main" || branch === "staging" || branch === "development") return undefined;
   if (matches("dependabot/.+", branch) && !branch.endsWith("/") && !/[\s]/u.test(branch)) return undefined;
   if (matches(`design/${KEBAB}`, branch)) return undefined;
-  if (matches(`fix/${KEBAB}-${KEBAB}`, branch)) return undefined;
-  if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
-  if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
+  if (matches(`(?:${TYPED_PREFIXES.join("|")})/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
-  return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
+  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
 }
 
 function developmentHeadProblem(branch: string): string | undefined {
-  if (branchProblem(branch, []) === undefined && (branch.startsWith("dependabot/") || branch.startsWith("fix/") || branch.startsWith("chore/") || branch.startsWith("task/"))) {
+  const prefix = branch.slice(0, Math.max(0, branch.indexOf("/")));
+  if (branchProblem(branch, []) === undefined && ["dependabot", "task", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
     return undefined;
   }
-  return report(branch, "a development pull request head must be fix/*, chore/*, dependabot/*, or task/<kebab>/<kebab>");
+  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
 }
 
 function titleProblem(title: string): string | undefined {
@@ -189,6 +190,18 @@ async function checkDeclarations(request: Request): Promise<void> {
   const { draftProblems } = await import("./names-check-draft.ts");
   const problems = draftProblems(request);
   if (problems.length) reject(problems.map(problem => report("PR_BODY", problem)).join("\n"));
+}
+
+const DOCS_IMPACT_EXEMPT = new Set([
+  "docs/reference/codebase-structure.md",
+  "tests/architecture/tooling/helpers/module-interfaces.json",
+  "tests/architecture/tooling/helpers/source-size-ceilings.json",
+  "tests/architecture/tooling/helpers/shape-baseline.json",
+  "docs/guard-inventory.json",
+]);
+
+export function isDocsImpactTrigger(path: string): boolean {
+  return !DOCS_IMPACT_EXEMPT.has(path);
 }
 
 function checkDocsImpact(request: Request): void {
