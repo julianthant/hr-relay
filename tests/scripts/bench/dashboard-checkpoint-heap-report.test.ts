@@ -38,6 +38,7 @@ it.each([
   ["duplicate node", { ...heapProfile, head: { ...heapProfile.head, children: [...heapProfile.head.children, { ...heapProfile.head.children[1] }] } }, "duplicate heap node 4"],
   ["duplicate ordinal", { ...heapProfile, samples: [...heapProfile.samples, heapProfile.samples[0]] }, "duplicate heap sample 0"],
   ["empty sample list", { ...heapProfile, samples: [] }, "samples"],
+  ["negative sample node", { ...heapProfileReadWhileSampling, samples: [{ ...heapProfileReadWhileSampling.samples[0], nodeId: -1 }] }, "nodeId"],
 ] as const)("refuses a structurally broken heap profile with a %s", (_reason, profile, error) => {
   expect(() => HeapProfileSchema.parse(profile)).toThrow(error);
 });
