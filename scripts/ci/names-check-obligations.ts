@@ -6,8 +6,13 @@ export interface Comment {
   readonly text: string;
 }
 
+export const profile = { parse: 0, scan: 0, reads: 0 };
+
 export function parseSource(path: string, text: string): ts.SourceFile {
-  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  const start = performance.now();
+  const result = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  profile.parse += performance.now() - start;
+  return result;
 }
 
 function* tokens(node: ts.Node, source: ts.SourceFile): Generator<ts.Node> {
@@ -22,6 +27,7 @@ function* tokens(node: ts.Node, source: ts.SourceFile): Generator<ts.Node> {
 }
 
 export function scanComments(source: ts.SourceFile): Comment[] {
+  const started = performance.now();
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, source.languageVariant, source.text);
   const comments: Comment[] = [];
   let cursor = 0;
@@ -37,6 +43,7 @@ export function scanComments(source: ts.SourceFile): Comment[] {
     }
     cursor = Math.max(cursor, token.getEnd());
   }
+  profile.scan += performance.now() - started;
   return comments;
 }
 
@@ -187,9 +194,11 @@ function sourceReader(commit: string, paths: string[], readGit: ReadGit) {
 }
 
 export function readChangedSources(readGit: ReadGit, base: string, head = "HEAD"): Change[] {
+  const started = performance.now();
   const files = changedFiles(readGit, base, true, head);
   const before = sourceReader(base, files.filter(file => file.status !== "A").map(file => file.path), readGit);
   const after = sourceReader(head, files.filter(file => file.status !== "D").map(file => file.path), readGit);
+  profile.reads += performance.now() - started;
   return files.map(({ path, status }) => ({
     path,
     before: status === "A" ? undefined : before(path),
