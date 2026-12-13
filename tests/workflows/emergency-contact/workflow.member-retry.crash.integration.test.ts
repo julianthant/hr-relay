@@ -41,11 +41,16 @@ for (const boundary of ["settlement", "settlement-failed", "parent-requested", "
   let mark: (name: string) => void;
   beforeEach(async context => {
     const started = performance.now();
-    output = []; marks = {};
+    output = [];
+    marks = {};
     mark = name => { marks[name] = Math.round(performance.now() - started); };
     const template = boundary.startsWith("settlement") || boundary === "parent-requested" ? twoFailures : singleFailure;
     owner = launch(["owner", boundary, template]);
-    const errors: string[] = []; owner.stderr?.on("data", chunk => { errors.push(String(chunk)); output.push(String(chunk)); });
+    const errors: string[] = [];
+    owner.stderr?.on("data", chunk => {
+      errors.push(String(chunk));
+      output.push(String(chunk));
+    });
     closed = once(owner, "close");
     owner.on("message", value => { latest = value; });
     const owned: { workspace?: string } = {};
@@ -64,12 +69,18 @@ for (const boundary of ["settlement", "settlement-failed", "parent-requested", "
     mark("owner-closed");
     const successor = launch(["successor", boundary, JSON.stringify(latest)]);
     const successorClosed: Promise<unknown[]> = once(successor, "close");
-    const errors: string[] = []; successor.stderr?.on("data", chunk => { errors.push(String(chunk)); output.push(String(chunk)); });
+    const errors: string[] = [];
+    successor.stderr?.on("data", chunk => {
+      errors.push(String(chunk));
+      output.push(String(chunk));
+    });
     try {
       const proof: unknown[] = await Promise.race([once(successor, "message"), successorClosed.then(() => { throw new Error(`EC successor exited before proof: ${errors.join("")}`); })]);
       mark("proof-received");
       assert.deepEqual(proof[0], { observed: true });
-      const [code] = await successorClosed; mark("successor-closed"); assert.equal(code, 0, errors.join(""));
+      const [code] = await successorClosed;
+      mark("successor-closed");
+      assert.equal(code, 0, errors.join(""));
     } finally {
       if (successor.exitCode === null && successor.signalCode === null) { successor.kill("SIGKILL"); await successorClosed; }
     }
