@@ -23,7 +23,7 @@ export const crmDocDownloadWorkflow = defineWorkflow({
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   role: defineWorkflowRole({ kind: "composition" }), scenarios: ["crm-doc-download/worksheet-archives"],
   identity: { matchKey: input => canonicalJsonStringify(input.people.map(person => `${person.kind}:${person.value}`).sort()) },
-  presentation: { title: input => `${String(input.people.length)} people`, subtitle: () => "Worksheet document archives" },
+  presentation: { title: input => input.people.length === 1 ? "1 person" : `${String(input.people.length)} people`, subtitle: () => "Worksheet document archives" },
   surfaces: { inputRun: { placeholder: "Enter employee IDs or emails for one batch", parser: CRM_DOCUMENT_INPUT_PARSER,
     examples: [{ key: "email-batch", label: "Two people", text: "fixture@example.test; second@example.test", note: "Starts one batch for both people" }] } },
   details: [

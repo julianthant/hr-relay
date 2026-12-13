@@ -120,42 +120,11 @@ export class StreamSnapshots {
     }
     const baseline = this.#baseline(read, request.origin);
     if (baseline === undefined) { this.#retrySnapshot(request); return; }
-    const inboxOwners = new Set<Subscriber>();
-    for (const subscriber of request.subscribers) {
-      const entries = subscriber.entries;
-      if (entries === undefined) continue;
-      const place = entries.findIndex(entry => entry.kind === "pending-snapshot" && entry.request === request);
-      const behind = entries.slice(place + 1);
-      const unproved = behind.some(entry => entry.kind === "change" && entry.change.day !== undefined
-        && entry.change.day.operation !== "advance-queue-revision"
-        && (cursorNumber(entry.change.cursor) ?? 0) > baseline && entry.change.position <= position);
-      if (unproved) { this.#retrySnapshot(request); return; }
-      if (request.origin === "handoff" || behind.some(entry => entry.kind === "change" && (cursorNumber(entry.change.cursor) ?? 0) <= baseline
-        && (entry.rows.some(row => row.model === "notification-list") || entry.sync.some(read => read.model === "notification-list")))) {
-        inboxOwners.add(subscriber);
-      }
-    }
+    const inboxOwners = snapshotInboxOwners(request, position, baseline);
+    if (inboxOwners === undefined) { this.#retrySnapshot(request); return; }
     let frame: FramedDay;
     try {
-      const cursor = ProjectionCursorSchema.parse(`pc:${String(baseline)}`);
-      const built = read.wire !== undefined && read.wire.snapshotCursor === cursor && read.wire.projectionGeneration === read.generation ? read.wire : undefined;
-      const { patchBasis } = read.facts;
-      if (request.omitMonthCounts === true && patchBasis?.counts.monthCounts.length !== 0) {
-        throw new Error("dashboard stream pending snapshot must omit month counts");
-      }
-      const candidate = request.statusCandidate;
-      let statusPatch: UnstampedChange | undefined;
-      if (candidate?.cursor === cursor && patchBasis !== undefined) {
-        const replacement = candidate.replacement;
-        const { runId, rowRevision, fingerprint } = queueRowBasis(replacement);
-        if (patchBasis.rows.some(row => row.runId === runId && row.fingerprint === fingerprint)) {
-          statusPatch = this.#deps.unstamped({ cursor, position, day: { operation: "replace-queue-surface",
-            target: { runId, rowRevision }, replacement, counts: patchBasis.counts } });
-        }
-      }
-      frame = { cursor, position, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built,
-        patchBasis: request.omitMonthCounts === true ? undefined : patchBasis, statusPatch,
-        ...(request.omitMonthCounts === true ? { monthCountsPending: true } : {}) };
+      frame = this.#buildFrame(request, read, baseline, position);
     } catch (error) {
       this.#snapshotFailed(request, error);
       return;
@@ -167,6 +136,28 @@ export class StreamSnapshots {
     let laterChange: UnstampedChange | undefined;
     const later = (): UnstampedChange => laterChange ??= this.#deps.change();
     for (const subscriber of owners) this.#handOutFrame(request, subscriber, { frame, baseline, syncRows, later, includesInbox: inboxOwners.has(subscriber) });
+  }
+
+  #buildFrame(request: SnapshotRequest, read: DashboardDayRead, baseline: number, position: number): FramedDay {
+    const cursor = ProjectionCursorSchema.parse(`pc:${String(baseline)}`);
+    const built = read.wire !== undefined && read.wire.snapshotCursor === cursor && read.wire.projectionGeneration === read.generation ? read.wire : undefined;
+    const { patchBasis } = read.facts;
+    if (request.omitMonthCounts === true && patchBasis?.counts.monthCounts.length !== 0) {
+      throw new Error("dashboard stream pending snapshot must omit month counts");
+    }
+    const candidate = request.statusCandidate;
+    let statusPatch: UnstampedChange | undefined;
+    if (candidate?.cursor === cursor && patchBasis !== undefined) {
+      const replacement = candidate.replacement;
+      const { runId, rowRevision, fingerprint } = queueRowBasis(replacement);
+      if (patchBasis.rows.some(row => row.runId === runId && row.fingerprint === fingerprint)) {
+        statusPatch = this.#deps.unstamped({ cursor, position, day: { operation: "replace-queue-surface",
+          target: { runId, rowRevision }, replacement, counts: patchBasis.counts } });
+      }
+    }
+    return { cursor, position, payloadJson: this.#projection.stampDay(request.day, read, baseline), payload: built,
+      patchBasis: request.omitMonthCounts === true ? undefined : patchBasis, statusPatch,
+      ...(request.omitMonthCounts === true ? { monthCountsPending: true } : {}) };
   }
 
   #handOutFrame(request: SnapshotRequest, subscriber: Subscriber, framed: Readonly<{ frame: FramedDay; baseline: number; syncRows: SnapshotRows;
@@ -232,4 +223,23 @@ export class StreamSnapshots {
       subscriber.framed?.resolve();
     }
   }
+}
+
+function snapshotInboxOwners(request: SnapshotRequest, position: number, baseline: number): Set<Subscriber> | undefined {
+  const inboxOwners = new Set<Subscriber>();
+  for (const subscriber of request.subscribers) {
+    const entries = subscriber.entries;
+    if (entries === undefined) continue;
+    const place = entries.findIndex(entry => entry.kind === "pending-snapshot" && entry.request === request);
+    const behind = entries.slice(place + 1);
+    const unproved = behind.some(entry => entry.kind === "change" && entry.change.day !== undefined
+      && entry.change.day.operation !== "advance-queue-revision"
+      && (cursorNumber(entry.change.cursor) ?? 0) > baseline && entry.change.position <= position);
+    if (unproved) return undefined;
+    if (request.origin === "handoff" || behind.some(entry => entry.kind === "change" && (cursorNumber(entry.change.cursor) ?? 0) <= baseline
+      && (entry.rows.some(row => row.model === "notification-list") || entry.sync.some(read => read.model === "notification-list")))) {
+      inboxOwners.add(subscriber);
+    }
+  }
+  return inboxOwners;
 }

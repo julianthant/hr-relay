@@ -1,7 +1,7 @@
 import { ArrowUpRight, Cpu, Eye, PencilLine } from "lucide-react";
 import { displayExtractedDate } from "../../../lib/date-format.js";
 import { dsFocus } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 export type FieldRowKind = "fill" | "read" | "compute";
 

@@ -1,13 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const KEBAB = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const DEVELOPMENT_PREFIXES = ["feat", "fix", "chore", "ci", "docs", "refactor", "perf", "test", "deps", "revert"];
+const TYPED_PREFIXES = [...DEVELOPMENT_PREFIXES, "hotfix", "spike"];
 const CONVENTIONAL_AREA = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test|wip)(?:\([^)]*\))?$/u;
 
 interface Request {
   all: boolean;
+  issue?: string;
+  draft?: string;
+  owned: string[];
   branch?: string;
   base?: string;
   title?: string;
@@ -71,20 +76,19 @@ function branchProblem(branch: string, origin: readonly string[]): string | unde
   if (branch === "main" || branch === "staging" || branch === "development") return undefined;
   if (matches("dependabot/.+", branch) && !branch.endsWith("/") && !/[\s]/u.test(branch)) return undefined;
   if (matches(`design/${KEBAB}`, branch)) return undefined;
-  if (matches(`fix/${KEBAB}-${KEBAB}`, branch)) return undefined;
-  if (matches(`chore/${KEBAB}-${KEBAB}`, branch)) return undefined;
-  if (matches(`hotfix/${KEBAB}-${KEBAB}`, branch)) return undefined;
+  if (matches(`(?:${TYPED_PREFIXES.join("|")})/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
-  return report(branch, "branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, fix/<kebab>-<kebab>, chore/<kebab>-<kebab>, hotfix/<kebab>-<kebab>, and design/<kebab>");
+  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
 }
 
 function developmentHeadProblem(branch: string): string | undefined {
-  if (branchProblem(branch, []) === undefined && (branch.startsWith("dependabot/") || branch.startsWith("fix/") || branch.startsWith("chore/") || branch.startsWith("task/"))) {
+  const prefix = branch.slice(0, Math.max(0, branch.indexOf("/")));
+  if (branchProblem(branch, []) === undefined && ["dependabot", "task", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
     return undefined;
   }
-  return report(branch, "a development pull request head must be fix/*, chore/*, dependabot/*, or task/<kebab>/<kebab>");
+  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
 }
 
 function titleProblem(title: string): string | undefined {
@@ -117,7 +121,7 @@ function worktreeProblem(path: string): string | undefined {
 }
 
 function parse(argv: readonly string[]): Request {
-  const request: Request = { all: false, titleSet: false, closingLine: false, originBranches: [], originSet: false };
+  const request: Request = { owned: [], all: false, titleSet: false, closingLine: false, originBranches: [], originSet: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
     if (token === "--all") {
@@ -132,6 +136,15 @@ function parse(argv: readonly string[]): Request {
     if (value === undefined || value.startsWith("--")) reject(report(token, "names:check is missing a value"));
     index += 1;
     switch (token) {
+      case "--issue":
+        request.issue = value;
+        break;
+      case "--draft":
+        request.draft = value;
+        break;
+      case "--owned":
+        request.owned.push(value);
+        break;
       case "--branch":
         request.branch = value;
         break;
@@ -170,11 +183,42 @@ function listOffPattern(extraOrigin: readonly string[]): string[] {
   return lines.sort((left, right) => left.localeCompare(right));
 }
 
-async function checkDraft(branch: string | undefined): Promise<void> {
-  const draft = readFileSync(0, "utf8");
-  if (!/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(draft)) {
+async function checkDeclarations(request: Request): Promise<void> {
+  if (request.issue === undefined && request.draft === undefined && !request.owned.length) return;
+  if (request.all || request.closingLine) reject("Use draft mode separately from --all and --closing-line");
+  if (request.issue === undefined && !request.owned.length) return;
+  const { draftProblems } = await import("./names-check-draft.ts");
+  const problems = draftProblems(request);
+  if (problems.length) reject(problems.map(problem => report("PR_BODY", problem)).join("\n"));
+}
+
+const DOCS_IMPACT_EXEMPT = new Set([
+  "docs/reference/codebase-structure.md",
+  "tests/architecture/tooling/helpers/module-interfaces.json",
+  "tests/architecture/tooling/helpers/source-size-ceilings.json",
+  "tests/architecture/tooling/helpers/shape-baseline.json",
+  "docs/guard-inventory.json",
+]);
+
+export function isDocsImpactTrigger(path: string): boolean {
+  return !DOCS_IMPACT_EXEMPT.has(path);
+}
+
+function checkDocsImpact(request: Request, body: string): void {
+  if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
     reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
   }
+  if (request.draft === undefined && !(request.base === "development" && request.branch?.startsWith("task/"))) return;
+  const base = request.draft === undefined ? "HEAD^1" : request.base ?? "development";
+  const script = fileURLToPath(new URL("./docs-existence.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--draft", "-", base], {
+    input: body, stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(1);
+}
+
+async function checkObligations(branch: string | undefined, draft: string): Promise<void> {
   const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
   const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   const current = gitText(["branch", "--show-current"]);
@@ -214,6 +258,7 @@ function checkBranch(request: Request): void {
 
 async function main(): Promise<void> {
   const request = parse(process.argv.slice(2));
+  await checkDeclarations(request);
   if (request.all) {
     const lines = listOffPattern(request.originBranches);
     if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
@@ -224,7 +269,11 @@ async function main(): Promise<void> {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  if (request.closingLine) await checkDraft(request.branch);
+  if (request.closingLine || request.draft !== undefined) {
+    const body = readFileSync(request.draft ?? 0, "utf8");
+    checkDocsImpact(request, body);
+    if (request.closingLine) await checkObligations(request.branch, body);
+  }
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);

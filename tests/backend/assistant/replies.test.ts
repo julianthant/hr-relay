@@ -59,7 +59,7 @@ it("refuses protected person extraction before malformed canonical parsing while
   const table = createAssistantReferenceTable(6), person = table.issue("E", EXECUTOR_EID, EXECUTOR_EID);
   const malformed = RunRecordSchema.parse({ ...row, input: { ...row.input, parsed: { ...row.input.parsed, schemaHash: "0".repeat(64) } } });
   assert.throws(() => assistantPersonBinding(table, person, malformed), (error: unknown) => error instanceof Error && !error.message.includes(EXECUTOR_EID));
-  const token = table.issue("R", row.envelope.runId, EXECUTOR_EID, row.envelope.runId, row.version);
+  const token = table.issue("R", row.envelope.runId, EXECUTOR_EID, { expand: row.envelope.runId, version: row.version });
   const binding: ServerReplyBinding = { kind: "target", reference: token, entry: table.resolve(token, ["R"]), value: EXECUTOR_EID, run: row,
     target: { kind: "run", runId: row.envelope.runId, day: searchPartitionDay(new Date(row.envelope.enqueuedAt)), section: "logs" } };
   const parts = resolveAssistantReply(token, table, [binding]);

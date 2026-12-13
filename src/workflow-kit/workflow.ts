@@ -1,77 +1,21 @@
-import type { EvidenceSchemaReader } from "../models/storage/evidence-schema-admission.js";
-import { WorkbookReferenceLookupSchema, type WorkbookReferenceLookup, type RunWorkbookReference } from "../models/dashboard/workbooks.js";
-import { PlannedRunOutputSchema, type PlannedRunOutput } from "../models/dashboard/run-outputs.js";
-import { WorkbookRequirementDeclarationSchema, type WorkflowWorkbookRequirement } from "../models/dashboard/workbook-library.js";
-import { deepFreeze } from "../rules/validation/immutability.js";
+import type { WorkbookReferenceLookup, RunWorkbookReference } from "../models/dashboard/workbooks.js";
+import type { PlannedRunOutput } from "../models/dashboard/run-outputs.js";
+import type { WorkflowWorkbookRequirement } from "../models/dashboard/workbook-library.js";
 import type { RerunValueMappingSpec } from "../models/workflow/rerun-values.js";
-import { validateRerunValueMappings } from "../models/validation/rerun-values.js";
-import { retainedRunProtectedBindings } from "../models/write-safety/protected-input.js";
-import { ProtectedInputDeclarationSchema, protectedDeclarationPaths, type ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
-import { z } from "zod";
-import { validateFailureCorrections, validateGateCorrections, type FailureCorrection, type GateCorrection } from "../models/workflow/failure-correction.js";
-import { JsonValueSchema } from "../rules/validation/canonical-json.js";
-import type {
-  AnyTaskContract,
-} from "../models/task/task-contract.js";
-import {
-  BrowserSystemIdSchema,
-  FingerprintSchema,
-  NodeIdSchema,
-  ScenarioIdSchema,
-  WorkflowIdSchema,
-} from "../rules/identity/ids.js";
+import type { ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
+import type { z } from "zod";
+import type { FailureCorrection, GateCorrection } from "../models/workflow/failure-correction.js";
+import type { AnyTaskContract } from "../models/task/task-contract.js";
+import type { BrowserSystemIdSchema } from "../rules/identity/ids.js";
 import type { Fingerprint, NodeId, ScenarioId, WorkflowId } from "../rules/identity/ids.js";
-import {
-  RunDryRunPreviewResultSchema, RunDelegatedDryRunPreviewResultSchema, RunPublicationDryRunPreviewResultSchema, AnyRunPreviewStepSchema,
-  isRunPreviewSchemaHash, type RunPreviewStep,
-  RunResultRecordSchema,
-  deriveRunResultDigest,
-  deriveTerminalDependencyDigest,
-} from "../models/run/result.js";
-import { StepLockReasonSchema } from "../models/workflow/step-omission.js";
-import type { StartRowDeclaration, StepLockReason, StepManualDeclaration, StepOmissionSpec, StepOmissions } from "../models/workflow/step-omission.js";
-import { SecretNameSchema } from "../models/config/secret-names.js";
-import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
-import { assertAuditedCanonicalInput, canonicalInputSamples } from "../models/workflow/canonical-input.js";
+import type { RunPreviewStep } from "../models/run/result.js";
+import type { StartRowDeclaration, StepLockReason, StepOmissionSpec, StepOmissions } from "../models/workflow/step-omission.js";
 import type { CanonicalInputSchema } from "../models/workflow/canonical-input.js";
-import type {
-  CompletionConsumptionSpec,
-  CompletionProgram,
-  CoordinatorPolicy,
-  SealedCompletionProgram,
-} from "../models/workflow/completion.js";
-import {
-  CompletionConsumptionSpecSchema,
-  CoordinatorPolicySchema,
-} from "../models/workflow/completion.js";
+import type { CompletionConsumptionSpec, CompletionProgram, CoordinatorPolicy, SealedCompletionProgram } from "../models/workflow/completion.js";
 import type { GraphNodeBase, RuntimeFlowNode } from "../models/workflow/graph.js";
-import { WorkflowSurfacesSchema, entryRuleFields, parseInputRunText, toRawSubmission } from "../models/workflow/ingress.js";
-import type { InputRunSurface, WorkflowSurfaces } from "../models/workflow/ingress.js";
-import {
-  ArtifactSinkIdSchema,
-  DetailProjectionSpecRuntimeSchema,
-  type DetailCondition,
-  DurableArtifactProjectionSpecRuntimeSchema,
-  EnqueuePolicySchema,
-  IconNameSchema,
-  InputSubjectSchema,
-  SubjectProjectionSpecRuntimeSchema,
-  OutcomeProjectionSchema,
-  type OutcomeProjection,
-  ResultTitleProjectionSchema,
-  type ResultTitleProjection,
-  ResultSubtitleProjectionSchema,
-  type ResultSubtitleProjection,
-  SurfaceShapeSchema,
-  type WorkflowOperatorField,
-  VerdictDefinitionSchema,
-  WorkflowActionPolicySchema,
-  WorkflowCapabilitiesSchema,
-  WorkflowCategorySchema,
-  WorkflowCodeSchema,
-  WorkflowStepOfSchema,
-} from "../models/workflow/presentation.js";
+import type { WorkflowSurfaces } from "../models/workflow/ingress.js";
 import type {
+  DetailProjectionSpecRuntimeSchema, DetailCondition, OutcomeProjection, ResultTitleProjection, ResultSubtitleProjection, WorkflowOperatorField,
   ArtifactSinkId,
   EnqueuePolicy,
   GateProjectionDefinition,
@@ -84,52 +28,21 @@ import type {
   VerdictDefinition,
   WorkflowActionPolicy,
   WorkflowCategory,
-  WorkflowStepOf,
 } from "../models/workflow/presentation.js";
 import { deriveGraphCoveragePoints } from "./validation/scenario-coverage.js";
 import type { GraphCoveragePoint } from "./validation/scenario-coverage.js";
-import {
-  contractSchemaLeaves,
-  assertContractBoundarySchema,
-  assertBooleanSelectionField,
-  assertSchemaOffersPath,
-  assertSchemaOwnsPath,
-} from "../models/validation/contract-boundary.js";
-import type {
-  AnyNodeEntry,
-  BuiltFlow,
-  OutputsOf,
-  WorkflowResultSpec,
-} from "./flow.js";
-import {
-  assertUnique,
-  contractsOf,
-  deriveGates,
-  deriveNodePurposes,
-  deriveStartRows,
-  deriveStepOmissions,
-  deriveSteps,
-  deriveTimeline,
-  isPreviewBoundary,
-  nodeByIdOrThrow,
-  outputSchemaOf,
-  runtimeNodes,
-  terminalEvidenceOf,
-} from "./workflow-projections.js";
-import {
-  createTerminalResultAuthority,
-  resolveTerminalDependencies,
-  type TerminalResultClock,
-  type WorkflowTerminalResultExecution,
-  type WorkflowTerminalRun,
-} from "./workflow-terminal.js";
+import type { AnyNodeEntry, OutputsOf, WorkflowResultSpec } from "./flow.js";
+import { createTerminalResultAuthority, type WorkflowTerminalResultExecution } from "./workflow-terminal.js";
 import { createWorkflowDelegation } from "./workflow-delegation.js";
+import type { WorkflowDescriptorSpec } from "./workflow-authoring.js";
+import { compileDescriptor, createPlanning } from "./workflow-compiler.js";
+import { createResultExecution } from "./workflow-results.js";
 
+export * from "./workflow-authoring.js";
 export { runtimeNodeLabel } from "./workflow-projections.js";
 export type { WorkflowTerminalResultExecution } from "./workflow-terminal.js";
 export type { DelegationAccountingPlan } from "./workflow-delegation.js";
 
-// The factory validates each source and condition path.
 export interface DetailProjectionSpec<S> {
   readonly key: string;
   readonly label: string;
@@ -139,14 +52,12 @@ export interface DetailProjectionSpec<S> {
   readonly display: "text" | "eid" | "date" | "count" | "badge" | "person-name";
 }
 
-// Resolves the subject's display name; the factory proves the path is offered.
 export interface SubjectProjectionSpec<S> {
   readonly nodeId: keyof S & string;
   readonly fieldPath: string;
   readonly eidFieldPath?: string;
 }
 
-// Brands are enforced by parsing through the schema.
 export interface WorkflowCapabilitiesSpec {
   readonly review: boolean;
   readonly editData:
@@ -172,28 +83,8 @@ export interface InputPreset<Input> {
   readonly value: Input;
 }
 
-// The match key identifies the logical item; the kernel mints the ItemId.
 interface WorkflowIdentitySpec<Input> {
   readonly matchKey: (input: Input) => string;
-}
-
-// Owns the step's kebab key and operator label.
-export function defineWorkflowStep<const Key extends string>(
-  step: Readonly<{ key: Key; label: string }>,
-): WorkflowStepOf<Key> {
-  return Object.freeze(WorkflowStepOfSchema(step.key).parse(step));
-}
-
-// Missing operator-selected facts must fail, never default.
-export function requireFact<Value>(
-  value: Value | null | undefined,
-  nodeId: string,
-  path: string,
-): Value {
-  if (value === null || value === undefined) {
-    throw new Error(`workflow bind requires ${nodeId}.${path}, which is ${value === null ? "null" : "absent"}`);
-  }
-  return value;
 }
 
 export interface WorkflowPresentationSpec<Input> {
@@ -210,11 +101,8 @@ export interface WorkflowDescriptor<
   D extends readonly (keyof S & string)[],
 > {
   readonly id: WorkflowId;
-  /** Bumped for semantic graph/bind/presentation contract changes. */
   readonly version: number;
-  /** Build-manifest derived (ref workflow-model ); stamped on every run, checkpoint, and span. */
   readonly contractFingerprint: Fingerprint;
-  /** Existing references or linked masters this workflow directly needs. */
   readonly requiredWorkbookFields: readonly string[];
   readonly workbookReference?: WorkflowWorkbookRequirement["workbookReference"];
   readonly workbookCheck?: WorkflowWorkbookRequirement["workbookCheck"];
@@ -239,31 +127,20 @@ export interface WorkflowDescriptor<
     ? SealedCompletionProgram<Completion>
     : undefined;
   readonly capabilities?: WorkflowCapabilitiesSpec;
-  /** Run input candidates plus the step values derived from each manual field's `replaces`. */
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
   readonly gateCorrections?: readonly GateCorrection[];
-  /** The Start run rows the workflow declares; absent = one row per timeline step. */
   readonly rows?: readonly StartRowDeclaration[];
-  /** The rows Start run shows, DERIVED: the declared rows, or one per timeline step. */
   readonly startRows: readonly StartRowDeclaration[];
-  /** The reading locks the step folders declare. */
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];
   readonly details: readonly DetailProjectionSpec<S>[];
-  /** Ref dashboard-surfaces: where the RUN resolves the subject's name, if it ever does. */
   readonly subjectProjection?: SubjectProjectionSpec<S>;
   readonly titleProjection?: ResultTitleProjection;
   readonly subtitleProjection?: ResultSubtitleProjection;
   readonly outcomeProjection?: OutcomeProjection;
-   /** The run-detail timeline's categorical shape, DERIVED by the factory: the declared
-    * categories with member labels, or the one-per-node default. Always exhaustive. */
   readonly timeline: readonly TimelineCategoryProjection[];
-   // Distinguishes a declared timeline from the factory default.
   readonly timelineDeclared: boolean;
-   /** The steps an operator may omit at start, with their typed form and the task nodes
-    * their producers rebuild; empty when no step is omittable. */
   readonly stepOmissions: readonly StepOmissionSpec[];
-   // Exhaustive so no node is silently prose-less.
   readonly summary?: string;
   readonly nodePurposes: readonly NodePurposeSpec[];
   readonly enqueue: EnqueuePolicy;
@@ -277,7 +154,6 @@ export interface WorkflowDescriptor<
   readonly artifactProjections?: readonly DurableArtifactProjectionSpec<S>[];
 }
 
-// Runtime reader view; the exact descriptor assigns to it.
 export interface AnyWorkflowDescriptor {
   readonly id: WorkflowId;
   readonly version: number;
@@ -302,7 +178,6 @@ export interface AnyWorkflowDescriptor {
   readonly verdicts?: readonly VerdictDefinition[];
   readonly completion?: Readonly<{ kind: "sealed-completion-program"; mode: string; gate: string }>;
   readonly capabilities?: WorkflowCapabilitiesSpec;
-  /** Run input candidates plus the step values derived from each manual field's `replaces`. */
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
   readonly gateCorrections?: readonly GateCorrection[];
@@ -310,28 +185,21 @@ export interface AnyWorkflowDescriptor {
   readonly startRows: readonly StartRowDeclaration[];
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];
   readonly details: readonly z.input<typeof DetailProjectionSpecRuntimeSchema>[];
-   /** Plain data, so it rides the BROAD view (unlike `presentation`, whose title/subtitle are
-    * functions of the exact input type). The run/queue projection reads it. */
   readonly subjectProjection?: Readonly<{ nodeId: string; fieldPath: string; eidFieldPath?: string }>;
   readonly titleProjection?: ResultTitleProjection;
   readonly subtitleProjection?: ResultSubtitleProjection;
   readonly outcomeProjection?: OutcomeProjection;
-  /** Plain data like `subjectProjection`, so it rides the broad view. */
   readonly timeline: readonly Readonly<{
     description?: string;
     operatorFields?: readonly WorkflowOperatorField[];
     system?: z.input<typeof BrowserSystemIdSchema> | "local";
-    /** The category's stable anchor: the step folder's name, and what a `chunk-harness.step` names. */
     key: string;
     label: string;
     selection?: Readonly<{ inputField: string; selectedWhen: boolean }>;
     nodes: readonly Readonly<{ id: string; label: string }>[];
   }>[];
-  /** DECLARED or DERIVED; the composition root's role audit is the reader. */
   readonly timelineDeclared: boolean;
-  /** Steps with manual entry, their forms, producers and skipped nodes; empty when none. */
   readonly stepOmissions: readonly StepOmissionSpec[];
-  /** The descriptor's own prose; plain data, so it rides the broad view. */
   readonly summary?: string;
   readonly nodePurposes: readonly Readonly<{ nodeId: string; purpose: string }>[];
   readonly enqueue: EnqueuePolicy;
@@ -348,78 +216,33 @@ export interface AnyWorkflowDescriptor {
   }>[];
 }
 
-export interface WorkflowDescriptorSpec<
-  InputSchema extends z.ZodType,
-  ResultSchema extends z.ZodType,
-  Nodes extends readonly GraphNodeBase[],
-  Completion extends CompletionProgram | undefined,
-  S extends Readonly<Record<string, AnyNodeEntry>>,
-  D extends readonly (keyof S & string)[],
-> extends Omit<
-  WorkflowDescriptor<InputSchema, ResultSchema, Nodes, Completion, S, D>,
-  "id" | "contractFingerprint" | "input" | "result" | "nodes" | "scenarios" | "timeline"
-  | "timelineDeclared" | "nodePurposes" | "stepOmissions" | "startRows" | "stepLocks" | "requiredWorkbookFields" | "workbookReference"
-> {
-  readonly id: string;
-  readonly contractFingerprint: string;
-  readonly requiredWorkbookFields?: readonly string[];
-  readonly workbookReference?: WorkflowWorkbookRequirement["workbookReference"];
-  readonly workbookCheck?: WorkflowWorkbookRequirement["workbookCheck"];
-  /** Parsed into branded `ScenarioId`s by the factory, the way contracts do. */
-  readonly scenarios: readonly [string, ...string[]];
-   // Optional; declaring it demands every node exactly once.
-  readonly timeline?: readonly Readonly<{
-    key: string;
-    label: string;
-    nodes: readonly string[];
-    description?: string;
-    operatorFields?: readonly WorkflowOperatorField[];
-    system?: z.input<typeof BrowserSystemIdSchema> | "local";
-    selection?: Readonly<{ inputField: string; selectedWhen: boolean }>;
-    /** Present iff the step folder declared manual entry. */
-    manual?: StepManualDeclaration;
-    locked?: StepLockReason;
-  }>[];
-   /** The authored prose: one sentence per node, keyed by node id. Optional, and EXHAUSTIVE
-    * when declared — a partial list would leave nodes silently prose-less. */
-  readonly nodePurposes?: readonly Readonly<{ nodeId: string; purpose: string }>[];
-  /** The built graph — its exact node tuple, result spec, and accumulators. */
-  readonly flow: BuiltFlow<InputSchema, ResultSchema, Nodes, S, D>;
-}
-
 export interface WorkflowProjections {
   readonly requiredWorkbookFields: readonly string[];
   readonly workbookReference?: WorkflowWorkbookRequirement["workbookReference"];
   readonly workbookCheck?: WorkflowWorkbookRequirement["workbookCheck"];
   readonly steps: readonly StepProjection[];
   readonly gates: readonly GateProjectionDefinition[];
-  /** Browser systems only — service and `workflow:<id>` stores contribute none. */
   readonly systems: readonly string[];
   readonly requires: readonly string[];
   readonly coveragePoints: readonly GraphCoveragePoint[];
-  /** Registered graph scenarios unioned with every used task contract's scenarios. */
   readonly scenarios: readonly ScenarioId[];
   readonly contracts: readonly AnyTaskContract[];
-  /** Whether every transaction in this graph supports preparation without commit. */
   readonly dryRun: WorkflowDryRunSupport;
 }
 
 type WorkflowLocalDryRunSupport =
   | Readonly<{
     state: "supported";
-    /** First preparation boundary; its real dependencies are retained in preview evidence. */
     firstTransactionNodeId: string;
   }>
   | Readonly<{
     state: "supported";
-    /** First local publication boundary: bound and checked in a dry run, never published. */
     firstPublicationNodeId: string;
   }>
   | Readonly<{ state: "unsupported"; reason: "no-transaction-node" }>
   | Readonly<{
     state: "unsupported";
     reason: "node-declares-unsupported";
-    /** The FIRST transaction node that declares no preview arm. */
     nodeId: string;
   }>;
 
@@ -427,21 +250,6 @@ export type WorkflowDryRunSupport = WorkflowLocalDryRunSupport
   | Readonly<{ state: "supported"; firstDelegationNodeId: string }>
   | Readonly<{ state: "unsupported"; reason: "descendant-declares-unsupported"; workflowId: string; nodeId: string }>;
 
-// Every transaction must support preview, including later writes.
-function deriveDryRunSupport(nodes: readonly RuntimeFlowNode[]): WorkflowLocalDryRunSupport {
-  const first = nodes.find(isPreviewBoundary);
-  if (first === undefined) return Object.freeze({ state: "unsupported", reason: "no-transaction-node" });
-  for (const node of nodes) {
-    if (node.kind === "transaction" && node.dryRun !== "stop-after-prepare") {
-      return Object.freeze({ state: "unsupported", reason: "node-declares-unsupported", nodeId: String(node.id) });
-    }
-  }
-  return Object.freeze(first.kind === "transaction"
-    ? { state: "supported", firstTransactionNodeId: String(first.id) }
-    : { state: "supported", firstPublicationNodeId: String(first.id) });
-}
-
-/** The ONE derivation every consumer shares — the projection computes it once. */
 export function workflowDryRunSupport(descriptor: AnyWorkflowDescriptor): WorkflowDryRunSupport {
   return projectionStateOf(descriptor).support;
 }
@@ -461,7 +269,6 @@ export function workflowPreviewDependencyIds(descriptor: AnyWorkflowDescriptor, 
   ])];
 }
 
-// Lookups use ingress; run callbacks use bound canonical input.
 export interface WorkflowPlanning {
   readonly requiredWorkbookFields: readonly string[];
   readonly workbookReference?: WorkflowWorkbookRequirement["workbookReference"];
@@ -503,7 +310,6 @@ export {
   assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting,
 };
 
-/** The planning view captured when the descriptor was built. Fails loud if it was not. */
 export function workflowPlanning(descriptor: object): WorkflowPlanning {
   const planning = PLANNING.get(descriptor);
   if (planning === undefined) {
@@ -512,12 +318,10 @@ export function workflowPlanning(descriptor: object): WorkflowPlanning {
   return planning;
 }
 
-/** The projections derived when the descriptor was built. Fails loud if it was not. */
 export function workflowProjections(descriptor: object): WorkflowProjections {
   return projectionStateOf(descriptor).projections;
 }
 
-/** The sealed terminal-result view; copied or hand-built descriptors fail loud. */
 export function workflowTerminalResultExecution<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -536,135 +340,6 @@ export function workflowTerminalResultExecution(descriptor: object): unknown {
   return execution;
 }
 
-function systemOf(taskId: string): string {
-  return taskId.slice(0, taskId.indexOf("/"));
-}
-
-function assertContractPlacement(id: string, nodes: readonly RuntimeFlowNode[]): void {
-  for (const node of nodes) {
-    if (node.kind === "task") {
-      const effect: string = node.uses.effect;
-      if (effect !== "read") {
-        throw new Error(`${id}: step ${node.id} uses a ${effect} contract; only transactions may`);
-      }
-    }
-    if (node.kind !== "transaction") continue;
-    if (node.prepare.uses.effect !== "prepare") {
-      throw new Error(`${id}: transaction ${node.id} prepare arm is not a prepare contract`);
-    }
-    if (node.commit.uses.effect !== "commit") {
-      throw new Error(`${id}: transaction ${node.id} commit arm is not a commit contract`);
-    }
-    if (systemOf(node.prepare.uses.id) !== systemOf(node.commit.uses.id)) {
-      throw new Error(`${id}: transaction ${node.id} pairs arms from two systems`);
-    }
-  }
-}
-
-function assertNodeFieldPath(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  nodeId: string,
-  fieldPath: string,
-  owner: string,
-  unionRule: "owns" | "offers" = "owns",
-): void {
-  const node = nodeByIdOrThrow(id, nodes, nodeId, owner);
-  const schema = outputSchemaOf(node);
-  if (schema === undefined) {
-    throw new Error(`${id}: ${owner} reads ${node.kind} node ${nodeId}, which owns no output schema`);
-  }
-  if (unionRule === "offers") assertSchemaOffersPath(schema, fieldPath, `${id}: ${owner}`);
-  else assertSchemaOwnsPath(schema, fieldPath, `${id}: ${owner}`);
-}
-
-// Examples must pass the operator-facing parser and input schema.
-function assertInputRunExamples(id: string, input: z.ZodType, inputRun: InputRunSurface, protectedInputs: readonly ProtectedInputDeclaration[]): void {
-  const examples = inputRun.examples;
-  if (examples === undefined) return;
-  assertUnique(id, "input-run example keys", examples.map((example) => example.key));
-  for (const example of examples) {
-    const entries = (() => {
-      try {
-        return parseInputRunText(inputRun.parser, example.text);
-      } catch (error) {
-        throw new Error(
-          `${id}: input-run example "${example.key}" does not parse under this surface's own parser: `
-          + (error instanceof Error ? error.message : String(error)),
-          { cause: error },
-        );
-      }
-    })();
-    for (const entry of entries) {
-      const parsed = input.safeParse(toRawSubmission(entry));
-      if (!parsed.success && !parsed.error.issues.every((issue) => issue.code === "invalid_type"
-        && issue.path.length === 1 && protectedInputs.some((declaration) => protectedDeclarationPaths(declaration).includes(String(issue.path[0]))))) {
-        throw new Error(
-          `${id}: input-run example "${example.key}" entry ${String(entry.index + 1)} ("${entry.sourceText}") `
-          + `is refused by this workflow's own input schema: ${parsed.error.message}`,
-        );
-      }
-    }
-  }
-}
-
-function assertSurfaceFields(id: string, input: z.ZodType, surfaces: WorkflowSurfaces, protectedInputs: readonly ProtectedInputDeclaration[]): void {
-  const inputRun = surfaces.inputRun;
-  if (inputRun !== undefined) {
-    const ruleFields = inputRun.parser.rules.flatMap(entryRuleFields);
-    const constants = [...inputRun.parser.constants ?? [], ...inputRun.parser.rules.flatMap(rule => rule.constants ?? [])];
-    for (const field of ruleFields) assertSchemaOffersPath(input, field, `${id}: input-run parser rule`);
-    for (const constant of constants) {
-      assertSchemaOffersPath(input, constant.field, `${id}: input-run parser constant`);
-    }
-    for (const declaration of protectedInputs) {
-      for (const inputPath of protectedDeclarationPaths(declaration)) {
-        assertSchemaOffersPath(input, inputPath, `${id}: protected input`);
-        if (ruleFields.includes(inputPath) || constants.some((constant) => constant.field === inputPath)) {
-          throw new Error(`${id}: protected input ${inputPath} cannot be supplied by the browser parser`);
-        }
-      }
-    }
-    assertInputRunExamples(id, input, inputRun, protectedInputs);
-  }
-  const uploadRun = surfaces.uploadRun;
-  if (uploadRun !== undefined) {
-    if (uploadRun.pdfInput !== undefined) {
-      const pdfInput = uploadRun.pdfInput;
-      const fields = "documentsField" in pdfInput ? Object.values(pdfInput) : [pdfInput.documentField, pdfInput.fileNameField, pdfInput.readingIdField, ...Object.keys(pdfInput.fixed)];
-      for (const field of fields) assertSchemaOffersPath(input, field, `${id}: PDF input`);
-      if ("fixed" in pdfInput && input instanceof z.ZodObject) {
-        const shape: Readonly<Record<string, z.ZodType | undefined>> = (input as z.ZodObject<Readonly<Record<string, z.ZodType>>>).shape;
-        for (const [field, value] of Object.entries(pdfInput.fixed)) if (shape[field]?.safeParse(value).success !== true) throw new Error(`${id}: PDF input fixed value ${field} is invalid`);
-      }
-      if (uploadRun.accepts.some(accept => accept.mediaType !== "application/pdf")) throw new Error(`${id}: PDF input requires PDF files`);
-    }
-    for (const field of uploadRun.fields) {
-      assertSchemaOffersPath(input, field.field, `${id}: upload field`);
-    }
-  }
-}
-
-export function parseWorkbookRequirement(requiredWorkbookFields: unknown, workbookReference: unknown, workbookCheck: unknown): Readonly<{
-  requiredWorkbookFields: readonly string[];
-  workbookReference?: WorkflowWorkbookRequirement["workbookReference"];
-  workbookCheck?: WorkflowWorkbookRequirement["workbookCheck"];
-}> {
-  const parsed = WorkbookRequirementDeclarationSchema.parse({
-    requiredWorkbookFields: requiredWorkbookFields === undefined ? [] : requiredWorkbookFields,
-    ...(workbookReference === undefined ? {} : { workbookReference }),
-    ...(workbookCheck === undefined ? {} : { workbookCheck }),
-  });
-  return deepFreeze({ requiredWorkbookFields: parsed.requiredWorkbookFields,
-    ...(parsed.workbookReference === undefined ? {} : { workbookReference: parsed.workbookReference }),
-    ...(parsed.workbookCheck === undefined ? {} : { workbookCheck: parsed.workbookCheck }) });
-}
-
-function requireReferenceKeys<Input>(callback: ((input: Input) => readonly string[]) | undefined, input: Input): readonly string[] {
-  if (callback === undefined) throw new Error("workbook reference keys declaration unavailable");
-  return callback(input);
-}
-
 export function defineWorkflowDescriptor<
   InputSchema extends z.ZodType,
   ResultSchema extends z.ZodType,
@@ -675,336 +350,9 @@ export function defineWorkflowDescriptor<
 >(
   spec: WorkflowDescriptorSpec<InputSchema, ResultSchema, Nodes, Completion, S, D>,
 ): WorkflowDescriptor<InputSchema, ResultSchema, Nodes, Completion, S, D> {
-  const id = WorkflowIdSchema.parse(spec.id);
-  const contractFingerprint = FingerprintSchema.parse(spec.contractFingerprint);
-  const { requiredWorkbookFields, workbookReference, workbookCheck } = parseWorkbookRequirement(spec.requiredWorkbookFields, spec.workbookReference, spec.workbookCheck);
-  const referenceKeys = spec.referenceKeys;
-  if (workbookReference?.mode === "all" && referenceKeys !== undefined
-    || workbookReference?.mode === "keys" && referenceKeys === undefined
-    || workbookReference === undefined && referenceKeys !== undefined) throw new Error("invalid workbook reference keys declaration");
-  // The ONE code declaration site. Uniqueness across the registry is
-  // the composition root's — a descriptor cannot see its siblings.
-  if (!WorkflowCodeSchema.safeParse(spec.code).success) {
-    throw new Error(`${id}: code must be two to four lowercase letters`);
-  }
-  if (spec.label.trim().length === 0) throw new Error(`${id}: label is required`);
-  if (!Number.isInteger(spec.version) || spec.version < 1) {
-    throw new Error(`${id}: version must be a positive integer`);
-  }
-  IconNameSchema.parse(spec.icon);
-  WorkflowCategorySchema.parse(spec.category);
-  SurfaceShapeSchema.parse(spec.surface);
-  EnqueuePolicySchema.parse(spec.enqueue);
-  WorkflowActionPolicySchema.parse(spec.actions);
-  WorkflowSurfacesSchema.parse(spec.surfaces);
-  if (spec.capabilities !== undefined) WorkflowCapabilitiesSchema.parse(spec.capabilities);
-  if (spec.coordinator !== undefined) CoordinatorPolicySchema.parse(spec.coordinator);
-  if (typeof spec.inputSubject === "string") InputSubjectSchema.parse(spec.inputSubject);
-  assertAuditedCanonicalInput(spec.canonicalInput);
-
-  const nodes = runtimeNodes(spec.flow.nodes);
-  assertContractPlacement(id, nodes);
-
-  // The terminal result and gate results are durable, replayable and go through the boundary
-  // strictness audit — no open record, `any`, or a value SQLite cannot round-trip.
-  assertContractBoundarySchema(spec.flow.result.schema, `${id}: workflow result`);
-  for (const node of nodes) {
-    if (node.kind === "gate") assertContractBoundarySchema(node.result, `${id}: gate ${node.id} result`);
-  }
-
-  const steps = deriveSteps(nodes);
-  assertUnique(id, "step keys", steps.map((step) => step.key));
-  const gates = deriveGates(nodes);
-  assertUnique(id, "gate node ids", gates.map((gate) => gate.nodeId));
-  assertUnique(
-    id,
-    "gate status keys",
-    gates.flatMap((gate) => gate.statusKey === undefined ? [] : [gate.statusKey]),
-  );
-
-  for (const verdict of spec.verdicts ?? []) VerdictDefinitionSchema.parse(verdict);
-  assertUnique(id, "verdict keys", (spec.verdicts ?? []).map((verdict) => verdict.key));
-
-    // A declared `when` names a real schema field, refused at definition time.
-  for (const node of nodes) {
-    if ((node.kind !== "task" && !(node.kind === "gate" && node.resolvedBy === "operator")) || node.when === undefined) continue;
-    const condition = node.when;
-    const rule = condition.kind === "is-present" || condition.kind === "is-absent"
-      ? "offers" as const
-      : "owns" as const;
-    const owner = `node "${String(node.id)}" when`;
-    if (condition.of.from === "input") {
-      if (rule === "offers") assertSchemaOffersPath(spec.flow.input, String(condition.of.path), `${id}: ${owner}`);
-      else assertSchemaOwnsPath(spec.flow.input, String(condition.of.path), `${id}: ${owner}`);
-      continue;
-    }
-    if (condition.of.from === "reference") {
-      if (condition.of.typeId !== workbookReference?.id && condition.of.typeId !== workbookCheck?.id) {
-        throw new Error(`${id}: ${owner} reads picked spreadsheets for undeclared reference ${condition.of.typeId}`);
-      }
-      continue;
-    }
-    const upstream = String(condition.of.nodeId);
-    if (!node.dependsOn.map(String).includes(upstream)) {
-      throw new Error(
-        `${id}: ${owner} reads node ${upstream}, which it does not depend on — `
-        + "the condition would be evaluated before that node had an answer",
-      );
-    }
-    assertNodeFieldPath(id, nodes, upstream, String(condition.of.path), owner, rule);
-  }
-
-  for (const detail of spec.details) {
-    DetailProjectionSpecRuntimeSchema.parse(detail);
-    if ("nodeId" in detail.source) assertNodeFieldPath(id, nodes, detail.source.nodeId, detail.source.fieldPath, `detail "${detail.key}"`);
-    else if (detail.source.kind === "result") assertSchemaOwnsPath(spec.flow.result.schema, detail.source.fieldPath, `${id}: detail "${detail.key}" result`);
-    if (detail.when !== undefined) assertSchemaOwnsPath(detail.when.source.kind === "input" ? spec.canonicalInput : spec.flow.result.schema,
-      detail.when.source.fieldPath, `${id}: detail "${detail.key}" condition`);
-  }
-  assertUnique(id, "detail keys", spec.details.map((detail) => detail.key));
-
-  if (spec.outcomeProjection !== undefined) {
-    const projection = OutcomeProjectionSchema.parse(spec.outcomeProjection);
-    const owner = `${id}: result outcome projection`;
-    assertSchemaOwnsPath(spec.flow.result.schema, projection.fieldPath, owner);
-    const leaf = contractSchemaLeaves(spec.flow.result.schema).find(entry => entry.path === projection.fieldPath);
-    if (leaf === undefined || !["string", "enum", "literal"].includes(leaf.kind)) {
-      throw new Error(`${owner} must name a string outcome field`);
-    }
-    const vocabulary = leaf.options;
-    if (vocabulary !== undefined && projection.cases.some(entry => !vocabulary.includes(entry.value))) {
-      throw new Error(`${owner} contains a value outside the result field vocabulary`);
-    }
-  }
-  if (spec.titleProjection !== undefined) {
-    ResultTitleProjectionSchema.parse(spec.titleProjection);
-    assertSchemaOwnsPath(spec.flow.result.schema, spec.titleProjection.fieldPath, `${id}: result title projection`);
-    const leaf = contractSchemaLeaves(spec.flow.result.schema).find(entry => entry.path === spec.titleProjection?.fieldPath);
-    if (leaf === undefined || leaf.kind !== "string") throw new Error(`${id}: result title projection must name a string field`);
-  }
-  if (spec.subtitleProjection !== undefined) {
-    ResultSubtitleProjectionSchema.parse(spec.subtitleProjection);
-    assertSchemaOwnsPath(spec.flow.result.schema, spec.subtitleProjection.fieldPath, `${id}: result subtitle projection`);
-  }
-
-    // Absent subject arm keeps the start title.
-  if (spec.subjectProjection !== undefined) {
-    SubjectProjectionSpecRuntimeSchema.parse(spec.subjectProjection);
-    assertNodeFieldPath(
-      id,
-      nodes,
-      spec.subjectProjection.nodeId,
-      spec.subjectProjection.fieldPath,
-      "subject projection",
-      "offers",
-    );
-    if (spec.subjectProjection.eidFieldPath !== undefined) {
-      assertNodeFieldPath(id, nodes, spec.subjectProjection.nodeId, spec.subjectProjection.eidFieldPath, "subject EID projection", "offers");
-    }
-  }
-
-  const editData = spec.capabilities?.editData;
-  if (typeof editData === "object") {
-    // Ref data-intake-and-edit-data /§6.3: an editable path must resolve through the producing
-    // node's own output schema, and only a READ task node's output is correctable (a write proof isn't).
-    for (const field of editData.fields) {
-      const owner = nodeByIdOrThrow(id, nodes, field.nodeId, "editData field");
-      if (owner.kind !== "task") {
-        throw new Error(
-          `${id}: editData field "${field.fieldPath}" names node "${String(field.nodeId)}" of kind `
-          + `"${owner.kind}"; only a read task node's output is correctable — write proofs never are`,
-        );
-      }
-      if (owner.replay !== "checkpoint") {
-        // An always-rerun node never replays its checkpoint, so a correction could never be
-        // consumed (the executor refuses the leftover patch at resume); refuse the declaration instead.
-        throw new Error(
-          `${id}: editData field "${field.fieldPath}" names node "${String(field.nodeId)}" with replay `
-          + `"${owner.replay}"; only a checkpoint-replayed node's recorded output is correctable — `
-          + "an always-rerun node takes its value from the live read",
-        );
-      }
-      // Union arms may offer correctable paths; saving revalidates the entire patched outcome.
-      assertNodeFieldPath(id, nodes, field.nodeId, field.fieldPath, "editData field", "offers");
-    }
-  }
-
-  for (const projection of spec.artifactProjections ?? []) {
-    DurableArtifactProjectionSpecRuntimeSchema.parse(projection);
-    ArtifactSinkIdSchema.parse(projection.sink);
-    const owner = `artifact projection "${projection.id}"`;
-    assertNodeFieldPath(id, nodes, projection.source.nodeId, projection.source.fieldPath, owner);
-    const node = nodeByIdOrThrow(id, nodes, projection.source.nodeId, owner);
-    const schema = outputSchemaOf(node);
-    if (schema === undefined) throw new Error(`${id}: ${owner} reads a node with no output schema`);
-    for (const keyField of projection.keyFields) {
-      assertSchemaOwnsPath(schema, keyField, `${id}: ${owner} key field`);
-    }
-  }
-  const publications = nodes.filter(node => node.kind === "task" && node.dryRun === "stop-before-publish");
-  for (const node of publications) {
-    if (node.kind === "task" && (node.uses.providers ?? []).length === 0) {
-      throw new Error(`${id}: node "${node.id}" declares dryRun "stop-before-publish" but its contract declares no provider to stop before`);
-    }
-  }
-  if (deriveDryRunSupport(nodes).state === "supported") {
-    // A dry run stops at a preview boundary, so every projection source must sit behind one that cannot be skipped.
-    const boundaries = new Set(nodes.filter(node => isPreviewBoundary(node) && !(node.kind === "task" && node.when !== undefined)).map(node => String(node.id)));
-    const behind = new Set<string>();
-    for (const node of nodes) {
-      if (node.dependsOn.some(dependency => behind.has(String(dependency)) || boundaries.has(String(dependency)))) behind.add(String(node.id));
-    }
-    for (const projection of spec.artifactProjections ?? []) {
-      if (!behind.has(String(projection.source.nodeId))) {
-        throw new Error(`${id}: artifact projection "${projection.id}" reads node "${String(projection.source.nodeId)}", which does not depend on an unconditional dry-run preview boundary`);
-      }
-    }
-  }
-  if ((spec.artifactProjections ?? []).filter(projection => projection.sink === "documents-file").length > 1) throw new Error(`${id} may publish only one named document artifact per run`);
-  assertUnique(id, "artifact projection ids", (spec.artifactProjections ?? []).map((entry) => entry.id));
-
-  for (const preset of spec.presets ?? []) {
-    if (preset.label.trim().length === 0) throw new Error(`${id}: preset "${preset.id}" has no label`);
-    spec.flow.input.parse(preset.value);
-  }
-  assertUnique(id, "preset ids", (spec.presets ?? []).map((preset) => preset.id));
-
-  const consumes = spec.completionConsumes ?? [];
-  for (const consumption of consumes) CompletionConsumptionSpecSchema.parse(consumption);
-  if (consumes.length > 1) {
-    throw new Error(`${id}: a coordinator declares at most one completion consumption rule`);
-  }
-
-  assertSurfaceFields(id, spec.flow.input, spec.surfaces, spec.protectedInputs ?? []);
-
-  // Keep the exact input type here; widening would invalidate the authored-function proof.
-  for (const [index, sample] of canonicalInputSamples(spec.canonicalInput).entries()) {
-    const parsed = spec.canonicalInput.parse(sample);
-    const where = `${id}: canonical input sample ${String(index)}`;
-    const matchKey = spec.identity.matchKey(parsed);
-    if (matchKey.trim().length === 0) throw new Error(`${where} produced an empty match key`);
-    if (spec.identity.matchKey(parsed) !== matchKey) {
-      throw new Error(`${where} match key is not stable across two calls`);
-    }
-    if (spec.presentation.title(parsed).trim().length === 0) {
-      throw new Error(`${where} produced an empty presentation title`);
-    }
-    const subtitle = spec.presentation.subtitle?.(parsed);
-    if (subtitle !== undefined && subtitle.trim().length === 0) {
-      throw new Error(`${where} produced an empty presentation subtitle`);
-    }
-    if (typeof spec.inputSubject === "function") InputSubjectSchema.parse(spec.inputSubject(parsed));
-  }
-
-  const [firstScenario, ...restScenarios] = spec.scenarios;
-  const declaredScenarios: readonly [ScenarioId, ...ScenarioId[]] = [
-    ScenarioIdSchema.parse(firstScenario),
-    ...restScenarios.map((scenario) => ScenarioIdSchema.parse(scenario)),
-  ];
-  assertUnique(id, "scenarios", declaredScenarios);
-
-  const contracts = nodes.flatMap(contractsOf);
-  const scenarios = Object.freeze([...new Set([
-    ...declaredScenarios,
-    ...contracts.flatMap((contract) => contract.scenarios.map((scenario) => ScenarioIdSchema.parse(scenario))),
-  ])]);
-  const systems = Object.freeze([...new Set(contracts
-    .map((contract) => systemOf(contract.id))
-    .filter((system) => BrowserSystemIdSchema.safeParse(system).success))].sort());
-  const requires = Object.freeze([...new Set(contracts
-    .flatMap((contract) => contract.requires ?? [])
-    .map((name) => SecretNameSchema.parse(name)))].sort());
-
-  const dryRun = deriveDryRunSupport(nodes);
-  // Preview support is derived, never authored.
-  for (const [name, surface] of [["inputRun", spec.surfaces.inputRun], ["uploadRun", spec.surfaces.uploadRun]] as const) {
-    if (surface !== undefined && "supportsDryRun" in surface) {
-      throw new Error(
-        `${id}: surfaces.${name}.supportsDryRun is derived from the graph and cannot be authored; `
-        + "delete it — whether this workflow can be previewed is decided by its preview boundary nodes",
-      );
-    }
-  }
-  // Which nodes an omitted step rebuilds (asserted) and which it leaves unread (omitted); derived
-  // once so the terminal-dependency authentication and the retained declaration agree.
-  for (const step of spec.timeline ?? []) {
-    if (step.selection === undefined) continue;
-    const { inputField, selectedWhen } = step.selection;
-    assertSchemaOffersPath(spec.flow.input, inputField, `${id}: start step ${step.key} selection`);
-    const constant = spec.surfaces?.inputRun?.parser.constants?.find(constant => constant.field === inputField);
-    if (constant?.value.kind !== "boolean") throw new Error(`${id}: start step ${step.key} selection requires a boolean default`);
-    assertBooleanSelectionField(spec.flow.input, inputField, `${id}: start step ${step.key} ingress`);
-    assertBooleanSelectionField(spec.canonicalInput, inputField, `${id}: start step ${step.key} canonical`);
-    for (const member of step.nodes) {
-      const node = nodes.find(node => node.id === member);
-      if (node?.kind === "task" && node.when?.of.from === "input" && String(node.when.of.path) === inputField
-        && (node.when.kind !== (selectedWhen ? "is-true" : "is-false"))) throw new Error(`${id}: start step ${step.key} selection contradicts its condition`);
-    }
-  }
-  const stepOmissions = deriveStepOmissions(id, nodes, spec.timeline);
-  const ocrStep = spec.surfaces.uploadRun?.ocrStep;
-  if (ocrStep !== undefined && !stepOmissions.some(step => step.step === ocrStep)) {
-    throw new Error(`${id}: PDF OCR step "${ocrStep}" must name an omittable step`);
-  }
-  const failureCorrections = spec.failureCorrections === undefined ? undefined : validateFailureCorrections(spec.flow.input, nodes, spec.failureCorrections);
-  const gateCorrections = spec.gateCorrections === undefined ? undefined : validateGateCorrections(spec.flow.input, nodes, spec.gateCorrections);
-  if (spec.rerunValues?.some((mapping) => mapping.targetStepKey !== undefined) === true) {
-    throw new Error(`${id}: step Rerun values are derived from each manual field's replaces; declare only input mappings`);
-  }
-  const derivedRerunValues = stepOmissions.flatMap((omission) => omission.form.fields.flatMap((field) => field.replaces === undefined ? [] : [{
-    nodeId: field.replaces.nodeId, fieldPath: field.replaces.path, label: field.label, targetStepKey: omission.step, targetFieldPath: field.key,
-  }]));
-  const declaredRerunValues = [...spec.rerunValues ?? [], ...derivedRerunValues];
-  const rerunValues = declaredRerunValues.length === 0 ? undefined : validateRerunValueMappings({
-    input: spec.flow.input, nodes, stepOmissions,
-    ...(spec.protectedInputs === undefined ? {} : { protectedInputs: spec.protectedInputs }),
-  }, declaredRerunValues);
-  const omissionOfNode = new Map<string, Readonly<{ step: string; produced: boolean }>>();
-  for (const omission of stepOmissions) {
-    for (const member of [...Object.keys(omission.produces), ...omission.skips ?? []]) {
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(member), `step "${omission.step}" manual entry`);
-      if (node.kind === "gate" && omission.off === undefined) continue;
-      omissionOfNode.set(member, Object.freeze({ step: omission.step, produced: Object.hasOwn(omission.produces, member) }));
-    }
-  }
-  const timeline = deriveTimeline(id, nodes, spec.timeline?.map(({ key, label, description, system, selection, operatorFields, nodes: members }) => ({ key, label, ...(description === undefined ? {} : { description }), ...(system === undefined ? {} : { system }), ...(operatorFields === undefined ? {} : { operatorFields }), ...(selection === undefined ? {} : { selection }), nodes: members })));
-  const stepLocks = Object.freeze((spec.timeline ?? []).flatMap((step) =>
-    step.locked === undefined ? [] : [Object.freeze({ step: step.key, reason: StepLockReasonSchema.parse(step.locked) })]));
-  const surfaces = Object.freeze({
-    ...spec.surfaces,
-    ...(spec.surfaces.inputRun === undefined
-      ? {}
-      : { inputRun: Object.freeze({ ...spec.surfaces.inputRun, supportsDryRun: dryRun.state === "supported" }) }),
-    ...(spec.surfaces.uploadRun === undefined
-      ? {}
-      : { uploadRun: Object.freeze({ ...spec.surfaces.uploadRun, supportsDryRun: dryRun.state === "supported" }) }),
-  });
-  const descriptor: WorkflowDescriptor<InputSchema, ResultSchema, Nodes, Completion, S, D> = Object.freeze({
-    ...spec,
-    ...(spec.protectedInputs === undefined ? {} : { protectedInputs: Object.freeze(ProtectedInputDeclarationSchema.array().max(1).parse(spec.protectedInputs)) }),
-    id,
-    contractFingerprint,
-    requiredWorkbookFields,
-    ...(workbookReference === undefined ? {} : { workbookReference }),
-    ...(workbookCheck === undefined ? {} : { workbookCheck }),
-    surfaces,
-    input: spec.flow.input,
-    result: spec.flow.result,
-    nodes: spec.flow.nodes,
-    scenarios: declaredScenarios,
-    timeline,
-    timelineDeclared: spec.timeline !== undefined,
-    stepOmissions,
-    stepLocks,
-    startRows: deriveStartRows(id, nodes, timeline, new Set([
-      ...stepOmissions.map(({ step }) => step),
-      ...(spec.timeline ?? []).flatMap((step) => step.selection === undefined ? [] : [step.key]),
-    ]), spec.rows, new Set(stepOmissions.filter(({ stop }) => stop !== undefined).map(({ step }) => step))),
-    ...(rerunValues === undefined ? {} : { rerunValues }),
-    ...(failureCorrections === undefined ? {} : { failureCorrections }),
-    ...(gateCorrections === undefined ? {} : { gateCorrections }),
-    nodePurposes: deriveNodePurposes(id, nodes, spec.nodePurposes),
-  });
+  const { descriptor, graph, workbook, referenceKeys, omissionOfNode } = compileDescriptor(spec);
+  const { steps, gates, systems, requires, nodes, scenarios, contracts, dryRun } = graph;
+  const { requiredWorkbookFields, workbookReference, workbookCheck } = workbook;
   PROJECTIONS.set(descriptor, { ownDryRun: dryRun, support: dryRun, projections: Object.freeze({
     requiredWorkbookFields,
     ...(workbookReference === undefined ? {} : { workbookReference }),
@@ -1018,225 +366,15 @@ export function defineWorkflowDescriptor<
     get dryRun() { return workflowDryRunSupport(descriptor); },
     contracts: Object.freeze(contracts),
   }) });
-  PLANNING.set(descriptor, Object.freeze({
-    requiredWorkbookFields,
-    ...(workbookReference === undefined ? {} : { workbookReference }),
-    ...(workbookCheck === undefined ? {} : { workbookCheck }),
-    plannedOutputs: (parsed: unknown, references: readonly RunWorkbookReference[], omittedSteps?: readonly string[]) =>
-      PlannedRunOutputSchema.array().parse(spec.plannedOutputs?.(spec.canonicalInput.parse(parsed), references, omittedSteps) ?? []),
-    requiresOcrProvider: (parsed: unknown, omissions?: StepOmissions) => spec.requiresOcrProvider?.(spec.canonicalInput.parse(parsed), omissions) ?? false,
-    parseInput: (raw: unknown) => {
-      const input = spec.flow.input.parse(raw);
-      const lookups = workbookReference === undefined ? [] : [workbookReference.mode === "all"
-        ? { mode: "all" as const, typeId: workbookReference.id, fields: [...requiredWorkbookFields] }
-        : { typeId: workbookReference.id, keys: [...requireReferenceKeys(referenceKeys, input)], fields: [...requiredWorkbookFields] }];
-      return { input, lookups: WorkbookReferenceLookupSchema.array().parse(lookups) };
-    },
-    parseCanonicalInput: (value: unknown) => spec.canonicalInput.parse(value),
-    matchKey: (parsed: unknown) => spec.identity.matchKey(spec.canonicalInput.parse(parsed)),
-    title: (parsed: unknown) => spec.presentation.title(spec.canonicalInput.parse(parsed)),
-    subtitle: (parsed: unknown) => spec.presentation.subtitle?.(spec.canonicalInput.parse(parsed)),
-    inputSubject: (parsed: unknown) => (typeof spec.inputSubject === "string"
-      ? spec.inputSubject
-      : spec.inputSubject(spec.canonicalInput.parse(parsed))),
-  }));
+  PLANNING.set(descriptor, createPlanning<InputSchema>(spec, workbook, referenceKeys));
   RUNTIME_NODES.set(descriptor, nodes);
-  const terminalDependsOn = spec.flow.result.dependsOn.map((nodeId) => NodeIdSchema.parse(nodeId));
-  assertUnique(id, "terminal result dependencies", terminalDependsOn);
-  const branchTargets = new Set(nodes.flatMap((node) => node.kind === "branch"
-    ? Object.values(node.cases).flat()
-    : []));
-  const dependencySchemaHashes = new Map<NodeId, Fingerprint>();
-  // Share dependency rules between full and preview results.
-  const dependencySpecFor = (
-    nodeIds: readonly NodeId[],
-    purpose: string,
-  ): WorkflowTerminalResultExecution["dependencies"] => Object.freeze(
-    nodeIds.map((nodeId) => {
-      const node = nodeByIdOrThrow(id, nodes, nodeId, purpose);
-      if (node.kind === "child-run" && node.cardinality !== "one" && node.join !== "all-settled" && purpose === "terminal result") {
-        throw new Error(`${id}: ${purpose} dependency ${nodeId} owns no output schema`);
-      }
-      const evidenceBinding = terminalEvidenceOf(node);
-      if (evidenceBinding === undefined) {
-        throw new Error(`${id}: ${purpose} dependency ${nodeId} owns no output schema`);
-      }
-      dependencySchemaHashes.set(nodeId, deriveSchemaHash(evidenceBinding.checkpointSchema, "output"));
-      const isBranchTarget = branchTargets.has(nodeId);
-      const hasWhen = (node.kind === "task" || (node.kind === "gate" && node.resolvedBy === "operator")) && node.when !== undefined;
-      if (isBranchTarget && hasWhen) {
-        throw new Error(
-          `${id}: ${purpose} dependency ${nodeId} has both branch and when conditionality; `
-          + "its durable not-run reason would be ambiguous",
-        );
-      }
-      const omission = omissionOfNode.get(String(nodeId));
-      return Object.freeze({
-        nodeId,
-        ...(isBranchTarget
-          ? { notRunReason: "branch-not-selected" as const }
-          : hasWhen ? { notRunReason: "condition-false" as const } : {}),
-        ...(omission === undefined ? {} : omission.produced ? { assertable: true as const } : { omittable: true as const }),
-      });
-    }),
-  );
-  const terminalDependencies = dependencySpecFor(terminalDependsOn, "terminal result");
-  const canonicalInputSchemaHash = deriveSchemaHash(spec.canonicalInput, "output");
-  const terminalResultSchemaHash = deriveSchemaHash(spec.flow.result.schema, "output");
-  /** The RUN identity checks shared by `build` and `buildPreview`, so the two never diverge on what "this run may settle against this descriptor" means. */
-  const assertTerminalRunBinding = (currentRun: WorkflowTerminalRun, schemaReader?: EvidenceSchemaReader): z.output<typeof spec.canonicalInput> => {
-    if (currentRun.lifecycle.state !== "running") {
-      throw new Error(
-        `run ${currentRun.envelope.runId} is ${currentRun.lifecycle.state}; `
-        + "only a running claimed run can build a terminal result",
-      );
-    }
-    if (currentRun.envelope.workflow !== descriptor.id
-      || currentRun.envelope.descriptorVersion !== descriptor.version
-      || currentRun.envelope.contractFingerprint !== descriptor.contractFingerprint) {
-      throw new Error(`run ${currentRun.envelope.runId} is not bound to descriptor ${descriptor.id}`);
-    }
-    if ((schemaReader?.({ kind: "run-input", id: currentRun.envelope.runId }, currentRun.input, currentRun.input.parsed.schemaHash, canonicalInputSchemaHash) ?? currentRun.input.parsed.schemaHash) !== canonicalInputSchemaHash) {
-      throw new Error(
-        `run ${currentRun.envelope.runId} canonical input schema ${currentRun.input.parsed.schemaHash} `
-        + `does not match descriptor schema ${canonicalInputSchemaHash}`,
-      );
-    }
-    return spec.canonicalInput.parse(currentRun.input.parsed.value);
-  };
-
-  const terminalDependencyContext = { descriptor, nodes, dependencySchemaHashes, dependencySpecFor, omissionOfNode, stepOmissions };
-  TERMINAL_RESULTS.set(descriptor, Object.freeze({
-    schema: spec.flow.result.schema,
-    schemaHash: terminalResultSchemaHash,
-    dependsOn: Object.freeze(terminalDependsOn),
-    dependencies: terminalDependencies,
-    parseResult: (candidate: unknown) => spec.flow.result.schema.parse(candidate),
-    derive: spec.flow.result.derive,
-    build: (currentRun: WorkflowTerminalRun, evidenceInput: unknown, clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader) => {
-      const input = assertTerminalRunBinding(currentRun, schemaReader);
-      const { outputs, dependencies } = resolveTerminalDependencies(terminalDependencyContext, {
-        currentRun, evidenceInput, expectedDependencies: terminalDependencies, purpose: "terminal", schemaReader,
-      });
-
-      const scopeCandidate = Object.freeze({ input, outputs: Object.freeze(outputs) });
-      // Preserve the derive scope only after validating every dependency and output.
-      const ExactTerminalScopeSchema = z.custom<Parameters<typeof spec.flow.result.derive>[0]>(
-        (candidate) => candidate === scopeCandidate,
-        "terminal derive scope was not assembled by the descriptor factory",
-      );
-      const derived = spec.flow.result.derive(ExactTerminalScopeSchema.parse(scopeCandidate));
-      const parsedResult = JsonValueSchema.parse(spec.flow.result.schema.parse(derived));
-      const schemaHash = terminalResultSchemaHash;
-      const resultValue = { schemaHash, value: parsedResult,
-        ...(retainedRunProtectedBindings(currentRun).length === 0 ? {} :
-          { protectedBindings: retainedRunProtectedBindings(currentRun) }) };
-      const result = RunResultRecordSchema.parse({
-        runId: currentRun.envelope.runId,
-        attempt: currentRun.envelope.attempt,
-        workflowId: currentRun.envelope.workflow,
-        descriptorVersion: currentRun.envelope.descriptorVersion,
-        contractFingerprint: currentRun.envelope.contractFingerprint,
-        configFingerprint: currentRun.envelope.configFingerprint,
-        configSnapshotId: currentRun.envelope.configSnapshotId,
-        resultSchemaHash: schemaHash,
-        result: resultValue,
-        resultDigest: deriveRunResultDigest(resultValue),
-        ...(currentRun.envelope.continuation === undefined ? {} : { continuation: currentRun.envelope.continuation }),
-        dependencies,
-        dependencyDigest: deriveTerminalDependencyDigest(dependencies),
-        createdAt: clock.now().toISOString(),
-      });
-      return sealTerminalRecord(currentRun, result);
-    },
-    buildPreview: (
-      currentRun: WorkflowTerminalRun,
-      previewInput: unknown,
-      evidenceInput: unknown,
-      clock: TerminalResultClock,
-      schemaReader?: EvidenceSchemaReader,
-    ) => {
-      assertTerminalRunBinding(currentRun, schemaReader);
-      // Preview requires a run the operator enqueued as a dry run.
-      if (!currentRun.envelope.dryRun) {
-        throw new Error(
-          `run ${currentRun.envelope.runId} is not a dry run; a preview result may not be built for it`,
-        );
-      }
-      const support = workflowDryRunSupport(descriptor);
-      if (support.state !== "supported") {
-        throw new Error(`${id} is not previewable (${support.reason}); no preview result can describe a run of it`);
-      }
-      const steps = z.array(AnyRunPreviewStepSchema).parse(previewInput);
-      const expectedIds = nodes.map(node => String(node.id));
-      if (steps.length !== expectedIds.length || steps.some((step, index) => step.nodeId !== expectedIds[index])) {
-        throw new Error("dry-run preview must account for every declared node exactly once in execution order");
-      }
-      for (const step of steps) {
-        const node = nodeByIdOrThrow(id, nodes, step.nodeId, "dry-run preview");
-        if (step.state === "transaction-preview" && (node.kind !== "transaction" || step.preview.nodeId !== step.nodeId)) {
-          throw new Error("dry-run preview transaction membership mismatch");
-        }
-        if (node.kind === "transaction" && step.state === "exercised") throw new Error("a preview cannot claim a transaction executed");
-        if (step.state === "delegation-preview" && (node.kind !== "child-run" || node.await !== "terminal")) throw new Error("dry-run preview delegation membership mismatch");
-        const publication = node.kind === "task" && node.dryRun === "stop-before-publish";
-        if (step.state === "publication-preview" && !publication) throw new Error("dry-run preview publication membership mismatch");
-        if (publication && step.state === "exercised") throw new Error("a preview cannot claim a publication executed");
-      }
-      const targets = projectionStateOf(descriptor).targets;
-      const dispatched = nodes.find(node => {
-        if (node.kind !== "child-run" || node.join !== "none" || !steps.some(step => step.nodeId === node.id && step.state === "exercised")) return false;
-        const target = targets?.get(node.id);
-        return target !== undefined && workflowDryRunSupport(target).state === "supported";
-      });
-      const published = steps.some(step => step.state === "publication-preview");
-      // Delegation-preview steps equal the resolved preview members (checked below), so this sees every delegated preview.
-      if (published && ("firstDelegationNodeId" in support || dispatched !== undefined || steps.some(step => step.state === "delegation-preview"))) {
-        throw new Error("dry-run preview cannot combine publication and delegated previews");
-      }
-      const { dependencies } = resolveTerminalDependencies(terminalDependencyContext, {
-        currentRun, evidenceInput, purpose: "dry-run preview", allowChildPreviews: true, schemaReader,
-        expectedDependencies: dependencySpecFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"),
-      });
-      const previewNodes = new Set(dependencies.filter(dependency => dependency.state === "delegation-resolved"
-        && dependency.members.some(member => isRunPreviewSchemaHash(member.resultSchemaHash))).map(dependency => dependency.nodeId));
-      if (steps.some(step => (step.state === "delegation-preview") !== previewNodes.has(step.nodeId))) throw new Error("dry-run preview delegation accounting mismatch");
-      const delegated = "firstDelegationNodeId" in support || previewNodes.size > 0 || dispatched !== undefined;
-      const schema = published ? RunPublicationDryRunPreviewResultSchema
-        : delegated ? RunDelegatedDryRunPreviewResultSchema : RunDryRunPreviewResultSchema;
-      const previewValue = JsonValueSchema.parse(schema.parse({
-        kind: published ? "publication-dry-run-preview" : delegated ? "delegated-dry-run-preview" : "dry-run-preview",
-        externalCommit: "none",
-        coverage: dispatched === undefined ? { state: "full" } : { state: "partial", boundaryNodeId: dispatched.id, reason: "descendant-not-awaited" },
-        steps,
-      }));
-      const schemaHash = deriveSchemaHash(schema, "output");
-      const resultValue = { schemaHash, value: previewValue,
-        ...(retainedRunProtectedBindings(currentRun).length === 0 ? {} :
-          { protectedBindings: retainedRunProtectedBindings(currentRun) }) };
-      const result = RunResultRecordSchema.parse({
-        runId: currentRun.envelope.runId,
-        attempt: currentRun.envelope.attempt,
-        workflowId: currentRun.envelope.workflow,
-        descriptorVersion: currentRun.envelope.descriptorVersion,
-        contractFingerprint: currentRun.envelope.contractFingerprint,
-        configFingerprint: currentRun.envelope.configFingerprint,
-        configSnapshotId: currentRun.envelope.configSnapshotId,
-        resultSchemaHash: schemaHash,
-        result: resultValue,
-        resultDigest: deriveRunResultDigest(resultValue),
-        ...(currentRun.envelope.continuation === undefined ? {} : { continuation: currentRun.envelope.continuation }),
-        dependencies,
-        dependencyDigest: deriveTerminalDependencyDigest(dependencies),
-        createdAt: clock.now().toISOString(),
-      });
-      return sealTerminalRecord(currentRun, result);
-    },
+  TERMINAL_RESULTS.set(descriptor, createResultExecution(spec, {
+    descriptor, nodes, omissionOfNode, sealTerminalRecord, workflowDryRunSupport, workflowPreviewDependencyIds,
+    targets: () => projectionStateOf(descriptor).targets,
   }));
   return descriptor;
 }
 
-/** The runtime node view for the executor and every guard, derived once per descriptor. */
 export function descriptorRuntimeNodes(descriptor: AnyWorkflowDescriptor): readonly RuntimeFlowNode[] {
   const nodes = RUNTIME_NODES.get(descriptor);
   if (nodes === undefined) {

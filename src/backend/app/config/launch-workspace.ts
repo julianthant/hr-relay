@@ -49,22 +49,30 @@ export function within(parent: string, path: string): boolean {
   return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
 }
 
+export function branchProfilesRoot(host: ApplicationDataHostFacts): string {
+  const paths = host.platform === "win32" ? win32 : posix;
+  return paths.join(paths.dirname(installedApplicationDataWorkspace(host, "development")), "Relay-branches");
+}
+
+export function overlapsBranchProfiles(workspace: string, host: ApplicationDataHostFacts): boolean {
+  const root = branchProfilesRoot(host);
+  const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
+  return overlaps(root) || (statSync(root, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(root)));
+}
+
 function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFacts): boolean {
   const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
-  return RuntimeProfileSchema.options.some(profile => {
+  return overlapsBranchProfiles(workspace, host) || RuntimeProfileSchema.options.some(profile => {
     const installed = installedApplicationDataWorkspace(host, profile);
     return overlaps(installed) || (statSync(installed, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(installed)));
   });
 }
 
-/** The marker file each folder a preview owns carries, by kind. A marked disposable workspace carries its own. */
 export const PREVIEW_FOLDER_MARKERS = Object.freeze({
   store: ".relay-preview-store", cache: ".relay-preview-vite-cache", reservation: ".relay-preview-reservation",
 } as const);
 const OWNED_FOLDER_MARKERS: readonly string[] = [...Object.values(PREVIEW_FOLDER_MARKERS), DISPOSABLE_PROFILE_CLONE_MARKER];
 
-// No ancestor up to the filesystem root may be an owned folder, wherever this process's temporary directory is.
-// The store itself must be empty or a preview store.
 function storeAdmissionRefusal(workspace: string): string | undefined {
   for (let path = dirname(workspace), last = workspace; path !== last; last = path, path = dirname(path)) {
     if (OWNED_FOLDER_MARKERS.some(marker => lstatSync(join(path, marker), { throwIfNoEntry: false }) !== undefined)) return "preview-store-inside-an-owned-folder";
@@ -95,7 +103,6 @@ export function validatePreviewRuntime(launch: PreviewRuntime, host: Application
   return launch;
 }
 
-/** The launch values a preview's own processes were started with; installed runtimes never call this. */
 export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
   const raw = readPreviewRuntime();
   if (raw === undefined) return undefined;
@@ -120,7 +127,6 @@ function readOwnedFolderMarker(path: string, kind: "cache" | "reservation"): str
   if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
   try { return readFileSync(marker, "utf8"); }
   catch (cause) {
-    // Another preview can release its cache between listing the directory and reading its marker.
     if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
   }
   return undefined;
@@ -138,7 +144,6 @@ function previewCachesForStore(store: string, reservedOwner?: string): string[] 
   return caches;
 }
 
-// Creates a folder marked with its kind and this launch. The release removes it only while that marker still names this launch.
 function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: string): () => void {
   const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
   mkdirSync(path, { mode: 0o700 });
@@ -157,7 +162,6 @@ function markPreviewStore(store: string): void {
   catch (cause) { unlinkSync(marker); throw cause; }
 }
 
-/** Reserves an admitted store for one launch and creates its Vite cache, both outside the store. Returns their release. */
 export function reservePreviewFolders(preview: PreviewRuntime, launchNonce: string): () => void {
   const store = preview.storeDirectory, owner = digest(launchNonce), reservation = `${store}.preview-running`;
   let releaseReservation: () => void;

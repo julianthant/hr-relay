@@ -46,7 +46,8 @@ import { afterEach, it, vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createBoundProfileFixture, boundProfileCredentials, syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
-import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import { completeKeyOnboarding, sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import { notificationFirstPasses } from "../../../support/helpers/dashboard/notification-first-passes.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
@@ -91,7 +92,7 @@ function parkedUnknown(database: AuthorityDatabase, path: string, stateRoot: str
     { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
   const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
   seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, 2, snapshot);
+    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
   fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
   const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
   const claim = runClaim(run); assert.ok(claim);
@@ -389,7 +390,7 @@ it("refuses authenticated Windows account deletion without logging out and keeps
   try {
     const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     const active = PublicProfileStateSchema.parse(await login.json()); assert.ok(active.state === "active");
-    const credential = login.headers.get("x-relay-session"); assert.ok(credential);
+    const credential = login.headers.get("x-relay-session"); assert.ok(credential); await vi.waitFor(() => { using state = new DatabaseSync(f.path, { readOnly: true }); assert.ok(state.prepare("SELECT 1 FROM notification_states WHERE id='wal-growth'").get()); }, { timeout: 5_000 });
     const durableAccountFiles = () => Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) =>
       path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm")));
     const before = durableAccountFiles(), profile = f.machine.readProfileRegistry();
@@ -413,30 +414,27 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, onboardingDuo: syntheticOnboardingDuo(), preflightRunnerFactory: healthyRuntimePreflightRunners });
   const { tabA, tabB } = sharedProfileCookieTabs(`http://127.0.0.1:${application.port}`);
+  const nextFirstPass = notificationFirstPasses(), oldPass = nextFirstPass();
   try {
     const old = PublicProfileStateSchema.parse(await (await tabA.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).json());
     assert.ok(old.state === "active");
+    assert.equal(await oldPass, "completed");
     const confirmation = { confirmed: true, expectedProfileId: old.profileId, expectedEpoch: old.epoch };
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.post("logout", {})).json()), { state: "signed-out", signUpRequired: false });
+    const nextPass = nextFirstPass();
     if (replacement === "other-profile") {
       const draft = PublicProfileStateSchema.parse(await (await tabB.post("sign-up", {
         firstName: "Other", lastName: "Fixture", email: "other@ucsd.edu", password: "disposable-fixture-password",
         ucpathUsername: "other@ucsd.edu", ucpathPassword: "disposable-fixture-password",
       })).json());
       assert.ok(draft.state === "onboarding");
-      const started = PublicProfileStateSchema.parse(await (await tabB.post("onboarding/duo/start", { operationId: draft.operationId, method: "key" })).json());
-      assert.ok(started.state === "onboarding");
-      if (started.methods.key.state !== "complete") {
-        const confirmed = await tabB.post("onboarding/duo/confirm", { operationId: draft.operationId, method: "key",
-          attemptId: started.methods.key.attemptId, operatorConfirmed: true });
-        assert.equal(confirmed.status, 200);
-      }
-      assert.equal((await tabB.post("onboarding/complete", { operationId: draft.operationId })).status, 200);
+      await completeKeyOnboarding(tabB, draft.operationId);
     } else assert.equal((await tabB.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).status, 200);
     const next = PublicProfileStateSchema.parse(await (await tabB.read()).json()); assert.ok(next.state === "active");
     if (replacement === "other-profile") assert.notEqual(next.profileId, old.profileId);
     else { assert.equal(next.profileId, old.profileId); assert.notEqual(next.epoch, old.epoch); }
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabA.read()).json()), next);
+    assert.equal(await nextPass, "completed");
     const snapshot = () => ({ registry: f.machine.readProfileRegistry(),
       files: Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) => path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm"))),
       keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
@@ -656,7 +654,7 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
   try {
     host.platform = "win32";
     const result = await composeStorageCommand(rebuildRuntimeIsolation,
-      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, f.workspace, machine);
+      ["upgrade", "--machine-control", ...(json ? ["--json"] : [])], clock, { admission: machine });
     assert.equal(result.exitCode, 1);
     assert.deepEqual(files(f.workspace), before, "refused command must not create upgrade copies or change sources");
     if (json) assert.deepEqual(JSON.parse(result.output), { state: "refused-or-incomplete", code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
@@ -674,7 +672,7 @@ it("keeps the current Windows machine-control command a no-work success", async 
   const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const before = files(f.workspace);
   try {
-    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, f.workspace, machine);
+    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--machine-control", "--json"], clock, { admission: machine });
     assert.equal(result.exitCode, 0);
     assert.deepEqual(JSON.parse(result.output), { state: "current", runtimeAccess: "unchanged", profileCount: 1 });
     assert.deepEqual(files(f.workspace), before);

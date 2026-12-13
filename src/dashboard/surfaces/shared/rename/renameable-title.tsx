@@ -1,6 +1,6 @@
 import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Input } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 /** Double-click renames in place. Enter or blur saves; Escape cancels; an empty name restores the default. */
 export function RenameableTitle({

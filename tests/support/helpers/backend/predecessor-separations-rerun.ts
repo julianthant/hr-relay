@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import { predecessorEvidenceSchemaHash } from "../../../../src/backend/storage/sqlite/evidence-schema-upgrade.js";
 import { JsonValueSchema, type JsonValue } from "../../../../src/rules/validation/canonical-json.js";
+import type { compositionClaimRunning, compositionHarness } from "../separations-composition-fixtures.js";
 import { simulatePreviousSeparationsInputGeneration } from "./retired-separations-run.js";
 
 function merge(example: JsonValue, value: JsonValue): JsonValue {
@@ -12,13 +13,12 @@ function merge(example: JsonValue, value: JsonValue): JsonValue {
   return result;
 }
 
-/** A closed profile store whose Separations run was stored by the profile-name-domain build (input generation 1, no stored initials) with its committed Kuali write, plus predecessor credentials. */
-export async function predecessorSeparationsRerun(options: Readonly<{ predecessorCredentials?: boolean; keepOpen?: boolean }> = {}) {
+function mockPredecessorHashes() {
   vi.resetModules();
   vi.doMock("../../../../src/models/validation/schema-bound-value.js", async importOriginal => {
     const current = await importOriginal<typeof import("../../../../src/models/validation/schema-bound-value.js")>();
     const { FingerprintSchema } = await import("../../../../src/rules/identity/ids.js");
-    // Registration hashes the same schemas many times; each predecessor hash renders a JSON Schema.
+
     const hashes = new WeakMap<object, Map<string, ReturnType<typeof FingerprintSchema.parse>>>();
     return { ...current, deriveSchemaHash: (schema: Parameters<typeof current.deriveSchemaHash>[0], io: "input" | "output") => {
       const byIo = hashes.get(schema) ?? new Map<string, ReturnType<typeof FingerprintSchema.parse>>(); hashes.set(schema, byIo);
@@ -26,50 +26,67 @@ export async function predecessorSeparationsRerun(options: Readonly<{ predecesso
       return hash;
     } };
   });
-  // The receipt is derived by the build that stored the run: the profile-name-domain build, whose Separations input had no stored initials.
+}
+
+type Harness = Awaited<ReturnType<typeof compositionHarness>>;
+
+async function recordQueuedRun(h: Harness, run: ReturnType<typeof compositionClaimRunning>["run"], title: string) {
+  const { createTimelineEmitter } = await import("../../../../src/backend/storage/events/timeline-emitter.js");
+  const { runQueuedSpanEvent } = await import("../../../../src/backend/runs/commands/run-queued-span.js");
+  const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../../../src/rules/identity/ids.js");
+  createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit(runQueuedSpanEvent({ run,
+    actorId: LOCAL_OPERATOR_ACTOR_ID, title }));
+}
+
+async function commitPredecessor(h: Harness) {
+  const { compositionQueuedRun, compositionClaimRunning, compositionContext, COMPOSITION_SCOPE_OUTPUTS, FINALIZE_NODE } =
+    await import("../separations-composition-fixtures.js");
+  const { FINALIZATION_SCOPE_OUTPUTS } = await import("../kuali-finalization-fixtures.js");
+  const { RunRecordSchema } = await import("../../../../src/models/run/record.js");
+  const { RunCheckpointRecordSchema } = await import("../../../../src/models/workflow/checkpoint.js");
+  const { deriveSchemaHash } = await import("../../../../src/models/validation/schema-bound-value.js");
+  const { descriptorRuntimeNodes } = await import("../../../../src/workflow-kit/workflow.js");
+  const { evidenceLeaves } = await import("../../../../src/models/trust/evidence-classification.js");
+  const { separationsDescriptor: descriptor } = await import("../registered-workflows.js");
+  const { testRunLifecycle } = await import("../../fixtures/run-lifecycle-fixtures.js");
+  const { requireLifecycleApplied } = await import("../../../../src/backend/runs/lifecycle/run-record-service.js");
+  const { buildNodeFailureRecord } = await import("../../../../src/backend/runtime/execution/run-failure.js");
+  const { buildTerminalAuthorization } = await import("../../../../src/backend/runs/lifecycle/terminal-authorization.js");
+  const { NodeIdSchema } = await import("../../../../src/rules/identity/ids.js");
+  const { preInitialsSeparationsRun, preInitialsExecutionInput, preInitialsSignedComment } = await import("../../fixtures/storage/pre-initials-separations.js");
+  const valueId = randomUUID(), raw = preInitialsSeparationsRun(RunRecordSchema.parse(compositionQueuedRun()), "name-domain");
+  const queued = { ...raw, input: { ...raw.input, parsed: { ...raw.input.parsed,
+    protectedBindings: [{ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId }] } } };
+  const { run, claim } = compositionClaimRunning(h.database, h.clock, queued, FINALIZE_NODE);
+  await recordQueuedRun(h, run, descriptor.label);
+  const context = compositionContext(run, claim, FINALIZE_NODE), nodes = descriptorRuntimeNodes(descriptor), outputs: Record<string, JsonValue> = {};
+  for (const id of context.node.dependsOn) {
+    const node = nodes.find(node => node.id === id); assert.ok(node?.kind === "task");
+    const override: unknown = id === "approval" ? { ...COMPOSITION_SCOPE_OUTPUTS.approval, jobs: FINALIZATION_SCOPE_OUTPUTS.approval.jobs }
+      : id === "dates" ? { ...COMPOSITION_SCOPE_OUTPUTS.dates, dateChangeComments: preInitialsSignedComment(COMPOSITION_SCOPE_OUTPUTS.dates.dateChangeComments) } : Reflect.get(COMPOSITION_SCOPE_OUTPUTS, id);
+    const value = JsonValueSchema.parse(node.uses.output.parse(merge(JsonValueSchema.parse(node.uses.example), JsonValueSchema.parse(override))));
+    outputs[id] = value;
+    h.database.authority.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ workflowId: descriptor.id, runId: run.envelope.runId,
+      itemId: run.envelope.itemId, nodeId: id, attempt: run.envelope.attempt, claimGeneration: run.claimGeneration,
+      descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, implFingerprint: "c".repeat(64),
+      output: { schemaHash: deriveSchemaHash(node.uses.output, "output"), value }, writtenAt: h.clock.now().toISOString(),
+      provenance: evidenceLeaves(value).map(({ path }) => ({ path, source: "live", observedAt: h.clock.now().toISOString(), originalObservedAt: h.clock.now().toISOString() })) }));
+  }
+  const outcome = await h.bound(() => h.sequencer.executeTransaction({ ...context,
+    scope: { input: preInitialsExecutionInput(run), protectedInputBindings: run.input.parsed.protectedBindings, outputs } }));
+  assert.equal(Reflect.get(Object(outcome), "disposition"), "committed");
+  return { run, context, descriptor, valueId, testRunLifecycle, requireLifecycleApplied,
+    buildNodeFailureRecord, buildTerminalAuthorization, NodeIdSchema };
+}
+
+export async function predecessorSeparationsRerun(options: Readonly<{ predecessorCredentials?: boolean; keepOpen?: boolean }> = {}) {
+  mockPredecessorHashes();
   const restoreBuild = simulatePreviousSeparationsInputGeneration();
-  const { compositionHarness, compositionQueuedRun, compositionClaimRunning, compositionContext, COMPOSITION_SCOPE_OUTPUTS,
-    COMPOSITION_TIMEKEEPER, FINALIZE_NODE } = await import("../separations-composition-fixtures.js");
+  const { compositionHarness, COMPOSITION_TIMEKEEPER, FINALIZE_NODE } = await import("../separations-composition-fixtures.js");
   const h = await compositionHarness();
   try {
-    const { FINALIZATION_SCOPE_OUTPUTS } = await import("../kuali-finalization-fixtures.js");
-    const { RunRecordSchema } = await import("../../../../src/models/run/record.js");
-    const { RunCheckpointRecordSchema } = await import("../../../../src/models/workflow/checkpoint.js");
-    const { deriveSchemaHash } = await import("../../../../src/models/validation/schema-bound-value.js");
-    const { descriptorRuntimeNodes } = await import("../../../../src/workflow-kit/workflow.js");
-    const { evidenceLeaves } = await import("../../../../src/models/trust/evidence-classification.js");
-    const { separationsDescriptor: descriptor } = await import("../registered-workflows.js");
-    const { testRunLifecycle } = await import("../../fixtures/run-lifecycle-fixtures.js");
-    const { requireLifecycleApplied } = await import("../../../../src/backend/runs/lifecycle/run-record-service.js");
-    const { buildNodeFailureRecord } = await import("../../../../src/backend/runtime/execution/run-failure.js");
-    const { buildTerminalAuthorization } = await import("../../../../src/backend/runs/lifecycle/terminal-authorization.js");
-    const { NodeIdSchema } = await import("../../../../src/rules/identity/ids.js");
-    const { preInitialsSeparationsRun, preInitialsExecutionInput, preInitialsSignedComment } = await import("../../fixtures/storage/pre-initials-separations.js");
-    const valueId = randomUUID(), raw = preInitialsSeparationsRun(RunRecordSchema.parse(compositionQueuedRun()), "name-domain");
-    const queued = { ...raw, input: { ...raw.input, parsed: { ...raw.input.parsed,
-      protectedBindings: [{ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId }] } } };
-    const { run, claim } = compositionClaimRunning(h.database, h.clock, queued, FINALIZE_NODE);
-    const { createTimelineEmitter } = await import("../../../../src/backend/storage/events/timeline-emitter.js");
-    const { runQueuedSpanEvent } = await import("../../../../src/backend/runs/commands/run-queued-span.js");
-    const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../../../src/rules/identity/ids.js");
-    createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit(runQueuedSpanEvent({ run,
-      actorId: LOCAL_OPERATOR_ACTOR_ID, title: descriptor.label }));
-    const context = compositionContext(run, claim, FINALIZE_NODE), nodes = descriptorRuntimeNodes(descriptor), outputs: Record<string, JsonValue> = {};
-    for (const id of context.node.dependsOn) {
-      const node = nodes.find(node => node.id === id); assert.ok(node?.kind === "task");
-      const override: unknown = id === "approval" ? { ...COMPOSITION_SCOPE_OUTPUTS.approval, jobs: FINALIZATION_SCOPE_OUTPUTS.approval.jobs }
-        : id === "dates" ? { ...COMPOSITION_SCOPE_OUTPUTS.dates, dateChangeComments: preInitialsSignedComment(COMPOSITION_SCOPE_OUTPUTS.dates.dateChangeComments) } : Reflect.get(COMPOSITION_SCOPE_OUTPUTS, id);
-      const value = JsonValueSchema.parse(node.uses.output.parse(merge(JsonValueSchema.parse(node.uses.example), JsonValueSchema.parse(override))));
-      outputs[id] = value;
-      h.database.authority.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ workflowId: descriptor.id, runId: run.envelope.runId,
-        itemId: run.envelope.itemId, nodeId: id, attempt: run.envelope.attempt, claimGeneration: run.claimGeneration,
-        descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, implFingerprint: "c".repeat(64),
-        output: { schemaHash: deriveSchemaHash(node.uses.output, "output"), value }, writtenAt: h.clock.now().toISOString(),
-        provenance: evidenceLeaves(value).map(({ path }) => ({ path, source: "live", observedAt: h.clock.now().toISOString(), originalObservedAt: h.clock.now().toISOString() })) }));
-    }
-    const outcome = await h.bound(() => h.sequencer.executeTransaction({ ...context,
-      scope: { input: preInitialsExecutionInput(run), protectedInputBindings: run.input.parsed.protectedBindings, outputs } }));
-    assert.equal(Reflect.get(Object(outcome), "disposition"), "committed");
+    const { run, context, descriptor, valueId, testRunLifecycle, requireLifecycleApplied,
+      buildNodeFailureRecord, buildTerminalAuthorization, NodeIdSchema } = await commitPredecessor(h);
     const current = h.database.authority.runs.get(run.envelope.runId); assert.ok(current);
     const failure = buildNodeFailureRecord({ writes: [], run: current, failureId: randomUUID(), nodeId: NodeIdSchema.parse(FINALIZE_NODE), taskId: context.node.commit.uses.id,
       error: new Error("synthetic post-completion diagnostic failure"), occurredAt: h.clock.now().toISOString() });

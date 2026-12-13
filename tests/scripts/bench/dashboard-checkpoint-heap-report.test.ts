@@ -1,0 +1,30 @@
+import { expect, it } from "vitest";
+import { heapAttribution, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+
+const checkout = "/checkout";
+const MiB = 1024 * 1024;
+const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
+const heapProfile = { head: { id: 0, callFrame: frame("(root)"), selfSize: 0, children: [
+  { id: 1, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
+    { id: 2, callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
+      { id: 3, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
+    ] },
+  ] },
+  { id: 4, callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
+] }, samples: [1, 6, 2, 3].map((size, index) => ({ size: size * MiB, ordinal: index, nodeId: index + 1 })) };
+
+it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
+  expect(heapSites(heapProfile, checkout)).toEqual({
+    totalBytes: 12 * MiB,
+    inclusive: ["- 9.0 MiB `load (src/backend/store.ts:10:5)`"],
+    self: ["- 6.0 MiB `parse (node_modules/zod/index.js:10:5)`", "- 3.0 MiB `load (src/backend/store.ts:10:5)`", "- 3.0 MiB `compile (node:internal/vm:10:5)`"],
+  });
+  expect(() => heapSites({ head: { callFrame: frame("(root)") } }, checkout)).toThrow();
+});
+
+it("titles each heap profile with its moment, thread and sampled size", () => {
+  const text = heapAttribution([{ moment: "ready", thread: "main", profile: heapProfile }], checkout);
+  expect(text.split("\n").slice(0, 3)).toEqual([
+    "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
+  ]);
+});

@@ -1,6 +1,37 @@
 {
   "modules": [
     {
+      "folder": "src/backend/assistant",
+      "interfaces": ["src/backend/assistant/typed-proposals.ts"],
+      "private": [
+        "src/backend/assistant/proposal-display.ts",
+        "src/backend/assistant/proposal-draft.ts",
+        "src/backend/assistant/proposal-execution.ts",
+        "src/backend/assistant/proposal-planning.ts",
+        "src/backend/assistant/proposal-tools.ts"
+      ],
+      "privateImporters": [
+        "src/backend/assistant/proposal-draft.ts",
+        "src/backend/assistant/proposal-execution.ts",
+        "src/backend/assistant/proposal-tools.ts",
+        "src/backend/assistant/typed-proposals.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/app/registries",
+      "interfaces": ["src/backend/app/registries/test-target-registry.ts"],
+      "private": [
+        "src/backend/app/registries/test-target-schema.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "privateImporters": [
+        "src/backend/app/registries/test-target-registry.ts",
+        "src/backend/app/registries/test-target-resolution.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/app/composition/dashboard",
       "interfaces": ["src/backend/app/composition/dashboard/compose.ts"],
       "private": ["src/backend/app/composition/dashboard/profile-account-routes.ts"],
@@ -10,15 +41,35 @@
     {
       "folder": "src/backend/accounts",
       "interfaces": ["src/backend/accounts/chatgpt-account-service.ts"],
-      "private": ["src/backend/accounts/chatgpt-responses-decoder.ts"],
-      "privateImporters": ["src/backend/accounts/chatgpt-account-service.ts"],
+      "private": [
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-responses-decoder.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
+      "privateImporters": [
+        "src/backend/accounts/chatgpt-account-service.ts",
+        "src/backend/accounts/chatgpt-assistant.ts",
+        "src/backend/accounts/chatgpt-authority.ts",
+        "src/backend/accounts/chatgpt-context.ts",
+        "src/backend/accounts/chatgpt-inference.ts",
+        "src/backend/accounts/chatgpt-lifecycle.ts",
+        "src/backend/accounts/chatgpt-status.ts",
+        "src/backend/accounts/chatgpt-stream.ts",
+        "src/backend/accounts/chatgpt-transport.ts"
+      ],
       "frozenImports": []
     },
     {
       "folder": "src/backend/app/composition",
       "interfaces": ["src/backend/app/composition/worker-compose.ts"],
       "private": ["src/backend/app/composition/worker/profile-slot-acquisition.ts"],
-      "privateImporters": ["src/backend/app/composition/worker-compose.ts"],
+      "privateImporters": ["src/backend/app/composition/worker-startup.ts"],
       "frozenImports": []
     },
     {
@@ -498,6 +549,7 @@
       "private": ["src/backend/runs/projections/run-queue-projection/**"],
       "privateImporters": [
         "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts",
         "src/backend/runs/projections/run-queue-projection/projection-activity.ts",
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-background-poll.ts",
@@ -623,7 +675,10 @@
         "src/backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
         "src/backend/runs/projections/run-queue-projection/projection-publications.ts"
       ],
-      "privateImporters": ["src/backend/runs/projections/run-queue-projection.ts"],
+      "privateImporters": [
+        "src/backend/runs/projections/run-queue-projection.ts",
+        "tests/backend/runs/projections/run-queue-projection/projection-authority-fold.test.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -631,11 +686,74 @@
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": [
         "src/backend/runs/lifecycle/queued-cancellation.ts",
-        "src/backend/runs/lifecycle/run-recovery.ts",
-        "src/backend/runs/lifecycle/run-terminalization.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts",
+        "src/backend/runs/lifecycle/run-transition-policy.ts",
         "src/backend/runs/lifecycle/system-paused-runs.ts"
       ],
       "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-admission.ts"],
+      "privateImporters": ["src/backend/runs/lifecycle/run-delegation.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-recovery.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-admission.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-terminalization.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-delegation.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-interrupts.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-admission.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-history.ts"],
+      "privateImporters": ["src/backend/runs/lifecycle/run-interrupts.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/run-journal.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-history.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/provenance",
+      "interfaces": ["src/backend/runs/provenance/task-provenance.ts"],
+      "private": ["src/backend/runs/provenance/task-upstream.ts"],
+      "privateImporters": ["src/backend/runs/provenance/task-provenance.ts"],
       "frozenImports": []
     },
     {
@@ -851,7 +969,8 @@
         "tests/backend/storage/sqlite/dashboard-read-host.admission.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.ordering.integration.test.ts",
         "tests/backend/storage/sqlite/dashboard-read-host.worker-protocol.integration.test.ts",
-        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts"
+        "tests/backend/storage/sqlite/dashboard-read-lane-close.integration.test.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts"
       ],
       "frozenImports": []
     },
@@ -863,6 +982,8 @@
         "src/backend/storage/sqlite/dashboard-read-host.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-warm.ts",
         "src/backend/storage/sqlite/dashboard-read-lane-worker.ts",
+        "src/backend/storage/sqlite/dashboard-read-checkpoint-host.ts",
+        "src/backend/storage/sqlite/read-model/model-lane.ts",
         "tests/support/helpers/backend/failure-pattern-lane-observer.ts"
       ],
       "frozenImports": []
@@ -1306,8 +1427,8 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-authority.ts"],
       "privateImporters": [
         "src/backend/runs/commands/run-lifecycle-commands.ts",
-        "src/backend/runs/lifecycle/delegation-admission.ts",
-        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/delegation-invocation.ts",
+        "src/backend/runs/lifecycle/run-delegation.ts",
         "src/backend/runs/lifecycle/run-recovery.ts",
         "src/backend/runs/queries/run-retry.ts",
         "src/backend/runs/start/recovery-plan.ts",
@@ -1325,9 +1446,9 @@
       "private": ["src/backend/storage/sqlite/delegation-retry-lineage.ts"],
       "privateImporters": [
         "src/backend/runs/commands/run-lifecycle-commands.ts",
-        "src/backend/runs/lifecycle/delegation-admission.ts",
+        "src/backend/runs/lifecycle/delegation-invocation.ts",
         "src/backend/runs/lifecycle/ocr-review-authority.ts",
-        "src/backend/runs/lifecycle/run-record-service.ts",
+        "src/backend/runs/lifecycle/run-interrupts.ts",
         "src/backend/runs/lifecycle/system-paused-runs.ts",
         "src/backend/runs/queries/emergency-contact-filing-presentation.ts",
         "src/backend/runs/queries/ocr-record-members.ts",
@@ -1400,12 +1521,84 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-pool.ts"],
+      "private": ["src/backend/runtime/workers/worker-pool-member.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-pool.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-registry.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-acquisition.ts",
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-acquisition.ts"],
+      "privateImporters": [
+        "src/backend/runtime/workers/session-control.ts",
+        "src/backend/runtime/workers/session-driver-lease.ts",
+        "src/backend/runtime/workers/worker-sessions.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-control.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/workers",
+      "interfaces": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "private": ["src/backend/runtime/workers/session-driver-lease.ts"],
+      "privateImporters": ["src/backend/runtime/workers/worker-sessions.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "private": ["src/backend/runtime/writes/receipt-citations.ts"],
+      "privateImporters": ["src/backend/runtime/writes/receipt-derivation-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "private": ["src/backend/runtime/writes/write-input-rebuild.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-resolution-binding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "private": ["src/backend/runtime/writes/recovery-timeline.ts"],
+      "privateImporters": ["src/backend/runtime/writes/recovery-activity.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-runtime.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/**"],
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
@@ -1425,7 +1618,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
       ],
       "frozenImports": []
@@ -1442,7 +1635,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
       ],
       "frozenImports": []
@@ -1451,7 +1644,7 @@
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-admission.ts"],
-      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "privateImporters": ["src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []
     },
     {
@@ -1466,7 +1659,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-probe.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
@@ -1479,7 +1672,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-preview.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-probe.ts",
@@ -1527,7 +1720,7 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-sequencer-ports.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
@@ -1545,7 +1738,7 @@
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/write-settlement.ts"],
       "privateImporters": [
-        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts"
@@ -1569,6 +1762,7 @@
       "privateImporters": [
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-runtime.ts",
         "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-task-steps.ts",
@@ -1582,6 +1776,7 @@
       "private": ["src/backend/runtime/writes/idempotency-probe.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/recovery-timeline.ts",
         "src/backend/runtime/writes/write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
@@ -1593,15 +1788,106 @@
     {
       "folder": "src/backend/runs/provenance",
       "interfaces": ["src/backend/runs/provenance/evidence-receipt.ts"],
-      "private": ["src/backend/runs/provenance/receipt-persistence.ts"],
-      "privateImporters": ["src/backend/runs/provenance/evidence-receipt.ts"],
+      "private": [
+        "src/backend/runs/provenance/receipt-admission.ts",
+        "src/backend/runs/provenance/receipt-entries.ts",
+        "src/backend/runs/provenance/receipt-gates.ts",
+        "src/backend/runs/provenance/receipt-history.ts",
+        "src/backend/runs/provenance/receipt-nodes.ts",
+        "src/backend/runs/provenance/receipt-observations.ts",
+        "src/backend/runs/provenance/receipt-output.ts",
+        "src/backend/runs/provenance/receipt-persistence.ts",
+        "src/backend/runs/provenance/receipt-write-proof.ts"
+      ],
+      "privateImporters": [
+        "src/backend/runs/provenance/evidence-receipt.ts",
+        "src/backend/runs/provenance/receipt-admission.ts",
+        "src/backend/runs/provenance/receipt-entries.ts",
+        "src/backend/runs/provenance/receipt-gates.ts",
+        "src/backend/runs/provenance/receipt-history.ts",
+        "src/backend/runs/provenance/receipt-nodes.ts",
+        "src/backend/runs/provenance/receipt-observations.ts",
+        "src/backend/runs/provenance/receipt-output.ts",
+        "src/backend/runs/provenance/receipt-write-proof.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/activity-analytics.ts"],
+      "private": ["src/backend/runs/queries/activity-report-totals.ts"],
+      "privateImporters": ["src/backend/runs/queries/activity-analytics.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/data.ts"],
+      "private": ["src/backend/runs/queries/checkpoint-values.ts"],
+      "privateImporters": ["src/backend/runs/queries/data.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/queries",
+      "interfaces": ["src/backend/runs/queries/diagnostic-bundle.ts"],
+      "private": ["src/backend/runs/queries/diagnostic-verification.ts"],
+      "privateImporters": ["src/backend/runs/queries/diagnostic-bundle.ts"],
       "frozenImports": []
     },
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
-      "private": ["src/backend/profiles/profile-runtime-logout.ts"],
+      "private": [
+        "src/backend/profiles/profile-runtime-drain.ts",
+        "src/backend/profiles/profile-runtime-logout.ts",
+        "src/backend/profiles/profile-runtime-storage.ts"
+      ],
       "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-runtime.ts"],
+      "private": ["src/backend/profiles/logout-activity.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-onboarding.ts"],
+      "private": ["src/backend/profiles/onboarding-attempts.ts"],
+      "privateImporters": ["src/backend/profiles/profile-onboarding.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-session.ts"],
+      "private": [
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
+      "privateImporters": [
+        "src/backend/profiles/profile-session.ts",
+        "src/backend/profiles/session-authority.ts",
+        "src/backend/profiles/session-context.ts",
+        "src/backend/profiles/session-drafts.ts",
+        "src/backend/profiles/session-duo-commit.ts",
+        "src/backend/profiles/session-file.ts",
+        "src/backend/profiles/session-login.ts",
+        "src/backend/profiles/session-logout.ts",
+        "src/backend/profiles/session-recovery.ts",
+        "src/backend/profiles/session-reenrol.ts",
+        "src/backend/profiles/session-sign-up.ts",
+        "src/backend/profiles/session-snapshot.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1638,6 +1924,52 @@
         "src/dashboard/surfaces/intake/rerun.tsx",
         "src/dashboard/surfaces/intake/source.tsx",
         "src/dashboard/surfaces/intake/validation.tsx"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/intake-command-effects.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake-command-model.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/intake-list-page-model.ts",
+        "src/dashboard/surfaces/intake/intake-rerun-model.ts",
+        "src/dashboard/surfaces/intake/intake-review-model.ts",
+        "src/dashboard/surfaces/intake/intake-stage-model.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake-rerun-model.ts",
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/manifest.tsx",
+        "src/dashboard/surfaces/intake/outcome.tsx",
+        "src/dashboard/surfaces/intake/rerun.tsx",
+        "src/dashboard/surfaces/intake/validation.tsx",
+        "tests/dashboard/state/intake-wiring-adapter.test.ts",
+        "tests/dashboard/surfaces/intake/intake-model.manifest.test.ts",
+        "tests/dashboard/surfaces/intake/intake-model.test.ts",
+        "tests/dashboard/surfaces/intake/intake-model.text.test.ts",
+        "tests/dashboard/surfaces/intake/intake.stage-text.test.ts",
+        "tests/support/helpers/dashboard/smoke/stories/intake-stories.tsx"
       ],
       "frozenImports": []
     },
@@ -1679,9 +2011,14 @@
       "private": [
         "src/rules/separations/department-option.ts",
         "src/rules/separations/employment-selection.ts",
+        "src/rules/separations/employment-staging.ts",
         "src/rules/separations/identity-approval.ts",
+        "src/rules/separations/identity-comparisons.ts",
         "src/rules/separations/identity-evidence.ts",
         "src/rules/separations/job-summary-classification.ts",
+        "src/rules/separations/separation-comments.ts",
+        "src/rules/separations/separation-plan.ts",
+        "src/rules/separations/separation-reconciliation.ts",
         "src/rules/separations/separation-subject.ts",
         "src/rules/separations/termination-receipt.ts",
         "src/rules/separations/termination-type.ts",
@@ -1693,10 +2030,6 @@
           "target": "src/rules/separations/identity-approval.ts"
         },
         {
-          "importer": "src/backend/runs/queries/run-detail/gate-park.ts",
-          "target": "src/rules/separations/identity-evidence.ts"
-        },
-        {
           "importer": "tests/support/fixtures/receipt-run-fixtures.ts",
           "target": "src/rules/separations/identity-approval.ts"
         }
@@ -1705,7 +2038,11 @@
     {
       "folder": "src/rules/spreadsheets",
       "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
-      "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "private": [
+        "src/rules/spreadsheets/workbook-color.ts",
+        "src/rules/spreadsheets/workbook-input.ts",
+        "src/rules/spreadsheets/workbook-metadata.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1756,9 +2093,50 @@
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
+        "src/workflow-kit/workflow-authoring.ts",
+        "src/workflow-kit/workflow-compiler.ts",
         "src/workflow-kit/workflow-delegation.ts",
+        "src/workflow-kit/workflow-inputs.ts",
+        "src/workflow-kit/workflow-omissions.ts",
         "src/workflow-kit/workflow-projections.ts",
-        "src/workflow-kit/workflow-terminal.ts"
+        "src/workflow-kit/workflow-results.ts",
+        "src/workflow-kit/workflow-sources.ts",
+        "src/workflow-kit/workflow-start-rows.ts",
+        "src/workflow-kit/workflow-terminal.ts",
+        "src/workflow-kit/workflow-validation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/flow.ts"],
+      "private": ["src/workflow-kit/flow-builder.ts"],
+      "privateImporters": ["src/workflow-kit/flow.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit/validation",
+      "interfaces": ["src/workflow-kit/validation/scenario-execution.ts"],
+      "private": ["src/workflow-kit/validation/scenario-manifest.ts"],
+      "privateImporters": ["src/workflow-kit/validation/scenario-execution.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/workflow-definition.ts"],
+      "private": [
+        "src/workflow-kit/workflow-entries.ts",
+        "src/workflow-kit/workflow-entry-author.ts",
+        "src/workflow-kit/workflow-entry-graph.ts",
+        "src/workflow-kit/workflow-graph-compiler.ts",
+        "src/workflow-kit/workflow-reference-stages.ts"
+      ],
+      "privateImporters": [
+        "src/workflow-kit/workflow-definition.ts",
+        "src/workflow-kit/workflow-entry-author.ts",
+        "src/workflow-kit/workflow-entry-graph.ts",
+        "src/workflow-kit/workflow-graph-compiler.ts",
+        "src/workflow-kit/workflow-reference-stages.ts"
       ],
       "frozenImports": []
     },

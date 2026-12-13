@@ -312,7 +312,7 @@ it("uses the explicit operator recovery planner and executor for a completed nat
 it("refuses a same-natural-key prepare correction before planning any transaction effects", async () => {
   const h = await fixture(), before = effects(h);
   const sourceEffects = runOwnedTransactionEffects(h, h.failed);
-  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { eid: WRITE_FIXTURE_EID, memo: "10899999" }),
+  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { input: { eid: WRITE_FIXTURE_EID, memo: "10899999" } }),
     error => error instanceof RerunRefusedError && error.code === "invalid-value" && /mapped input changed/u.test(error.message));
   assert.deepEqual(effects(h), before);
   assert.deepEqual(runOwnedTransactionEffects(h, h.failed), sourceEffects);
@@ -321,7 +321,7 @@ it("refuses a same-natural-key prepare correction before planning any transactio
 it("refuses a commit-only non-key correction with unchanged prepare input and natural key", async () => {
   const h = await fixture([1], commitMemoDescriptor), before = effects(h);
   const sourceEffects = runOwnedTransactionEffects(h, h.failed);
-  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { eid: WRITE_FIXTURE_EID, memo: "changed commit memo" }),
+  assert.throws(() => validateCompletedTransactionContinuations(h.database.authority, h.descriptor, h.failed, { input: { eid: WRITE_FIXTURE_EID, memo: "changed commit memo" } }),
     error => error instanceof RerunRefusedError && /mapped input changed/u.test(error.message));
   const next = correctedContinuation(h, { eid: WRITE_FIXTURE_EID, memo: "changed commit memo" });
   assert.equal((await h.execute(next)).state, "failed");

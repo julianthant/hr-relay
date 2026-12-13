@@ -3,17 +3,34 @@ import { draftProblems } from "../../../scripts/ci/names-check-obligations.js";
 import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import keptComments from "./helpers/kept-comments.json" with { type: "json" };
-import { auditChanges, auditTouchedFile } from "./helpers/touched-file-comments.js";
+import { auditChanges, auditKeptComments, auditTouchedFile, keptCommentLedger } from "./helpers/touched-file-comments.js";
 
+function ledgerAt(commit: string) {
+  const path = "tests/architecture/tooling/helpers/kept-comments.json";
+  return keptCommentLedger.parse(JSON.parse(git(["show", `${commit}:${path}`]).toString("utf8")));
+}
+
+const proof = {
+  source: "https://example.org/vendor",
+  ruling: "https://github.com/julianthant/hr-relay/issues/1#issuecomment-1",
+};
 const sourcePath = "src/example.ts";
 const statement = "export const value = 1;";
 
 describe("touched-file comments", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("reports comments in changed TypeScript files", () => {
     const base = developmentRatchetBase(git);
+    const keptComments = ledgerAt("HEAD");
     const violations = auditChanges(git, base, keptComments);
     expect(violations).toEqual([]);
+  });
+
+  it("matches every exception to a live comment and proof", () => {
+    const base = developmentRatchetTarget() === "development" ? ledgerAt(developmentRatchetBase(git)) : [];
+    expect(auditKeptComments(ledgerAt("HEAD"), base, path => {
+      if (!git(["ls-tree", "HEAD", "--", path]).toString("utf8").startsWith("100")) return undefined;
+      return git(["show", `HEAD:${path}`]).toString("utf8");
+    })).toEqual([]);
   });
 
   it.each([
@@ -89,7 +106,9 @@ describe("touched-file comments", () => {
 
   it("matches a kept comment by path and exact text", () => {
     const text = "// The vendor rejects empty requests.";
-    const kept = [{ path: sourcePath, text }];
+    const kept = [{ path: sourcePath, text, ...proof }];
+    const unapproved = [{ path: sourcePath, text, source: proof.source }];
+    expect(auditTouchedFile({ path: sourcePath, after: text }, unapproved)).toEqual([`${sourcePath}:1: ${text}`]);
     expect(auditTouchedFile({ path: sourcePath, after: `${text}\n${statement}` }, kept)).toEqual([]);
     expect(auditTouchedFile({ path: "src/other.ts", after: `${text}\n${statement}` }, kept))
       .toEqual([`src/other.ts:1: ${text}`]);
@@ -220,7 +239,7 @@ it("traces the profile-copy.ts:172 requirement to the staging subprocess case", 
   const after = readFileSync(path, "utf8");
   const before = after.replace("expect(result.status, result.stderr).toBe(0);", "");
   const sentence = "Runtime isolation and key custody bind the profile at module initialization.";
-  const title = "imports into a signed-in staging copy whose key exists only under the staging account";
+  const title = "binds the staging profile before runtime initialization and opens its staging-only credential key";
   const read = (args: string[]) => {
     if (args[0] === "diff") return Buffer.from(`M\0scripts/profiles/profile-copy.ts\0M\0${path}\0`);
     if (args[1] === "base:scripts/profiles/profile-copy.ts") return Buffer.from(`${"\n".repeat(171)}// ${sentence}`);
@@ -260,4 +279,63 @@ it("distinguishes lint IDs with identical settings and excludes disabled rules",
   expect(check("no-console")).toEqual([]);
   expect(check("no-debugger")).toHaveLength(1);
   expect(check("no-alert")).toHaveLength(1);
+});
+
+describe("kept comment ledger", () => {
+  const text = "// The vendor rejects empty requests.";
+  const entry = { path: sourcePath, text, ...proof };
+
+  it("rejects two unapproved jsdom exemptions from #2717 at 98f8af4af7 and accepts their removal", () => {
+    const directive = "// @vitest-environment jsdom";
+    const paths = ["tests/search.test.ts", "tests/reply.test.ts"];
+    const additions = paths.map(path => ({ path, text: directive, source: proof.source }));
+    const read = () => `${directive}\n${statement}`;
+    expect(auditKeptComments(additions, [], read)).toEqual(
+      paths.map(path => `${path}: new exception requires operator ruling URL`),
+    );
+    expect(auditKeptComments([], [], read)).toEqual([]);
+    for (const path of paths) expect(auditTouchedFile({ path, after: read() })).toEqual([]);
+  });
+
+  it.each([
+    ["deleted file", undefined],
+    ["deleted comment", statement],
+    ["string literal", JSON.stringify(text)],
+    ["extra space", `${text} `],
+    ["two occurrences", `${text}\n${text}`],
+  ])("rejects a retained entry with %s", (_, after) => {
+    expect(auditKeptComments([entry], [entry], () => after))
+      .toEqual([`${sourcePath}: expected exactly one matching comment token`]);
+  });
+
+  it("checks unchanged files and rejects duplicate entries and redundant directives", () => {
+    const read = (path: string) => path === sourcePath ? text : undefined;
+    expect(auditKeptComments([entry], [], read)).toEqual([]);
+    expect(auditKeptComments([entry, entry], [], read)).toEqual([`${sourcePath}: duplicate exception`]);
+    const directive = { ...entry, text: "// @vitest-environment jsdom" };
+    expect(auditKeptComments([directive], [], () => directive.text))
+      .toEqual([`${sourcePath}: tool directive needs no exception`]);
+  });
+
+  it.each(["https://example.org?version=2", "https://example.org#contract"])(
+    "accepts a source with no path before its query or fragment %s", source => {
+      const kept = [{ ...entry, source }];
+      expect(auditKeptComments(kept, [], () => text)).toEqual([]);
+      expect(auditTouchedFile({ path: sourcePath, after: text }, kept)).toEqual([]);
+    },
+  );
+
+  it.each([
+    { source: "http://example.org?version=2", ruling: proof.ruling, field: "source" },
+    { source: "https://user@example.org#contract", ruling: proof.ruling, field: "source" },
+    { source: "https://example.org?version= 2", ruling: proof.ruling, field: "source" },
+    { source: " https://example.org", ruling: proof.ruling, field: "source" },
+    { source: "invalid", ruling: proof.ruling, field: "source" },
+    { source: proof.source, ruling: "https://example.org", field: "operator ruling" },
+  ])("rejects invalid proof $source $ruling even on existing entries", ({ source, ruling, field }) => {
+    const kept = [{ path: sourcePath, text, source, ruling }];
+    expect(auditKeptComments(kept, kept, () => text))
+      .toEqual([`${sourcePath}: retained exception requires ${field} URL`]);
+    expect(auditTouchedFile({ path: sourcePath, after: text }, kept)).toEqual([`${sourcePath}:1: ${text}`]);
+  });
 });

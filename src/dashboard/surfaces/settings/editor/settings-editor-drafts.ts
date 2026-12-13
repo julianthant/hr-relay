@@ -1,0 +1,49 @@
+import { useRef, useState } from "react";
+import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
+import { coupledSettingsLeaves, draftError, settingInput, settingsLeaves, type SettingsDraft, type SettingsDraftInput } from "./settings-draft-model.js";
+
+type Leaves = readonly EditableSettingsLeafWire[];
+
+function withUpdate(previous: SettingsDraft, leaf: EditableSettingsLeafWire, leaves: Leaves, raw: SettingsDraftInput): SettingsDraft {
+  const next = { ...previous };
+  for (const coupled of leaves) {
+    if (next[coupled.path] === undefined || next[coupled.path]?.kind === "clear") next[coupled.path] = { kind: "set", raw: settingInput(coupled), companion: true };
+  }
+  next[leaf.path] = { kind: "set", raw };
+  return next;
+}
+
+function withReset(previous: SettingsDraft, leaf: EditableSettingsLeafWire, leaves: Leaves): SettingsDraft {
+  const next = { ...previous };
+  const keep = previous[leaf.path]?.kind !== "clear" && leaves.some(other => {
+    const operation = next[other.path];
+    return other.path !== leaf.path && operation?.kind === "set" && !operation.companion;
+  });
+  if (keep) next[leaf.path] = { kind: "set", raw: settingInput(leaf), companion: true };
+  else for (const other of leaves) delete next[other.path];
+  return next;
+}
+
+export function useSettingsDrafts(editable: boolean, document: EditableSettingsWire | undefined) {
+  const [draft, setDraft] = useState<SettingsDraft>({});
+  const saveAtOnce = useRef(false);
+  const leaves = document === undefined ? [] : settingsLeaves(document);
+  const leafAt = (path: string) => leaves.find(candidate => candidate.path === path);
+  const edit = (path: string, change: (previous: SettingsDraft, leaf: EditableSettingsLeafWire, coupled: Leaves) => SettingsDraft): void => {
+    const leaf = editable ? leafAt(path) : undefined;
+    if (leaf !== undefined) setDraft(previous => change(previous, leaf, coupledSettingsLeaves(leaf, leaves)));
+  };
+  const errors: Record<string, string | undefined> = Object.fromEntries(Object.entries(draft).map(([path, operation]) => {
+    const leaf = leafAt(path);
+    return [path, leaf === undefined ? "This setting is no longer served. Reset its draft." : draftError(leaf, operation)];
+  }));
+  const settle = (sent: SettingsDraft): void => setDraft(previous => Object.fromEntries(Object.entries(previous).filter(([path, operation]) => sent[path] !== operation)));
+  return [{ draft, errors, leaves, dirtyCount: Object.keys(draft).length,
+    update: (path: string, raw: SettingsDraftInput, immediate = false): void => {
+      if (editable) saveAtOnce.current = immediate;
+      edit(path, (previous, leaf, coupled) => withUpdate(previous, leaf, coupled, raw));
+    },
+    clear: (path: string): void => edit(path, (previous, _leaf, coupled) => ({ ...previous, ...Object.fromEntries(coupled.map(value => [value.path, { kind: "clear" as const }])) })),
+    reset: (path: string): void => edit(path, withReset),
+    discard: (): void => setDraft({}) }, saveAtOnce, settle] as const;
+}

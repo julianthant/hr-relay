@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { runBench } from "./bench-result.js";
+import { benchGit, startBenchHttp } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -67,10 +67,9 @@ async function timedHttp(origin: string, path: string, init?: RequestInit) {
 }
 
 export async function measureSearchLaneHttp(input: Parameters<typeof composeShell>[0] & { readLanes: DashboardReadLanes }, repeats: number) {
-  const [{ composeShell }, { registerShellRoutes }, { startDashboardHttpServer }, { failureStatus }] = await Promise.all([
+  const [{ composeShell }, { registerShellRoutes }, { failureStatus }] = await Promise.all([
     import("../../src/backend/app/composition/dashboard/shell.js"),
     import("../../src/backend/transports/http/routes/shell.js"),
-    import("../../src/backend/transports/http/http-server.js"),
     import("../../src/backend/transports/http/routes/failure-status.js"),
   ]);
   const byDay = new Map<string, number>();
@@ -78,7 +77,8 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   for (const row of input.database.history.dashboardHistory().dashboard.readRunSummaries()) {
     if (row.workflow === "ocr" && row.parent !== null) continue;
     const day = searchPartitionDay(new Date(row.enqueuedAt));
-    if (day <= today) byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    const count = byDay.get(day);
+    if (day <= today) byDay.set(day, count === undefined ? 1 : count + 1);
   }
   const busiest = [...byDay].sort(([dayA, countA], [dayB, countB]) => countB - countA || dayB.localeCompare(dayA))[0];
   if (busiest === undefined) throw new Error("search-lane-bench-no-history");
@@ -104,7 +104,7 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
       app.use("*", async (c, next) => { c.set("requestActorId", actor); await next(); });
       app.onError((error, c) => { const { body, status } = failureStatus(error); return c.json(body, status); });
       registerShellRoutes(app, shell);
-      const server = await startDashboardHttpServer({ app, port: 0 });
+      const server = await startBenchHttp(app);
       try {
         const origin = `http://127.0.0.1:${String(server.port)}`;
         const read = async (path: string) => {
@@ -138,6 +138,9 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
           throw new Error("search-lane-bench-xlsx-selection-or-write-missing");
         }
         const xlsx = { selectionMainSqliteCalls: selected - before, effectMainSqliteCalls: after - selected };
+        const timings = z.array(z.strictObject({ requestMs: z.number(), stallMs: z.number(), mainSqliteCalls: z.int() })).length(repeats);
+        const exportCalls = z.strictObject({ selectionMainSqliteCalls: z.int(), effectMainSqliteCalls: z.int() });
+        runBench("search", { search: timings, calendar: timings, xlsx: exportCalls }, { search, calendar, xlsx });
         const maxStallMs = Math.max(...[...search, ...calendar].map(row => row.stallMs));
         return { day, runsOnDay, search, calendar, xlsx, maxStallMs, stallLimitMs: STALL_LIMIT_MS,
           passed: maxStallMs <= STALL_LIMIT_MS && xlsx.selectionMainSqliteCalls === 0
@@ -148,16 +151,16 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
 }
 
 async function measureCopy(workspace: string, repeats: number) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore },
-    { AuthorityDatabase }, { createComposedDashboardReadHost }, { createContentAddressedArtifactWriter }, { READABLE_WORKFLOW_MODULES }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore },
+    { createComposedDashboardReadHost }, { createContentAddressedArtifactWriter }, { READABLE_WORKFLOW_MODULES }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"), import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"), import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
+    import("./bench-store.js"), import("../../src/backend/storage/configuration/credential-store.js"),
+    import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
     import("../../src/backend/storage/artifacts/content-addressed-artifact-writer.js"), import("../../src/backend/app/registries/workflow-registry.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("search-lane-bench-sign-in-required");
@@ -165,8 +168,7 @@ async function measureCopy(workspace: string, repeats: number) {
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const clock = systemClock;
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "search-lane-bench" }, clock, undefined, undefined, undefined, credentials);
+        const database = benchAuthority(admission, "search-lane-bench", credentials);
         try {
           if (database.history.dashboardHistory() === database) throw new Error("search-lane-bench-history-required: import history with profile-copy first");
           const readLanes = createComposedDashboardReadHost({ admission, database, clock });
@@ -196,7 +198,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBenchOnClone(profile, entryPath, async workspace => {
     const result = await measureCopy(workspace, repeats);
-    const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const commit = benchGit();
     process.stdout.write(`${JSON.stringify({ gate: "G3", profile, commit, node: process.version,
       host: { cpus: availableParallelism(), loadavg: loadavg() }, ...result }, null, 2)}\n`);
     return result.passed;

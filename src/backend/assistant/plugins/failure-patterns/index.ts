@@ -57,7 +57,7 @@ export function failurePatternsPlugin(read: (input: FailurePatternInput, signal:
       const { groups, ...counts } = result;
       const modelResult = output.parse({ ...counts, groups: groups.map(({ runs, ...group }) => ({
         ...group, reason: operatorFailureSentence(group.code),
-        runs: runs.map(({ runId, day, version }) => context.references.issue("R", runId, `Run on ${day}`, runId, version)),
+        runs: runs.map(({ runId, day, version }) => context.references.issue("R", runId, `Run on ${day}`, { expand: runId, version })),
       })) });
       replies.set(context, report(result, input));
       return modelResult;

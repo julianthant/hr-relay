@@ -1,3 +1,4 @@
+import { taskFailures } from "./explorer-traversal.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -98,19 +99,21 @@ it("names Onboarding's delegated I-9 workflow and follows every retained lookup 
   assert.deepEqual(lookup.outcomes.slice(0, 2).map(outcome => [outcome.value, outcome.label]), [["checked", "Lookup completed"], ["not-required", "Lookup not required"]]);
   const status = blocks(spec, "i9-search", "decision").find(decision => decision.id === "i9-status"); assert.ok(status);
   assert.deepEqual(status.outcomes.slice(0, 5).map(outcome => outcome.value), ["not-found", "signed", "unsigned", "historical", "unable-to-access"]);
-  for (const dryRun of ["false", "true"]) for (const value of ["not-found", "signed", "unsigned", "historical", "unable-to-access"]) {
-    const result = walk(spec, { "dry-run": dryRun }, { "i9-status": value });
-    if (value === "unable-to-access") {
-      assert.equal(result.stop?.value, "ONBOARDING_WRITE_REVIEW_REFUSED");
-      assert.equal(result.steps.at(-1)?.id, "i9-creation");
-      for (const id of ["i9-profile-save", "i9-remote-create", "hire-create", "concurrent-hire-create"]) assert.equal(result.values[id], undefined);
-      for (const kind of ["card", "click"] as const) assert.deepEqual(visible(blocks(spec, "i9-creation", kind), result.values), []);
-    } else {
-      assert.equal(result.stop, undefined, value);
-      assert.equal(result.values["write-path"], "new-hire", value);
-      assert.equal(result.values["hire-create"], dryRun === "true" ? "dry-run" : "saved", value);
+  ["false", "true"].forEach(dryRun => {
+    for (const value of ["not-found", "signed", "unsigned", "historical", "unable-to-access"]) {
+      const result = walk(spec, { "dry-run": dryRun }, { "i9-status": value });
+      if (value === "unable-to-access") {
+        assert.equal(result.stop?.value, "ONBOARDING_WRITE_REVIEW_REFUSED");
+        assert.equal(result.steps.at(-1)?.id, "i9-creation");
+        for (const id of ["i9-profile-save", "i9-remote-create", "hire-create", "concurrent-hire-create"]) assert.equal(result.values[id], undefined);
+        for (const kind of ["card", "click"] as const) assert.deepEqual(visible(blocks(spec, "i9-creation", kind), result.values), []);
+      } else {
+        assert.equal(result.stop, undefined, value);
+        assert.equal(result.values["write-path"], "new-hire", value);
+        assert.equal(result.values["hire-create"], dryRun === "true" ? "dry-run" : "saved", value);
+      }
     }
-  }
+  });
   const fresh = walk(spec);
   assert.equal(visible(lookup.outcomes, fresh.values).some(outcome => outcome.value === "not-required"), false);
   assert.equal(walk(spec, {}, { "i9-lookup-result": "not-required" }).values["i9-lookup-result"], "checked");
@@ -168,9 +171,9 @@ it("serves complete page cards with fictional examples and traceable sources on 
   for (const id of ["onboarding", "work-study"]) {
     const workflow = await served(id), spec = workflow.reviewSpec;
     assert.deepEqual(spec.steps.map(entry => [entry.id, entry.title]), workflow.timeline.map(group => [group.key, group.label]));
-    for (const entry of spec.steps) {
+    spec.steps.forEach(entry => {
       assert.ok(entry.description.length > 0, `${id}/${entry.id} needs a description`);
-      for (const card of entry.blocks) if (card.kind === "card") {
+      for (const card of entry.blocks.filter(block => block.kind === "card")) {
         assert.ok(card.rows.length > 0, `${id}/${entry.id}/${card.id} is empty`);
         for (const row of card.rows) {
           assert.ok(row.value !== undefined, `${id}/${entry.id}/${card.id}/${row.id} needs an example`);
@@ -178,7 +181,7 @@ it("serves complete page cards with fictional examples and traceable sources on 
           assert.ok(spec.sources[row.source]?.detail, row.source);
         }
       }
-    }
+    });
     const visibleText = spec.steps.flatMap(entry => [entry.title, ...entry.description.map(line => line.text), ...entry.checks.map(line => line.text),
       ...entry.blocks.flatMap(block => block.kind === "card" ? [block.title, ...block.rows.map(row => row.label)]
         : block.kind === "decision" ? [block.label, ...block.outcomes.flatMap(outcome => [outcome.label, outcome.then])]
@@ -257,7 +260,7 @@ it("reuses an already-filed transaction in live and dry runs, and stops at an un
   for (const id of ["onboarding", "work-study"]) {
     const { reviewSpec: spec } = await served(id);
     const dry = walk(spec, { "dry-run": "true" });
-    for (const entry of dry.steps) for (const decision of blocks(spec, entry.id, "decision")) {
+    for (const decision of dry.steps.flatMap(entry => blocks(spec, entry.id, "decision"))) {
       if (!applies(decision, dry.values) || !decision.outcomes.some(outcome => outcome.value === "dry-run")) continue;
       assert.equal(dry.values[decision.id], "dry-run");
       assert.equal(visible(decision.outcomes, dry.values).some(outcome => ["saved", "unconfirmed"].includes(outcome.value)), false);
@@ -288,16 +291,16 @@ it("finishes Onboarding with the master receipt's review outcome, and never pres
 it("lists every declared task failure deliberately; only undeclared failures use the unlisted-failure rule", async () => {
   for (const id of ["onboarding", "work-study"]) {
     const workflow = await served(id), spec = workflow.reviewSpec;
-    for (const group of workflow.timeline) {
+    workflow.timeline.forEach(group => {
       const outcomes = blocks(spec, group.key, "decision").flatMap(block => block.outcomes);
-      for (const node of workflow.nodes.filter(node => group.nodes.includes(node.id))) for (const task of node.tasks) for (const code of task.errorCodes) {
+      for (const { code } of taskFailures(workflow.nodes.filter(node => group.nodes.includes(node.id)))) {
         if (isUnlistedStorageFailure(failureCodeFromTaskCode(code))) continue;
         const outcome = outcomes.find(outcome => outcome.value === code); assert.ok(outcome, `${id}/${group.key}/${code}`);
         assert.equal(outcome.stops, true);
         assert.equal(outcome.then, `${operatorFailureSentence(failureCodeFromTaskCode(code))} The run stops with a failure card.`);
         assert.equal(outcome.label, operatorFailureLabel(failureCodeFromTaskCode(code)));
       }
-    }
+    });
     assert.equal(spec.unlistedFailure, "Anything not listed stops the run with a failure card.");
     for (const mode of id === "onboarding" ? ["new-hire", "rehire"] : [""]) for (const dryRun of ["true", "false"]) {
       assert.ok(walk(spec, { mode, "dry-run": dryRun }).steps.length > 0);

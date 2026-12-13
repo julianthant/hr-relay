@@ -8,14 +8,12 @@ export const IDENTITY_GATE_REF = "00000000-0000-4000-8000-0000000000a1";
 export const identityOptionRef = (index: number): string => `00000000-0000-4000-8000-0000000000b${String(index)}`;
 const masked = (eid: string): string => `••••${eid.slice(-4)}`;
 
-/** The served reason for a fixture packet (fixtures check the name-resolved EID path only). */
 export function identityReviewReason(packet: IdentityEvidencePacket): string {
   const { reason } = IDENTITY_REVIEW_TEXT;
   const first = packet.comparisons.find(({ agrees }) => !agrees);
   return packet.approvableEids.length > 1 ? reason["several-people"] : first === undefined ? reason.agreed : reason[first.field];
 }
 
-/** The served identity review for a packet: display text and opaque refs only, never a full Employee ID. */
 export function identityReviewWire(packet: IdentityEvidencePacket, input: Readonly<{
   runId: string;
   label: string;
@@ -53,7 +51,7 @@ export function identityReviewWire(packet: IdentityEvidencePacket, input: Readon
     options,
     approvalShape: options.length > 1 ? "choose-a-candidate" : "one-click",
     actions: input.actions,
-    decision: identityGateDecision(options, input.actions, [], undefined, { documentName: packet.documentName }),
+    decision: identityGateDecision(options, input.actions, [], { rowActions: undefined, subject: { documentName: packet.documentName } }),
     ...input.overrides,
   });
 }

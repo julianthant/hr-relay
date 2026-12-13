@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -50,7 +51,23 @@ function loaderLanes(source = readFileSync(ENTRY_URL, "utf8")): readonly { id: s
   return lanes;
 }
 
-export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+function firstReadGroup(shape: "A" | "B"): LaneGroup {
+  return shape === "A" ? "navigation" : "search";
+}
+
+export function g2Limiters(shape: "A" | "B", runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+  if (!runs.length) throw new Error("read-lanes-startup-samples-missing");
+  const group = firstReadGroup(shape);
+  const expected = loaderLanes().filter(lane => lane.group === group);
+  if (!expected.length) throw new Error("read-lanes-first-read-missing");
+  for (const { id } of expected) {
+    runBench(`read-lanes-first-read-missing: ${id}`, { samples: trials(runs.length) }, { samples: runs.map(run => run.firstReads[id]) });
+  }
+  for (const run of runs) {
+    if (!Number.isFinite(run.readyMs)) throw new Error("read-lanes-readyMs-missing");
+    if (!Number.isFinite(run.addedRssBytes)) throw new Error("read-lanes-addedRssBytes-missing");
+    if (Object.keys(run.firstReads).length !== expected.length) throw new Error("read-lanes-first-read-unknown");
+  }
   return [
     ...(runs.some(run => run.readyMs > READY_LIMIT_MS) ? ["ready-time"] : []),
     ...(runs.some(run => run.addedRssBytes > ADDED_RSS_LIMIT_BYTES) ? ["added-rss"] : []),
@@ -60,13 +77,10 @@ export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: numb
 
 export function collectFirstReads(results: Readonly<Record<string, readonly { firstReads: Readonly<Record<string, number>> }[]>>): Record<string, number[]> {
   const samples: Record<string, number[]> = {};
-  for (const runs of Object.values(results)) {
-    for (const run of runs) {
-      for (const [id, ms] of Object.entries(run.firstReads)) {
-        const lane = samples[id] ?? [];
-        lane.push(ms);
-        samples[id] = lane;
-      }
+  for (const run of Object.values(results).flat()) {
+    for (const [id, ms] of Object.entries(run.firstReads)) {
+      if (Object.hasOwn(samples, id)) samples[id].push(ms);
+      else samples[id] = [ms];
     }
   }
   return samples;
@@ -91,7 +105,7 @@ export function summarizeFirstReads(input: { firstReads: Readonly<Record<string,
 }
 
 export async function measureLaneFirstReads(input: { openHost: () => ReadHost; shape: "A" | "B"; history: RunHistory }): Promise<Record<string, number>> {
-  const group = input.shape === "A" ? "navigation" : "search";
+  const group = firstReadGroup(input.shape);
   const probes = (await measuredProbes()).filter(probe => probe.group === group);
   const expected = loaderLanes().filter(lane => lane.group === group).map(lane => lane.id);
   if (probes.map(probe => probe.id).join("\n") !== expected.join("\n")) throw new Error("read-lanes-first-read-catalog");

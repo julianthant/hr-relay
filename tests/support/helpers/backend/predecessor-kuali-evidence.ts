@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import { predecessorEvidenceSchemaHash } from "../../../../src/backend/storage/sqlite/evidence-schema-upgrade.js";
 
-/** Produce persisted predecessor wire identities through the real executor and receipt writer. */
-export async function predecessorKualiEvidence() {
+function mockPredecessorHashes() {
   vi.resetModules();
   vi.doMock("../../../../src/models/validation/schema-bound-value.js", async importOriginal => {
     const current = await importOriginal<typeof import("../../../../src/models/validation/schema-bound-value.js")>();
@@ -12,6 +11,10 @@ export async function predecessorKualiEvidence() {
     return { ...current, deriveSchemaHash: (schema: Parameters<typeof current.deriveSchemaHash>[0], io: "input" | "output") =>
       FingerprintSchema.parse(predecessorEvidenceSchemaHash(schema, io)) };
   });
+}
+
+export async function predecessorKualiEvidence() {
+  mockPredecessorHashes();
   const valueId = randomUUID();
   const { createFinalizationTerminalTestWorld } = await import("./finalization-terminal-world.js");
   const world = createFinalizationTerminalTestWorld({ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId });
@@ -40,7 +43,7 @@ export async function predecessorKualiEvidence() {
     const { startAt: _startAt, ...envelope } = run.envelope;
     const separationsRun = RunRecordSchema.parse({ ...seed, envelope: { ...envelope, runId: randomUUID(), itemId: randomUUID(),
       workflow: separationsDescriptor.id, descriptorVersion: separationsDescriptor.version, contractFingerprint: separationsDescriptor.contractFingerprint },
-      // The generation-1 Separations input hash, from before the stored timekeeper initials.
+
       input: { raw: { documentNumber: "4444" }, parsed: { schemaHash: "66dc2f33bf56808164be764f921a1e5a2a95afd5e0a7b760fdba687ee81575dc",
         value: { documentNumber: "4444", timekeeperName: FINALIZATION_VARIABLES.timekeeperName, searchTimeoutMs: 15000 },
         protectedBindings: [{ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId }] },

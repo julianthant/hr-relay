@@ -13,6 +13,43 @@ import { UNWIRED_INTAKE_SERVICE } from "../../../../support/fixtures/intake-kern
 import { UUID_4 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
 
+async function startFixtureRun(
+  h: Awaited<ReturnType<typeof harness>>,
+  eid: string,
+  commandId: string,
+  readPlan: (body: Record<string, unknown>) => Record<string, unknown>,
+): Promise<string> {
+  const planResponse = await h.app.request("/api/v1/start-plans", {
+    method: "POST",
+    headers: OPERATOR_JSON_HEADERS,
+    body: JSON.stringify({ workflowId: "fixture-graph", submissions: [{ eid, mode: "read-only" }], dryRun: false }),
+  });
+  assert.equal(planResponse.status, 200);
+  const plan = readPlan(await json(planResponse));
+  const fingerprints = plan.fingerprints as Record<string, string>;
+  const started = await h.app.request("/api/v1/commands", {
+    method: "POST",
+    headers: OPERATOR_JSON_HEADERS,
+    body: JSON.stringify({
+      commandId,
+      requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator",
+      source: "start-run",
+      family: "start",
+      type: "start-run",
+      target: { workflowId: "fixture-graph", startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
+      payload: {
+        descriptorFingerprint: fingerprints.descriptorFingerprint,
+        configFingerprint: fingerprints.configFingerprint,
+        ingressSchemaHash: fingerprints.ingressSchemaHash,
+        canonicalInputSchemaHash: fingerprints.canonicalInputSchemaHash,
+        inputFingerprint: fingerprints.inputFingerprint,
+      },
+    }),
+  });
+  return singleAppliedRunId(CommandResultSchema.parse(await json(started)));
+}
+
 describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
   it("rejects an oversized worker plan as invalid input before writing it", async () => {
@@ -257,37 +294,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   it("executes a bulk cancel as N CAS-bound children and answers the per-run vector", async () => {
     const h = await harness();
 
-    const startRun = async (eid: string, commandId: string): Promise<string> => {
-      const planResponse = await h.app.request("/api/v1/start-plans", {
-        method: "POST",
-        headers: OPERATOR_JSON_HEADERS,
-        body: JSON.stringify({ workflowId: "fixture-graph", submissions: [{ eid, mode: "read-only" }], dryRun: false }),
-      });
-      assert.equal(planResponse.status, 200);
-      const plan = await json(planResponse);
-      const fingerprints = plan.fingerprints as Record<string, string>;
-      const started = await h.app.request("/api/v1/commands", {
-        method: "POST",
-        headers: OPERATOR_JSON_HEADERS,
-        body: JSON.stringify({
-          commandId,
-          requestedAt: h.clock.now().toISOString(),
-          requestedBy: "local-operator",
-          source: "start-run",
-          family: "start",
-          type: "start-run",
-          target: { workflowId: "fixture-graph", startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
-          payload: {
-            descriptorFingerprint: fingerprints.descriptorFingerprint,
-            configFingerprint: fingerprints.configFingerprint,
-            ingressSchemaHash: fingerprints.ingressSchemaHash,
-            canonicalInputSchemaHash: fingerprints.canonicalInputSchemaHash,
-            inputFingerprint: fingerprints.inputFingerprint,
-          },
-        }),
-      });
-      return singleAppliedRunId(CommandResultSchema.parse(await json(started)));
-    };
+    const startRun = (eid: string, commandId: string) => startFixtureRun(h, eid, commandId, body => body);
     const runA = await startRun("10203372", "1a000000-0000-4000-8000-000000000001");
     const runB = await startRun("10203373", "1a000000-0000-4000-8000-000000000002");
     const runC = await startRun("10873700", "1a000000-0000-4000-8000-000000000003");
@@ -512,37 +519,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const failures: string[] = [];
     const fault = { commandId: "", armed: false, failures };
     const h = await harness({ commandAuditInsertFault: fault });
-    const startRun = async (eid: string, commandId: string): Promise<string> => {
-      const planResponse = await h.app.request("/api/v1/start-plans", {
-        method: "POST",
-        headers: OPERATOR_JSON_HEADERS,
-        body: JSON.stringify({ workflowId: "fixture-graph", submissions: [{ eid, mode: "read-only" }], dryRun: false }),
-      });
-      assert.equal(planResponse.status, 200);
-      const plan = StartPlanWireSchema.parse(await json(planResponse));
-      const fingerprints = plan.fingerprints;
-      const started = await h.app.request("/api/v1/commands", {
-        method: "POST",
-        headers: OPERATOR_JSON_HEADERS,
-        body: JSON.stringify({
-          commandId,
-          requestedAt: h.clock.now().toISOString(),
-          requestedBy: "local-operator",
-          source: "start-run",
-          family: "start",
-          type: "start-run",
-          target: { workflowId: "fixture-graph", startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
-          payload: {
-            descriptorFingerprint: fingerprints.descriptorFingerprint,
-            configFingerprint: fingerprints.configFingerprint,
-            ingressSchemaHash: fingerprints.ingressSchemaHash,
-            canonicalInputSchemaHash: fingerprints.canonicalInputSchemaHash,
-            inputFingerprint: fingerprints.inputFingerprint,
-          },
-        }),
-      });
-      return singleAppliedRunId(CommandResultSchema.parse(await json(started)));
-    };
+    const startRun = (eid: string, commandId: string) => startFixtureRun(h, eid, commandId, body => StartPlanWireSchema.parse(body));
     const runD = await startRun("10203372", "1b000000-0000-4000-8000-000000000001");
     const runE = await startRun("10203373", "1b000000-0000-4000-8000-000000000002");
     const runF = await startRun("10873700", "1b000000-0000-4000-8000-000000000003");

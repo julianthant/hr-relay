@@ -7,7 +7,8 @@ This reference describes spreadsheet preparation, OCR admission, artifact record
 | Canonical fields and cell coercion | `src/models/fields/` |
 | Intake projections, mappings, validation, manifests, and wires | `src/models/intake/` |
 | Upload, readback, and command preparation | `src/backend/runs/commands/intake-service.ts` |
-| Intake mutations and enqueue | `src/backend/runs/commands/intake-commands.ts` |
+| Intake mutations | `src/backend/runs/commands/intake-commands.ts` |
+| Manifest validation and enqueue | `src/backend/runs/commands/intake-enqueue.ts` |
 | CSV and XLSX parsing | `src/backend/processing/spreadsheet/` |
 | OCR form vocabulary, instructions, and admission | `src/models/ocr/` |
 | Processing tasks | `src/backend/processing/{extraction,ocr,roster,normalization}/` |
@@ -248,7 +249,8 @@ result. Member reads additionally authenticate native membership and exact canon
 binding. Each call checks the current review revision and approval digest; foreign references,
 altered records and later drafts refuse. Snapshot records keep the operator's selected order.
 
-The shared graph builder lives in `src/workflows/ocr/steps/source-pages/step.ts`. The Emergency Contact consumer
+The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
+The Emergency Contact consumer
 maps only approved contact fields, requests Primary, and keeps blank address fields null. It does
 not copy the employee's address or infer a country. Conflicting desired primary effects for one EID
 refuse before member admission. Equal effects retain every selected record and share the permanent
@@ -382,7 +384,7 @@ These rules identify the enforcing seam rather than relying on presentation alon
 2. `mapping.ts` resolves column identity before using its index and refuses mismatched saved layouts.
 3. `validate.ts` converts only typed coercion refusals and rejects all colliding identities.
 4. `manifest.ts` checks row coverage and totals; `enqueueReadiness` blocks unresolved and empty plans.
-5. `intake-commands.ts` rechecks version, exact review binding, reserved identity, snapshot, and canonical inputs before atomic enqueue.
+5. `intake-enqueue.ts` rechecks version, exact review binding, reserved identity, snapshot, and canonical inputs before atomic enqueue.
 6. `defineIntakeProjection` requires the canonical schema object at every mapped leaf; `intakeProjectionRegistry` requires the descriptor's input schema object.
 7. `admitOcrExtraction` checks every declared field and typed absence without granting weaker admission to a producer.
 8. `groupStack` matches exact name keys across the supplied stack and keeps unidentified, duplicate, incomplete, and wrong-form pages visible.

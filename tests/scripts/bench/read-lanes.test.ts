@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
-import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
+import { bindG4LogPush, createG4LogProbe, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
 import { G4ClosureUnprovedError, runG4Workload, type G4WorkloadDeps } from "../../../scripts/bench/read-lanes-queue-admission.js";
 import { admitG4Queue, G4AdmissionError, g4QueueDayRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
+import { sanitizeDebugText } from "../../../src/rules/redaction/redaction.js";
+import { LOG_BATCH_SIZE, WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
 const receipt = {
@@ -70,6 +71,19 @@ it("binds both G4 log probe seams in compact output without semicolons", () => {
   expect(instrumented).toContain("globalThis.probe.registerLogPush(");
   expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
+it("keeps every G4 batch marker intact through timeline note sanitization", async () => {
+  const probe = createG4LogProbe(() => true);
+  const messages: string[] = [];
+  probe.registerLogPush(({ batch, count }) => {
+    for (let index = 0; index < count; index++) messages.push(`${batch}:${String(index)}`);
+    return Promise.resolve(1);
+  });
+  const receipt = await probe.emit({ type: "g4-log-push", runId: parentId, batch: "aaaaaaaa-aaaa-4aaa-8aaa-aaa000000000", count: LOG_BATCH_SIZE });
+  expect(receipt.state).toBe("emitted");
+  expect(new Set(messages).size).toBe(LOG_BATCH_SIZE);
+  expect(messages.map(sanitizeDebugText)).toEqual(messages);
 });
 
 it("distinguishes a missing G4 log panel from the requested run's refusal", () => {
@@ -163,15 +177,38 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
   expect(result.failures).toEqual([slow, also]);
 });
 
+const startupReads = (shape: "A" | "B") => Object.fromEntries(
+  (shape === "A" ? loaderIds().slice(0, 7) : loaderIds().slice(7)).map(id => [id, 1_000]),
+);
 const startupRun = {
-  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: { "./queue.js": 1_000 },
+  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
   rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
 };
+
+it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and accepts measured zero", field => {
+  const run = { ...startupRun, readyMs: 0, addedRssBytes: 0 };
+  expect(summarizeShape("A", [run]).verdict).toBe("pass");
+  Reflect.deleteProperty(run, field);
+  expect(() => summarizeShape("A", [run])).toThrow(field);
+});
+
+it.each(["A", "B"] as const)("rejects a missing lane in one of two shape %s runs", shape => {
+  const complete = { ...startupRun, shape, firstReads: startupReads(shape) };
+  const missing = shape === "A" ? "./queue.js" : "./shell.js";
+  const partial = { ...complete, firstReads: { ...complete.firstReads } };
+  Reflect.deleteProperty(partial.firstReads, missing);
+  expect(summarizeShape(shape, [complete, complete]).verdict).toBe("pass");
+  expect(() => summarizeShape(shape, [complete, partial])).toThrow(`read-lanes-first-read-missing: ${missing}`);
+});
+
+it("rejects exhausted G2 sampling", () => {
+  expect(() => summarizeShape("A", [])).toThrow("read-lanes-startup-samples-missing");
+});
 
 it.each([
   { name: "at every limit", over: {}, limiters: [] },
   { name: "over ready time and added RSS", over: { readyMs: 5_001, addedRssBytes: 350 * 1024 * 1024 + 1 }, limiters: ["ready-time", "added-rss"] },
-  { name: "over the first-read limit", over: { firstReads: { "./queue.js": 1_001 } }, limiters: ["first-read"] },
+  { name: "over the first-read limit", over: { firstReads: { ...startupRun.firstReads, "./queue.js": 1_001 } }, limiters: ["first-read"] },
 ])("gates a shape and its G4 eligibility $name", ({ over, limiters }) => {
   const shape = summarizeShape("A", [{ ...startupRun, ...over }]);
   const passes = limiters.length === 0;

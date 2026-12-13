@@ -1,4 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -6,9 +7,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createHeapProbe, heapProfileFile, heapThreadSlug, readHeapBreakdown, type HeapBreakdown,
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
-import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 
 const MiB = 1024 * 1024;
+const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
+function byteProbe(options: Parameters<typeof createHeapProbe>[0]) {
+  const probe = createHeapProbe(options);
+  return { ...probe, ready: (rss: number) => probe.ready(memory(rss)), rss: (rss: number) => probe.rss(memory(rss)) };
+}
 const created: string[] = [];
 const workers: Worker[] = [];
 afterEach(async () => {
@@ -38,7 +44,7 @@ it("reads every running worker's heap and leaves out one that has exited", async
   const result = await readHeapBreakdown([
     { threadId: 4, threadName: "relay-dashboard-read-queue", getHeapStatistics: () => Promise.resolve(stats) },
     { threadId: 5, threadName: null, getHeapStatistics: () => Promise.resolve(stats) },
-    { threadId: 6, threadName: "gone", getHeapStatistics: () => Promise.reject(new Error("ERR_WORKER_NOT_RUNNING")) },
+    { threadId: 6, threadName: "gone", getHeapStatistics: () => Promise.reject(Object.assign(new Error("Worker stopped"), { code: "ERR_WORKER_NOT_RUNNING" })) },
   ]);
   expect(result.rssBytes).toBeGreaterThan(result.heapUsedBytes);
   expect(result.workers).toEqual([
@@ -47,10 +53,28 @@ it("reads every running worker's heap and leaves out one that has exited", async
   ]);
 });
 
+it.each(["statistics unavailable", "ERR_WORKER_NOT_RUNNING"])("refuses a live worker heap failure with message %s", async message => {
+  const failure = new Error(message);
+  const worker = { threadId: 7, threadName: "live", getHeapStatistics: () => Promise.reject(failure) };
+  const read = vi.fn(() => readHeapBreakdown([worker])).mockResolvedValueOnce(breakdown(100 * MiB));
+  const probe = byteProbe({ directory: "unused", profiled: false, read });
+  await probe.ready(100 * MiB);
+  await expect(probe.rss(120 * MiB)).rejects.toThrow("checkpoint-heap-worker-read-failed");
+  expect(() => probe.result()).toThrow("checkpoint-heap-worker-read-failed");
+});
+
+it("refuses an unfinished worker heap read at checkpoint publication", async () => {
+  const probe = byteProbe({ directory: "unused", profiled: false, read: () => Promise.resolve(breakdown(MiB)) });
+  const pending = probe.ready(MiB);
+  expect(() => probe.result()).toThrow("checkpoint-heap-read-pending");
+  await pending;
+  expect(probe.result().heapReady).toEqual(breakdown(MiB));
+});
+
 it("keeps the breakdown at ready and the one at the highest RSS, reading again only after 16 MiB of growth", async () => {
   const readings = [breakdown(100 * MiB), breakdown(140 * MiB), breakdown(120 * MiB)];
   const read = vi.fn(() => Promise.resolve(readings.shift() ?? breakdown(0)));
-  const probe = createHeapProbe({ directory: "unused", profiled: false, read });
+  const probe = byteProbe({ directory: "unused", profiled: false, read });
   expect(probe.result()).toEqual({ heapReady: undefined, heapPeak: undefined });
   await probe.ready(100 * MiB);
   expect(probe.rss(110 * MiB)).toBeUndefined();
@@ -62,10 +86,49 @@ it("keeps the breakdown at ready and the one at the highest RSS, reading again o
   expect(probe.result()).toEqual({ heapReady: breakdown(100 * MiB), heapPeak: breakdown(140 * MiB) });
 });
 
+it.each(["ready", "peak"])("refuses an unanswered %s allocation capture after worker detach", async moment => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const post = (method: string, params: Record<string, unknown> | ((error: null, result: { profile: object }) => void)) => {
+    if (method === "HeapProfiler.getSamplingProfile" && typeof params === "function") params(null, { profile: {} });
+  };
+  const connect = vi.spyOn(Session.prototype, "connect").mockImplementationOnce(function (this: Session) {
+    Object.defineProperty(this, "post", { value: post });
+  });
+  const worker = { threadId: 7, threadName: "live", getHeapStatistics: vi.fn(() => Promise.resolve({
+    used_heap_size: MiB, total_heap_size: 2 * MiB, external_memory: 0,
+  })) };
+  const probe = byteProbe({ directory, profiled: true, read: (context, observation) => readHeapBreakdown([worker], undefined, context, observation) });
+  const session = connect.mock.contexts[0];
+  connect.mockRestore();
+  if (!(session instanceof Session)) throw new Error("missing inspector session");
+  const workerInfo = { workerId: "7", type: "worker", title: "live", url: "" };
+  const attach = (sessionId: string) => session.emit("NodeWorker.attachedToWorker", {
+    method: "NodeWorker.attachedToWorker", params: { sessionId, workerInfo, waitingForDebugger: true },
+  });
+  const detach = (sessionId: string) => session.emit("NodeWorker.detachedFromWorker", {
+    method: "NodeWorker.detachedFromWorker", params: { sessionId },
+  });
+  attach("gone");
+  detach("gone");
+  if (moment === "ready") attach("live");
+  await probe.ready(MiB);
+  if (moment === "peak") {
+    expect(probe.result().heapReady?.workers).toHaveLength(1);
+    attach("live");
+    await probe.rss(65 * MiB);
+  }
+  detach("live");
+  probe.quit();
+  expect(worker.getHeapStatistics).toHaveBeenCalledTimes(moment === "ready" ? 1 : 2);
+  expect(readdirSync(directory)).toContain(`heap-${moment}-main.heapprofile`);
+  expect(() => probe.result()).toThrow("checkpoint-heap-worker-profile-pending");
+});
+
 it("writes a live heap profile for the main thread and for a worker started after sampling began", async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
   created.push(directory);
-  const probe = createHeapProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
   const worker = new Worker(`
     const { parentPort } = require("node:worker_threads");
     globalThis.kept = Array.from({ length: 200000 }, (_, index) => ({ index, text: "kept-" + index }));
@@ -85,4 +148,12 @@ it("writes a live heap profile for the main thread and for a worker started afte
   expect(sampled.totalBytes).toBeGreaterThan(4 * MiB);
   probe.quit();
   expect(readdirSync(directory)).toContain("heap-quit-main.heapprofile");
+});
+
+it("records a new RSS peak between growth samples without moving the growth interval", async () => {
+  const probe = createHeapProbe({ directory: "unused", profiled: false, read: context => Promise.resolve(breakdown(context.rssBytes)) });
+  await probe.ready(memory(100 * MiB));
+  await probe.peak(memory(110 * MiB));
+  expect(probe.result().heapPeak).toEqual(breakdown(110 * MiB));
+  expect(probe.rss(memory(116 * MiB))).toBeInstanceOf(Promise);
 });

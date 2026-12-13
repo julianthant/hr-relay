@@ -2,17 +2,10 @@ import { fileModified, fileChanged, asyncFileStatus, descriptorStatus, fileStatu
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock } from "../../../rules/time/clock.js";
-import { FingerprintSchema } from "../../../rules/identity/ids.js";
+import { ArtifactIdSchema, FingerprintSchema } from "../../../rules/identity/ids.js";
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, constants, openSync, closeSync, fstatSync, lstatSync, readSync, unlinkSync, fsyncSync, linkSync, readdirSync } from "node:fs";
-import {
-  link,
-  mkdir,
-  open,
-  readdir,
-  realpath,
-  unlink,
-} from "node:fs/promises";
+import { link, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
@@ -21,18 +14,14 @@ import { type RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { noSymlinkAncestry, removeExactPath, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects } from "../private-path.js";
-import {
-  ArtifactPutMetadataSchema,
-  ArtifactRefSchema,
-} from "../../../models/artifacts/artifacts.js";
-import type { ArtifactPutMetadata, ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { ArtifactIdSchema } from "../../../rules/identity/ids.js";
+import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 
 export class ArtifactReadClosureUnprovedError extends Error {
   readonly code = "ARTIFACT_READ_CLOSURE_UNPROVED";
   constructor(cause: unknown) { super(ERROR_CATALOG.ARTIFACT_READ_CLOSURE_UNPROVED.text, { cause }); this.name = "ArtifactReadClosureUnprovedError"; }
 }
 
+const ARTIFACT_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const StoredArtifactSchema = z.strictObject({
   ref: ArtifactRefSchema,
   payloadBase64: z.string(),
@@ -105,10 +94,8 @@ export function decodeStoredArtifact(input: unknown, expectedDigest: string): Re
 }
 
 const STORED_REF_KEY = Buffer.from("{\"ref\":"), STORED_PAYLOAD_KEY = Buffer.from(",\"payloadBase64\":\""), STORED_PAYLOAD_END = Buffer.from("\"}");
-// A multiple of 4 so every payload chunk but the last decodes as whole Base64 groups.
 const BASE64_PADDING = 0x3d, DELETION_PROOF_CHUNK_BYTES = 1024 * 1024, DELETION_PROOF_SETTLED_NS = 2_000_000_000n, JSON_WHITESPACE = [0x20, 0x09, 0x0a, 0x0d];
 type DeletionProofIdentity = Readonly<{ device: bigint; inode: bigint; size: bigint; modified: bigint; changed: bigint }>;
-// shortcut: one entry per proved artifact path until it is removed, so it grows with the store; bound it if stores reach hundreds of thousands of files.
 const deletionProofs = new Map<string, Readonly<{ identity: DeletionProofIdentity; stored: ArtifactRef; storedSha256: string; storedBytes: number }>>();
 
 function deletionProofIdentity(status: BigIntStats): DeletionProofIdentity {
@@ -117,11 +104,8 @@ function deletionProofIdentity(status: BigIntStats): DeletionProofIdentity {
 const sameDeletionProofIdentity = (left: DeletionProofIdentity, right: DeletionProofIdentity) => left.device === right.device
   && left.inode === right.inode && left.size === right.size && left.modified === right.modified && left.changed === right.changed;
 
-// Writer-framed files stream once: one hash of the file and a canonical Base64 decode hashed against the ref, with only the ref parsed.
-// Anything else JSON.parse accepted, and every rejection, takes the whole-file decode so the envelope grammar and its verdicts stay unchanged.
 function proveStoredArtifact(handle: number, size: number, digest: string) {
   let framed: ReturnType<typeof streamWriterFramedArtifact>;
-  // A header split that is not a JSON ref is not the writer's framing; the whole-file decode below gives that file its verdict.
   try { framed = streamWriterFramedArtifact(handle, size, digest); }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
   return framed ?? decodeWholeStoredArtifact(handle, size, digest);
@@ -150,7 +134,6 @@ function streamWriterFramedArtifact(handle: number, size: number, digest: string
     storedHash.update(bytes);
     if (position < payloadEnd) {
       const encoded = bytes.subarray(0, Math.min(read, payloadEnd - position));
-      // Padding is canonical only in the payload's last group, so an earlier chunk holding "=" is not canonical Base64.
       if (position + encoded.byteLength < payloadEnd && encoded.includes(BASE64_PADDING)) return undefined;
       const text = encoded.toString("latin1"), decoded = Buffer.from(text, "base64");
       if (decoded.toString("base64") !== text) return undefined;
@@ -181,11 +164,10 @@ function inspectDeletionFile(admission: RuntimeAdmission, input: ArtifactRef) {
   const ref = ArtifactRefSchema.parse(input);
   admission.checks.assertArtifactRoot(admission.artifactRoot);
   const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
-  const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = fstatSync(handle, { bigint: true });
     if (!status.isFile()) throw new Error("artifact-deletion-file-not-regular");
-    // One clear proves each artifact at preflight, execution and removal; an unchanged file identity reuses the first full proof.
     const identity = deletionProofIdentity(status), cached = deletionProofs.get(path);
     let proof = cached !== undefined && sameDeletionProofIdentity(cached.identity, identity) ? cached : undefined;
     if (proof === undefined) {
@@ -193,7 +175,6 @@ function inspectDeletionFile(admission: RuntimeAdmission, input: ArtifactRef) {
       const proved = proveStoredArtifact(handle, privateFileNumber(identity.size), ref.sha256);
       if (!sameDeletionProofIdentity(identity, deletionProofIdentity(fstatSync(handle, { bigint: true })))) throw new Error("artifact-deletion-custody-changed");
       proof = { identity, ...proved };
-      // Coarse filesystem clocks can stamp a same-size rewrite with the old times, so only settled files are reused.
       if (BigInt(systemClock.nowMs()) * 1_000_000n - identity.changed > DELETION_PROOF_SETTLED_NS) deletionProofs.set(path, proof);
     }
     const { stored, storedSha256, storedBytes } = proof;
@@ -229,7 +210,7 @@ export function removeArtifactDeletionFile(admission: RuntimeAdmission,
 
 async function readStoredArtifact(admission: RuntimeAdmission, path: string, expectedDigest: string) {
   admission.assertReadable();
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await open(path, ARTIFACT_READ_FLAGS);
   let outcome: { readonly kind: "read"; readonly text: string } | { readonly kind: "error"; readonly error: unknown };
   try {
     admission.assertReadable();
@@ -359,29 +340,42 @@ function syncArtifactDirectory(root: string): void {
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string) {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: "stage" | "reclaim" | "publish" = "publish") {
   admission.checks.assertArtifactRoot(path);
-  return inspectOwnedStoredFile(path, digest);
+  return inspectOwnedStoredFile(path, digest, purpose === "publish");
 }
 
-function inspectOwnedStoredFile(path: string, digest: string) {
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+function readDiagnosticBytes(descriptor: number, size: number) {
+  const buffer = Buffer.alloc(size + 1);
+  let length = 0;
+  while (length < buffer.byteLength) {
+    const read = readSync(descriptor, buffer, length, buffer.byteLength - length, length);
+    if (read === 0) break;
+    length += read;
+  }
+  if (length !== size) throw new Error("diagnostic-stage-custody-changed");
+  return buffer.subarray(0, length);
+}
+
+function winnerStageReleased(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
+  return privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
+}
+
+function inspectOwnedStoredFile(path: string, digest: string, publishing = false) {
+  const descriptor = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = descriptorStatus(descriptor);
     if (!status.isFile()) throw new Error("diagnostic-stage-not-regular");
     if (status.size > MAX_DIAGNOSTIC_ENVELOPE_BYTES) throw new Error("diagnostic-stage-size-exceeded");
-    const buffer = Buffer.alloc(privateFileNumber(status.size) + 1);
-    let length = 0;
-    while (length < buffer.byteLength) {
-      const read = readSync(descriptor, buffer, length, buffer.byteLength - length, null);
-      if (read === 0) break;
-      length += read;
-    }
-    const stored = buffer.subarray(0, length);
-    const after = descriptorStatus(descriptor), pathStatus = fileStatus(path);
-    if (stored.byteLength !== privateFileNumber(status.size) || after.size !== status.size || fileModified(after) !== fileModified(status)
-      || fileChanged(after) !== fileChanged(status) || !pathStatus.isFile() || pathStatus.isSymbolicLink()
-      || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino) throw new Error("diagnostic-stage-custody-changed");
+    const stored = readDiagnosticBytes(descriptor, privateFileNumber(status.size));
+    const after = descriptorStatus(descriptor);
+    if (after.size !== status.size || fileModified(after) !== fileModified(status)) throw new Error("diagnostic-stage-custody-changed");
+    if (publishing && winnerStageReleased(status, after)) {
+      if (!stored.equals(readDiagnosticBytes(descriptor, stored.length)) || fileChanged(descriptorStatus(descriptor)) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
+    } else if (fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
+    const pathStatus = fileStatus(path);
+    if (!pathStatus.isFile() || pathStatus.isSymbolicLink() || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino)
+      throw new Error("diagnostic-stage-custody-changed");
     const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
     return { path, device: status.dev, inode: status.ino, storedDigest: createHash("sha256").update(stored).digest("hex"), ...decoded };
   } finally { closeSync(descriptor); }
@@ -391,7 +385,7 @@ const diagnosticStageName = /^([a-f0-9]{64})\.([1-9][0-9]*)\.([a-f0-9-]{36})\.(o
 function inspectDiagnosticStage(admission: RuntimeAdmission, path: string) {
   const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
   if (match === null) throw new Error("diagnostic-stage-name-invalid");
-  return { ...inspectStoredFile(admission, path, match[1]), retention: match[4] };
+  return { ...inspectStoredFile(admission, path, match[1], "stage"), retention: match[4] };
 }
 function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
   admission.assertReadable();
@@ -409,7 +403,6 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
   return names.filter(name => name.endsWith(".diagnostic.tmp")).flatMap(name => {
     let stage: ReturnType<typeof inspectDiagnosticStage>;
-    // Captures dispose stages outside the authority lock, after their bundle commits or fails, so a stage gone mid-inventory is no longer pending.
     try { stage = inspectDiagnosticStage(admission, join(admission.artifactRoot, name)); }
     catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
     return !ordinaryOnly || stage.retention === "ordinary" ? [stage.ref] : [];
@@ -433,7 +426,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   const inventory = stages.map(stage => {
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
     let final: ReturnType<typeof inspectStoredFile> | undefined;
-    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256); }
+    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
     const retained = referenced(final?.ref ?? stage.ref);
     const protectedPending = !retained && pinnedDigests.has(stage.ref.sha256);
@@ -449,7 +442,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   for (const { stage, final, finalPath, retained, protectedPending } of inventory) {
     if (protectedPending) continue;
     if (final !== undefined && !retained && !removedFinals.has(finalPath)) {
-      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256);
+      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim");
       if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
       assertOwner();
       unlinkSync(finalPath);
@@ -476,7 +469,6 @@ export function createContentAddressedArtifactWriter(
     return admission.artifactRoot;
   };
   return Object.freeze({
-
     get ready(): Promise<void> {
       return inspectRoot().then(() => { admission.assertReadable(); });
     },

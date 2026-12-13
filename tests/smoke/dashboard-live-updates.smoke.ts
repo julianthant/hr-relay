@@ -174,7 +174,7 @@ for (const view of Object.keys(DECLARED_GATE_BASELINE) as View[]) {
     const seen = watchRequests(page);
     await dashboard.open();
     await dashboard.openWorkflow("Work-Study");
-    const runId = await startScriptedRun(seededRequestOver(seeded.baseUrl), SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+    const runId = await startScriptedRun(seededRequestOver(seeded.baseUrl), SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
     const run = await seeded.scripted.drive(runId);
     const row = page.locator(`[data-demo-row-id="${runId}"]`).first();
     await expect(row).toContainText("Running");
@@ -219,7 +219,7 @@ scriptedTest("an answered gate: the row arrives on the stream and nothing reopen
   const seen = watchRequestsWithQuery(page);
   await dashboard.open();
   await dashboard.openWorkflow("Work-Study");
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", seeded.scripted.reviewReference());
+  const runId = await startScriptedRun(request, SEEDED_NOW, "10812345", { reference: seeded.scripted.reviewReference() });
   const run = await seeded.scripted.drive(runId);
   const row = page.locator(`[data-demo-row-id="${runId}"]`).first();
   await expect(row).toContainText("Running");

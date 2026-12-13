@@ -10,7 +10,15 @@ const EID = EidSchema.parse("10203262");
 const OBSERVED = "2026-11-02T18:00:00.000Z";
 const ID = "T009000001";
 const read = (page: ReturnType<typeof singleResultAutoDrillPage>) => readTransactionFindingsOnPage(() => undefined, page, { emplId: EID }, OBSERVED);
-const grid = (ids: readonly string[], options: Parameters<typeof singleResultAutoDrillPage>[8] = {}) => singleResultAutoDrillPage(ids[0], 0, ids[0], "row", "none", ids, ids.join(" "), ids.map(() => true), options);
+const grid = (ids: readonly string[], options: Parameters<typeof singleResultAutoDrillPage>[0] = {}) => singleResultAutoDrillPage({
+  transactionId: ids[0],
+  receiptCount: 0,
+  coPresent: "row",
+  resultRowTexts: ids,
+  bodyText: ids.join(" "),
+  resultRowVisibilities: ids.map(() => true),
+  ...options,
+});
 
 describe("UCPath transaction findings", () => {
   it("keeps supplied anchors pending without claiming historical live counts or visibility", () => {
@@ -95,7 +103,7 @@ describe("UCPath transaction findings", () => {
   });
 
   it("requires return-list row evidence for an auto-drilled detail without an EID", async () => {
-    const result = await read(singleResultAutoDrillPage(ID, 1, ID, "none", "none", [ID], ID, [true], { returnListMissing: true }));
+    const result = await read(singleResultAutoDrillPage({ transactionId: ID, resultRowTexts: [ID], bodyText: ID, resultRowVisibilities: [true], returnListMissing: true }));
     assert.equal(result.state, "unreadable");
     if (result.state === "unreadable") assert.match(result.reason, /return list unavailable/u);
   });

@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { runBench } from "./bench-result.js";
+import { benchGit } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,11 +16,11 @@ const percentile = (values: readonly number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] ?? Number.NaN;
 };
 
-async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
-  const [{ composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
+export async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+  const [{ composeProfileRuntime }, { benchAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/composition/profile-runtime.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
     import("../../src/backend/app/composition/dashboard/settings.js"),
@@ -28,7 +29,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const admission = benchAdmission(workspace, "exclusive", lock);
     try {
       const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });
@@ -64,8 +65,10 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             samples.push({ mainCpuMs, buildCpuMs, protectedReadCpuMs: protectedCpuMs, editorCpuMs: mainCpuMs - protectedCpuMs, wallMs: systemClock.monotonicMs() - started });
           }
           const stats = (values: readonly number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: Math.max(...values) });
+          const sample = z.strictObject({ mainCpuMs: z.number(), buildCpuMs: z.number(), protectedReadCpuMs: z.number(), editorCpuMs: z.number(), wallMs: z.number() });
+          runBench("settings", { samples: z.array(sample).length(repetitions) }, { samples });
           const build = samples.map(sample => sample.buildCpuMs);
-          return { profile, node: process.version, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() },
             mainCpuMs: stats(samples.map(sample => sample.mainCpuMs)), protectedReadCpuMs: stats(samples.map(sample => sample.protectedReadCpuMs)),
             editorCpuMs: stats(samples.map(sample => sample.editorCpuMs)), buildCpuMs: stats(build),
@@ -83,6 +86,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const repetitions = z.coerce.number().int().min(1).max(200).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBenchOnClone(profile, entryPath, async workspace => {
-    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
+    const report = await benchmark(profile, repetitions, workspace);
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return report.gate.pass;
   });
 }

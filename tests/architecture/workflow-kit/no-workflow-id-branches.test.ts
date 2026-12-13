@@ -7,7 +7,6 @@ import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-pro
 import { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { gitVisibleFilesIn, REPO_ROOT } from "../support/helpers/guard-files.js";
 
-/** Generic code: a branch on a workflow id here means adding a workflow touches more than its folder. */
 const GENERIC_ROOTS = [
   "src/dashboard/", "src/backend/app/", "src/backend/transports/", "src/backend/runtime/", "src/backend/logs/",
   "src/backend/runs/commands/", "src/backend/runs/projections/", "src/backend/runs/queries/",
@@ -19,7 +18,6 @@ const GENERIC_RUN_FILES = new Set([
 ]);
 
 export interface WorkflowIdSite {
-  /** A file, or a directory prefix ending in `/`. */
   readonly path: string;
   readonly workflowIds: readonly string[];
   readonly reason: string;
@@ -31,7 +29,7 @@ const DRY_RUN_TARGETS = "the one registration from a workflow id to its dry-run 
 
 const ALLOWED_SITES: readonly WorkflowIdSite[] = [
   { path: "src/backend/app/dry-run/manifests.ts", workflowIds: ["person-lookup", "separations", "separations-kuali-finalization"], reason: DRY_RUN_TARGETS },
-  { path: "src/backend/app/registries/test-target-registry.ts", workflowIds: ["person-lookup", "separations", "separations-kuali-finalization"],
+  { path: "src/backend/app/registries/test-target-schema.ts", workflowIds: ["person-lookup", "separations", "separations-kuali-finalization"],
     reason: "the public test-target registry names the supported workflows without dispatching production behavior." },
   { path: "src/backend/runs/projections/run-queue-projection/projection-activity.ts", workflowIds: ["separations"],
     reason: "fixture Activity uses the same Separations-only canonical identity corpus as indexed Activity." },

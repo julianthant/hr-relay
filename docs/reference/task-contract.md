@@ -289,7 +289,7 @@ The runtime registry derives its task corpus from registered stores.
 ### 2.6 Bounded execution
 
 `src/backend/runtime/execution/run-execution-task.ts` parses bound input, runs a read under the injected
-monotonic `taskDeadlineMs` and run signal, validates provenance, and parses output before checkpointing.
+monotonic `taskDeadlineMs` and run signal, and passes the output to `task-evidence.ts` for provenance validation and checkpoint construction.
 Browser reads acquire their driver through `WorkerSessionManager.withDriver`.
 The write sequencer bounds transaction-role invocations and retains post-fence settlement ownership.
 
@@ -313,6 +313,8 @@ including fields the first consumer ignores. Business judgments belong in pure f
 ### 2.9 New Kronos reads
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
+Employee Search waits for every result card to show a nonblank label with no unresolved template
+bindings. It refuses a row with multiple employee IDs before matching or selecting a candidate.
 The timecard driver returns observed page identity, applied range, raw rows, and extraction metadata.
 
 `readVirtualizedGrid` in `src/backend/systems/new-kronos/driver/grid-scroll.ts` collects virtualized
@@ -463,7 +465,7 @@ A later task receives only its declared input mapping and cannot replace a contr
 
 ## 5. Workflow composition
 
-`src/workflow-kit/workflow.ts` allows reads in ordinary task nodes and same-system
+`src/workflow-kit/workflow-validation.ts` allows reads in ordinary task nodes and same-system
 prepare/commit pairs in transactions. The write sequencer retains their lease.
 Prepare output is in-memory-only.
 

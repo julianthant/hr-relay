@@ -73,9 +73,9 @@ Archive page, version-bump controls, row context menus, or mobile Capture Mode.
 
 ## Commands and references
 
-`npm run dashboard` starts the BFF and Vite. `npm run web` starts Vite on port 5174 and needs a
-running BFF for dashboard data. `npm run web:build` builds dashboard and specimen assets.
-`http://localhost:5174/kit.html` shows the primitives.
+In a staging or development checkout, `npm run dashboard` starts the BFF and Vite.
+`npm run web` starts Vite alone and needs a running BFF for dashboard data. Open `/kit.html`
+at the Vite address to see the primitives. `npm run web:build` builds dashboard and specimen assets.
 
 Read [AGENTS.md](AGENTS.md) before edits, [DESIGN.md](../../DESIGN.md) for tokens and layout,
 [MOCKS.md](MOCKS.md) for the mock scene runner, and [dashboard surfaces](../../docs/reference/dashboard-surfaces.md)

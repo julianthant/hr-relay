@@ -1,4 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../../scripts/ci/names-check.ts", import.meta.url));
@@ -33,6 +36,20 @@ export const nameCases: readonly NameCase[] = [
   { label: "rejects fix/ci", args: ["--branch", "fix/ci"], ok: false, offender: "fix/ci" },
   { label: "accepts hotfix/duo-window-crash", args: ["--branch", "hotfix/duo-window-crash"], ok: true, offender: "" },
   { label: "rejects hotfix/x", args: ["--branch", "hotfix/x"], ok: false, offender: "hotfix/x" },
+  { label: "accepts feat/intake-bulk-upload", args: ["--branch", "feat/intake-bulk-upload"], ok: true, offender: "" },
+  { label: "accepts ci/pr-prefixes", args: ["--branch", "ci/pr-prefixes"], ok: true, offender: "" },
+  { label: "accepts docs/reference-links", args: ["--branch", "docs/reference-links"], ok: true, offender: "" },
+  { label: "accepts refactor/storage-readers", args: ["--branch", "refactor/storage-readers"], ok: true, offender: "" },
+  { label: "accepts perf/queue-day", args: ["--branch", "perf/queue-day"], ok: true, offender: "" },
+  { label: "accepts test/storage-fixtures", args: ["--branch", "test/storage-fixtures"], ok: true, offender: "" },
+  { label: "accepts deps/vitest-bump", args: ["--branch", "deps/vitest-bump"], ok: true, offender: "" },
+  { label: "accepts revert/queue-day", args: ["--branch", "revert/queue-day"], ok: true, offender: "" },
+  { label: "accepts spike/ocr-engine", args: ["--branch", "spike/ocr-engine"], ok: true, offender: "" },
+  ...["feat/intake-bulk-upload", "ci/pr-prefixes", "docs/reference-links", "refactor/storage-readers", "perf/queue-day", "test/storage-fixtures", "deps/vitest-bump", "revert/queue-day"].map(branch => ({
+    label: `accepts ${branch} into development`, args: ["--branch", branch, "--base", "development", "--title", "CI: check development"], ok: true, offender: "",
+  })),
+  { label: "rejects a development spike head", args: ["--branch", "spike/ocr-engine", "--base", "development", "--title", "OCR: try another engine"], ok: false, offender: "spike/ocr-engine" },
+  { label: "rejects ci/prefixes", args: ["--branch", "ci/prefixes"], ok: false, offender: "ci/prefixes" },
   { label: "rejects scratch/workers-1", args: ["--branch", "scratch/workers-1"], ok: false, offender: "scratch/workers-1" },
   { label: "rejects scratch/1", args: ["--branch", "scratch/1"], ok: false, offender: "scratch/1" },
   { label: "rejects dependabot", args: ["--branch", "dependabot"], ok: false, offender: "dependabot" },
@@ -71,3 +88,103 @@ export const nameCases: readonly NameCase[] = [
 export function runNamesCheck(args: readonly string[], cwd?: string) {
   return spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
 }
+
+export function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], { cwd, encoding: "utf8" });
+}
+
+export function initRepo(root: string): void {
+  git(root, ["init", "-q", "-b", "main"]);
+  git(root, ["config", "user.email", "names-check@example.com"]);
+  git(root, ["config", "user.name", "names-check"]);
+  git(root, ["commit", "--allow-empty", "-q", "-m", "init"]);
+}
+
+export const ceilings = "tests/architecture/tooling/helpers/source-size-ceilings.json";
+export const explorer = "src/backend/runs/queries/explorer.ts";
+export const draftArgs = ["--issue", "2706", "--draft", "pr-body.md", "--owned", "src/owned.ts", "--owned", ceilings];
+
+export function commitFiles(root: string, files: Record<string, unknown>): void {
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), typeof data === "string" ? data : JSON.stringify(data));
+  }
+  git(root, ["add", "."]);
+  git(root, ["commit", "-qm", "fixture"]);
+}
+
+export function withTask(check: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "names-check-draft-"));
+  try {
+    initRepo(root);
+    commitFiles(root, { [ceilings]: { files: { [explorer]: 735, "src/other.ts": 410 } } });
+    git(root, ["branch", "task/dashboard-speed/list-page-cost"]);
+    commitFiles(root, { "base-only.ts": "export {};" });
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["checkout", "-q", "task/dashboard-speed/list-page-cost"]);
+    check(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+export function draftResult(root: string, body: string, owned: string[] = []) {
+  writeFileSync(join(root, "pr-body.md"), body);
+  return runNamesCheck([...draftArgs, ...owned.flatMap(path => ["--owned", path])], root);
+}
+
+const vendor = { path: "src/vendor.ts", text: "// Vendor limit" };
+const first = { name: "lint" };
+const second = { name: "unit" };
+
+export const inventoryChanges = [
+  {
+    label: "changed required names with unchanged guards",
+    before: { guards: [first], rebuildRatchetActivation: { requiredGuardNames: ["lint"] } },
+    after: { guards: [first], rebuildRatchetActivation: { requiredGuardNames: ["unit"] } },
+    changes: ["#/rebuildRatchetActivation"],
+  },
+  {
+    label: "a nested policy leaf",
+    before: { policy: { limits: [1, 2] } },
+    after: { policy: { limits: [1, 3] } },
+    changes: ["#/policy"],
+  },
+  {
+    label: "a reordered string array",
+    before: { reviewOrder: ["lint", "unit"] },
+    after: { reviewOrder: ["unit", "lint"] },
+    changes: ["#/reviewOrder"],
+  },
+  {
+    label: "a reordered array with incidental names",
+    before: { reviewOrder: [first, second] },
+    after: { reviewOrder: [second, first] },
+    changes: ["#/reviewOrder"],
+  },
+  {
+    label: "added and removed keys with unchanged siblings",
+    before: { removed: null, stable: true },
+    after: { added: null, stable: true },
+    changes: ["#/removed", "#/added"],
+  },
+  {
+    label: "a container replacement",
+    before: { rows: [1] },
+    after: { rows: { "0": 1 } },
+    changes: ["#/rows"],
+  },
+  {
+    label: "a guard and a similarly named top-level property",
+    before: { guards: [first], "guards lint": true },
+    after: { guards: [second], "guards lint": false },
+    changes: ["#/guards", "#/guards lint"],
+  },
+  {
+    path: "tests/architecture/tooling/helpers/kept-comments.json",
+    label: "a root array losing a comment with trailing whitespace",
+    before: [vendor, { ...vendor, text: vendor.text + " " }],
+    after: [vendor],
+    changes: [""],
+  },
+];
