@@ -1,6 +1,6 @@
 # Production release
 
-Subaru runs this on the operator’s go, from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The release command deploys to the clean worktree at `~/Projects/hr-relay-production`. Fleet and agents use `~/Projects/hr-relay` on `development`.
+Subaru runs this on the operator’s go, from a checkout containing this tooling on the release Mac. Use an authenticated GitHub CLI account permitted to merge the production promotion and create releases. The release command deploys to the clean worktree at `~/Projects/hr-relay-production`. Fleet and agents use `~/Projects/hr-relay` on `development`. That worktree needs its own ignored `config/test-data.local.json`, a regular file with mode 0600, because the release's `person-lookup-canary` check reads it from that checkout only.
 
 ```sh
 npm run release -- <staging-to-main PR number> --dry-run
@@ -37,10 +37,16 @@ git fetch origin refs/heads/main:refs/remotes/origin/main "refs/tags/$tag:refs/t
 git merge-base --is-ancestor "refs/tags/$tag^{commit}" refs/remotes/origin/main
 git worktree add --detach ../hr-relay-production "refs/tags/$tag"
 cd ../hr-relay-production
+cp -p ../hr-relay/config/test-data.local.json config/test-data.local.json
+chmod 600 config/test-data.local.json
 npm ci
 npm run web:build
 npm run dashboard:prod
 ```
+
+The copied `config/test-data.local.json` must stay a regular file, not a symbolic link. Relay resolves
+relative private paths in it from the new checkout's `config/` folder, so make each one absolute or
+confirm it exists there. Do not print the file's values.
 
 Open `http://127.0.0.1:3938` and confirm you can sign in before updating any launch shortcut.
 Keep the old launch setup until then. For rollback, quit the new dashboard and confirm it has
