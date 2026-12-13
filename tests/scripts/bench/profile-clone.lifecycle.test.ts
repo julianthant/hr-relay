@@ -3,7 +3,7 @@ import { existsSync, mkdtempDisposableSync, readdirSync, realpathSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { readBenchChildExit, runReadBenchOnClone, withBenchProfileClone } from "../../../scripts/bench/profile-clone.js";
+import { readBenchChildExit, runReadBenchOnClone, withBenchClone } from "../../../scripts/bench/profile-clone.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const bench = vi.hoisted(() => ({
@@ -67,7 +67,7 @@ function requireReleased(root: string) {
 
 it("rejects #2517 c711cbfdb2 retention after a failed timing gate with verified shutdown", async () => {
   using root = syntheticRoot();
-  await withBenchProfileClone("development", async (workspace, retain) => {
+  await withBenchClone("development", async (workspace, retain) => {
     const code = readBenchChildExit({ code: 1, signal: null }, 1, retain);
     expect(existsSync(`${workspace}.retained.json`)).toBe(false);
     if (code !== 0) retain();
@@ -138,7 +138,7 @@ it("retains the private copy when a started child errors without confirming shut
 it("prepares the private workspace before launch and delivers the port reported by that child", async () => {
   using root = syntheticRoot();
   const child = new EventEmitter();
-  await withBenchProfileClone("development", async workspace => {
+  await withBenchClone("development", async workspace => {
     bench.fork.mockImplementationOnce((_entry: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
       expect(options.env).not.toHaveProperty("BENCH_PARENT_ONLY");
       expect(options.env).toMatchObject({ [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace, [RUNTIME_PROFILE_ENV]: "development" });
@@ -163,7 +163,7 @@ it("refuses the clone callback and releases the copy on failed settings preparat
   using root = syntheticRoot();
   const use = vi.fn();
   bench.rebase.mockImplementationOnce(() => { throw new Error("synthetic settings refusal"); });
-  await expect(withBenchProfileClone("development", use)).rejects.toThrow("synthetic settings refusal");
+  await expect(withBenchClone("development", use)).rejects.toThrow("synthetic settings refusal");
   expect(use).not.toHaveBeenCalled();
   expect(bench.fork).not.toHaveBeenCalled();
   requireReleased(root.path);
@@ -176,4 +176,20 @@ it("returns the ephemeral port assigned to the benchmark listener", async () => 
   const port = await listenBench(server);
   expect(port).toBeGreaterThan(0);
   expect(server.address()).toMatchObject({ address: "127.0.0.1", port });
+});
+
+it("clears parent profile and port inputs and releases a failed gate", async () => {
+  using root = syntheticRoot();
+  vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, join(root.path, "untrusted"));
+  vi.stubEnv("PORT", "3940");
+  const { benchServeEnvironment } = await import("../../../scripts/bench/profile-launch.js");
+  const passed = await withBenchClone("development", async workspace => {
+    const env = benchServeEnvironment(workspace, false);
+    expect(env[DISPOSABLE_PROFILE_WORKSPACE_ENV]).toBe(workspace);
+    expect(env.PORT).toBeUndefined();
+    expect(process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV]).toBeUndefined();
+    return false;
+  });
+  expect(passed).toBe(false);
+  requireReleased(root.path);
 });

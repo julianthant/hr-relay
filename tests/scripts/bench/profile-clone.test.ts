@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
-import { assertBenchRunsParked, readBenchChildExit, withBenchProfileClone } from "../../../scripts/bench/profile-clone.js";
+import { assertBenchRunsParked, readBenchChildExit, withBenchClone } from "../../../scripts/bench/profile-clone.js";
 import { copyDisposableProfile } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../src/backend/storage/source-closure.js";
 import { testProcessImport } from "../../support/compiled-process.js";
@@ -69,7 +69,7 @@ it.each(["returns", "throws", "copy fails"] as const)("records the owner before 
     expect(JSON.parse(readFileSync(`${path}.owner.json`, "utf8"))).toEqual({ pid: process.pid });
     if (outcome === "copy fails") throw failure;
   });
-  const result = withBenchProfileClone("development", async () => {
+  const result = withBenchClone("development", async () => {
     if (outcome === "throws") throw failure;
     return 42;
   });
@@ -95,7 +95,7 @@ it("reclaims only dead run owners and reports missing or malformed owner records
   writeFileSync(`${retained}.retained.json`, JSON.stringify({ pid: deadPid }));
   writeFileSync(`${malformed}.owner.json`, "{");
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  await withBenchProfileClone("development", async () => {
+  await withBenchClone("development", async () => {
     expect(existsSync(dead)).toBe(false);
     for (const path of [live, retained, snapshot, missing, malformed]) expect(existsSync(path)).toBe(true);
   });
@@ -114,7 +114,7 @@ it("keeps a run that its owner retains just before dying during a sweep", async 
     if (pid === deadPid) renameSync(`${workspace}.owner.json`, `${workspace}.retained.json`);
     return kill(pid, signal);
   });
-  await withBenchProfileClone("development", async () => {
+  await withBenchClone("development", async () => {
     expect(existsSync(workspace)).toBe(true);
     expect(existsSync(`${workspace}.retained.json`)).toBe(true);
   });
@@ -125,7 +125,7 @@ it.each(["requested", "unproved source closure"] as const)("keeps a durable clon
   const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic closure failure")]);
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   let workspace = scratch.path;
-  const result = withBenchProfileClone("development", async (path, retain) => {
+  const result = withBenchClone("development", async (path, retain) => {
     workspace = path;
     if (reason === "unproved source closure") throw failure;
     retain();

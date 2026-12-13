@@ -68,6 +68,13 @@ it.each([
 });
 
 it.each([
+  ["probe", "withBenchClone(profile, read)", "new DatabaseSync(path)"],
+  ["probe", "withBenchClone(profile, read)", "AuthorityDatabase.open(admission, options)"],
+  ["probe", "withBenchClone(profile, read)", "openReadOnlyDatabase(path, 250)"],
+  ["probe", "withBenchClone(profile, read)", 'import { openReadOnlyDatabase as open } from "./storage.js"'],
+  ["probe", "withBenchClone(profile, read)", "acquireEntrypointAdmission(workspace, mode, lock)"],
+  ["probe", "withBenchClone(profile, read)", "openLogDatabases(path, root)"],
+  ["probe", "withBenchClone(profile, read)", "openReadLane(lane, 5000)"],
   ["queue-day", "listenBench(server)", "server.listen(0)"],
   ["queue-day", "resolve(address.port)", "resolve(3940)"],
   ["clone-dashboard", "port = application.port", "port = 3940"],
@@ -89,6 +96,6 @@ it("requires a private port even inside the dashboard owner", () => {
 
 it("requires settings preparation before opening the browser on a fresh clone", () => {
   const path = "scripts/bench/browser.ts";
-  expect(audit(path, "withBenchProfileClone(profile, openBrowser)")).toEqual([]);
+  expect(audit(path, "withBenchClone(profile, openBrowser)")).toEqual([]);
   expect(audit(path, "copyDisposableProfile(source, workspace); openBrowser(workspace)")).toEqual(["copyDisposableProfile"]);
 });

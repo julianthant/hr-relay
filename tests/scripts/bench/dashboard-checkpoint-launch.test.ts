@@ -59,10 +59,12 @@ it("builds a seeded bundle under a private lock while an installed Relay holds i
   expect(installed).not.toContain(build?.lockPort);
 });
 
-it.each(["development", "staging"] as const)("builds a %s copy bundle under that profile's own launcher lock", async profile => {
+it.each(["development", "staging"] as const)("builds a %s copy bundle under a private launcher lock", async profile => {
   const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
   await checkpointServe("bundle", profile);
-  expect(builds.map(build => build.lockPort)).toEqual([runtimeProfiles[profile].launcherLockPort]);
+  expect(builds).toHaveLength(1);
+  expect(builds[0].lockPort).toBeGreaterThan(0);
+  expect(builds[0].lockPort).not.toBe(runtimeProfiles[profile].launcherLockPort);
 });
 
 it("needs no build for a source run", async () => {
