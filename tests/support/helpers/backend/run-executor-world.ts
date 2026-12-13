@@ -1,3 +1,4 @@
+import { ACTION_BINDING_WORKFLOW_ID, actionWorkflow, queuedAction } from "./executor-action-workflow.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
 import { ucpathSession } from "../../../../src/backend/systems/ucpath/session-provider.js";
@@ -10,31 +11,21 @@ import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { plan1Parent, plan1Workflows } from "../../fixtures/plan1-operation-workflows.js";
 import { testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
-import { z } from "zod";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { ExecutorSpanEventSchema } from "../../../../src/backend/logs/span-emitter.js";
 import { type RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
 import { type WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { type RunRecord } from "../../../../src/models/run/record.js";
-import { SearchPersonOrg, SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
-import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
-import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { SearchPersonOrg } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
-import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
-import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { sequentialIdFactory, WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, ManualScheduler, openAuthorityHarness, recordingEmitter, recordingLogger, sessionFactoryHarness, sessionManagerFor, type AuthorityHarness, type SessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
-import { CONFIG_SNAPSHOT, UUID_4, UUID_5, UUID_6 } from "../../fixtures/phase1c-contract-fixtures.js";
-import { queuedRunFixture } from "../../fixtures/backend/queued-run.js";
 import { readFixtureTimeline } from "../storage/captured-logs.js";
 import { NoteWireSchema } from "../../../../src/models/events/types.js";
-import { type RunParent } from "../../../../src/models/run/envelope.js";
-import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 
 interface ExecutorHarness<Profile extends BoundProfileStorageFixture> {
@@ -46,17 +37,58 @@ interface ExecutorHarness<Profile extends BoundProfileStorageFixture> {
   readonly deps: RunExecutorDependencies;
 }
 
-export function createRunExecutorTestWorld<Profile extends BoundProfileStorageFixture>(profileFixture: () => Promise<Profile>): ReturnType<typeof createExecutorWorld<Profile>>;
-export function createRunExecutorTestWorld(): ReturnType<typeof createExecutorWorld<Awaited<ReturnType<typeof createBoundProfileFixture>>>>;
-export function createRunExecutorTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
-  return createExecutorWorld(profileFixture);
+function readPersistedNotes(database: AuthorityDatabase) {
+  return readFixtureTimeline(database).flatMap(record => record.payload.kind === "note" ? [NoteWireSchema.parse(record.payload.note)] : []);
 }
-function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profileFixture: () => Promise<Profile>) {
+
+function actionBindingSessions(options: Readonly<{
+  typedTarget?: string;
+  typedValue?: string;
+  clicks?: number;
+  openedTarget?: string;
+  failBeforeGesture?: boolean;
+  lifecycle?: boolean;
+}> = {}): SessionFactoryHarness {
+  return sessionFactoryHarness({
+    ucpath: () => {
+      const driver = healthyUcpathDriver();
+      return Object.freeze({
+        ...driver,
+        async searchPersonOrg(...args: Parameters<typeof driver.searchPersonOrg>) {
+          const [input] = args;
+          if (input.kind !== "by-eid") throw new Error("action binding fixture requires an EID search");
+          if (options.failBeforeGesture === true) {
+            throw new TaskError(SearchPersonOrg.id, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED", "synthetic pre-gesture failure");
+          }
+          if (options.openedTarget !== undefined) recordBrowserAction("opened", options.openedTarget);
+          if (options.lifecycle === true) {
+            recordBrowserAction("typed", "ucpath.person-org.eid-input", input.emplId);
+            recordBrowserAction("clicked", "ucpath.person-org.search-button");
+            return await driver.searchPersonOrg(...args);
+          }
+          recordBrowserAction("typed", options.typedTarget ?? "ucpath.person-org.eid-input", options.typedValue ?? input.emplId);
+          for (let count = 0; count < (options.clicks ?? 1); count += 1) {
+            recordBrowserAction("clicked", "ucpath.person-org.search-button");
+          }
+          return await driver.searchPersonOrg(...args);
+        },
+      });
+    },
+    crm: () => healthyCrmDriver(),
+  });
+}
+
+function executorSetup<Profile extends BoundProfileStorageFixture>(profileFixture: () => Promise<Profile>) {
   const authorityHarnesses = new WeakMap<AuthorityDatabase, AuthorityHarness<Profile>>();
 
   const disposers: (() => void | Promise<void>)[] = [];
   const sessionClosures = new Set<() => Promise<void>>();
+  const actionBindingRegistry = registryWithUcpathSearch(directUcpathSearchFixtureTask);
+  return { profileFixture, authorityHarnesses, disposers, sessionClosures, actionBindingRegistry };
+}
 
+function harnessFactory<Profile extends BoundProfileStorageFixture>(setup: ReturnType<typeof executorSetup<Profile>>) {
+  const { profileFixture, authorityHarnesses, disposers, sessionClosures, actionBindingRegistry } = setup;
   async function executorHarness(options: Readonly<{
     sessions?: SessionFactoryHarness;
     autoFireAtOrBelowMs?: number;
@@ -102,7 +134,22 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
     };
     return { authority, sessions, manager, scheduler, emitter, deps };
   }
+  return executorHarness;
+}
 
+export function createRunExecutorTestWorld<Profile extends BoundProfileStorageFixture>(profileFixture: () => Promise<Profile>): ReturnType<typeof createExecutorWorld<Profile>>;
+export function createRunExecutorTestWorld(): ReturnType<typeof createExecutorWorld<Awaited<ReturnType<typeof createBoundProfileFixture>>>>;
+export function createRunExecutorTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
+  return createExecutorWorld(profileFixture);
+}
+function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profileFixture: () => Promise<Profile>) {
+  const SIGNAL = new AbortController().signal;
+  const workflowFixture = actionWorkflow();
+  const { actionBindingCompiled } = workflowFixture;
+  const actionBindingQueuedRun = queuedAction(workflowFixture);
+  const setup = executorSetup(profileFixture);
+  const { authorityHarnesses, disposers, sessionClosures } = setup;
+  const executorHarness = harnessFactory(setup);
   function enqueueAndClaim(
     database: AuthorityDatabase,
     run: Record<string, unknown>,
@@ -123,135 +170,6 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
       run: claimed.run,
       claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration },
     };
-  }
-
-  const SIGNAL = new AbortController().signal;
-
-  const ACTION_BINDING_WORKFLOW_ID = "fixture-operation-action-binding";
-
-  const ActionBindingInput = z.strictObject({ emplId: EidSchema });
-
-  const ActionBindingCanonicalInput = defineCanonicalInput(
-    ActionBindingInput,
-    z.strictObject({ emplId: EidSchema }),
-    [{ emplId: "10873698" }],
-  );
-
-  const actionBindingWorkflow = defineWorkflow({
-    id: ACTION_BINDING_WORKFLOW_ID,
-    version: 1,
-    code: "fab",
-    label: "Operation action binding fixture",
-    icon: "Search",
-    category: "operations",
-    input: ActionBindingInput,
-    canonicalInput: ActionBindingCanonicalInput,
-    inputSubject: "eid",
-    surface: { shape: "single" },
-    enqueue: "reject-active",
-    actions: STANDARD_WORKFLOW_ACTIONS,
-    surfaces: {},
-    details: [],
-    identity: { matchKey: (input) => `fixture:${input.emplId}` },
-    presentation: { title: (input) => `EID ${input.emplId}` },
-    scenarios: ["fixture-operation-action-binding/happy"],
-    role: defineWorkflowRole({ kind: "standalone" }),
-    steps: ({ task, result }) => {
-      const search = task({
-        id: "search",
-        contract: SearchPersonOrg,
-        label: "Search",
-        replay: "checkpoint",
-      }, [], ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }));
-      return {
-        steps: [[{ key: "search", label: "Search", operatorFields: [
-          { label: "Employee ID", sources: [{ nodeId: "search", kind: "input", fieldPath: "emplId" }] },
-          { label: "Selection", sources: [{ nodeId: "search", kind: "output", fieldPath: "selection.status" }] },
-        ] }, [search]]],
-        result: result(SearchPersonOrgOutputSchema, [search], ({ outputs }) => outputs.search),
-      };
-    },
-  });
-
-  const actionBindingCompiled = compileWorkflow(actionBindingWorkflow);
-
-  const actionBindingRegistry = registryWithUcpathSearch(directUcpathSearchFixtureTask);
-
-  function readPersistedNotes(database: AuthorityDatabase) {
-    return readFixtureTimeline(database).flatMap(record => record.payload.kind === "note" ? [NoteWireSchema.parse(record.payload.note)] : []);
-  }
-
-  function actionBindingQueuedRun(
-    now: string,
-    options: Readonly<{ protectedValue?: boolean; parent?: RunParent }> = {},
-  ): RunRecord {
-    return queuedRunFixture({
-      descriptor: actionBindingCompiled.descriptor,
-      appVersion: "0.1.0",
-      runId: UUID_5,
-      itemId: UUID_6,
-      traceId: "fa-170000-5555",
-      rawInput: { emplId: "10873698" },
-      canonicalInput: {
-        schemaHash: deriveSchemaHash(ActionBindingCanonicalInput, "output"),
-        value: { emplId: "10873698" },
-        ...(options.protectedValue !== false ? {
-          protectedBindings: [{
-            kind: "test-data-local" as const, sourceId: UUID_4,
-            inputPath: "emplId" as const,
-            name: "personLookupCanaryEid" as const,
-          }],
-        } : { protectedBindings: [] }),
-      },
-      ingressSchemaHash: deriveSchemaHash(ActionBindingInput, "input"),
-      configFingerprint: CONFIG_SNAPSHOT.fingerprint,
-      configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
-      resolvedInstance: { ucpath: "prod" },
-      ...(options.parent === undefined ? {} : { parent: options.parent }),
-      shape: options.parent === undefined ? "single" : "operation-member",
-      priority: "bulk",
-      dryRun: false,
-      attempt: 1,
-      runNumber: 1,
-      now,
-    });
-  }
-
-  function actionBindingSessions(options: Readonly<{
-    typedTarget?: string;
-    typedValue?: string;
-    clicks?: number;
-    openedTarget?: string;
-    failBeforeGesture?: boolean;
-    lifecycle?: boolean;
-  }> = {}): SessionFactoryHarness {
-    return sessionFactoryHarness({
-      ucpath: () => {
-        const driver = healthyUcpathDriver();
-        return Object.freeze({
-          ...driver,
-          async searchPersonOrg(...args: Parameters<typeof driver.searchPersonOrg>) {
-            const [input] = args;
-            if (input.kind !== "by-eid") throw new Error("action binding fixture requires an EID search");
-            if (options.failBeforeGesture === true) {
-              throw new TaskError(SearchPersonOrg.id, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED", "synthetic pre-gesture failure");
-            }
-            if (options.openedTarget !== undefined) recordBrowserAction("opened", options.openedTarget);
-            if (options.lifecycle === true) {
-              recordBrowserAction("typed", "ucpath.person-org.eid-input", input.emplId);
-              recordBrowserAction("clicked", "ucpath.person-org.search-button");
-              return await driver.searchPersonOrg(...args);
-            }
-            recordBrowserAction("typed", options.typedTarget ?? "ucpath.person-org.eid-input", options.typedValue ?? input.emplId);
-            for (let count = 0; count < (options.clicks ?? 1); count += 1) {
-              recordBrowserAction("clicked", "ucpath.person-org.search-button");
-            }
-            return await driver.searchPersonOrg(...args);
-          },
-        });
-      },
-      crm: () => healthyCrmDriver(),
-    });
   }
   const cleanup = async () => {
     const failures: unknown[] = [];

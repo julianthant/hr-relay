@@ -152,15 +152,7 @@
     "tests/backend/storage/sqlite/settings-record-conversion.panel-mode.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1,
-    "tests/support/helpers/backend/retained-delegated-preview-evidence.ts": 1,
-    "tests/support/helpers/backend/storage-restore-world.ts": 1,
-    "tests/support/helpers/backend/write-sequencer-world.ts": 1,
-    "tests/support/helpers/browser/fake-i9-creation-page.ts": 1,
-    "tests/support/helpers/browser/fake-login-page.ts": 1,
-    "tests/support/helpers/browser/fake-onbase-page.ts": 1,
-    "tests/support/helpers/browser/fake-ucpath-hire-page.ts": 2,
-    "tests/support/helpers/browser/fake-ucpath-paypath-page.ts": 1
+    "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 1,
@@ -338,27 +330,7 @@
     "src/models/task/task-contract.ts": 1,
     "src/models/validation/canonical-input-schema.ts": 2,
     "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 1,
-    "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 2,
-    "tests/support/helpers/backend/retained-delegated-preview-evidence.ts": 1,
-    "tests/support/helpers/backend/retired-separations-run.ts": 1,
-    "tests/support/helpers/backend/run-detail-world.ts": 1,
-    "tests/support/helpers/backend/run-executor-world.ts": 1,
-    "tests/support/helpers/backend/run-record-service-world.ts": 3,
-    "tests/support/helpers/backend/settings-activation-fixture.ts": 1,
-    "tests/support/helpers/backend/step-omission-world.ts": 2,
-    "tests/support/helpers/backend/storage-restore-world.ts": 2,
-    "tests/support/helpers/backend/trust-authority-fixture.ts": 1,
-    "tests/support/helpers/backend/worker-composition-world.ts": 2,
-    "tests/support/helpers/backend/worker-session-manager-world.ts": 3,
-    "tests/support/helpers/backend/write-recovery-world.ts": 3,
-    "tests/support/helpers/backend/write-sequencer-world.ts": 2,
-    "tests/support/helpers/browser/fake-i9-creation-page.ts": 1,
-    "tests/support/helpers/browser/fake-i9-page.ts": 2,
-    "tests/support/helpers/browser/fake-login-page.ts": 2,
-    "tests/support/helpers/browser/fake-onbase-page.ts": 1,
-    "tests/support/helpers/browser/fake-ucpath-hire-page.ts": 2,
-    "tests/support/helpers/browser/fake-ucpath-paypath-page.ts": 1,
-    "tests/support/helpers/browser/session-factory-fixtures.ts": 2
+    "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 2
   },
   "eslint/max-nested-callbacks": {
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3,
@@ -422,10 +394,7 @@
     "tests/backend/storage/browser-roots.flat-census.integration.test.ts": 1,
     "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 1,
-    "tests/backend/storage/sqlite/worker-custody-migration.test.ts": 1,
-    "tests/support/helpers/backend/run-claim-fixtures.ts": 1,
-    "tests/support/helpers/browser/fake-onbase-page.ts": 1,
-    "tests/support/helpers/browser/session-factory-fixtures.ts": 1
+    "tests/backend/storage/sqlite/worker-custody-migration.test.ts": 1
   },
   "import/max-dependencies": {
     "src/backend/storage/admission/installation.ts": 1,
