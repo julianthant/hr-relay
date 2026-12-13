@@ -144,7 +144,7 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   const client = createDashboardClient({ baseUrl });
   await vi.waitFor(async () => {
     const rows = (await client.dashboardDay(DAY)).queueSurfaces;
-    expect(rows.map(row => row.runId)).toEqual(expect.arrayContaining(runs.healthy));
+    expect(rows.map(row => row.runId)).toEqual(expect.arrayContaining([...runs.healthy]));
     expect(rows.find(row => row.runId === runs.damaged)).toMatchObject({ title: "Run unreadable", actions: [], availableSections: [] });
   }, { timeout: 10_000 });
   for (const id of runs.healthy) await expect(client.runDetail(id)).resolves.toMatchObject({ runId: id });
