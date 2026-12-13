@@ -40,7 +40,7 @@ async function walkScreens(input: LaunchInput, session: import("./clone-browser.
   await input.speed?.beforeWalk(session);
   const result = await walkCheckpointScreens(session, input.targets, {
     captures: input.captures, afterQueue: input.speed?.afterQueue.bind(input.speed),
-    warmReads: input.warmReads, traceDirectory: input.kind === "profiled" ? input.output : undefined,
+    warmReads: input.warmReads, profileDirectory: input.kind === "profiled" ? input.output : undefined,
   });
   await input.speed?.afterWalk(session);
   return result;
