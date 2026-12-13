@@ -1,5 +1,5 @@
 import ts from "typescript";
-import type { git } from "./development-ratchet.js";
+import { type git, trackedTypeScriptSourcesAt } from "./development-ratchet.js";
 
 interface ChangedFile {
   readonly path: string;
@@ -29,6 +29,26 @@ export function changedTypeScriptFiles(readGit: typeof git, base: string): { pat
     if (/\.tsx?$/u.test(path)) files.push({ status, path });
   }
   return files;
+}
+
+function sourceReader(commit: string, paths: string[], readGit: typeof git) {
+  const sources = new Map(paths.length === 0 ? [] : trackedTypeScriptSourcesAt(commit, paths, readGit));
+  return (path: string): string => {
+    const source = sources.get(path);
+    if (source === undefined) throw new Error(`Cannot read ${path} from ${commit}`);
+    return source;
+  };
+}
+
+export function readChangedSources(readGit: typeof git, base: string): ChangedFile[] {
+  const files = changedTypeScriptFiles(readGit, base);
+  const before = sourceReader(base, files.filter(file => file.status !== "A").map(file => file.path), readGit);
+  const after = sourceReader("HEAD", files.map(file => file.path), readGit);
+  return files.map(({ path, status }) => ({
+    path,
+    before: status === "A" ? undefined : before(path),
+    after: after(path),
+  }));
 }
 
 function parseSource(path: string, text: string): ts.SourceFile {

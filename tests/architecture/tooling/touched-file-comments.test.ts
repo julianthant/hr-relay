@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import keptComments from "./helpers/kept-comments.json" with { type: "json" };
-import { auditTouchedFile, changedTypeScriptFiles, readChangedSources } from "./helpers/touched-file-comments.js";
+import { auditTouchedFile, readChangedSources } from "./helpers/touched-file-comments.js";
 
 const sourcePath = "src/example.ts";
 const statement = "export const value = 1;";
@@ -10,11 +10,7 @@ const statement = "export const value = 1;";
 describe("touched-file comments", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("reports comments in changed TypeScript files", () => {
     const base = developmentRatchetBase(git);
-    const violations = changedTypeScriptFiles(git, base).flatMap(({ path, status }) => auditTouchedFile({
-      path,
-      before: status === "A" ? undefined : git(["show", `${base}:${path}`]).toString("utf8"),
-      after: git(["show", `HEAD:${path}`]).toString("utf8"),
-    }, keptComments));
+    const violations = readChangedSources(git, base).flatMap(file => auditTouchedFile(file, keptComments));
     expect(violations).toEqual([]);
   });
 
