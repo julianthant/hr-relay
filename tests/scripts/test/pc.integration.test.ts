@@ -42,7 +42,7 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
       writeFileSync(report, JSON.stringify({ testResults: (reportFiles?.(ran) ?? ran).map(file => ({
         name: file, status: file === red ? "failed" : "passed",
         error: file === red ? `Error: boom in ${root}\n    at ${root}/x.ts:1:1` : null,
-      })), runErrors, skipped: [] }));
+      })), runErrors, caseErrors: [], skipped: [] }));
       return ran.includes(red) ? 1 : 0;
     },
   };

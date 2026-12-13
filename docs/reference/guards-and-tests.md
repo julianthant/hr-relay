@@ -241,14 +241,14 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 
 Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
 each path to a single project and run exact specifications. Confirmation rejects duplicate or
-missing results and files with no collected cases. It lists skipped cases by file and title when
-a case or enclosing suite declares a matching `skipIf` or `runIf` comparison of `process.platform`
-with `win32`, `darwin` or `linux`. The summary includes verified skips even when a file fails or
-the run reports errors, and hook failures do not hide them. Each declaration must have an inline
-callback and use the Vitest registrar itself rather than a local binding of the same name. Only
-timeout options are accepted, and a case that started running cannot claim a platform skip. A
-pending case counts only when an enclosing suite's active platform gate left it unstarted. Other
-skips, pending cases and focused tests prevent a green receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
+missing results and files with no collected cases. A skipped or unstarted case counts as a platform
+skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
+and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
+named by file and title, and so is a listed case that is not collected or that runs on another host.
+Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+every error print even when a file fails. Errors only in red files keep the red receipt; any other
+error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
+Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
 report parsing there, including summary counts and the JSON success flag. The existing duration
 artifact reader retains its current fields.
