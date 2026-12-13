@@ -38,7 +38,9 @@ export function useShellPanel(settingsOpen: boolean) {
     const toggle = (event: KeyboardEvent) => {
       if (!revealed || settingsOpen || event.defaultPrevented || event.isComposing || event.repeat || keepsNativeKey(event)) return;
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
-      event.preventDefault(); panelPosition.reset(); assistantOpen.toggle();
+      event.preventDefault();
+      panelPosition.reset();
+      assistantOpen.toggle();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
@@ -57,7 +59,10 @@ export function useHistoryList() {
   }, [list]);
   const [tab, setTab] = useState<"chats" | "activity">("chats");
   const [query, setQuery] = useState("");
-  const back = () => { leavingToTrigger.current = true; setList(false); };
+  const back = () => {
+    leavingToTrigger.current = true;
+    setList(false);
+  };
   return [list, setList, listHeading, back, [tab, setTab, query, setQuery] as const] as const;
 }
 
@@ -77,7 +82,8 @@ export function useChatEditing(model: ChatModel) {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTitle(chat.title); setEditing([kind, id]);
+    setTitle(chat.title);
+    setEditing([kind, id]);
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }
@@ -130,7 +136,8 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, r
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(panel, shell.onOpenTarget, conversationId, list);
   const { preference } = history;
-  const served = useAssistantController(useDashboardClient(), shell.authority, shell.subjectRef, false, conversationId, shell.commands, { history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation });
+  const ports = { history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation };
+  const served = useAssistantController(useDashboardClient(), shell.authority, shell.subjectRef, false, conversationId, shell.commands, ports);
   const { models, chooseModel } = served;
   const choose = useRef(chooseModel);
   choose.current = chooseModel;

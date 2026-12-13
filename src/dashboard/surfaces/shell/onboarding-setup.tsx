@@ -68,11 +68,17 @@ function MethodName({ label, help }: { label: string; help: string }) {
   return <span className="method-name"><strong>{label}</strong><span>{help}</span></span>;
 }
 
-type ActionsProps = Readonly<{ method: Method; duo: boolean; setup: Setup; reopen: ReturnType<typeof useReopen>; canReopen: boolean; showReopen: boolean; addDisabled: boolean; onConfirm: (scope: DuoConfirmationScope) => void }>;
+type ActionsProps = Readonly<{
+  method: Method; duo: boolean; setup: Setup; reopen: ReturnType<typeof useReopen>; canReopen: boolean; showReopen: boolean; addDisabled: boolean;
+  onConfirm: (scope: DuoConfirmationScope) => void;
+}>;
 
 function MethodActions({ method, duo, setup, reopen, canReopen, showReopen, addDisabled, onConfirm }: ActionsProps) {
   const add = async () => {
-    if (duo) { const scope = await setup.start(method); if (scope) onConfirm(scope); }
+    if (duo) {
+      const scope = await setup.start(method);
+      if (scope) onConfirm(scope);
+    }
     else if (setup.listening) setup.cancel(); else setup.open(true);
   };
   return <div className="method-actions">
@@ -82,7 +88,9 @@ function MethodActions({ method, duo, setup, reopen, canReopen, showReopen, addD
   </div>;
 }
 
-function SetupNotices({ statusReadFailed, status, browserNotice, canReopen, reopenFailure }: { statusReadFailed: boolean; status: string | undefined; browserNotice: string | undefined; canReopen: boolean; reopenFailure: string | undefined }) {
+type NoticesProps = { statusReadFailed: boolean; status: string | undefined; browserNotice: string | undefined; canReopen: boolean; reopenFailure: string | undefined };
+
+function SetupNotices({ statusReadFailed, status, browserNotice, canReopen, reopenFailure }: NoticesProps) {
   return <>
     {statusReadFailed && <p role="alert" className="setup-notice" data-tone="failure">{status}</p>}
     {!statusReadFailed && browserNotice !== undefined && <p role={canReopen ? "alert" : "status"} className="setup-notice" data-tone={canReopen ? "failure" : "info"}>{browserNotice}</p>}
@@ -102,7 +110,12 @@ function ReenrolActions({ port, added, close }: { port: ServedOnboardingPort; ad
   const switching = close.closing === "complete" || reenrolSwitch?.switching === true;
   const closingSetup = close.closing !== undefined || switching;
   const cancelling = close.closing === "cancel";
-  return <div className="action-row"><Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={cancelling || undefined} onClick={() => void close.closeReenrol("cancel")}>{cancelling && <Spinner />}{cancelling ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined} onClick={() => void close.closeReenrol("complete")}>{switching && <Spinner />}{switching ? "Switching…" : "Use new key"}</Button></div>;
+  return <div className="action-row">
+    <Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={cancelling || undefined} onClick={() => void close.closeReenrol("cancel")}>
+      {cancelling && <Spinner />}{cancelling ? "Cancelling…" : "Cancel setup"}</Button>
+    <Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined}
+      onClick={() => void close.closeReenrol("complete")}>{switching && <Spinner />}{switching ? "Switching…" : "Use new key"}</Button>
+  </div>;
 }
 
 function SetupFooter({ port, added, setup, close }: { port: ServedOnboardingPort; added: boolean; setup: Setup; close: Close }) {
@@ -155,11 +168,17 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
     <main id="setup-main"><header className="heading"><h1>{port.reenrol === true ? "Set up Duo again" : "Set up Duo"}</h1><p>{instructionText(failedMethod, added, setup.listening)}</p></header>
-      <ul className="method-list">{methods.map(([method, label, help]) => <MethodRow key={method} method={method} label={label} help={help} setup={setup} draft={draft} selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} canReopen={canReopen} showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
+      <ul className="method-list">{methods.map(([method, label, help]) => <MethodRow key={method} method={method} label={label} help={help} setup={setup} draft={draft}
+        selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} canReopen={canReopen}
+          showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
       <SetupNotices statusReadFailed={statusReadFailed} status={status} browserNotice={browserNotice} canReopen={canReopen} reopenFailure={reopen.reopenFailure} />
     </main>
     <SetupFooter port={port} added={added} setup={setup} close={close} />
     <span className="sr-only" role="status">{duoSummary(setup.methods, draft)}</span>
-    <Dialog open={confirmation.confirming} onOpenChange={open => { if (!open) confirmation.dismiss(); }}><DialogContent size="sm" title="Add security key?" description="Confirm once Duo shows the device as added."><DialogFooter><Button variant="secondary" onClick={confirmation.dismiss}>Cancel</Button><Button variant="primary" onClick={confirmation.confirm}>Device added</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={confirmation.confirming} onOpenChange={open => { if (!open) confirmation.dismiss(); }}>
+      <DialogContent size="sm" title="Add security key?" description="Confirm once Duo shows the device as added.">
+        <DialogFooter><Button variant="secondary" onClick={confirmation.dismiss}>Cancel</Button><Button variant="primary" onClick={confirmation.confirm}>Device added</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }

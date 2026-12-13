@@ -89,7 +89,8 @@ export function SettingsPage(page: SettingsPageProps) {
         <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
-      <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget} onKeep={() => exit.setPendingExit(undefined)} onDiscard={exit.discardAndExit} />
+      <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}
+        onKeep={() => exit.setPendingExit(undefined)} onDiscard={exit.discardAndExit} />
     </TakeoverFrame>
   );
 }

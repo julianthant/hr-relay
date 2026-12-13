@@ -101,7 +101,10 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     return refusal !== undefined;
   }
   async function attachFile(file?: File): Promise<AssistantFile | null> {
-    if (assistantSetupCommand(served.state.draft) !== undefined) { setError(SETUP_TEXT_ONLY); return null; }
+    if (assistantSetupCommand(served.state.draft) !== undefined) {
+      setError(SETUP_TEXT_ONLY);
+      return null;
+    }
     checkAttachmentType(file);
     const attached = await ports.onAttachFile?.(file) ?? null;
     return attached === null || file === undefined ? attached : stageAttachment(file, attached, served);
@@ -110,7 +113,8 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     if (refuseAttachments(value)) return false;
     const identity = generation.current, authority = currentAuthority.current;
     let dispatched = false;
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent: () => identity === generation.current && authority === currentAuthority.current, onDispatched: () => { dispatched = true; } }));
+    const isCurrent = () => identity === generation.current && authority === currentAuthority.current;
+    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, onDispatched: () => { dispatched = true; } }));
     return dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });

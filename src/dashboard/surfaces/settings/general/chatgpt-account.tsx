@@ -22,7 +22,10 @@ function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPor
 
 function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, actions: AccountActions) {
   if (account.state === "loading") {
-    return <LoadingRegion label="Loading ChatGPT account"><ResultRow className={FIT} controlWidth="wide" label={<SkeletonText className="w-40" />} description={<SkeletonText className="w-60" />} value={<Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />} /></LoadingRegion>;
+    const control = <Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />;
+    return <LoadingRegion label="Loading ChatGPT account">
+      <ResultRow className={FIT} controlWidth="wide" label={<SkeletonText className="w-40" />} description={<SkeletonText className="w-60" />} value={control} />
+    </LoadingRegion>;
   }
   const { pending, error, disconnectError, signIn } = actions;
   const [displayed, code] = account.state === "unavailable" ? [account.account ?? account, account.code ?? ""] : [account, undefined];
@@ -34,10 +37,15 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   const signingIn = displayed.state === "signing-in";
   const failure = expired ? undefined : accountFailure(account, port, actions, held);
   const erroring = failure !== undefined && plan === undefined && !signingIn;
-  const button = (label: string, onClick: () => void, action?: PendingAction) => <Button variant="secondary" data-destructive={action === "sign-out" || undefined} disabled={pending !== undefined} loading={action !== undefined && pending === action} onClick={onClick}>{label}</Button>;
+  const button = (label: string, onClick: () => void, action?: PendingAction) => <Button variant="secondary" data-destructive={action === "sign-out" || undefined}
+    disabled={pending !== undefined} loading={action !== undefined && pending === action} onClick={onClick}>{label}</Button>;
   const link = (label: string, href: string, iconAfter?: ReactNode) => <ButtonLink variant="secondary" href={href} target="_blank" rel="noopener noreferrer" iconAfter={iconAfter}>{label}</ButtonLink>;
   const identity = () => {
-    if (displayed.state === "connected") return <><span className="flex min-w-0 items-baseline gap-2"><span className="truncate" title={displayed.name}>{displayed.name}</span>{displayed.email !== "" && <span className="min-w-0 truncate text-[color:var(--ds-fg-muted)]" title={displayed.email}>{displayed.email}</span>}</span>{plan !== "enabled" && <span className="block">{plan === "limit-reached" ? "Usage limit reached" : "ChatGPT plan access not enabled"}</span>}</>;
+    if (displayed.state === "connected") {
+      const email = displayed.email !== "" && <span className="min-w-0 truncate text-[color:var(--ds-fg-muted)]" title={displayed.email}>{displayed.email}</span>;
+      const access = plan !== "enabled" && <span className="block">{plan === "limit-reached" ? "Usage limit reached" : "ChatGPT plan access not enabled"}</span>;
+      return <><span className="flex min-w-0 items-baseline gap-2"><span className="truncate" title={displayed.name}>{displayed.name}</span>{email}</span>{access}</>;
+    }
     if (signingIn) return "Finish signing in to ChatGPT in your browser.";
     if (displayed.state === "sign-in-expired") return "Your sign-in attempt expired. Sign in to try again.";
     if (expired) return renewalRefused ? "Reconnect not allowed on this copy" : "Session expired";

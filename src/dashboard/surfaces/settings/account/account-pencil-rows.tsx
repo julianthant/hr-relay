@@ -30,7 +30,10 @@ export function PencilRow<P extends object>({ label, description, shown, pencilL
       <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
     {open && <Dialog open onOpenChange={next => { if (!next) close(); }}>
-      <DialogContent size="sm" className="settings-edit-dialog" title={title} onCloseAutoFocus={event => { event.preventDefault(); pencil.current?.focus({ preventScroll: true }); }}>
+      <DialogContent size="sm" className="settings-edit-dialog" title={title} onCloseAutoFocus={event => {
+        event.preventDefault();
+        pencil.current?.focus({ preventScroll: true });
+      }}>
         <Form {...formProps} close={close} />
       </DialogContent>
     </Dialog>}
@@ -44,15 +47,24 @@ export function EditTextDialog({ label, value, close, onSave }: { label: string;
   const next = draft.trim();
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (next === value) { close(); return; }
+    if (next === value) {
+      close();
+      return;
+    }
     setSaving(true);
     const refusal = await onSave(next);
-    if (refusal === undefined) { close(); return; }
+    if (refusal === undefined) {
+      close();
+      return;
+    }
     setSaving(false);
     setProblem(refusal);
   };
   return <form onSubmit={event => { void submit(event); }} className="flex min-h-0 flex-col">
-    <DialogBody><Field label={label} error={problem}><Input autoFocus aria-label={label} autoComplete="off" spellCheck={false} value={draft} onChange={event => { setDraft(event.target.value); setProblem(undefined); }} /></Field></DialogBody>
+    <DialogBody><Field label={label} error={problem}><Input autoFocus aria-label={label} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
+      setDraft(event.target.value);
+      setProblem(undefined);
+    }} /></Field></DialogBody>
     <DialogFooter>
       <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
       <Button type="submit" variant="primary" disabled={next === "" || next === value || saving}>Save</Button>
@@ -82,7 +94,10 @@ export function RelayLoginRows({ login }: { login: RelayLogin }) {
     if (kind === "username" && login.readUsername !== undefined) {
       const read = login.readUsername;
       const served = await readBack(read, now => now === next);
-      if (served === next) { setChangedUsername(next); return undefined; }
+      if (served === next) {
+        setChangedUsername(next);
+        return undefined;
+      }
       toast({ key, tone: "danger", title: served === undefined ? `${LABEL[kind]} change not confirmed` : `${LABEL[kind]} not changed` });
       return undefined;
     }
@@ -104,13 +119,23 @@ function UsernameDialog({ close, onSave }: { close: () => void; onSave: Save }) 
   const saved = useSavedDialog(close, onSave);
   const submit = (event: FormEvent): void => {
     event.preventDefault();
-    if (!isRelayUsername(next)) { setProblem("Use one @ucsd.edu email with no spaces."); return; }
+    if (!isRelayUsername(next)) {
+      setProblem("Use one @ucsd.edu email with no spaces.");
+      return;
+    }
     void saved.run(current, next);
   };
   return <form autoComplete="off" onSubmit={submit} className="flex min-h-0 flex-col">
     <DialogBody className="flex flex-col gap-3">
-      <Field label="Current password" error={saved.onCurrent}><SecretField label="Current password" name="currentPassword" autoFocus required maxLength={1024} autoComplete="current-password" value={current} onChange={event => { setCurrent(event.target.value); saved.clear(); }} /></Field>
-      <Field label="New username" error={problem ?? saved.onNew}><Input type="text" name="newUsername" required maxLength={RELAY_SIGN_IN_FIELD_MAX} spellCheck={false} autoComplete="username" value={next} onChange={event => { setNext(event.target.value); setProblem(undefined); saved.clear(); }} /></Field>
+      <Field label="Current password" error={saved.onCurrent}><SecretField label="Current password" name="currentPassword" autoFocus required maxLength={1024} autoComplete="current-password" value={current} onChange={event => {
+        setCurrent(event.target.value);
+        saved.clear();
+      }} /></Field>
+      <Field label="New username" error={problem ?? saved.onNew}><Input type="text" name="newUsername" required maxLength={RELAY_SIGN_IN_FIELD_MAX} spellCheck={false} autoComplete="username" value={next} onChange={event => {
+        setNext(event.target.value);
+        setProblem(undefined);
+        saved.clear();
+      }} /></Field>
     </DialogBody>
     <DialogFooter>
       <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
@@ -131,9 +156,18 @@ function PasswordDialog({ close, onSave }: { close: () => void; onSave: Save }) 
   };
   return <form autoComplete="off" onSubmit={submit} className="flex min-h-0 flex-col">
     <DialogBody className="flex flex-col gap-3">
-      <Field label="Current password" error={saved.onCurrent}><SecretField label="Current password" name="currentPassword" autoFocus maxLength={1024} autoComplete="current-password" value={current} onChange={event => { setCurrent(event.target.value); saved.clear(); }} /></Field>
-      <Field label="New password" error={saved.onNew}><SecretField label="New password" name="newPassword" maxLength={RELAY_SIGN_IN_FIELD_MAX} autoComplete="new-password" value={next} onChange={event => { setNext(event.target.value); saved.clear(); }} /></Field>
-      <Field label="Confirm new password" error={mismatch ? "The passwords don’t match." : undefined}><SecretField label="Confirm new password" name="confirmPassword" maxLength={RELAY_SIGN_IN_FIELD_MAX} autoComplete="new-password" value={again} onChange={event => setAgain(event.target.value)} /></Field>
+      <Field label="Current password" error={saved.onCurrent}><SecretField label="Current password" name="currentPassword" autoFocus maxLength={1024} autoComplete="current-password" value={current} onChange={event => {
+        setCurrent(event.target.value);
+        saved.clear();
+      }} /></Field>
+      <Field label="New password" error={saved.onNew}><SecretField label="New password" name="newPassword" maxLength={RELAY_SIGN_IN_FIELD_MAX} autoComplete="new-password" value={next} onChange={event => {
+        setNext(event.target.value);
+        saved.clear();
+      }} /></Field>
+      <Field label="Confirm new password" error={mismatch ? "The passwords don’t match." : undefined}>
+        <SecretField label="Confirm new password" name="confirmPassword" maxLength={RELAY_SIGN_IN_FIELD_MAX} autoComplete="new-password" value={again}
+          onChange={event => setAgain(event.target.value)} />
+      </Field>
     </DialogBody>
     <DialogFooter>
       <Button type="button" variant="secondary" onClick={close}>Cancel</Button>

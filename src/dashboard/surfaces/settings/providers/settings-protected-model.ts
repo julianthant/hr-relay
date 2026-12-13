@@ -42,7 +42,10 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
   };
   const discard = (): void => {
     if (busy.current) return;
-    pending.current = undefined; clearDraft(); setFailedNames([]); idle();
+    pending.current = undefined;
+    clearDraft();
+    setFailedNames([]);
+    idle();
   };
   return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, setFailedNames] as const;
 }

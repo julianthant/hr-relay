@@ -71,7 +71,10 @@ export async function completeSignIn(m: ServedAccount, attempt: Attempt, request
   document.addEventListener("visibilitychange", visible);
   try {
     while (completed === undefined && isCurrent(m, request)) {
-      if (msUntil(m, attempt.expiresAt) === 0) { expireSignIn(m); return; }
+      if (msUntil(m, attempt.expiresAt) === 0) {
+        expireSignIn(m);
+        return;
+      }
       controller = m.controller = new AbortController();
       completed = await completionStep(m, attempt, request, controller.signal);
     }
@@ -90,7 +93,10 @@ async function readAccount(m: ServedAccount): Promise<void> {
   await checkAccount(m, request, async status => {
     const { account } = status;
     m.loaded = true;
-    if (account.state !== "signing-in") { acceptChecked(m, account, status); return; }
+    if (account.state !== "signing-in") {
+      acceptChecked(m, account, status);
+      return;
+    }
     m.checking = undefined;
     signingIn(m, account, request);
     await completeSignIn(m, account, request);
@@ -100,6 +106,9 @@ async function readAccount(m: ServedAccount): Promise<void> {
 
 export function refreshAccount(m: ServedAccount): Promise<void> {
   if (m.refreshing !== undefined) return m.refreshing;
-  const reading = readAccount(m).finally(() => { if (m.refreshing === reading) { m.refreshing = undefined; notifyAccount(m); } });
+  const reading = readAccount(m).finally(() => { if (m.refreshing === reading) {
+    m.refreshing = undefined;
+    notifyAccount(m);
+  } });
   return m.refreshing = reading;
 }

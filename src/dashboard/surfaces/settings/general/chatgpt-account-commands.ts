@@ -26,13 +26,22 @@ async function startSignIn(m: ServedAccount, input: SignInInput, request: number
   if (pendingAccount(m)?.state === "expired") {
     const ended = await requestSignOut(m);
     if (!isCurrent(m, request)) return;
-    if (ended.state !== "signed-out") { await reconcileProblem(m, request, ended.code, ended.state); return; }
+    if (ended.state !== "signed-out") {
+      await reconcileProblem(m, request, ended.code, ended.state);
+      return;
+    }
     accept(m, { state: "signed-out" });
   }
   const result = await m.client.startChatGptSignIn(input);
   if (!isCurrent(m, request)) return;
-  if (result.state === "refused") { problem(m, "refused", result.code); return; }
-  if (result.state === "uncertain") { await reconcileProblem(m, request, result.code); return; }
+  if (result.state === "refused") {
+    problem(m, "refused", result.code);
+    return;
+  }
+  if (result.state === "uncertain") {
+    await reconcileProblem(m, request, result.code);
+    return;
+  }
   try { popup.navigate(ChatGptAuthorizationUrlSchema.parse(result.authorizationUrl)); }
   catch {
     const cancelled = await m.client.cancelChatGptSignIn(result.attemptId);
@@ -48,8 +57,14 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
   if (m.disposed || m.busy || m.resource.state === "loading") return;
   let popup: ChatGptAuthorizationWindow | undefined;
   try { popup = m.open(); }
-  catch { problem(m, "refused"); return; }
-  if (popup === undefined) { problem(m, "refused"); return; }
+  catch {
+    problem(m, "refused");
+    return;
+  }
+  if (popup === undefined) {
+    problem(m, "refused");
+    return;
+  }
   m.popup = popup;
   m.expiry();
   const request = begin(m);
@@ -68,7 +83,10 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
   try {
     const result = await requestSignOut(m);
     if (!isCurrent(m, request)) return undefined;
-    if (result.state === "signed-out") { accept(m, { state: "signed-out" }); return undefined; }
+    if (result.state === "signed-out") {
+      accept(m, { state: "signed-out" });
+      return undefined;
+    }
     if (result.state === "uncertain") await reread(m, request);
     return result.code;
   } catch {

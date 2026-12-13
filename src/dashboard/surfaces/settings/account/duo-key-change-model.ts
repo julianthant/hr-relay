@@ -33,7 +33,10 @@ function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string, desc
 function settleKeyResult(change: PendingKey, revision: number, result: DuoKeyChangeResult, deps: KeyChangeDeps): number {
   const { owner, kind, keyId } = change;
   const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
-  if (result.state === "name-in-use") { keyChangeFailed(deps, keyId, notDone, "Another security key already uses this name."); return revision; }
+  if (result.state === "name-in-use") {
+    keyChangeFailed(deps, keyId, notDone, "Another security key already uses this name.");
+    return revision;
+  }
   if (result.state === "refused") {
     if (result.code === "DUO_CREDENTIAL_CONFLICT") deps.refresh();
     keyChangeFailed(deps, keyId, notDone, operatorFailureSentence(result.code));
@@ -85,8 +88,14 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
     }, () => {
       if (!cancelled) setList({ owner: port, state: "failed" });
     });
-    return () => { cancelled = true; currentOwner.current = undefined; };
+    return () => {
+      cancelled = true;
+      currentOwner.current = undefined;
+    };
   }, [port, readAttempt]);
-  const refresh = () => { setList(undefined); retry(value => value + 1); };
+  const refresh = () => {
+    setList(undefined);
+    retry(value => value + 1);
+  };
   return { list, setList, currentOwner, refresh };
 }

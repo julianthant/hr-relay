@@ -60,7 +60,10 @@ function settleToggle(settled: ReturnType<DashboardActionHandler>, press: Press,
   const settle = (confirmed: unknown) => setFlip(now => now?.runId !== press.runId || now.version !== press.version ? now
     : confirmed === true ? { ...now, confirmed: true } : null);
   if (settled === undefined) settle(false);
-  else void settled.then(settle, (cause: unknown) => { window.reportError(cause); settle(false); });
+  else void settled.then(settle, (cause: unknown) => {
+    window.reportError(cause);
+    settle(false);
+  });
 }
 
 function settlePending(settled: ReturnType<DashboardActionHandler>, press: Press, setPressed: Dispatch<SetStateAction<Pressed>>): void {
@@ -78,7 +81,10 @@ function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): 
   const { action, target, onAction, setFlip, setPressed } = props;
   event.stopPropagation();
   const row = event.currentTarget.closest<HTMLElement>('[data-demo-row-id]')?.querySelector<HTMLElement>("[data-queue-open]") ?? null;
-  if (holdsPress(action, props.flipped, props.flip, target)) { setFlip(now => now === null ? now : { ...now, queued: true }); return; }
+  if (holdsPress(action, props.flipped, props.flip, target)) {
+    setFlip(now => now === null ? now : { ...now, queued: true });
+    return;
+  }
   const pressed = { key: action.key, runId: target.runId, version: target.expectedVersion };
   const toggle = isToggle(action);
   if (toggle) setFlip({ runId: pressed.runId, command: action.key, version: pressed.version, queued: false, confirmed: false });

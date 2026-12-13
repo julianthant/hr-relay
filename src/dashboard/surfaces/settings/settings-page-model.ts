@@ -53,7 +53,10 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
   return { pendingExit, setPendingExit, exitFocusTarget, totalDirty, requestExit, discardAndExit };
 }
 
-type Arrival = Readonly<{ activeId: string | undefined; searchTarget: string | undefined; requestedTarget: string | undefined; backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean }>;
+type Arrival = Readonly<{
+  activeId: string | undefined; searchTarget: string | undefined; requestedTarget: string | undefined;
+  backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean;
+}>;
 
 export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold }: Arrival) {
   const [searchVisit, setSearchVisit] = useState(0);

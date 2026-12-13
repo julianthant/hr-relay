@@ -125,7 +125,10 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
     getChecking: () => m.checking === m.epoch, ...assistantAccess,
     subscribe: listener => {
       m.listeners.add(listener);
-      if (!m.loaded && !m.busy && m.listeners.size === 1) { m.loaded = true; void refresh(); }
+      if (!m.loaded && !m.busy && m.listeners.size === 1) {
+        m.loaded = true;
+        void refresh();
+      }
       return () => { m.listeners.delete(listener); };
     },
     refresh,

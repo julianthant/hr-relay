@@ -14,11 +14,16 @@ export function useCloseReenrol(port: ServedOnboardingPort) {
   const [closeFailure, setCloseFailure] = useState<string>();
   const closeReenrol = async (action: "complete" | "cancel") => {
     if (closeLatch.current || port.reenrolSwitch?.switching) return;
-    closeLatch.current = true; setClosing(action); setCloseFailure(undefined);
+    closeLatch.current = true;
+    setClosing(action);
+    setCloseFailure(undefined);
     try { await port[action](); }
     catch (error) {
       setCloseFailure(`${action === "complete" ? "Duo setup not switched" : "Duo setup not cancelled"}. ${operatorFailureSentence(failureCode(error))}`);
-    } finally { closeLatch.current = false; setClosing(undefined); }
+    } finally {
+      closeLatch.current = false;
+      setClosing(undefined);
+    }
   };
   return { closing, closeFailure, closeReenrol };
 }
@@ -28,7 +33,8 @@ export function useReopen(port: ServedOnboardingPort) {
   const [reopenFailure, setReopenFailure] = useState<string>();
   const reopen = async () => {
     if (reopening) return;
-    setReopening(true); setReopenFailure(undefined);
+    setReopening(true);
+    setReopenFailure(undefined);
     try { await port.reopenBrowser(); }
     catch (error) { setReopenFailure(operatorFailureSentence(failureCode(error))); }
     finally { setReopening(false); }

@@ -14,7 +14,12 @@ export type EditorPorts = readonly [
 ];
 type SaveSettlers = readonly [settle: () => void, saved: (replayed: boolean, document: EditableSettingsWire | undefined) => void, failed: (held?: boolean) => void];
 
-export async function runOrdinarySave({ executor, scope, feedback }: DashboardCommandBinding, command: OrdinarySettingsAttempt, [isLive, accept, refresh, keepProtected, rowAt, acceptHeldRow]: EditorPorts, [settle, saved, failed]: SaveSettlers): Promise<void> {
+export async function runOrdinarySave(
+  { executor, scope, feedback }: DashboardCommandBinding,
+  command: OrdinarySettingsAttempt,
+  [isLive, accept, refresh, keepProtected, rowAt, acceptHeldRow]: EditorPorts,
+  [settle, saved, failed]: SaveSettlers,
+): Promise<void> {
   let read: EditableSettingsWire | undefined;
   let joinFailure: unknown;
   const confirms = (document: EditableSettingsWire) => ordinaryReadbackConfirms(document, command.payload.patch);
@@ -23,7 +28,10 @@ export async function runOrdinarySave({ executor, scope, feedback }: DashboardCo
       const result = checkedSettingsResult(command, reply);
       if ((result.state !== "applied" && result.state !== "already-applied") || result.settingsRevision === undefined) throw new Error("settings-result-unconfirmed");
       try { read = keepProtected(await rowAt(result.settingsRevision)); }
-      catch (error) { joinFailure = error; throw error; }
+      catch (error) {
+        joinFailure = error;
+        throw error;
+      }
       const readback = ordinaryReadbackState(command, result, read);
       return { state: readback === "confirmed" ? "matched" : readback === "superseded" ? "conflict" : "mismatch", evidence: read };
     },
@@ -38,7 +46,10 @@ export async function runOrdinarySave({ executor, scope, feedback }: DashboardCo
   if (commandSaveState(outcome).state !== "unconfirmed") return;
   if (joinFailure !== undefined) {
     executor.resolve(command.commandId, false, scope);
-    if (isLive()) { acceptHeldRow(); failed(true); }
+    if (isLive()) {
+      acceptHeldRow();
+      failed(true);
+    }
     return;
   }
   const served = await readBack<EditableSettingsWire | undefined>(signal => executor.isCurrentAuthority(scope) ? refresh(false, signal) : Promise.resolve(undefined),
@@ -47,6 +58,9 @@ export async function runOrdinarySave({ executor, scope, feedback }: DashboardCo
   const landed = served !== undefined && confirms(served);
   executor.resolve(command.commandId, landed, scope);
   if (!isLive()) return;
-  if (landed) { accept(served); settle(); }
+  if (landed) {
+    accept(served);
+    settle();
+  }
   else failed();
 }

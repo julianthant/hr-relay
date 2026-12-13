@@ -46,7 +46,10 @@ export function begin(m: ServedAccount): number {
 }
 
 export function finish(m: ServedAccount, request: number): void {
-  if (isCurrent(m, request)) { m.busy = false; notifyAccount(m); }
+  if (isCurrent(m, request)) {
+    m.busy = false;
+    notifyAccount(m);
+  }
 }
 
 export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountView> {
@@ -94,7 +97,10 @@ export function signingIn(m: ServedAccount, { attemptId, expiresAt, authorizatio
 
 export function accept(m: ServedAccount, account: ChatGptAccountState): void {
   m.expiry();
-  if (account.state === "unavailable") { problem(m, "failed", account.code, account); return; }
+  if (account.state === "unavailable") {
+    problem(m, "failed", account.code, account);
+    return;
+  }
   m.resource = { state: account.state === "signed-out" ? "empty" : "loaded", account };
   m.snapshot = account;
   if (account.state === "connected") {

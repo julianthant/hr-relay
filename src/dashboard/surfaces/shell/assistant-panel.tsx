@@ -30,7 +30,8 @@ type OpenTarget = (target: AssistantDataTarget) => void;
 function transcriptMessage(message: Message, sessions: Sessions, onOpen: OpenTarget, onStop: ComponentProps<typeof AssistantReplyParts>["onStop"]) {
   if (message.role === 'operator') return <div className="hub-message operator">{message.text}<AssistantAttachments files={message.attachments} /></div>;
   if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED' ? <AssistantReply><span className="hub-caption">{message.text}</span></AssistantReply> : null;
-  return message.parts === undefined ? <AssistantReply><AssistantText text={message.text} /></AssistantReply> : <AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={onOpen} onStop={onStop} />;
+  if (message.parts === undefined) return <AssistantReply><AssistantText text={message.text} /></AssistantReply>;
+  return <AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={onOpen} onStop={onStop} />;
 }
 
 function queuedMessages({ queue, state }: Served, model: Model, panel: RefObject<HTMLElement | null>) {
@@ -62,7 +63,8 @@ function accountNotice({ accountAvailable, accountAction, accountRetry, accountN
   return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;
 }
 
-const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) => <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
+const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
+  <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
 
 export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSpreadsheet, onOpenSettings,
   onClose, onChats, onNewChat, onRename, title, headerProps, onSendMessage, draft, served, onAutomaticTitle, historyNotice, loading = false, modelPreference, initialText = '', onOpenTarget }: AssistantPorts & {
@@ -77,7 +79,10 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
   const { messages, turn, turnQueue, crossCheck } = state;
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
-  useLayoutEffect(() => { const element = transcript.current; if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight; }, [conversation, state, transcript]);
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
+  }, [conversation, state, transcript]);
   const firstPrompt = messages.find(message => message.role === 'operator')?.text;
   const settled = messages.some(message => message.role === 'assistant');
   useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
@@ -87,8 +92,16 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
-  const onSend = async (value: ComposerValue) => { if (model.refuseAttachments(value)) return false; onSendMessage?.(); return await model.send(value) && queue !== undefined && assistantSetupCommand(value.text) === undefined; };
-  const onScroll = () => { model.onScroll(); const element = transcript.current; if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48; };
+  const onSend = async (value: ComposerValue) => {
+    if (model.refuseAttachments(value)) return false;
+    onSendMessage?.();
+    return await model.send(value) && queue !== undefined && assistantSetupCommand(value.text) === undefined;
+  };
+  const onScroll = () => {
+    model.onScroll();
+    const element = transcript.current;
+    if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
+  };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
   const onStop: ComponentProps<typeof AssistantReplyParts>["onStop"] = stop => { void served.stop(stop); };
   const progress = () => {
@@ -107,8 +120,12 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
       {turnNotices(served, !historyFailed && historyNotice, model.error)}
     </>;
   };
-  const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title"><button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>{loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
-    <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}{headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy)}{headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
+  const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
+    <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
+      {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
+    <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}
+      {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy)}
+      {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
   const composer = () => <ComposerInput key={conversation.id} modelLoading={loading} modelPreference={modelPreference} draft={draft}
     settlementKey={messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id}

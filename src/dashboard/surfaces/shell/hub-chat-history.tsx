@@ -23,7 +23,10 @@ function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
 
 function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat) {
   return <div className="hub-chat-row" key={id} data-current={current} onKeyDown={event => {
-    if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); edit("delete", id); }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      edit("delete", id);
+    }
   }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{chatAge(minutes)}{current && " · Current"}</small></button>
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit("rename", id))}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit("delete", id))}</div>;
 }
@@ -34,11 +37,17 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat, onLeave: ()
   if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
-    return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => { void model.select(chat.id); onLeave(); }, edit))}</section>;
+    return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
+      void model.select(chat.id);
+      onLeave();
+    }, edit))}</section>;
   });
 }
 
-type ChatHistoryProps = { heading: RefObject<HTMLDivElement | null>; filter: HistoryFilter; model: ChatModel; edit: EditChat; onBack: () => void; onNewChat: () => void; onClose: () => void; onLeave: () => void; onOpenTarget: HubShellProps["onOpenTarget"] };
+type ChatHistoryProps = {
+  heading: RefObject<HTMLDivElement | null>; filter: HistoryFilter; model: ChatModel; edit: EditChat;
+  onBack: () => void; onNewChat: () => void; onClose: () => void; onLeave: () => void; onOpenTarget: HubShellProps["onOpenTarget"];
+};
 
 export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], model, edit, onBack, onNewChat, onClose, onLeave, onOpenTarget }: ChatHistoryProps) {
   const client = useDashboardClient();
@@ -51,7 +60,9 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
     {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
       {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
       {chatGroups(model, query, edit, onLeave)}
-    </div> : <div className="hub-transcript">{client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}</div>}
+    </div> : <div className="hub-transcript">
+      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}
+    </div>}
   </div></>;
 }
 
@@ -59,7 +70,9 @@ function restoreEditFocus(target: HTMLElement | null): void {
   (target?.isConnected ? target : document.querySelector<HTMLElement>(".hub-chat-open") ?? document.querySelector<HTMLElement>("[data-assistant-launcher]"))?.focus({ preventScroll: true });
 }
 
-export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: { editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void }) {
+type EditChatProps = { editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+
+export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
   const [saving, setSaving] = useState(false);
   const rename = editing?.[0] === "rename";
   const close = () => setEditing(undefined);
@@ -68,14 +81,23 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
     const id = editing[1];
     setSaving(true);
     void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
-      setSaving(false); close();
+      setSaving(false);
+      close();
       if (saved) onSaved(id, rename);
     });
   };
   return <Dialog open={editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"} description={rename ? "Keep it short and recognizable" : `Delete “${title}”? This cannot be undone.`}
-    onCloseAutoFocus={event => { event.preventDefault(); restoreEditFocus(returnFocus.current); }}>
-    <form className="flex min-h-0 flex-col" onSubmit={event => { event.preventDefault(); submit(); }}>
+    onCloseAutoFocus={event => {
+      event.preventDefault();
+      restoreEditFocus(returnFocus.current);
+    }}>
+    <form className="flex min-h-0 flex-col" onSubmit={event => {
+      event.preventDefault();
+      submit();
+    }}>
       {rename && <DialogBody><Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} /></DialogBody>}
-      <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button><Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>{rename ? "Save" : "Delete"}</Button></DialogFooter>
+      <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
+        <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
+          {rename ? "Save" : "Delete"}</Button></DialogFooter>
     </form></DialogContent></Dialog>;
 }

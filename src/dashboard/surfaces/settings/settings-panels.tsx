@@ -69,7 +69,8 @@ function SearchResultLink({ result, active, onSelect }: { result: SettingsSearch
     className={cn("settings-search-result", dsFocus, active && "settings-search-result-active")}
     onClick={event => {
       if (modifiedClick(event)) return;
-      event.preventDefault(); onSelect();
+      event.preventDefault();
+      onSelect();
     }}>
     <Icon aria-hidden className={dsIcon.md} /><span><span>{result.label}</span><small>{result.context}</small></span>
   </a>;
@@ -98,21 +99,31 @@ export function SettingsNav({ header, groups, index, activeId, searchTarget, edi
   const navSearch = useRef<HTMLInputElement>(null);
   const searchResults = useRef<HTMLDivElement>(null);
   const results = useMemo(() => searchSettings(index, navQuery), [index, navQuery]);
-  const select = (result: SettingsSearchResult) => { onVisit(); openSection(result.entry.id, result.target); };
+  const select = (result: SettingsSearchResult) => {
+    onVisit();
+    openSection(result.entry.id, result.target);
+  };
   return <nav aria-label="Settings sections" className="settings-panel-nav rail-scroll">
     {header}
     <SearchInput ref={navSearch} aria-label="Search settings" placeholder="Search" value={navQuery} onChange={event => setNavQuery(event.target.value)} onClear={() => setNavQuery("")} className="settings-nav-search"
       aria-controls={navQuery.trim() ? "settings-search-results" : undefined}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
-        if (event.key === "ArrowDown" && results.length > 0) { event.preventDefault(); searchResults.current?.querySelector<HTMLElement>("a")?.focus(); }
-        if (event.key === "Enter" && results[0]) { event.preventDefault(); select(results[0]); }
+        if (event.key === "ArrowDown" && results.length > 0) {
+          event.preventDefault();
+          searchResults.current?.querySelector<HTMLElement>("a")?.focus();
+        }
+        if (event.key === "Enter" && results[0]) {
+          event.preventDefault();
+          select(results[0]);
+        }
       }} />
     {navQuery.trim() ? <div id="settings-search-results" ref={searchResults} className="settings-search-results" onKeyDown={event => moveResultFocus(event, searchResults.current, navSearch.current)}>
       {results.length > 0 && <span className="sr-only" role="status">{plural(results.length, "setting")} found</span>}
       {results.map(result => <SearchResultLink key={result.id} result={result} active={result.entry.id === activeId && result.target === searchTarget} onSelect={() => select(result)} />)}
       {results.length === 0 && <p role="status" className="text-caption text-ui-muted px-3">{emptySearchText(editorState)}</p>}
-    </div> : groups.map(group => <div key={group.id} className="settings-nav-group"><span>{group.heading}</span>{group.entries.map(entry => <SectionButton key={entry.id} entry={entry} active={entry.id === activeId} onClick={() => openSection(entry.id)} />)}</div>)}
+    </div> : groups.map(group => <div key={group.id} className="settings-nav-group"><span>{group.heading}</span>
+      {group.entries.map(entry => <SectionButton key={entry.id} entry={entry} active={entry.id === activeId} onClick={() => openSection(entry.id)} />)}</div>)}
   </nav>;
 }
 
@@ -124,7 +135,8 @@ function AccountSection({ page, editor }: { page: SettingsPageProps; editor: Edi
   const { accountPage, profileName, deleteAccount } = page;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
   return <AccountSettings page={accountPage} username={accountPage.values.username} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
-    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined} deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
+    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
+    deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }
 
 function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
@@ -159,7 +171,9 @@ export function SettingsBody({ page, editor, resolution, isDataSection }: { page
   </>;
 }
 
-export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: { open: boolean; totalDirty: number; focusTarget: { current: HTMLElement | null }; onKeep: () => void; onDiscard: () => void }) {
+type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: { current: HTMLElement | null }; onKeep: () => void; onDiscard: () => void };
+
+export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: DiscardDialogProps) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
     <DialogContent
       size="sm"

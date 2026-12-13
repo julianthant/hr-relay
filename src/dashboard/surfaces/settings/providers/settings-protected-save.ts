@@ -8,16 +8,22 @@ import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { PROTECTED_SETTINGS_SET_MARKER, ProtectedSettingsPatchSchema, ProtectedValueSchemas, type ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
-import { checkedSettingsResult, commandSaveState, protectedReadbackConfirms, settingsScopeRecoveryState, settingsSaveFailure, settingsSaveNotice, settingsSaveProblem, type SettingsSaveListener, type SettingsSaveProblemListener, type ProtectedSettingsAttempt, type SettingsSaveState } from "../editor/settings-attempt-model.js";
+import {
+  checkedSettingsResult, commandSaveState, protectedReadbackConfirms, settingsScopeRecoveryState, settingsSaveFailure, settingsSaveNotice, settingsSaveProblem,
+  type SettingsSaveListener, type SettingsSaveProblemListener, type ProtectedSettingsAttempt, type SettingsSaveState,
+} from "../editor/settings-attempt-model.js";
 
 type ProtectedDraftOperation = { readonly kind: "set"; readonly raw: string } | { readonly kind: "clear" };
 export type ProtectedDraft = Partial<Record<ProtectedSettingsName, ProtectedDraftOperation>>;
 export type ProtectedInput = {
-  actorId: string; readReady: boolean; editable: boolean; document: EditableSettingsWire | undefined; refresh: () => Promise<EditableSettingsWire>; readCurrent: (signal?: AbortSignal) => Promise<EditableSettingsWire>; acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
+  actorId: string; readReady: boolean; editable: boolean; document: EditableSettingsWire | undefined;
+  refresh: () => Promise<EditableSettingsWire>; readCurrent: (signal?: AbortSignal) => Promise<EditableSettingsWire>;
+  acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
 };
 type SaveSetters = readonly [setSave: (save: SettingsSaveState) => void, clearDraft: () => void, setFailedNames: (names: readonly string[]) => void];
 type SaveRefs = readonly [live: RefObject<boolean>, pending: RefObject<string | undefined>, readingBack: RefObject<string | undefined>];
-type ProtectedReadbackAttempt = Pick<ProtectedSettingsAttempt, "commandId" | "target"> & { readonly payload: { readonly entries: Readonly<Record<string, { readonly set: unknown } | { readonly clear: true } | undefined>> } };
+type ReadbackEntry = { readonly set: unknown } | { readonly clear: true } | undefined;
+type ProtectedReadbackAttempt = Pick<ProtectedSettingsAttempt, "commandId" | "target"> & { readonly payload: { readonly entries: Readonly<Record<string, ReadbackEntry>> } };
 type Available = Extract<EditableSettingsWire["protectedSettings"], { state: "available" }>;
 type Retained = ReturnType<DashboardCommandBinding["executor"]["retainedAttempts"]>[number];
 
@@ -80,7 +86,10 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (document !== undefined) input.acceptReadback(document);
     if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
     const view = commandAttemptView(outcome);
-    if (view.view === "unknown") { settleUnknown(command); return; }
+    if (view.view === "unknown") {
+      settleUnknown(command);
+      return;
+    }
     if (!(view.view === "call-refused" && view.reason === "locked")) pending.current = undefined;
     const next = outcome.kind === "refused" && outcome.reason === "locked" ? settingsScopeRecoveryState() : commandSaveState(outcome);
     setSave(next);
@@ -109,10 +118,18 @@ export async function executeProtected(binding: DashboardCommandBinding, command
     publish: outcome => publish(command, outcome, document) });
 }
 
-export function adoptRetained(binding: DashboardCommandBinding | undefined, retained: Retained | undefined, settleUnknown: (attempt: ProtectedReadbackAttempt) => void, settled: (commandId: string, confirmed: boolean) => void): void {
+export function adoptRetained(
+  binding: DashboardCommandBinding | undefined,
+  retained: Retained | undefined,
+  settleUnknown: (attempt: ProtectedReadbackAttempt) => void,
+  settled: (commandId: string, confirmed: boolean) => void,
+): void {
   const attempt = retained?.request;
   if (binding === undefined || attempt?.family !== "settings" || attempt.type !== "apply-protected-settings") return;
-  if (retained?.state === "settled") { settleUnknown(attempt); return; }
+  if (retained?.state === "settled") {
+    settleUnknown(attempt);
+    return;
+  }
   void binding.executor.whenSettled(attempt.commandId).then(() => {
     const after = binding.executor.retainedAttempts().find(next => next.request.commandId === attempt.commandId);
     if (after !== undefined && attemptUnresolved(after)) settleUnknown(attempt);

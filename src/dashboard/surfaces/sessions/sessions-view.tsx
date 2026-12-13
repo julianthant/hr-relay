@@ -48,7 +48,12 @@ function pendingAddOf(operations: Readonly<Record<string, SessionPreviewOperatio
   return add?.state === "pending" && add.request.action === "add" ? add.request : undefined;
 }
 
-function sessionsAnnouncement(all: readonly SessionWorker[], operations: Readonly<Record<string, SessionPreviewOperation>>, pendingAdd: PendingAdd | undefined, pendingAddLabel: string | undefined): string {
+function sessionsAnnouncement(
+  all: readonly SessionWorker[],
+  operations: Readonly<Record<string, SessionPreviewOperation>>,
+  pendingAdd: PendingAdd | undefined,
+  pendingAddLabel: string | undefined,
+): string {
   return [
     pendingAdd && `Starting ${pendingAdd.count > 1 ? `${String(pendingAdd.count)} workers` : "a worker"} for ${pendingAddLabel ?? ""}.`,
     ...all.filter(worker => operations[worker.id]?.state === "pending" && operations[worker.id]?.request.action === "remove").map(worker => `Removing ${worker.label}, ${worker.workflow}.`),
@@ -74,7 +79,8 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
   if (data.workers.length === 0 && !pendingAdd) return <NoWorkers />;
   return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
     {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
-    {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]} disabled={data.stale === true} onControl={onControl} />)}
+    {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]}
+      disabled={data.stale === true} onControl={onControl} />)}
   </div>;
 }
 

@@ -100,7 +100,10 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
 export function usePickedModel(modelPreference: AssistantModelPreferenceView['preference'] | undefined) {
   const [picked, setPicked] = useState<AssistantModelPreference>();
   const [pickedFor, setPickedFor] = useState(modelPreference);
-  if (pickedFor !== modelPreference) { setPickedFor(modelPreference); setPicked(undefined); }
+  if (pickedFor !== modelPreference) {
+    setPickedFor(modelPreference);
+    setPicked(undefined);
+  }
   return [picked, setPicked] as const;
 }
 
@@ -111,13 +114,20 @@ export function useAttachments(composer: Composer) {
   const [attaching, setAttaching] = useState(false);
   const sources = useRef(new Map<string, File>());
   async function attach(load: () => Promise<AssistantFile | null | void>, source?: File, replaces?: string) {
-    setAttaching(true); setError(null);
+    setAttaching(true);
+    setError(null);
     try {
       const file = await load();
-      if (file) { if (source) sources.current.set(file.id, source); composer.setFiles(files => [...files.filter(existing => existing.id !== file.id && existing.id !== replaces), file]); }
+      if (file) {
+        if (source) sources.current.set(file.id, source);
+        composer.setFiles(files => [...files.filter(existing => existing.id !== file.id && existing.id !== replaces), file]);
+      }
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
-    finally { setAttaching(false); composer.textarea.current?.focus(); }
+    finally {
+      setAttaching(false);
+      composer.textarea.current?.focus();
+    }
   }
   return [error, attaching, sources, attach] as const;
 }

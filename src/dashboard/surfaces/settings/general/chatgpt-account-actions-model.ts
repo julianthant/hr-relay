@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAccountPort, ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
@@ -13,27 +13,47 @@ export type AccountActions = Readonly<{
   confirm: () => void;
 }>;
 
+function useMounted() {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
+}
+
+type FocusRef<T> = RefObject<T | null>;
+
+function useRestoredFocus(accountState: string, pending: PendingAction | undefined, region: FocusRef<HTMLDivElement>, actionFocus: FocusRef<HTMLElement>) {
+  useEffect(() => {
+    if (pending !== undefined) return;
+    const lost = actionFocus.current?.isConnected === false && document.activeElement === document.body;
+    if (lost) region.current?.querySelector<HTMLElement>("a,button:not([data-destructive])")?.focus();
+    actionFocus.current = null;
+  }, [accountState, pending, region, actionFocus]);
+}
+
 export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGptAccountSnapshot["state"]) {
   const [pending, setPending] = useState<PendingAction>();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string>();
   const [seenState, setSeenState] = useState(accountState);
-  const mounted = useRef(false);
+  const mounted = useMounted();
   const locked = useRef(false);
   const actionEpoch = useRef(0);
   const actionFocus = useRef<HTMLElement | null>(null);
   const region = useRef<HTMLDivElement>(null);
+  useRestoredFocus(accountState, pending, region, actionFocus);
   if (seenState !== accountState) {
     setSeenState(accountState);
-    if (accountState === "signing-in" || accountState === "sign-in-expired") { locked.current = false; setPending(undefined); }
+    if (accountState === "signing-in" || accountState === "sign-in-expired") {
+      locked.current = false;
+      setPending(undefined);
+    }
   }
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (pending !== undefined) return;
-    if (actionFocus.current?.isConnected === false && document.activeElement === document.body) region.current?.querySelector<HTMLElement>("a,button:not([data-destructive])")?.focus();
-    actionFocus.current = null;
-  }, [accountState, pending]);
   const run = async (action: PendingAction, work: () => Promise<void>, failed: (current: boolean) => void) => {
     if (locked.current) return;
     locked.current = true;
@@ -45,7 +65,10 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
     try { await work(); }
     catch { if (mounted.current) failed(request === actionEpoch.current); }
     finally {
-      if (request === actionEpoch.current) { locked.current = false; if (mounted.current) setPending(undefined); }
+      if (request === actionEpoch.current) {
+        locked.current = false;
+        if (mounted.current) setPending(undefined);
+      }
     }
   };
   const actions: AccountActions = { pending, error, disconnectError, confirm: () => setConfirming(true),

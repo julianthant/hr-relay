@@ -14,7 +14,10 @@ import { useAssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
-export type HubShellProps = { authority?: unknown; subjectRef?: string; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void; settingsOpen: boolean; onLogout: () => void; logoutOpen: boolean; onLogoutOpenChange: (open: boolean) => void; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding };
+export type HubShellProps = {
+  authority?: unknown; subjectRef?: string; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
+  settingsOpen: boolean; onLogout: () => void; logoutOpen: boolean; onLogoutOpenChange: (open: boolean) => void; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
+};
 
 export function HubShell(props: HubShellProps) {
   const client = useDashboardClient();
@@ -33,7 +36,19 @@ const assistantPanel = preloadable(() => import("./assistant-panel.js").then(mod
 const AssistantPanel = assistantPanel.Component;
 
 function logoutDialog(open: boolean, onOpenChange: (open: boolean) => void, onLogout: () => void) {
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent size="sm" title="Log out?" description="End your current Relay session?" onCloseAutoFocus={event => { event.preventDefault(); document.querySelector<HTMLButtonElement>(".hub-logout")?.focus(); }}><DialogFooter><Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" onClick={() => { onOpenChange(false); onLogout(); }}>Log out</Button></DialogFooter></DialogContent></Dialog>;
+  const restoreFocus = (event: Event) => {
+    event.preventDefault();
+    document.querySelector<HTMLButtonElement>(".hub-logout")?.focus();
+  };
+  const logout = () => {
+    onOpenChange(false);
+    onLogout();
+  };
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent size="sm" title="Log out?" description="End your current Relay session?" onCloseAutoFocus={restoreFocus}>
+      <DialogFooter><Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" onClick={logout}>Log out</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }
 
 function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; history: ShellHistory; everOpened: boolean }) {
@@ -48,8 +63,16 @@ function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; hi
   const current = model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
   const leave = () => setList(false);
-  const closePanel = () => { leave(); assistantOpen.set(false); resetPosition(); focusAssistantLauncher(); };
-  const newChat = () => { void model.create(); leave(); };
+  const closePanel = () => {
+    leave();
+    assistantOpen.set(false);
+    resetPosition();
+    focusAssistantLauncher();
+  };
+  const newChat = () => {
+    void model.create();
+    leave();
+  };
   const hidden = settingsOpen || !opened;
   const onSaved = (id: string, renamed: boolean) => {
     if (renamed) assistant.session(id).rename(editor[2]);
@@ -58,11 +81,19 @@ function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; hi
   };
   return <>
       <section ref={panel} id="hub-shell-assistant" className="hub-slot" aria-label={list ? "Relay assistant" : "Assistant panel"} data-source={model.source} hidden={hidden} inert={hidden} aria-hidden={hidden} onKeyDown={event => {
-        if (event.key === "Escape" && !event.defaultPrevented && !editor[0]) { event.preventDefault(); if (list) back(); else closePanel(); }
+        if (event.key === "Escape" && !event.defaultPrevented && !editor[0]) {
+          event.preventDefault();
+          if (list) back(); else closePanel();
+        }
       }}>
-        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave} onOpenTarget={onOpenTarget} /> : null}
+        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave}
+          onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
-          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Couldn't open the assistant."><Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}><AssistantPanel key={current.id} loading={history.pending} historyNotice={history.notice || model.error} modelPreference={history.preference} served={served} onAutomaticTitle={title => currentSession.autoTitle(title)} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)} title={current.title} onOpenSettings={onOpenSettings} onOpenTarget={onOpenTarget}
+          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Couldn't open the assistant.">
+            <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
+            <AssistantPanel key={current.id} loading={history.pending} historyNotice={history.notice || model.error} modelPreference={history.preference} served={served}
+            onAutomaticTitle={title => currentSession.autoTitle(title)} conversationPort={currentSession.conversationPort} draft={currentSession.draft}
+            {...assistant.ports(current.id)} title={current.title} onOpenSettings={onOpenSettings} onOpenTarget={onOpenTarget}
             onClose={closePanel} onChats={() => { setList(true); }} onNewChat={newChat} onRename={historyPending ? undefined : () => edit("rename", current.id)} ></AssistantPanel></Suspense></PanelBoundary>}
         </div>
       </section>

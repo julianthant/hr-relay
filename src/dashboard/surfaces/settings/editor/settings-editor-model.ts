@@ -63,6 +63,14 @@ function useStreamedRows(binding: Binding) {
   return [streamed, rowAt, () => stream.current[0]?.settings()?.document] as const;
 }
 
+function withStreamFailure(unavailable: boolean, editor: EditableSettingsState): EditableSettingsState {
+  return unavailable && editor.state === "loading" ? { state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) } : editor;
+}
+
+function acceptNewer(row: EditableSettingsWire | undefined, shown: EditableSettingsWire | undefined, adopt: (row: EditableSettingsWire) => void): void {
+  if (row !== undefined && (shown === undefined || row.revision > shown.revision)) adopt(row);
+}
+
 function useEditorReads(input: EditorInput, binding: Binding) {
   const client = useSettingsClient();
   const [request, generation, visitRead] = useRequestLifecycle(client, binding, input);
@@ -71,7 +79,7 @@ function useEditorReads(input: EditorInput, binding: Binding) {
   const acceptedRequest = useRef<object | undefined>(undefined);
   const [streamed, rowAt, heldRow] = useStreamedRows(binding);
   const streamUnavailable = streamed?.unavailable === true;
-  const editor = useMemo<EditableSettingsState>(() => streamUnavailable && shownEditor.state === "loading" ? { state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) } : shownEditor, [streamUnavailable, shownEditor]);
+  const editor = useMemo(() => withStreamFailure(streamUnavailable, shownEditor), [streamUnavailable, shownEditor]);
   const isLive = useCallback(() => generation.current === request, [generation, request]);
   const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
     acceptedRequest.current = generation.current;
@@ -103,15 +111,12 @@ function useEditorReads(input: EditorInput, binding: Binding) {
     const shown = resource.snapshot().value;
     if (shown === undefined ? editor.state === "failed" : document.revision > shown.revision) accept(keepProtected(document));
   }, [streamed, streamUnavailable, isLive, resource, editor.state, accept, keepProtected]);
-  const acceptHeldRow = (): void => {
-    const row = heldRow();
-    const shown = resource.snapshot().value;
-    if (row !== undefined && (shown === undefined || row.revision > shown.revision)) accept(keepProtected(row), false);
-  };
+  const acceptHeldRow = (): void => acceptNewer(heldRow(), resource.snapshot().value, row => accept(keepProtected(row), false));
   const accepted = acceptedRequest.current === request;
   const current = editor.state === "loaded" && editor.document === held;
   const ports: EditorPorts = [isLive, accept, refresh, keepProtected, rowAt, acceptHeldRow];
-  return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current, reportedProblem, reportedProblem ?? (streamUnavailable ? failureText("SETTINGS_REFRESH_UNAVAILABLE") : undefined), observed === "loading", ports] as const;
+  const refreshProblem = reportedProblem ?? (streamUnavailable ? failureText("SETTINGS_REFRESH_UNAVAILABLE") : undefined);
+  return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current, reportedProblem, refreshProblem, observed === "loading", ports] as const;
 }
 
 function ordinaryCommand(binding: DashboardCommandBinding, document: EditableSettingsWire, leaves: readonly EditableSettingsLeafWire[], draft: SettingsDraft): OrdinarySettingsAttempt {
@@ -130,16 +135,25 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
     if (!held) void refresh().catch(() => undefined);
   };
   const perform = async (command: OrdinarySettingsAttempt, owner: DashboardCommandBinding): Promise<void> => {
-    busy.current = true; setSavingPaths(Object.keys(draft));
+    busy.current = true;
+    setSavingPaths(Object.keys(draft));
     try {
       await runOrdinarySave(owner, command, ports, [() => settle(draft), (replayed, document) => {
         settle(draft);
-        input.onSaved?.(settingsSaveNotice(leaves.filter(leaf => leaf.path in command.payload.patch).map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf)), replayed, document?.runtimeStatus.state === "restart-required"));
+        const saved = leaves.filter(leaf => leaf.path in command.payload.patch);
+        const titles = saved.map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf));
+        input.onSaved?.(settingsSaveNotice(titles, replayed, document?.runtimeStatus.state === "restart-required"));
       }, failed]);
-    } finally { busy.current = false; setSavingPaths([]); }
+    } finally {
+      busy.current = false;
+      setSavingPaths([]);
+    }
   };
   const save = (document: EditableSettingsWire): void => {
-    if (binding === undefined) { failed(); return; }
+    if (binding === undefined) {
+      failed();
+      return;
+    }
     try { void perform(ordinaryCommand(binding, document, leaves, draft), binding); } catch { failed(); }
   };
   return [savingPaths, busy, save] as const;
@@ -154,7 +168,8 @@ export function useEditableSettings(input: EditorInput) {
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
   const [savingPaths, busy, save] = useOrdinarySave(binding, input, ports, drafts);
-  const protectedEditor = useProtectedSettings({ ...input, readReady: readReady && reportedProblem === undefined, editable: verified && reportedProblem === undefined, document, refresh, readCurrent: signal => refresh(false, signal),
+  const protectedEditor = useProtectedSettings({ ...input, readReady: readReady && reportedProblem === undefined, editable: verified && reportedProblem === undefined,
+    document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } });
   const ready = readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
   const submit = (): void => { if (ready && !busy.current && document !== undefined) save(document); };

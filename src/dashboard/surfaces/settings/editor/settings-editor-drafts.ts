@@ -15,7 +15,10 @@ function withUpdate(previous: SettingsDraft, leaf: EditableSettingsLeafWire, lea
 
 function withReset(previous: SettingsDraft, leaf: EditableSettingsLeafWire, leaves: Leaves): SettingsDraft {
   const next = { ...previous };
-  const keep = previous[leaf.path]?.kind !== "clear" && leaves.some(other => { const operation = next[other.path]; return other.path !== leaf.path && operation?.kind === "set" && !operation.companion; });
+  const keep = previous[leaf.path]?.kind !== "clear" && leaves.some(other => {
+    const operation = next[other.path];
+    return other.path !== leaf.path && operation?.kind === "set" && !operation.companion;
+  });
   if (keep) next[leaf.path] = { kind: "set", raw: settingInput(leaf), companion: true };
   else for (const other of leaves) delete next[other.path];
   return next;

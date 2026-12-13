@@ -53,7 +53,14 @@ export function useHubAssistant(onTitle: (id: string, title: string) => void, hi
   const client = useDashboardClient();
   const { adapter } = useSpreadsheetWiringAdapter(false, null);
   const sessions = useMemo(() => ({ adapter, history, values: new Map<string, ReturnType<typeof createHubAssistantSession>>() }), [adapter, history]);
-  const session = (id: string, initialTitle?: string) => { let value = sessions.values.get(id); if (!value) { value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft: history?.draft(id) }); sessions.values.set(id, value); } return value; };
+  const session = (id: string, initialTitle?: string) => {
+    let value = sessions.values.get(id);
+    if (!value) {
+      value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft: history?.draft(id) });
+      sessions.values.set(id, value);
+    }
+    return value;
+  };
   return { client, session, forgetSession: (id: string) => { sessions.values.delete(id); },
     ports(id: string): AssistantPorts {
       const current = session(id);
