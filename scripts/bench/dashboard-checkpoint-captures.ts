@@ -10,7 +10,7 @@ const CaptureSchema = z.strictObject({
   name: z.string().min(1),
   role: z.string().min(1),
   rssBytes: z.int().nonnegative().nullable(),
-  kind: z.enum(["file", "worker profile", "heap read", "worker statistics", "read lanes", "trace chunk"]),
+  kind: z.enum(["file", "worker profile", "heap read", "worker statistics", "read lanes"]),
   state: z.enum(["pending", "measured", "rejected", "worker exited before sampling", "lane never started"]),
   data: z.unknown().optional(),
 }).refine(entry => entry.state !== "worker exited before sampling" || entry.kind === "worker statistics")
