@@ -178,7 +178,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
 }
 
 describe("failed production release", () => {
-  it("recognizes the bundled launcher's backend command before stopping the dashboard", async () => {
+  it("recognizes the backend spawned by the checkout serve command", async () => {
     const home = temporaryHome();
     const build = new ChildProcess();
     vi.mocked(fork).mockReturnValueOnce(build);
@@ -189,10 +189,11 @@ describe("failed production release", () => {
       });
       return true;
     });
+    const intercepted = new Error("intercept backend spawn");
     let command = "";
     vi.mocked(spawn).mockImplementationOnce((program, args) => {
       command = [program, ...(args ?? [])].join(" ");
-      throw new Error("intercept backend spawn");
+      throw intercepted;
     });
     const code = await startRelayFromCheckout(["serve"], {
       directory: join(home, "launcher"), lockPort: 0, write: vi.fn(), writeError: vi.fn(),
@@ -205,6 +206,7 @@ describe("failed production release", () => {
       }),
     });
     expect(code).toBe(1);
+    expect(vi.mocked(spawn).mock.results.at(-1)?.value).toBe(intercepted);
     expect(command).toContain("b".repeat(64));
     const checkout = join(home, "Projects", "hr-relay-production");
     const listener = { home, command: command.replace(resolve(import.meta.dirname, "../../.."), checkout) };
