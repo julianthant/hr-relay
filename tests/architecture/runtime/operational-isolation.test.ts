@@ -35,7 +35,9 @@ function seedValidRuntime(root: string): void {
   write(root, "src/models/config/define-runtime-isolation.ts",
     "export function defineRuntimeIsolation<T>(value: T): T { return value; }\n");
   write(root, "src/models/config/secrets.ts", 'export function readRuntimeProfile() { return "production"; }');
+  write(root, "src/backend/app/config/launch-workspace.ts", "export const runtimeBranch = undefined;");
   write(root, config.module, [
+    'import { runtimeBranch } from "./launch-workspace.js";',
     'import { readRuntimeProfile } from "../../../models/config/secrets.js";',
     "export const runtimeProfile = readRuntimeProfile();",
     `import { ${config.factory} } from "../../../models/config/define-runtime-isolation.js";`,
@@ -49,7 +51,7 @@ function seedValidRuntime(root: string): void {
     `  processLockRoot: ${JSON.stringify(side.processLockRoot)},`,
     `  browserProfileRoot: ${JSON.stringify(side.browserProfileRoot)},`,
     `  browserSessionNamespace: ${JSON.stringify(side.browserSessionNamespace)},`,
-    "}, runtimeProfile);",
+    "}, runtimeProfile, runtimeBranch);",
     "",
   ].join("\n"));
   write(root, "src/backend/app/composition/runtime-composition.ts",
@@ -109,6 +111,16 @@ describe("operational isolation", () => {
   });
 
 
+
+  it.each(["", ", undefined", ", rawBinding"])("refuses a missing or unvalidated third argument %s", replacement => {
+    withFixture(root => {
+      const config = isolation.rebuild.runtimeConfig;
+      assert.ok(config);
+      write(root, config.module, readFileSync(join(root, config.module), "utf8")
+        .replace(", runtimeBranch);", replacement + ");"));
+      assert.match(fixtureViolations(root).join("\n"), /exact isolated values/u);
+    });
+  });
 
   it("requires an exported direct-const factory call carrying the exact isolated values", () => {
     withFixture((root) => {
