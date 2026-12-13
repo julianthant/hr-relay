@@ -28,12 +28,11 @@ const ATTEMPT_ID = uuidOf(12);
 const PARK_MESSAGE =
   "recovery probe is indeterminate for key 10101010|termination|2026-08-01: the results grid never rendered";
 
-/** The proof, rebound to THIS run so the record is one production could produce. */
 function proofFor(base: unknown): Record<string, unknown> {
   return { ...(base as Record<string, unknown>), runId: RUN_ID };
 }
 
-function parkedIntentOf(input?: Readonly<{
+function parkedIntentOf(input: Readonly<{
   generation?: number;
   readBack?: boolean;
   proof?: unknown;
@@ -42,21 +41,22 @@ function parkedIntentOf(input?: Readonly<{
   system?: string;
   idempotencyKey?: string;
   occurrence?: unknown;
-}>) {
-  const proof = proofFor(input?.proof ?? SUBJECT_PROOF);
-  const status = input?.status ?? "parked";
+}> = {}) {
+  const proof = proofFor(input.proof ?? SUBJECT_PROOF);
+  const status = input.status ?? "parked";
+  const system = input.system ?? "ucpath";
   const intent = WriteIntentRecordSchema.parse({
     writeIntentId: INTENT_ID,
     workflowId: "person-lookup",
     itemId: ITEM_ID,
-    taskId: input?.taskId ?? "ucpath/terminate-person",
-    system: input?.system ?? "ucpath",
-    idempotencyKey: input?.idempotencyKey ?? IDEMPOTENCY_KEY,
-    idempotencyKeyDigest: input?.idempotencyKey === undefined ? IDEMPOTENCY_KEY_DIGEST
-      : deriveIdempotencyKeyDigest(input.system ?? "ucpath", input.idempotencyKey),
-    ...(input?.occurrence === undefined ? {} : { occurrence: input.occurrence }),
+    taskId: input.taskId ?? "ucpath/terminate-person",
+    system,
+    idempotencyKey: input.idempotencyKey ?? IDEMPOTENCY_KEY,
+    idempotencyKeyDigest: input.idempotencyKey === undefined ? IDEMPOTENCY_KEY_DIGEST
+      : deriveIdempotencyKeyDigest(system, input.idempotencyKey),
+    ...(input.occurrence === undefined ? {} : { occurrence: input.occurrence }),
     currentAttemptId: ATTEMPT_ID,
-    generation: input?.generation ?? 1,
+    generation: input.generation ?? 1,
     runId: RUN_ID,
     runAttempt: 1,
     bindingProof: proof,
@@ -67,7 +67,7 @@ function parkedIntentOf(input?: Readonly<{
     updatedAt: NOW,
     ...(status === "parked"
       ? { status, parkedCode: "unknown", message: PARK_MESSAGE,
-        authorityReason: deriveWriteAuthorityReason(input?.readBack ? "post-click-verifier-unknown" : "post-fence-commit-exception", "exception", PARK_MESSAGE) }
+        authorityReason: deriveWriteAuthorityReason(input.readBack ? "post-click-verifier-unknown" : "post-fence-commit-exception", "exception", PARK_MESSAGE) }
       : { status }),
   });
   if (intent.status !== "parked" && intent.status !== "attempting") throw new Error("fixture intent is not fenced");
@@ -82,7 +82,6 @@ const PARKED_LIFECYCLE = {
   code: "unknown",
   message: PARK_MESSAGE,
 } as const;
-
 
 function depsOf(w: DashboardWorld, writeContracts: RunDetailWriteContractView[] | null = []): RunDetailQueryDeps {
   return { runReader: w.runReader, timeline: w.timeline,
@@ -108,7 +107,6 @@ const DESCRIBED_TERMINATION_PROOF: RunDetailWriteContractView = {
   },
 };
 
-/** Seed a run in the given lifecycle, with the intent authority holds for it. */
 function seed(
   w: DashboardWorld,
   input?: Readonly<{ lifecycle?: unknown; intent?: WriteIntentRecord | null; version?: number }>,
@@ -165,8 +163,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
 
     const detail = buildRunDetail(depsOf(w), RUN_ID);
     assert.ok(detail.availableSections.includes("parked-write"));
-    // The coarse queue status is unchanged — `blocked` is still what the row
-    // says; the section is what makes the park addressable.
     assert.equal(detail.header.status, "blocked");
 
     const payload = parkedSection(w);
@@ -181,7 +177,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(payload.fencedAt, NOW);
     assert.equal(payload.parkedAt, NOW);
     assert.equal(payload.parkedCode, "unknown");
-    // An UNKNOWN park without a typed-ID contract asks Saved (Relay re-reads) or Not saved (confirmed absence), never Retry.
     assert.equal(payload.decision?.type, "write-unknown");
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
       ["saved", { via: "action", actionKey: "recheck-write" }, true, undefined],
@@ -200,7 +195,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     if (subject.state !== "subject-match") throw new Error("unreachable");
     assert.equal(subject.proofId, SUBJECT_PROOF.proofId);
     assert.equal(subject.observedAt, NOW);
-    // Copied, not re-shaped: the digest that makes it checkable survives.
     assert.deepEqual(subject.evidence, {
       kind: "person",
       identifierKind: "eid",
@@ -213,7 +207,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     const other = parkedSection(unscoped).subject;
     assert.equal(other.state, "unscoped");
     if (other.state !== "unscoped") throw new Error("unreachable");
-    // A no-subject commit names its reviewed reason and invents no subject.
     assert.equal(other.reviewedReasonId, "document-without-person-scope");
     assert.ok(!("evidence" in other));
   });
@@ -223,15 +216,11 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     seed(w);
     const serialized = JSON.stringify(parkedSection(w));
 
-    // Serve only a permanent-key digest; the natural key contains person identity.
     assert.ok(!serialized.includes(IDEMPOTENCY_KEY));
     assert.ok(!serialized.includes("10101010"));
-    // The bounded display suffix is the ONLY person-derived text, and the
-    // durable schema's own regex is what bounds it.
     assert.ok(serialized.includes('"displaySuffix":"1234"'));
     assert.ok(!serialized.includes("ucpathPassword"));
   });
-
 
   describe("the served proof contract", () => {
     it("serves the composition root's derived hash and field list verbatim", async () => {
@@ -319,12 +308,10 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     for (const action of actions) {
       assert.equal(action.kind, "command");
       if (action.kind !== "command") throw new Error("unreachable");
-      // The run version, because that is what both resolutions CAS against.
       assert.equal(action.expectedVersion, 4);
       assert.deepEqual(action.writeTarget, { writeIntentId: INTENT_ID, intentGeneration: 1,
         writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: publicWriteTarget({ writeIntentId: INTENT_ID, intentGeneration: 1, writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: IDEMPOTENCY_KEY_DIGEST }).occurrenceKeyDigest,
         bindingProofDigest: parkedIntentOf().bindingProofDigest });
-      // Neither may be one click: a found write resumes the run, and absence authorizes a resubmit.
       assert.ok(action.confirm !== undefined);
       assert.equal(action.confirm.tone, action.command === "recheck-write" ? "neutral" : "destructive");
     }
@@ -337,7 +324,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.ok(action !== undefined && action.kind === "command");
     if (action.kind !== "command" || action.writeTarget === undefined) throw new Error("unreachable");
     const { occurrenceKeyDigest, ...writeTarget } = action.writeTarget;
-
 
     const command = CommandRequestSchema.parse({
       commandId: uuidOf(31),
@@ -396,8 +382,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
   });
 
   it("refuses loudly when the run park and the intent disagree", async () => {
-    // The intent moved on — exactly the state a stale operator tab would try
-    // to resolve. It is a contradiction in authority, never an empty panel.
     const advanced = await world();
     seed(advanced, { intent: parkedIntentOf({ generation: 2 }) });
     assert.throws(() => parkedSection(advanced), /is at generation 2/);
@@ -418,7 +402,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     seed(w, { intent: foreign });
     assert.throws(() => parkedSection(w), /but that intent belongs to run/);
   });
-
 
   it("pins the mock fixture's safe message and resolution descriptors to this query", async () => {
     const w = await world();
@@ -441,7 +424,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
           .replaceAll(intent.currentAttemptId, "<attempt>")
           .replaceAll(publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest }).occurrenceKeyDigest, "<occurrence>")
           .replaceAll(intent.bindingProofDigest, "<binding>")
-          // Compare adapter shapes at their own row versions; pinning one version would confuse fixtures with schema.
           .replaceAll(/"expectedVersion":\d+/gu, '"expectedVersion":0'),
       ) as unknown);
     };
@@ -462,7 +444,6 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     const w = await world();
     seed(w);
     assert.equal(parkedSection(w).generation, 1);
-
 
     w.authority.putWriteIntent(parkedIntentOf({ generation: 2 }));
     assert.throws(() => parkedSection(w), /is at generation 2/);

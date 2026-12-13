@@ -1,59 +1,28 @@
-import { separationsDescriptor, separationsIdentityCheckModule } from "../../../support/helpers/registered-workflows.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
-
 import assert from "node:assert/strict";
-import {
-availableSections,
-buildRunDetail,
-buildRunSection,
-resolveIdentityGateAnswer,
-type RunDetailQueryDeps,
-} from "../../../../src/backend/runs/queries/run-detail.js";
-import { jobRowFromCells } from "../../../support/helpers/ucpath-job-rows.js";
-import { TimelineEventRecordSchema, timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import {
-checkpointLookupKey,
-RunCheckpointRecordSchema,
-type RunCheckpointRecord,
-} from "../../../../src/models/workflow/checkpoint.js";
+import { availableSections, buildRunDetail, buildRunSection, resolveIdentityGateAnswer } from "../../../../src/backend/runs/queries/run-detail.js";
+import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { IDENTITY_REVIEW_TEXT } from "../../../../src/backend/runs/decisions/decision-catalog.js";
-import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
 import { IdentityGateAnswerRequestSchema, type CommandRequest, type IdentityGateAnswerRequest } from "../../../../src/rules/commands/commands.js";
 import { deriveStableUuid } from "../../../../src/rules/identity/identifiers.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import {
-  ApprovedIdentitySubjectSchema, IdentityApprovalResultSchema, type IdentityEvidencePacket,
-  buildIdentityEvidencePacket, deriveIdentityEvidenceDigest, noSeparationWritePlan,
-  verifyIdentityApproval,
-} from "../../../../src/rules/separations/index.js";
+import { ApprovedIdentitySubjectSchema, IdentityApprovalResultSchema, type IdentityEvidencePacket, deriveIdentityEvidenceDigest, verifyIdentityApproval } from "../../../../src/rules/separations/index.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../../../src/models/workflows/separations/verify-identity-approval.js";
 import { IdentityGateDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
-import { SeparationsCanonicalInput } from "../../../../src/workflows/separations/workflow.js";
-import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import {
-FIXTURE_IDENTITY_GATE,
-FIXTURE_IDENTITY_GATE_NAME_MISMATCH,
-} from "../../../support/fixtures/dashboard/fixture-day.js";
+import { FIXTURE_IDENTITY_GATE, FIXTURE_IDENTITY_GATE_NAME_MISMATCH } from "../../../support/fixtures/dashboard/fixture-day.js";
 import { FIXTURE_GATE_CHECKED_EID } from "../../../support/fixtures/dashboard/fixture-gate.js";
-import {
-makeWorld,
-queuedEventOf,
-runRecordOf,
-uuidOf,
-type DashboardWorld,
-} from "../../../support/helpers/backend/dashboard-harness.js";
+import { makeWorld, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { checkpointEvents, RUN_ID, NOW, EID, IDENTITY_DESCRIPTOR, RESULT_SCHEMA_HASH, PARKED_GATE_LIFECYCLE, GATE_NODES, packetOf, checkpointOf, putCheckpoint, depsOf, seed, gateSection } from "./identity-gate-world.js";
 
+const HASH = "a".repeat(64);
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
 const worlds: DashboardWorld[] = [];
-const checkpointEvents = new WeakMap<DashboardWorld, Map<string, unknown>>();
 async function world(): Promise<DashboardWorld> {
   const created = await makeWorld({ profileFixture: profileFixtures.create });
   worlds.push(created);
@@ -63,211 +32,6 @@ async function world(): Promise<DashboardWorld> {
 afterEach(async () => {
   for (const w of worlds.splice(0)) await w.dispose();
 });
-
-const RUN_ID = uuidOf(1);
-const NOW = "2026-08-12T18:00:00.000Z";
-const EID = "10833507";
-const HASH = "a".repeat(64);
-const IDENTITY_DESCRIPTOR = separationsIdentityCheckModule.descriptor;
-const RESULT_SCHEMA_HASH = deriveSchemaHash(IdentityApprovalResultSchema, "output");
-
-const PARKED_GATE_LIFECYCLE = {
-  state: "parked-gate",
-  gateId: "identity-approval",
-  parkedAt: NOW,
-  resumeAt: "approval",
-} as const;
-
-const GATE_NODES = [{
-  nodeId: "identity-approval",
-  label: "Identity Approval",
-  dependsOn: ["comparison"],
-  resultSchemaHash: RESULT_SCHEMA_HASH,
-}];
-
-function packetOf(overrides: Readonly<{
-  differentName?: boolean;
-  searchEid?: string;
-  searchedEmployeeId?: string;
-  eid?: string;
-  documentName?: string;
-  ucpathName?: string;
-  source?: "name-resolved" | "document-eid" | "operator-entered";
-}> = {}): IdentityEvidencePacket {
-  const source = overrides.source ?? "name-resolved";
-  const eid = overrides.eid ?? EID;
-  const ucpathName = overrides.ucpathName ?? "Exampleperson, Identity Middle";
-  const rows = [jobRowFromCells([
-    "0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
-    "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student",
-  ], 0)];
-  return buildIdentityEvidencePacket({
-    documentNumber: "4510",
-    documentName: overrides.documentName ?? (overrides.differentName === true ? "Exampleperson, Maria" : "Exampleperson, Identity Middle"),
-    documentEidText: source === "document-eid" ? eid : "the separation document carried no EID",
-    emplIdSource: source,
-    documentEidConflicts: false,
-    ...(overrides.searchedEmployeeId === undefined ? {} : { searchedEmployeeId: EidSchema.parse(overrides.searchedEmployeeId) }),
-    jobSummary: {
-      pageStateId: "ucpath.workforce-job-summary.detail-ready",
-      emplId: eid as never,
-      displayedName: ucpathName,
-      jobRows: rows,
-      rowCount: rows.length,
-      renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
-      observedAt: NOW as never,
-    },
-    nameSelection: {
-      status: "resolved",
-      selected: {
-        emplId: (overrides.searchEid ?? eid) as never,
-        name: overrides.differentName === true && overrides.searchedEmployeeId === undefined ? "Exampleperson, Maria" : ucpathName,
-        department: "Housing Dining Hospitality",
-        jobTitle: "STDT 3",
-        employeeStatus: "active",
-        hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
-hdh: true,
-      },
-      candidateEids: [(overrides.searchEid ?? eid) as never],
-    },
-    plan: noSeparationWritePlan("this fixture composes no separation write plan"),
-  });
-}
-
-function checkpointOf(packet: IdentityEvidencePacket, nodeId = "comparison", descriptor: AnyWorkflowDescriptor = IDENTITY_DESCRIPTOR): RunCheckpointRecord {
-  const task = descriptorRuntimeNodes(descriptor)
-    .find((node) => node.kind === "task" && String(node.id) === nodeId);
-  if (task === undefined || task.kind !== "task") throw new Error(`identity checkpoint task ${nodeId} is absent`);
-  const value = MatchIdentityOutputSchema.parse({
-    packet,
-    approvalRequired: packet.emplIdSource === "name-resolved" || packet.emplIdSource === "operator-entered",
-    evidenceDigest: deriveIdentityEvidenceDigest(packet),
-  });
-  return RunCheckpointRecordSchema.parse({
-    workflowId: descriptor.id,
-    itemId: runRecordOf({ seed: 1 }).envelope.itemId,
-    nodeId,
-    attempt: 1,
-    claimGeneration: 1,
-    runId: RUN_ID,
-    output: { schemaHash: deriveSchemaHash(task.uses.output, "output"), value },
-    descriptorVersion: descriptor.version,
-    contractFingerprint: descriptor.contractFingerprint,
-    implFingerprint: taskImplFingerprint(task.uses),
-    provenance: [],
-    writtenAt: NOW,
-  });
-}
-
-function putCheckpoint(w: DashboardWorld, input: unknown): { record: RunCheckpointRecord; eventId: string } {
-  const record = RunCheckpointRecordSchema.parse(input);
-  const run = w.authority.getRun(RUN_ID);
-  if (run === undefined) throw new Error("identity checkpoint fixture run was not seeded");
-  w.authority.putCheckpoint(record);
-  const eventId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(
-    record.workflowId,
-    record.itemId,
-    record.nodeId,
-    record.attempt,
-    record.claimGeneration,
-  ));
-  const events = checkpointEvents.get(w);
-  if (events === undefined) throw new Error("identity checkpoint timeline fixture was not initialized");
-  events.set(eventId, {
-    payload: {
-      kind: "checkpoint-recorded",
-      runId: record.runId,
-      workflow: record.workflowId,
-      attempt: record.attempt,
-      claimGeneration: record.claimGeneration,
-      checkpoint: timelineCheckpointReference(record),
-    },
-  });
-  return { record, eventId };
-}
-
-/** `null` means "this build registers no descriptor for the run's workflow". */
-function depsOf(
-  w: DashboardWorld,
-  gateNodes: readonly unknown[] | null = GATE_NODES,
-  includeCanonical = true,
-  descriptor: AnyWorkflowDescriptor = IDENTITY_DESCRIPTOR,
-  attemptingWriteIntents: readonly unknown[] = [],
-): RunDetailQueryDeps {
-  const timelineEvents = {
-    ...w.timeline,
-    get: (eventId: string) => checkpointEvents.get(w)?.get(eventId),
-  };
-  const canonical = {
-    reader: w.runReader,
-    descriptors: {
-      resolve: (workflowId: string) => String(descriptor.id) === workflowId ? descriptor : undefined,
-    },
-    database: {
-      withAuthorityReadSnapshot: <Result>(read: () => Result) => read(),
-      authority: {
-        configSnapshots: w.database.authority.configSnapshots,
-        runs: { listChildren: () => [], get: () => w.authority.getRun(RUN_ID) },
-        deletedRuns: { get: () => undefined },
-        writeIntents: { listAttemptingByItem: () => attemptingWriteIntents, listByRun: () => [], listByBusinessKey: () => [] },
-        gateResults: { listByRun: () => [] },
-        runCheckpoints: {
-          listByItem: () => [],
-          latest: (workflowId: string, itemId: string, nodeId: string) =>
-            w.authority.latestCheckpoint(workflowId, itemId, nodeId),
-          listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => {
-            const stored = w.authority.latestCheckpoint(workflowId, itemId, nodeId);
-            return stored?.attempt === attempt ? [stored] : [];
-          },
-        },
-        timelineEvents,
-      },
-    },
-  };
-  return { runReader: w.runReader,
-    stateRoot: w.stateRoot, timeline:w.timeline,
-    projection: w.projection,
-    authority: w.authority,
-    ...(includeCanonical ? { canonical: canonical as never } : {}),
-    descriptors: {
-      resolve: () => (gateNodes === null
-        ? undefined
-        : { details: [], gateNodes: gateNodes as never }),
-    },
-  };
-}
-
-const SEPARATIONS_INPUT = { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST", searchTimeoutMs: 15000 };
-
-function seed(w: DashboardWorld, input?: Readonly<{ lifecycle?: unknown; version?: number; descriptor?: AnyWorkflowDescriptor }>): void {
-  const descriptor = input?.descriptor ?? IDENTITY_DESCRIPTOR;
-  queuedEventOf(w, {
-    seed: 1,
-    workflow: String(descriptor.id),
-    claimGeneration: 1,
-    version: input?.version ?? 4,
-    lifecycle: input?.lifecycle ?? PARKED_GATE_LIFECYCLE,
-  });
-  const seeded = w.authority.getRun(RUN_ID);
-  if (seeded === undefined) throw new Error("identity gate fixture run was not seeded");
-  w.authority.put(RunRecordSchema.parse({
-    ...seeded,
-    envelope: {
-      ...seeded.envelope,
-      descriptorVersion: descriptor.version,
-      contractFingerprint: descriptor.contractFingerprint,
-    },
-    ...(descriptor === separationsDescriptor ? { input: { ...seeded.input, parsed: { ...seeded.input.parsed, value: SEPARATIONS_INPUT,
-      protectedBindings: [{ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName", valueId: uuidOf(90) }],
-      schemaHash: deriveSchemaHash(SeparationsCanonicalInput, "output") } } } : {}),
-  }));
-}
-
-function gateSection(w: DashboardWorld, deps = depsOf(w)) {
-  const response = buildRunSection(deps, RUN_ID, "identity-gate");
-  if (response.section !== "identity-gate") throw new Error("wrong section");
-  return response.payload;
-}
 
 function available(payload: ReturnType<typeof gateSection>) {
   if (payload.state !== "available") throw new Error("gate unavailable");
@@ -303,6 +67,19 @@ function accepted(resolution: ReturnType<typeof resolveIdentityGateAnswer>): Com
 function resolvedValue(command: CommandRequest) {
   assert.ok(command.family === "gate" && command.type === "resolve-gate");
   return IdentityApprovalResultSchema.parse(command.payload.result.value);
+}
+
+function assertCandidateTable(payload: ReturnType<typeof available>) {
+  const decision = payload.value.decision;
+  assert.equal(decision?.type, "pick-person");
+  const confirm = decision?.options.find(({ id }) => id === "confirm");
+  const table = confirm?.input?.kind === "candidate" ? confirm.input.table : undefined;
+  assert.deepEqual(table?.rows.map(({ id }) => id), payload.value.options.map(({ ref }) => ref));
+  assert.deepEqual(table?.rows.map(row => row.cells.find(({ columnId }) => columnId === "eid")?.value), payload.value.options.map(({ maskedEid }) => maskedEid));
+  const approve = payload.value.actions.find(action => action.kind === "command" && action.resolution === "approved");
+  assert.deepEqual(confirm?.confirm, approve?.kind === "command" ? approve.confirm : undefined);
+  assert.equal(table?.typed, undefined);
+  assert.equal(payload.value.correction, undefined);
 }
 
 describe("the identity-gate run-detail section (ref write-safety §14.4)", () => {
@@ -407,7 +184,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.equal(command.type, "resolve-gate");
     assert.equal(command.family === "gate" ? command.payload.result.schemaHash : undefined, RESULT_SCHEMA_HASH);
     assert.deepEqual(command.target, { runId: RUN_ID, gateId: "identity-approval", expectedVersion: 4 });
-    // The value the kernel will parse through the descriptor's gate schema.
     assert.deepEqual(resolvedValue(command), { decision: "approved", eid: EID, chosenFrom: "checked", evidenceDigest: deriveIdentityEvidenceDigest(packet) });
   });
 
@@ -418,7 +194,7 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     const { value } = available(gateSection(w));
     const request = answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) });
     const descriptor = { ...IDENTITY_DESCRIPTOR, version: IDENTITY_DESCRIPTOR.version + 1 };
-    const deps = depsOf(w, GATE_NODES, true, descriptor);
+    const deps = depsOf(w, GATE_NODES, { descriptor });
     const before = w.authority.getRun(RUN_ID);
 
     assert.deepEqual(gateSection(w, deps), { state: "missing",
@@ -440,7 +216,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.deepEqual(resolvedValue(accepted(resolveIdentityGateAnswer(depsOf(w),
       answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) }), undefined))),
     { decision: "approved", eid: EID, chosenFrom: "checked", evidenceDigest: deriveIdentityEvidenceDigest(packet) });
-    // One candidate is a confirm even when the names differ; the confirm turns destructive instead.
     assert.equal(value.approvalShape, "one-click");
     assert.deepEqual(
       value.actions.map((action) => action.kind === "command" ? action.resolution : undefined),
@@ -448,7 +223,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     );
     const approve = value.actions[0];
     assert.equal(approve?.kind === "command" ? approve.confirm?.tone : undefined, "destructive");
-    // D1: one candidate is approve or reject, both the served gate actions, with the declared arm text; the reason is the declared one.
     const rejected = resolvedValue(accepted(resolveIdentityGateAnswer(depsOf(w), answerOf(value, { decision: "rejected", gateRef: value.gateRef }), undefined)));
     assert.deepEqual(rejected, { decision: "rejected", reason: "Rejected in Logs", evidenceDigest: deriveIdentityEvidenceDigest(packet) });
     assert.deepEqual(value.decision?.options.map(({ id, label, send, recommended }) => [id, label, send, recommended]), [
@@ -458,12 +232,10 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.deepEqual(value.decision?.options.map(({ confirm }) => confirm), [approve?.kind === "command" ? approve.confirm : undefined, undefined]);
   });
 
-
   it("pins the mock fixture's gate descriptors and option labels to this query's", async () => {
     for (const fixture of [FIXTURE_IDENTITY_GATE, FIXTURE_IDENTITY_GATE_NAME_MISMATCH]) {
       const w = await world();
       seed(w, { version: fixture.expectedVersion });
-      // The fixture serves no packet; rebuild the one its builder composes from the served name rows and checked Employee ID.
       const names = fixture.comparisons.find(({ label }) => label === IDENTITY_REVIEW_TEXT.label.name);
       assert.ok(names);
       putCheckpoint(w, checkpointOf(packetOf({ eid: FIXTURE_GATE_CHECKED_EID, documentName: names.request, ucpathName: names.ucpath })));
@@ -479,16 +251,7 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
       assert.equal(payload.value.approvalShape, fixture.approvalShape);
       const decision = payload.value.decision;
       if (fixture.approvalShape === "choose-a-candidate") {
-        // D2: the pick table rows are the served options, keyed by their opaque refs; without a declared gate correction there is no fill row.
-        assert.equal(decision?.type, "pick-person");
-        const confirm = decision?.options.find(({ id }) => id === "confirm");
-        const table = confirm?.input?.kind === "candidate" ? confirm.input.table : undefined;
-        assert.deepEqual(table?.rows.map(({ id }) => id), payload.value.options.map(({ ref }) => ref));
-        assert.deepEqual(table?.rows.map(row => row.cells.find(({ columnId }) => columnId === "eid")?.value), payload.value.options.map(({ maskedEid }) => maskedEid));
-        const approve = payload.value.actions.find(action => action.kind === "command" && action.resolution === "approved");
-        assert.deepEqual(confirm?.confirm, approve?.kind === "command" ? approve.confirm : undefined);
-        assert.equal(table?.typed, undefined);
-        assert.equal(payload.value.correction, undefined);
+        assertCandidateTable(payload);
         const cancelKey = w.projection.queueSurface(RUN_ID)?.actions.find(action => action.kind === "command" && action.command === "cancel")?.key;
         assert.deepEqual(decision?.options.find(({ id }) => id === "cancel-run")?.send, cancelKey === undefined ? undefined : { via: "row-action", actionKey: cancelKey });
       } else {
@@ -502,23 +265,19 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
   });
 
   it("answers `missing` with the one closed sentence rather than a half panel", async () => {
-    // (a) no registered descriptor at all.
     const noDescriptor = await world();
     seed(noDescriptor);
     const a = gateSection(noDescriptor, depsOf(noDescriptor, null));
     assert.equal(a.state, "missing");
     assert.equal(a.state === "missing" ? a.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
 
-    // The packet endpoint cannot fall back to its coarse item-latest reader if
-    // the canonical checkpoint and timeline authority are unavailable.
     const noCanonical = await world();
     seed(noCanonical);
     putCheckpoint(noCanonical, checkpointOf(packetOf()));
-    const noAuthority = gateSection(noCanonical, depsOf(noCanonical, GATE_NODES, false));
+    const noAuthority = gateSection(noCanonical, depsOf(noCanonical, GATE_NODES, { includeCanonical: false }));
     assert.equal(noAuthority.state, "missing");
     assert.equal(noAuthority.state === "missing" ? noAuthority.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
 
-    // (b) the build declares no such gate.
     const wrongGate = await world();
     seed(wrongGate);
     const b = gateSection(wrongGate, depsOf(wrongGate, [{
@@ -527,15 +286,12 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.equal(b.state, "missing");
     assert.equal(b.state === "missing" ? b.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
 
-    // (c) the gate exists and its evidence node stored nothing.
     const noPacket = await world();
     seed(noPacket);
     const c = gateSection(noPacket);
     assert.equal(c.state, "missing");
     assert.equal(c.state === "missing" ? c.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
 
-    // A separately stored checkpoint without its timeline link is not enough
-    // to authorize a packet, and the fixture keeps that event independent.
     const noEvent = await world();
     seed(noEvent);
     const stored = putCheckpoint(noEvent, checkpointOf(packetOf()));
@@ -543,7 +299,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     const missingLink = gateSection(noEvent);
     assert.equal(missingLink.state, "missing");
     assert.equal(missingLink.state === "missing" ? missingLink.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
-
 
     const changedBinding = await world();
     seed(changedBinding);
@@ -701,7 +456,7 @@ describe("the typed Employee ID lookup served with the Separations pick-person g
     const w = await world();
     seed(w, { descriptor: separationsDescriptor });
     putCheckpoint(w, checkpointOf(packet, "comparison", separationsDescriptor));
-    const deps = depsOf(w, SEPARATIONS_GATE_NODES, true, separationsDescriptor, attempting);
+    const deps = depsOf(w, SEPARATIONS_GATE_NODES, { descriptor: separationsDescriptor, attemptingWriteIntents: attempting });
     return { w, value: available(gateSection(w, deps)).value };
   }
   const confirmTable = (value: ServedGate) => {
@@ -756,7 +511,7 @@ describe("the typed Employee ID lookup served with the Separations pick-person g
     const gate = descriptorRuntimeNodes(separationsDescriptor).find(node => String(node.id) === "identity-approval");
     assert.ok(gate?.kind === "gate" && "when" in gate);
     assert.deepEqual(gate.when, { kind: "is-true", of: { from: "node", nodeId: "comparison", path: "approvalRequired" } });
-    const deps = depsOf(w, SEPARATIONS_GATE_NODES, true, separationsDescriptor);
+    const deps = depsOf(w, SEPARATIONS_GATE_NODES, { descriptor: separationsDescriptor });
     const approval = accepted(resolveIdentityGateAnswer(deps,
       answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) }), undefined));
     assert.deepEqual(resolvedValue(approval), { decision: "approved", eid: EID, chosenFrom: "checked", evidenceDigest: deriveIdentityEvidenceDigest(packet) });
