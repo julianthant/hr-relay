@@ -57,7 +57,8 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
     },
     browserMode: () => "headless", fullAccessAllowed: () => fullAccess, current: options.current ?? (() => owner), clock: manualClock(new Date(at)), actorId: "local-operator" };
   const authorization = createAssistantSessionAuthorization(ports);
-  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask", assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
+  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask",
+    assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
     authorization.start(accepted, { workflowId, entries }, mode, new AbortController().signal, assertCurrent);
   return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) { fullAccess = next; } };
 }

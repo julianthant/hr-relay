@@ -201,7 +201,8 @@ export function scenarioAssistant(state: State, activityDb: Storage["activityDb"
       authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
   const roster = scenario.pdfRoster === undefined ? undefined : scenarioRoster(at, scenario.pdfRoster === "saved");
   const composed: ReturnType<typeof composeAssistant> = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
-    withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
+    withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) :
+      activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
     ...(scenario.chain && activityDb !== undefined ? { chainStore: activityDb.authority.assistantChains } : {}),
     ...(roster === undefined ? {} : { workbooks: () => roster }),
     onRunChange(runId) {

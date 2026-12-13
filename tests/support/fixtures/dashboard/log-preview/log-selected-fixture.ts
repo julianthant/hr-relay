@@ -40,7 +40,8 @@ function capture(system: string, label: string, time: string, { kind, rows, heig
   return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: 850, height, system, label, time, kind, alt: `${system} ${label}` };
 }
 const at = (seconds: number) => `09:${String(40 + Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-function fields(id: string, seconds: number, title: string, { rows, kind = "read", screenshot, result }: { rows: readonly CaptureRow[]; kind?: LogField["kind"]; screenshot?: LogScreenshot; result?: string }): LogEntry {
+function fields(id: string, seconds: number, title: string, { rows, kind = "read", screenshot, result }: { rows: readonly CaptureRow[];
+  kind?: LogField["kind"]; screenshot?: LogScreenshot; result?: string }): LogEntry {
   return { id, kind: "fields", title, fields: rows.map(([label, value], index) => ({ id: `${id}-${index}`, time: at(seconds), kind, label, value })), ...(screenshot ? { screenshots: [screenshot] } : {}), ...(result ? { result } : {}) };
 }
 const click = (id: string, seconds: number, label: string): LogEntry => ({ id, time: at(seconds), kind: "click", label });
@@ -68,6 +69,44 @@ const LOOKUP_STAGES = [
   ] },
 ] as const;
 
+function failedLookup(eid: string, identity: readonly CaptureRow[]): LogDecision {
+  return { title: "Search CRM employee record", state: "failed",
+    message: "The CRM Search button could not be clicked.", attemptedAction: "Click Search after entering the employee ID",
+    lastCompleted: "Employee ID entered in CRM", field: { label: "Employee ID", value: eid, outcome: "Entered" },
+    footer: "No changes were made", screenshots: [capture("UCPath", "Matching employee", at(14), { kind: "browser",
+    rows: identity, height: 340 }), capture("CRM", "Failed Search action", at(14), { kind: "browser", rows: [["Employee ID",
+    eid], ["Search button", "Not responding"]] })], served: { type: "failed-retryable", title: "Search CRM employee record",
+    options: [{ id: "retry-crm", label: "Retry search", hint: "Nothing was written, so the step can run again.",
+    recommended: true, send: { via: "action", actionKey: "retry-crm" } }] } };
+}
+
+function reviewLookup(subject: string, eid: string, identity: readonly CaptureRow[]): LogDecision {
+  return { title: "Is this the right person?", state: "review", answerNoun: "Match",
+    message: "The request had no Employee ID, so Relay found this person by name. Check it is the right person.",
+    field: { label: "Approving employee", value: `${subject} · ${directIdentifierDisplay(eid)}`, outcome: "Found by name" },
+    comparison: [{ label: "Name", expected: subject, observed: subject }, { label: "Employee ID", expected: "Not supplied",
+    observed: eid }, { label: "Job", expected: "1 active job", observed: "1 active job" }, { label: "Name search",
+    expected: subject, observed: subject }], screenshots: [capture("UCPath", "Possible employee", at(18), { kind: "person",
+    rows: identity, height: 340 })], footer: "Employee lookup is waiting for your decision", served: { type: "identity-mismatch",
+    title: "Is this the right person?", choiceLabel: "Next step", options: [{ id: "approve-lookup-match", label: "Approve match",
+    hint: "The person found is the one the request means.", recommended: true, send: { via: "action",
+    actionKey: "approve-lookup-match" } }, { id: "reject-lookup-match", label: "Reject match",
+    hint: "This is not the right person. The run stops.", send: { via: "action", actionKey: "reject-lookup-match" } }] } };
+}
+
+function partialLookup(completed: readonly LogStep[]): readonly LogStep[] {
+  return [...completed.slice(0, 8), { id: "lookup-dates", time: at(25), title: "Read CRM appointment dates",
+    system: "CRM", entries: [fields("lookup-warning-dates", 25, "Appointment", { rows: [["Start date", "08/01/2026"],
+    ["Expected end date", "Not supplied"]], kind: "read", screenshot: capture("CRM", "Appointment dates", at(25),
+    { kind: "fields", rows: [["Start date", "08/01/2026"], ["Expected end date", "Not supplied"]] }) })] },
+    decisionStep("lookup-dates-confirm", 29, { title: "Compare appointment dates", state: "held",
+    message: "The expected end date is missing in CRM. Employee identity and active status are confirmed.",
+    attemptedAction: "Compare the expected end date with UCPath", lastCompleted: "Read CRM appointment start date",
+    field: { label: "Expected end date", value: "06/30/2027 in UCPath · not supplied in CRM", outcome: "Could not compare" },
+    screenshots: [capture("CRM", "Appointment dates", at(29), { kind: "browser", rows: [["Start date", "08/01/2026"],
+    ["Expected end date", "Not supplied"]] })], footer: "Lookup completed with an appointment-date warning" })];
+}
+
 function lookupMock({ row, workflowLabel }: LogSelection): SelectedLogMock {
   const subject = queueRowTitle(row);
   const eid = `DEMO-${row.runId.slice(-4)}`;
@@ -90,18 +129,18 @@ function lookupMock({ row, workflowLabel }: LogSelection): SelectedLogMock {
       steps = [...completed.slice(0, 2), { id: "lookup-matches", time: at(5), title: "Read matching employees", system: "UCPath", entries: [note("lookup-search-pending", 5, `Waiting for UCPath search results for ${subject}.`, "info")] }];
       affectedId = "lookup-matches"; affectedState = "active"; status = "Running"; label = "Searching for employee"; break;
     case "failed": {
-      const decision: LogDecision = { title: "Search CRM employee record", state: "failed", message: "The CRM Search button could not be clicked.", attemptedAction: "Click Search after entering the employee ID", lastCompleted: "Employee ID entered in CRM", field: { label: "Employee ID", value: eid, outcome: "Entered" }, footer: "No changes were made", screenshots: [capture("UCPath", "Matching employee", at(14), { kind: "browser", rows: identity, height: 340 }), capture("CRM", "Failed Search action", at(14), { kind: "browser", rows: [["Employee ID", eid], ["Search button", "Not responding"]] })], served: { type: "failed-retryable", title: "Search CRM employee record", options: [{ id: "retry-crm", label: "Retry search", hint: "Nothing was written, so the step can run again.", recommended: true, send: { via: "action", actionKey: "retry-crm" } }] } };
+      const decision: LogDecision = failedLookup(eid, identity);
       const crm = completed[3];
       steps = [...completed.slice(0, 3), { ...crm, id: "lookup-crm-fields", entries: crm.entries.filter(entry => entry.kind === "fields") }, decisionStep("lookup-crm", 14, decision)];
       affectedId = "lookup-crm"; affectedState = "failed"; status = "Failed"; label = "CRM search failed"; break;
     }
     case "awaiting-approval": {
-      const decision: LogDecision = { title: "Is this the right person?", state: "review", answerNoun: "Match", message: "The request had no Employee ID, so Relay found this person by name. Check it is the right person.", field: { label: "Approving employee", value: `${subject} · ${directIdentifierDisplay(eid)}`, outcome: "Found by name" }, comparison: [{ label: "Name", expected: subject, observed: subject }, { label: "Employee ID", expected: "Not supplied", observed: eid }, { label: "Job", expected: "1 active job", observed: "1 active job" }, { label: "Name search", expected: subject, observed: subject }], screenshots: [capture("UCPath", "Possible employee", at(18), { kind: "person", rows: identity, height: 340 })], footer: "Employee lookup is waiting for your decision", served: { type: "identity-mismatch", title: "Is this the right person?", choiceLabel: "Next step", options: [{ id: "approve-lookup-match", label: "Approve match", hint: "The person found is the one the request means.", recommended: true, send: { via: "action", actionKey: "approve-lookup-match" } }, { id: "reject-lookup-match", label: "Reject match", hint: "This is not the right person. The run stops.", send: { via: "action", actionKey: "reject-lookup-match" } }] } };
+      const decision: LogDecision = reviewLookup(subject, eid, identity);
       steps = [...completed.slice(0, 5), decisionStep("lookup-confirm", 18, decision)];
       affectedId = "lookup-confirm"; affectedState = "waiting"; status = "Review"; label = "Employee match review"; break;
     }
     case "partial":
-      steps = [...completed.slice(0, 8), { id: "lookup-dates", time: at(25), title: "Read CRM appointment dates", system: "CRM", entries: [fields("lookup-warning-dates", 25, "Appointment", { rows: [["Start date", "08/01/2026"], ["Expected end date", "Not supplied"]], kind: "read", screenshot: capture("CRM", "Appointment dates", at(25), { kind: "fields", rows: [["Start date", "08/01/2026"], ["Expected end date", "Not supplied"]] }) })] }, decisionStep("lookup-dates-confirm", 29, { title: "Compare appointment dates", state: "held", message: "The expected end date is missing in CRM. Employee identity and active status are confirmed.", attemptedAction: "Compare the expected end date with UCPath", lastCompleted: "Read CRM appointment start date", field: { label: "Expected end date", value: "06/30/2027 in UCPath · not supplied in CRM", outcome: "Could not compare" }, screenshots: [capture("CRM", "Appointment dates", at(29), { kind: "browser", rows: [["Start date", "08/01/2026"], ["Expected end date", "Not supplied"]] })], footer: "Lookup completed with an appointment-date warning" })];
+      steps = partialLookup(completed);
       affectedId = "lookup-dates-confirm"; affectedState = "waiting"; status = "Done with warnings"; label = "Appointment date warning"; break;
     case "done": break;
     case "blocked": throw new Error("log-lookup-write-parked-invalid");
@@ -208,7 +247,10 @@ function lookupSteps(subject: string, eid: string, identity: readonly CaptureRow
     { id: "lookup-crm", time: at(11), title: "Search CRM employee record", system: "CRM", entries: [fields("lookup-crm-search", 11, "Employee search", { rows: [["Employee ID", eid]], kind: "fill", screenshot: capture("CRM", "Employee search", at(11), { kind: "fields", rows: [["Employee ID", eid]] }) }), click("lookup-crm-button", 13, "Search")] },
     { id: "lookup-compare", time: at(15), title: "Compare employee identity", system: "CRM", entries: [fields("lookup-crm-identity", 15, "CRM employee record", { rows: identity, kind: "read", screenshot: capture("CRM", "Employee record", at(15), { kind: "person", rows: identity, height: 340 }), result: "Employee ID and department match UCPath" })] },
     { id: "lookup-confirm", time: at(18), title: "Confirm employee match", entries: [note("identity-confirmed", 18, `Employee match confirmed for ${subject} · ${directIdentifierDisplay(eid)}.`, "positive")] },
-    { id: "lookup-job", time: at(20), title: "Read employment record", system: "UCPath", entries: [fields("lookup-job-fields", 20, "Workforce Job Summary", { rows: [...identity, ["Employment record", "0"], ["Job title", "Student Assistant"]], kind: "read", screenshot: capture("UCPath", "Workforce Job Summary", at(20), { kind: "browser", rows: [...identity, ["Employment record", "0"], ["Job title", "Student Assistant"]], height: 390 }) })] },
+    { id: "lookup-job", time: at(20), title: "Read employment record", system: "UCPath", entries: [fields("lookup-job-fields",
+      20, "Workforce Job Summary", { rows: [...identity, ["Employment record", "0"], ["Job title", "Student Assistant"]],
+      kind: "read", screenshot: capture("UCPath", "Workforce Job Summary", at(20), { kind: "browser", rows: [...identity,
+      ["Employment record", "0"], ["Job title", "Student Assistant"]], height: 390 }) })] },
     { id: "lookup-status", time: at(23), title: "Confirm active employment", system: "UCPath", entries: [fields("lookup-status-fields", 23, "Employment status", { rows: [["Record", "0"], ["Status", "Active"], ["Effective date", "08/01/2026"]], kind: "read", result: "Active employment confirmed" })] },
     { id: "lookup-dates", time: at(25), title: "Read CRM appointment dates", system: "CRM", entries: [fields("lookup-date-fields", 25, "Appointment", { rows: [["Start date", "08/01/2026"], ["Expected end date", "06/30/2027"]], kind: "read", screenshot: capture("CRM", "Appointment dates", at(25), { kind: "fields", rows: [["Start date", "08/01/2026"], ["Expected end date", "06/30/2027"]] }) })] },
     { id: "lookup-dates-confirm", time: at(29), title: "Compare appointment dates", entries: [note("dates-confirmed", 29, "Appointment dates agree with the UCPath employment record.", "positive")] },
@@ -217,5 +259,10 @@ function lookupSteps(subject: string, eid: string, identity: readonly CaptureRow
 
 function replaceDecision(entry: Extract<LogEntry, { kind: "decision" }>, replace: (value: string) => string, screenshot: (shot: LogScreenshot) => LogScreenshot): LogEntry {
   const decision = entry.decision;
-  return { ...entry, decision: { ...decision, message: decision.message && replace(decision.message), footer: decision.footer && replace(decision.footer), screenshots: decision.screenshots?.map(shot => screenshot(shot)), comparison: decision.comparison?.map(item => ({ ...item, expected: replace(item.expected), observed: replace(item.observed) })), ...(decision.served === undefined ? {} : { served: { ...decision.served, ...(decision.served.context === undefined ? {} : { context: replace(decision.served.context) }), options: decision.served.options.map(option => ({ ...option, label: option.label.replace("with Alex", "with employee"), hint: option.hint && replace(option.hint) })) } }) } };
+  return { ...entry, decision: { ...decision, message: decision.message && replace(decision.message), footer: decision.footer &&
+    replace(decision.footer), screenshots: decision.screenshots?.map(shot => screenshot(shot)),
+    comparison: decision.comparison?.map(item => ({ ...item, expected: replace(item.expected), observed: replace(item.observed) })),
+    ...(decision.served === undefined ? {} : { served: { ...decision.served, ...(decision.served.context === undefined ?
+    {} : { context: replace(decision.served.context) }), options: decision.served.options.map(option => ({ ...option,
+    label: option.label.replace("with Alex", "with employee"), hint: option.hint && replace(option.hint) })) } }) } };
 }

@@ -32,7 +32,8 @@ async function setup(options: Readonly<{ retention?: number; maxPending?: number
         }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
-  }); hubs.push(hub);
+  });
+  hubs.push(hub);
   return { world, inbox, hub, projected, broadcast: (publication: NotificationPublication) => listener?.(publication) };
 }
 it("delivers committed publications at their own cursor with their target; a baseline or a resume at the head replays none", async () => {

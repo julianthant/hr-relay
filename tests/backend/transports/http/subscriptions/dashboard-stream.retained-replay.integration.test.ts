@@ -30,7 +30,8 @@ async function setup() {
         }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => ({ kind: "storage" }) },
-  }); hubs.push(hub);
+  });
+  hubs.push(hub);
   queuedEventOf(world, { seed: 1 });
   claimEventOf(world, 1);
   const first = await hub.connect({ day: DAY });

@@ -217,7 +217,10 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const writeSequencer = reviewSequencer(opened);
   const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
-  const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => { harness.deps.emitter.emit(event); options.onSpan?.(event); } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,
+  const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => {
+    harness.deps.emitter.emit(event);
+    options.onSpan?.(event);
+  } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,
     checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
     options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);

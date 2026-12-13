@@ -19,11 +19,9 @@ import { RuntimeAdmission } from "../../../src/backend/storage/admission/admissi
 import { AuthorityDatabase as ProductionAuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityDatabaseOptionsSchema } from "../../../src/backend/storage/sqlite/authority-connection.js";
 import { createCredentialStore as productionCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
-
 export { registerBoundProfile, unregisterBoundProfile, createBoundProfileCredentialStore, boundProfileCredentials, findProfileFixtureAdmission, profileFixtureStorageAdmission, boundProfileAdmission } from "./synthetic-database-admission.js";
 import { createSyntheticProfileSession, withFixtureUcpath, finishProfileOnboarding, BOUND_FIXTURE_SIGN_IN, signInBoundProfileFixture } from "./fixture-onboarding.js";
 export { syntheticOnboardingDuo, createSyntheticProfileSession, readyProfileOnboarding, finishProfileOnboarding, withFixtureUcpath, BOUND_FIXTURE_SIGN_IN, signInBoundProfileFixture } from "./fixture-onboarding.js";
-
 const admissions = new Map<string, RuntimeAdmission>();
 export function initializeAdmissionFixture(root: string, lifetime: RuntimeLifetimeLock): void {
   const canonical = resolve(root);
@@ -90,7 +88,6 @@ export function createCredentialStore(input: Omit<Parameters<typeof productionCr
   }
   return productionCredentialStore({ ...input, admission: admissionForStateRoot(input.stateRoot) });
 }
-
 export function readAuthenticatedCredentialFixture(machineRoot: string, profileId: string, kind: "protected" | "duo" = "protected"): unknown {
   const admission = findProfileFixtureAdmission(join(machineRoot, "profiles", profileId));
   if (admission === undefined) throw new Error("fixture-bound-profile-credential-owner-required");
@@ -190,15 +187,20 @@ async function profileController(context: ProfileContext) {
     const next = machine.profiles.admitProfile(operation.profileId);
     ownedAdmissions.push(next);
     const successor = transferBoundFixtureWorkers(database, next, machine, clock);
-    profile.admission.release(); profile.admission = next;
+    profile.admission.release();
+    profile.admission = next;
     return successor;
   };
   let controllerClosure: Promise<void> | undefined;
   const closeController = (): Promise<void> => controllerClosure ??= (async () => {
-    await session.close(); unregisterBoundProfile(profile.admission); profile.admission.release(); machine.release();
+    await session.close();
+    unregisterBoundProfile(profile.admission);
+    profile.admission.release();
+    machine.release();
     if (ownsLifetime) await lifetime.close();
   })();
-  return { workspace, lifetime, draft, get machine() { return machine; }, get admission() { return profile.admission; }, stateRoot, path: join(stateRoot, "state.db"), finish, renewAfterRestore, renewAfterSessionChange, closeController,
+  return { workspace, lifetime, draft, get machine() { return machine; }, get admission() { return profile.admission; },
+    stateRoot, path: join(stateRoot, "state.db"), finish, renewAfterRestore, renewAfterSessionChange, closeController,
     async close() { await closeController(); rmSync(workspace, { recursive: true, force: true }); } };
 }
 
@@ -239,7 +241,8 @@ export function createProfileFixtureSet() {
   };
 }
 
-export async function openBoundDatabaseFixture<Profile extends BoundProfileStorageFixture = Awaited<ReturnType<typeof createBoundProfileFixture>>>(migrationOwner: string, clock: Clock = systemClock, { busyTimeoutMs = 250, writeHooks, terminalHooks, lifecycleHooks, profileFixture }: {
+export async function openBoundDatabaseFixture<Profile extends BoundProfileStorageFixture = Awaited<ReturnType<typeof createBoundProfileFixture>>>(
+  migrationOwner: string, clock: Clock = systemClock, { busyTimeoutMs = 250, writeHooks, terminalHooks, lifecycleHooks, profileFixture }: {
   busyTimeoutMs?: number;
   writeHooks?: Parameters<typeof AuthorityDatabase.open>[2], terminalHooks?: Parameters<typeof AuthorityDatabase.open>[3],
   lifecycleHooks?: Parameters<typeof AuthorityDatabase.open>[4], profileFixture?: () => Promise<Profile> } = {}) {

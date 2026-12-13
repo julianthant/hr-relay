@@ -112,8 +112,11 @@ async function runOperation(runtime: OperationRuntime) {
     const number = ++sequence;
     return queuedRunFixture({ descriptor: compiled.descriptor, appVersion: "0.1.0", runId: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
       itemId: itemId ?? `00000000-0000-4000-8001-${String(number).padStart(12, "0")}`, traceId: `fp-170000-${String(number).padStart(4, "0")}`,
-      rawInput: JsonValueSchema.parse(value), canonicalInput: { schemaHash: deriveSchemaHash(Plan1CanonicalInput, "output"), value: Plan1Input.parse(value), protectedBindings: [] }, ingressSchemaHash: deriveSchemaHash(Plan1Input, "input"),
-      configFingerprint: fingerprint, configSnapshotId, resolvedInstance: separation ? { kuali: "prod", ucpath: "prod" } : mode === "browser" ? { ucpath: "prod" } : {}, shape: parent === undefined ? "single" : "operation-member", priority: "bulk", dryRun: supportsDryRun(compiled.descriptor),
+      rawInput: JsonValueSchema.parse(value), canonicalInput: { schemaHash: deriveSchemaHash(Plan1CanonicalInput,
+        "output"), value: Plan1Input.parse(value), protectedBindings: [] }, ingressSchemaHash: deriveSchemaHash(Plan1Input, "input"),
+      configFingerprint: fingerprint, configSnapshotId, resolvedInstance: separation ? { kuali: "prod",
+        ucpath: "prod" } : mode === "browser" ? { ucpath: "prod" } : {}, shape: parent === undefined ? "single" : "operation-member",
+        priority: "bulk", dryRun: supportsDryRun(compiled.descriptor),
       attempt: 1, runNumber: number, now: clock.now().toISOString(), ...(parent === undefined ? {} : { parent }) });
   };
   const signal = new AbortController().signal;
@@ -152,10 +155,13 @@ async function serveOperation(held: Owner, runtime: OperationRuntime) {
   const projection = createOperatorProjection({ database, reader, stateRoot, clock, appVersion: "0.1.0", descriptorSetHash: hash,
     ledger: createTransactionHistory(database.authority), descriptors: { resolve } });
   projection.rebuildFromTimeline();
-  const runDetail = createOperatorRunDetail({ database, runReader: reader, stateRoot, projection, ...(separation ? { trust: createReceiptService({ database, runReader: reader, descriptors: modules.map((module) => module.descriptor) }) } : {}), canonical: { database, reader, descriptors: { resolve } } });
+  const runDetail = createOperatorRunDetail({ database, runReader: reader, stateRoot, projection, ...(separation ?
+    { trust: createReceiptService({ database, runReader: reader, descriptors: modules.map((module) => module.descriptor) }) } : {}),
+    canonical: { database, reader, descriptors: { resolve } } });
   const detailDeps = { ...runDetail, descriptors: { resolve: (id: string) => {
     const module = modules.find((candidate) => candidate.descriptor.id === id);
-    return module === undefined ? undefined : { ...module.descriptor, dataOrigins: dataOriginViewsOf(module), gateNodes: gateNodeViewsOf(module.descriptor), writeContracts: writeContractViewsOf(module.descriptor) };
+    return module === undefined ? undefined : { ...module.descriptor, dataOrigins: dataOriginViewsOf(module),
+      gateNodes: gateNodeViewsOf(module.descriptor), writeContracts: writeContractViewsOf(module.descriptor) };
   } } };
   const explorer = composeExplorer({ clock, descriptorSetHash: hash }, modules);
   const app: DashboardApp = new Hono();
@@ -168,7 +174,10 @@ async function serveOperation(held: Owner, runtime: OperationRuntime) {
   const bootstrap = FrontendBootstrapWireSchema.parse({ ...FIXTURE_BOOTSTRAP, descriptorHash: hash, projectionGeneration: projection.generation(),
     serverClock: { now: clock.now().toISOString(), zone: "America/Los_Angeles" }, workflows: modules.map(({ descriptor, role }) => ({
       id: descriptor.id, code: descriptor.code, label: descriptor.label, icon: descriptor.icon, categoryId: descriptor.category, descriptorFingerprint: descriptor.contractFingerprint,
-      availability: { state: "available" }, role, start: { readiness: { scope: "workbook-sources", state: "ready" }, enqueue: descriptor.enqueue, version: descriptor.version, steps: projectStartSteps(descriptor).map((step) => ({ key: step.key, label: step.label, includedByDefault: step.includedByDefault, control: startStepWireControl(step.control) })), inputRun: descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...descriptor.requiredWorkbookFields] } })) });
+      availability: { state: "available" }, role, start: { readiness: { scope: "workbook-sources", state: "ready" },
+        enqueue: descriptor.enqueue, version: descriptor.version, steps: projectStartSteps(descriptor).map((step) => ({ key: step.key,
+        label: step.label, includedByDefault: step.includedByDefault, control: startStepWireControl(step.control) })),
+        inputRun: descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...descriptor.requiredWorkbookFields] } })) });
   const shell = await startFixtureServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, profile: { bootstrap, descriptorHash: hash, day: projection.buildDashboardDayWire(day) } });
   held.shell = shell;
   app.get("/events/v1", (c) => c.body(new ReadableStream<Uint8Array>({ start(controller) {
@@ -177,7 +186,10 @@ async function serveOperation(held: Owner, runtime: OperationRuntime) {
       controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(DashboardStreamEnvelopeSchema.parse(value))}\n\n`));
     }
   } }), 200, { "content-type": "text/event-stream", "cache-control": "no-cache" }));
-  app.get("*", async (c) => { const response = await fetch(new URL(`${c.req.path}${new URL(c.req.url).search}`, shell.baseUrl)); return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers }); });
+  app.get("*", async (c) => {
+    const response = await fetch(new URL(`${c.req.path}${new URL(c.req.url).search}`, shell.baseUrl));
+    return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+  });
   const http = await startDashboardHttpServer({ app, port: 0 });
   held.http = http;
   return { day, projection, shell, http };

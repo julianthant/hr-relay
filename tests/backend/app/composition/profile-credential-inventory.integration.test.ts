@@ -166,11 +166,19 @@ for (const change of ["bytes", "size", "schema", "source", "manifest-binding", "
       const clean = f.inspect(); f.revalidate(clean);
       const primaryPaths = [f.databasePath, f.protectedPath, f.keyPath, f.controlPath, f.registryPath], primary = primaryPaths.map(path => readFileSync(path));
       const substituteArchive = () => {
-        if (change === "bytes") { const bytes = readFileSync(archive.path), index = bytes.length - 1, prior = bytes[index]; assert.ok(prior !== undefined); bytes[index] = prior ^ 1; writeFileSync(archive.path, bytes); }
+        if (change === "bytes") {
+          const bytes = readFileSync(archive.path), index = bytes.length - 1, prior = bytes[index];
+          assert.ok(prior !== undefined);
+          bytes[index] = prior ^ 1;
+          writeFileSync(archive.path, bytes);
+        }
         if (change === "size") writeFileSync(archive.manifestPath, JSON.stringify({ ...archive.manifest, byteSize: archive.manifest.byteSize + 1 }));
         if (change === "schema") writeFileSync(archive.manifestPath, JSON.stringify({ ...archive.manifest, schemaVersion: 8, verification: { ...archive.manifest.verification, schemaVersion: 8 } }));
         if (change === "source") writeFileSync(archive.manifestPath, JSON.stringify({ ...archive.manifest, sourceDatabaseIdentity: "e".repeat(64) }));
-        if (change === "manifest-binding") { const profileId = randomUUID(); writeFileSync(archive.manifestPath, JSON.stringify({ ...archive.manifest, profileId, verification: { ...archive.manifest.verification, profileId } })); }
+        if (change === "manifest-binding") {
+          const profileId = randomUUID();
+          writeFileSync(archive.manifestPath, JSON.stringify({ ...archive.manifest, profileId, verification: { ...archive.manifest.verification, profileId } }));
+        }
         if (change === "symlink" || change === "hardlink") {
           const original = join(f.workspace, "original-archive.sqlite"); renameSync(archive.path, original);
           if (change === "symlink") symlinkSync(original, archive.path); else linkSync(original, archive.path);

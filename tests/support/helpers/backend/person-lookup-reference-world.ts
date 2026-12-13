@@ -68,7 +68,8 @@ export function createPersonLookupReferenceWorld() {
       configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
     const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
     const runWorkbooks = createRunWorkbookService({ database, clock });
-    const canonical = canonicalChildExecution({ ...harness.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) }, database, path, { resolve: id => SERVER_REGISTRY[id]?.descriptor, options: { workbooks: library,
+    const canonical = canonicalChildExecution({ ...harness.deps, taskNotes: createNoteTimelineWriter({ repository:
+      database.authority.timelineEvents, clock }) }, database, path, { resolve: id => SERVER_REGISTRY[id]?.descriptor, options: { workbooks: library,
       resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
         adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
           references: { runId: run.envelope.runId, write: () => { throw new Error("Person Lookup must not write a reference"); },

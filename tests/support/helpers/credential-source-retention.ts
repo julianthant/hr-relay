@@ -18,23 +18,19 @@ import { createBoundProfileFixture } from "./admission-fixture.js";
 import { credentialKeychainTestEnvironment,FakeKeyringEntry } from "./credential-keychain-fake.js";
 import { logoutPlan, logoutSeed, windowsRefusal, logoutProof, retentionFailureFrameSchema, retentionProof } from "./credential-retention-proof.js";
 export { createRetentionFailureFrame } from "./credential-retention-proof.js";
-
 export type CredentialSourceRetentionCase = "readonly-native-close" | "worker-native-open" | "writer-close" | "duo-read-first" | "duo-read-second" | "stopped-head-close"
   | "protected-source" | "chatgpt-source" | "account-projection" | "stopped-control-snapshot-disposal" | "setup-protected-close" | "startup-upgrade-key-close" | "startup-upgrade-service-inspection"
   | "stopped-upgrade-service" | "stopped-upgrade-command"
   | "startup-upgrade-binding-inspection" | "startup-upgrade-unproved-close" | "startup-upgrade-closed-publication-refusal"
   | "browser-root-native-success" | "browser-root-busy" | "browser-root-close-unproved" | "browser-root-stage-close" | "browser-root-observed-publication" | "browser-root-rm-refusal";
 const retainedChildren = new Set<object>();
-
 function killIfRunning(child: ReturnType<typeof fork>) {
   if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
 }
-
 function setupNonceFor(scenario: CredentialSourceRetentionCase) {
   const stoppedUpgrade = scenario.startsWith("stopped-upgrade-");
   return stoppedUpgrade || scenario === "worker-native-open" || scenario === "setup-protected-close" || scenario.startsWith("startup-upgrade-") || scenario.startsWith("browser-root-") ? randomUUID() : undefined;
 }
-
 export async function runCredentialSourceRetentionCase(scenario: CredentialSourceRetentionCase): Promise<void> {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const setupNonce = setupNonceFor(scenario);
@@ -72,9 +68,7 @@ export async function runCredentialSourceRetentionCase(scenario: CredentialSourc
   }
   if (primary !== undefined) throw primary instanceof Error ? primary : new Error("credential source child failed", { cause: primary });
 }
-
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
-
 function verifyPublication({ path, store, input, boundary, before, profile, revision }: {
   path: string; store: ReturnType<typeof createCredentialStore>; input: z.output<typeof ProtectedSettingsApplyInputSchema>;
   boundary: "before" | "after"; before: Buffer; profile: Profile; revision: number;
@@ -100,7 +94,6 @@ function verifyPublication({ path, store, input, boundary, before, profile, revi
     assert.deepEqual(readFileSync(lock), lockBytes); assert.deepEqual(readFileSync(path), after);
   }
 }
-
 export async function runCredentialPublicationCrashCase(boundary: "before" | "after"): Promise<void> {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const store = createCredentialStore({ admission: profile.admission, stateRoot: profile.stateRoot });
@@ -165,7 +158,11 @@ async function logoutStage(context: LogoutStage, scenario: string, crash: boolea
   } catch (error) { primary = error; }
   try {
     killIfRunning(child);
-    await closed; context.childClosureProved = true; await events.return?.(); assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
+    await closed;
+    context.childClosureProved = true;
+    await events.return?.();
+    assert.equal(child.connected, false);
+    assert.equal(stderrBytes, 0);
   } catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary, error], "logout-child-kernel-closure-unproved", { cause: error }); }
   if (primary !== undefined) {
     if (boundary === "exited-process") context.childClosureProved = false;
@@ -179,7 +176,8 @@ async function resumeLogout(context: LogoutStage, predecessor: boolean, retained
 }) {
   const { nonce, boundary, profileId, profile } = context;
   const { marker, sourceOperationId, faultPid } = proof;
-  const receipt = z.strictObject({ nonce: z.uuid(), scenario: z.literal(`logout-${boundary}`), operationId: z.uuid(), profileId: z.uuid(), phase: z.literal(boundary === "third-image" ? "commit-intent" : boundary), settlement: LogoutSettlementSchema })
+  const receipt = z.strictObject({ nonce: z.uuid(), scenario: z.literal(`logout-${boundary}`), operationId: z.uuid(),
+    profileId: z.uuid(), phase: z.literal(boundary === "third-image" ? "commit-intent" : boundary), settlement: LogoutSettlementSchema })
     .parse(JSON.parse(readFileSync(marker, "utf8")));
   assert.equal(receipt.nonce, nonce); assert.equal(receipt.profileId, profileId); assert.equal(receipt.operationId, sourceOperationId); assert.equal(receipt.settlement.processId, faultPid);
   if (boundary === "third-image") {
@@ -237,7 +235,8 @@ export async function runLogoutSettlementCase(boundary: LogoutSettlementCase, pr
 
 function verifyBrowserSeed(seedPath: string, registryPath: string, nonce: string, pid: number | undefined) {
   const seed = z.object({ nonce: z.literal(nonce), processId: z.number().int().positive(), registryHash: z.string() }).parse(JSON.parse(readFileSync(seedPath, "utf8")));
-  assert.equal(seed.processId, pid); assert.equal(hash(readFileSync(registryPath)), seed.registryHash);
+  assert.equal(seed.processId, pid);
+  assert.equal(hash(readFileSync(registryPath)), seed.registryHash);
   assert.equal(BrowserRootsSchema.parse(JSON.parse(readFileSync(registryPath, "utf8"))).roots[0]?.launch.state, "unknown");
 }
 
@@ -269,7 +268,8 @@ async function browserStage(context: {
   } catch (error) { primary = error; }
   try {
     killIfRunning(child);
-    const observed = await closed; context.childClosureProved = true;
+    const observed = await closed;
+    context.childClosureProved = true;
     outcome = z.tuple([z.null(), z.literal("SIGKILL")]).parse(observed);
     assert.equal(child.connected, false); assert.equal(stderrBytes, 0); await events.return?.();
   } catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary, error], "unknown-handoff-child-kernel-closure-unproved", { cause: error }); }

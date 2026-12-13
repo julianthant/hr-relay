@@ -11,7 +11,9 @@ import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../.
 import { LedgerEntrySchema } from "../../../src/rules/runs/ledger.js";
 import { LEDGER_OUTBOX_PAYLOAD, UUID_1, UUID_6 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { ALL_CANARY_NAMES, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
+import { ALL_CANARY_NAMES, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, REDACTED_NAME_WAIVERS,
+  REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS,
+  scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
 
 import { checkDisplayOrigins, checkVersionNames, checkLoopbackOrigins, checkAssistantEgress, checkHistoryOrigins } from "./redaction-egress.js";
 import { checkSettingsLeaves, checkSettingsClasses, checkDoctorLeaves, checkSurfaceMembership, checkDiagnostics, checkOperationLeaves, checkWorkbookBoundaries, checkWorkbookCustody } from "./redaction-custody.js";

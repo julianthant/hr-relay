@@ -115,7 +115,10 @@ function intakeApp(state: IntakeState, current: () => ReturnType<typeof compose>
   registerIntakeRoutes(app, { intake: {
     upload: request => current().intake.upload(request), read: id => current().intake.read(id), prepare: request => current().intake.prepare(request),
   }, intakeCommandResult: (sessionId, commandId) => createIntakeCommandResultQuery(state.database)(sessionId, commandId) });
-  registerQueueRoutes(app, { queue: { day: day => { current().projection.ingestFromTimeline(); return current().projection.buildDashboardDayWire(day); } },
+  registerQueueRoutes(app, { queue: { day: day => {
+    current().projection.ingestFromTimeline();
+    return current().projection.buildDashboardDayWire(day);
+  } },
     startPlans: { plan: forbidden, previewWarnings: forbidden },
   });
   const commands: DashboardCommandService = {
@@ -125,8 +128,10 @@ function intakeApp(state: IntakeState, current: () => ReturnType<typeof compose>
     completeConsumed: forbidden,
     publish: forbidden,
   };
-  registerCommandsRoutes(app, { clock, commands, resolveWriteCommand: request => resolveWriteCommandTarget(request, state.database.authority), commandJournal: { get: id => state.database.authority.commands.get(id) },
-    protectedCommandAcceptedAt: forbidden, bulkCommandAcceptances: { withTransaction: work => state.database.withAuthorityTransaction(repositories => work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk })) },
+  registerCommandsRoutes(app, { clock, commands, resolveWriteCommand: request => resolveWriteCommandTarget(request,
+    state.database.authority), commandJournal: { get: id => state.database.authority.commands.get(id) },
+    protectedCommandAcceptedAt: forbidden, bulkCommandAcceptances: { withTransaction: work =>
+      state.database.withAuthorityTransaction(repositories => work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk })) },
     intake: { prepare: request => current().intake.prepare(request) }, resolveIdentityGateAnswer: forbidden, resolveGateArmAnswer: forbidden,
   });
   app.onError((error, c) => c.json({ state: "error", code: "INTAKE_PROOF_ERROR", message: error.message, retryable: false }, 500));
@@ -145,15 +150,25 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
     get mintedIds() { return [...ids.minted(), ...kernelIds.minted(), ...lifecycleIds.minted()]; },
     get database() { return state.database; }, get intake() { return runtime.intake; }, get kernel() { return runtime.kernel; },
     setDescriptor: state.setDescriptor,
-    restart() { state.reopen(); runtime = compose(state); },
+    restart() {
+      state.reopen();
+      runtime = compose(state);
+    },
     request(session: { intakeSessionId: string; expectedVersion: number }, type: string, payload?: unknown) {
       return { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
         source: "intake-workspace", family: "intake", type, target: { intakeSessionId: session.intakeSessionId, expectedVersion: session.expectedVersion },
         ...(payload === undefined ? {} : { payload }) };
     },
     async post(request: unknown) { return app.request("http://127.0.0.1/api/v1/commands", { method: "POST", headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "content-type": "application/json" }, body: JSON.stringify(request) }); },
-    async upload(csv = INTAKE_CSV) { const result = await runtime.intake.upload({ workflow: state.descriptor.id, fileName: "synthetic.csv", mediaType: "text/csv", bytes: new TextEncoder().encode(csv) }); if (result.state === "refused") throw new Error(result.message); return result; },
-    async close() { state.database.close(); await profile.close(); },
+    async upload(csv = INTAKE_CSV) {
+      const result = await runtime.intake.upload({ workflow: state.descriptor.id, fileName: "synthetic.csv", mediaType: "text/csv", bytes: new TextEncoder().encode(csv) });
+      if (result.state === "refused") throw new Error(result.message);
+      return result;
+    },
+    async close() {
+      state.database.close();
+      await profile.close();
+    },
   };
 }
 

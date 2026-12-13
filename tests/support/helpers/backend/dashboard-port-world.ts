@@ -106,5 +106,6 @@ export function createDashboardPortTestWorld(resetMocks: () => void, releaseAdmi
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     releaseAdmissionFixtures();
   };
-  return { cleanups, createProfileFixture: createProfileFixture.bind(undefined, cleanups), composeDashboardRuntime, readRuntimeSettingsRevision, readPersistedSettings, copyRuntimePackageFixture, cleanup };
+  return { cleanups, createProfileFixture: createProfileFixture.bind(undefined, cleanups), composeDashboardRuntime,
+    readRuntimeSettingsRevision, readPersistedSettings, copyRuntimePackageFixture, cleanup };
 }

@@ -56,7 +56,8 @@ export function previewSessionControl(data: SessionsViewState, id: string, contr
     return { ...rest, timeline, state: control === "pause" ? "paused" : control === "retry" ? "starting" : "running", ...(control === "retry" ? { action: "Reopen browser sessions", browsers: worker.browsers.map(browser => ({ ...browser, state: "starting" as const })) } : {}) };
   }) };
 }
-export function previewSessionAdd(data: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], { workflow: workflowId, count, ordinal: firstOrdinal }: { workflow: string; count: number; ordinal: number }): SessionsViewState {
+export function previewSessionAdd(data: SessionsViewState, catalog: readonly WorkflowCatalogEntry[], { workflow: workflowId,
+  count, ordinal: firstOrdinal }: { workflow: string; count: number; ordinal: number }): SessionsViewState {
   if (data.state !== "ready") throw new Error("sessions-preview-not-ready");
   const workflow = catalog.find(item => item.id === workflowId);
   if (!workflow || !Number.isSafeInteger(count) || count < 1) throw new Error("sessions-preview-add-invalid");

@@ -148,7 +148,8 @@ function launchServer(h: LaunchHarness, dashboard: ReturnType<typeof launchDashb
   return { server, streams, commands, publish, loseResponse: () => { loseNextResponse = true; } };
 }
 
-async function serveLaunchAuthority<Source>(h: LaunchHarness, source: Source, catalog: FrontendBootstrapWire | undefined, held: { harness: LaunchHarness; primary?: unknown; server?: ReturnType<typeof createServer> }) {
+async function serveLaunchAuthority<Source>(h: LaunchHarness, source: Source, catalog: FrontendBootstrapWire | undefined,
+  held: { harness: LaunchHarness; primary?: unknown; server?: ReturnType<typeof createServer> }) {
   const dashboard = launchDashboard(h, catalog);
   const { stateRoot, day, descriptorHash, projection, snapshot } = dashboard;
   const settings = createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value,

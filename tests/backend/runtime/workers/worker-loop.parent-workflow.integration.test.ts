@@ -21,7 +21,10 @@ afterEach(ocr.cleanup);
 
 const { loopHarness, cleanup } = createWorkerDirectiveTestWorld();
 
-afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanup();
+});
 
 describe("worker run loop", () => {
   for (const recover of [false, true]) it(`claims a cold delegated Person Lookup on an Emergency Contact worker (Duo recovery ${recover})`, async () => {

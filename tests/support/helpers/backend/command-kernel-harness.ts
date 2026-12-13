@@ -110,7 +110,8 @@ function kernelOverrides(options: HarnessOptions) {
   };
 }
 
-function harnessKernel(context: { database: AuthorityDatabase; stateRoot: string; clock: Harness["clock"]; descriptors: readonly AnyWorkflowDescriptor[] }, options: HarnessOptions, settingsOverride?: SettingsApplicationExecutor, transactionWrap?: AuthorityTransactionWrap): Harness {
+function harnessKernel(context: { database: AuthorityDatabase; stateRoot: string; clock: Harness["clock"];
+  descriptors: readonly AnyWorkflowDescriptor[] }, options: HarnessOptions, settingsOverride?: SettingsApplicationExecutor, transactionWrap?: AuthorityTransactionWrap): Harness {
   const { database, stateRoot, clock, descriptors } = context;
   const workerCalls: string[] = [];
   const workerMembers = new Map<string, FakeWorkerMember>();
@@ -147,7 +148,8 @@ function harnessKernel(context: { database: AuthorityDatabase; stateRoot: string
   return { database, kernel, clock, plannerIds: sequentialIdFactory("f"), workerCalls, workerMembers, writeCalls, credentials, stateRoot };
 }
 
-function harnessFactory(profileFixture: () => Promise<BoundProfileStorageFixture>, profiles: BoundProfileStorageFixture[], openDatabases: AuthorityDatabase[], DESCRIPTOR_SET: readonly AnyWorkflowDescriptor[]) {
+function harnessFactory(profileFixture: () => Promise<BoundProfileStorageFixture>, profiles: BoundProfileStorageFixture[],
+  openDatabases: AuthorityDatabase[], DESCRIPTOR_SET: readonly AnyWorkflowDescriptor[]) {
   return async function createHarness(
     wrap?: RepositoryWrap,
     settingsInputOrOptions?: SettingsApplicationExecutor | HarnessOptions,

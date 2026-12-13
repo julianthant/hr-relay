@@ -22,7 +22,8 @@ function rerunControls() {
   const findButton = (name: string) => [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === name || node.getAttribute("aria-label") === name);
   const warningShown = () => document.querySelector('[aria-label="Repeat transaction warning"]') !== null;
   async function waitEnabled(name: string) {
-    for (let wait = 0; wait < 300 && (findButton(name) === undefined || findButton(name)?.disabled === true); wait += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    for (let wait = 0; wait < 300 && (findButton(name) === undefined || findButton(name)?.disabled === true);
+      wait += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   }
 
   const startName = (name: string) => /^Start/u.test(name) && warningShown() && !name.endsWith(" again") ? `${name} again` : name;
@@ -55,7 +56,8 @@ function rerunControls() {
     assert.ok(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement); return control;
   }
   async function fill(node: HTMLInputElement | HTMLTextAreaElement, value: string) {
-    const setter: { set?: (this: unknown, value: string) => void } | undefined = Object.getOwnPropertyDescriptor(node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value");
+    const setter: { set?: (this: unknown, value: string) => void } | undefined = Object.getOwnPropertyDescriptor(
+      node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value");
     assert.ok(setter?.set); await act(async () => { setter.set?.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); });
   }
   return { text, button, press, pressOnce, reachChecks, checkbox, field, fill };
@@ -70,16 +72,27 @@ export function createMountedRerunWorld(profileFixture?: Parameters<typeof launc
   async function unmount() { await act(async () => root?.unmount()); root = undefined; }
   async function cleanup() { await unmount(); document.body.replaceChildren(); window.sessionStorage.clear();
     for (const dispose of disposers.splice(0)) await dispose(); }
-  async function setup(createPreflight?: Parameters<typeof launchHarness>[4]) { const h = await launchHarness(undefined, undefined, undefined, profileFixture, createPreflight); disposers.push(h.dispose); return h; }
+  async function setup(createPreflight?: Parameters<typeof launchHarness>[4]) {
+    const h = await launchHarness(undefined, undefined, undefined, profileFixture, createPreflight);
+    disposers.push(h.dispose);
+    return h;
+  }
   type Harness = Awaited<ReturnType<typeof setup>>;
   const { text, button, press, pressOnce, reachChecks, checkbox, field, fill } = rerunControls();
   async function mount(h: Harness, source: RunRecord | undefined, client: DashboardClient = h.client) {
     const workflows = [h.workflow]; const sourceRef = source === undefined ? undefined : { runId: source.envelope.runId, expectedVersion: source.version };
-    function Launcher({ actorId, requestKey, nowIso, bound }: { actorId: string; requestKey: number; nowIso: string; bound: boolean }) { const { toast } = useToasts(); const controller = useRunLaunch(false, "launch-main"); return createElement("main", { id: "launch-main", tabIndex: -1 },
-      createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
-      bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, feedback: outcome => {
-        if (outcome.kind === "refused" || outcome.kind === "conflict") toast(runStartRefusalToast(outcome.feedback.text));
-      }, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,  onOpenIntake: () => { throw new Error("unexpected intake"); } }) }) : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,  onOpenIntake: () => { throw new Error("unexpected intake"); } })); }
+    function Launcher({ actorId, requestKey, nowIso, bound }: { actorId: string; requestKey: number; nowIso: string; bound: boolean }) {
+      const { toast } = useToasts();
+      const controller = useRunLaunch(false, "launch-main");
+      return createElement("main", { id: "launch-main", tabIndex: -1 },
+        createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
+        bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, feedback: outcome => {
+          if (outcome.kind === "refused" || outcome.kind === "conflict") toast(runStartRefusalToast(outcome.feedback.text));
+        }, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
+          onOpenIntake: () => { throw new Error("unexpected intake"); } }) }) : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
+          panelWorkflowId: h.descriptor.id, actorId,
+          onOpenIntake: () => { throw new Error("unexpected intake"); } }));
+    }
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     async function replaceBinding(nextClient: DashboardClient, { actorId = "local-operator", requestKey = 0, nowIso = h.clock.now().toISOString(), bound = true } = {}) {
       const launcher = createElement(Launcher, { actorId, requestKey, nowIso, bound });

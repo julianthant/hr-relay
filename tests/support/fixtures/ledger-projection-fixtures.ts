@@ -119,7 +119,8 @@ function ledgerWrites({ writeIntentId, workflowId, itemId, system, idempotencyKe
   return { intent, attempt };
 }
 
-function ledgerCommit({ system, idempotencyKey, idempotencyKeyDigest, writeIntentId, workflowId, itemId, runId, traceId, proof, bindingProofDigest, confirmedAt, outcome }: LedgerContext, overrides: LedgerOverrides) {
+function ledgerCommit({ system, idempotencyKey, idempotencyKeyDigest, writeIntentId, workflowId, itemId, runId,
+  traceId, proof, bindingProofDigest, confirmedAt, outcome }: LedgerContext, overrides: LedgerOverrides) {
   const entry = Object.freeze({
     ...LEDGER_PAYLOAD,
     configFingerprint: overrides.configFingerprint ?? LEDGER_PAYLOAD.configFingerprint,

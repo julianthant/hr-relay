@@ -50,7 +50,8 @@ function visitStorage(rows: Record<string, string>, path: string, prefix: string
 
 export function storageTree(root: string): Record<string, string> {
   const rows: Record<string, string> = {};
-  visitStorage(rows, root, ""); return rows;
+  visitStorage(rows, root, "");
+  return rows;
 }
 export function credentialTrap(root: string): void {
   mkdirSync(join(root, "credentials"), { recursive: true });

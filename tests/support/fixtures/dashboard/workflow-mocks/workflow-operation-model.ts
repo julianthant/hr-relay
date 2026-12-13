@@ -99,7 +99,8 @@ function hireValues(run: MockRun, field: (key: string) => string) {
 
 function documentValues(run: MockRun, page: number) {
   return {
-    pdf: run.draft.files.map(file => file.name).join(", "), formType: run.parentWorkflowId === "onbase" ? run.draft.documentType : MOCK_FORM_TYPES.find(item => item.value === run.draft.formType)?.label ?? run.draft.formType, sourcePage: String(page),
+    pdf: run.draft.files.map(file => file.name).join(", "), formType: run.parentWorkflowId === "onbase" ?
+      run.draft.documentType : MOCK_FORM_TYPES.find(item => item.value === run.draft.formType)?.label ?? run.draft.formType, sourcePage: String(page),
     documentType: run.draft.documentType, documentName: run.draft.documentType === "Emergency Contact" ? "EMERGENCY CONTACT INFORMATION" : run.draft.documentType.toUpperCase(),
     roster: run.draft.formType === "i9" ? "Action History" : "Onboarding Roster",
     recordCount: String((run.records ?? reviewRecords(run)).length), approvedCount: String(run.approvedCount ?? 0), approval: run.approved ? "Approved" : "Waiting for review",
@@ -129,7 +130,8 @@ function ocrOperations(run: MockRun, key: string, exact: readonly MockOperation[
   if (key === "prep:person-lookup" && reviewRecords(run).length === 0) return [read("Identity matching", [["People resolved", "0"]])];
   if (["prep:ocr", "prep:person-lookup"].includes(key) && reviewRecords(run).length > 0) {
     const systemEvidence = key === "prep:person-lookup";
-    const fields = seedReviewRecords(run)[0].fields.filter(field => systemEvidence ? field.readOnly : !field.readOnly).map<OperationField>(field => [field.label, field.kind === "boolean" ? field.value === "true" ? "Yes" : "No" : field.value || "—"]);
+    const fields = seedReviewRecords(run)[0].fields.filter(field => systemEvidence ? field.readOnly : !field.readOnly)
+      .map<OperationField>(field => [field.label, field.kind === "boolean" ? field.value === "true" ? "Yes" : "No" : field.value || "—"]);
     return fields.length ? [...exact, read(systemEvidence ? "System verification" : "Extracted source fields", fields)] : exact;
   }
   return exact;

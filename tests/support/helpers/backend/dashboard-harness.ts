@@ -58,7 +58,8 @@ type WorldInput = Readonly<{
   descriptors?: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   queueCapabilities?: (workflowId: string) => Readonly<{ sessionItemScope?: boolean; groupedBatchLayout?: boolean }> | undefined;
 }>;
-type Held = { fixture?: BoundProfileStorageFixture; database?: AuthorityDatabase; logs?: ReturnType<typeof bindFixtureLogFiles>; raws: Set<DatabaseSync>; primary?: { error: unknown }; failure?: Error };
+type Held = { fixture?: BoundProfileStorageFixture; database?: AuthorityDatabase; logs?: ReturnType<typeof bindFixtureLogFiles>;
+  raws: Set<DatabaseSync>; primary?: { error: unknown }; failure?: Error };
 type TimelineContext = { fixture: BoundProfileStorageFixture; database: AuthorityDatabase; clock: TestClock; held: Held; authority: AuthorityFake };
 
 function synchronizeBatch({ authority, database }: TimelineContext, run: RunRecord) {
@@ -67,7 +68,8 @@ function synchronizeBatch({ authority, database }: TimelineContext, run: RunReco
     if (batch === undefined) throw new Error("fixture native batch owner missing");
     const saved = database.authority.runSessions.get(run.sessionId);
     if (saved === undefined) database.authority.runSessions.insert(batch);
-    else if (saved.workflow !== batch.workflow || saved.sessionId !== batch.sessionId || saved.startedAt !== batch.startedAt || JSON.stringify(saved.origin) !== JSON.stringify(batch.origin)) throw new Error("fixture native batch identity mismatch");
+    else if (saved.workflow !== batch.workflow || saved.sessionId !== batch.sessionId || saved.startedAt !== batch.startedAt ||
+      JSON.stringify(saved.origin) !== JSON.stringify(batch.origin)) throw new Error("fixture native batch identity mismatch");
   }
 }
 

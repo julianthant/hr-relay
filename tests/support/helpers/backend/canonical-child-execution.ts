@@ -98,7 +98,8 @@ function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabas
   };
 }
 
-function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: ReturnType<typeof childServices>, prepare: ReturnType<typeof workerBinding>, { resolve, checkpointPublication, options }: ChildOptions) {
+function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: ReturnType<typeof childServices>,
+  prepare: ReturnType<typeof workerBinding>, { resolve, checkpointPublication, options }: ChildOptions) {
   return async function step(root: RunRecord, signal: AbortSignal) {
     let stage: "prepare" | "claim" | "execute" = "prepare";
     try {

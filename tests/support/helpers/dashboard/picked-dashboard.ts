@@ -50,7 +50,9 @@ function pickedMessage(state: PickedRunState, interruptLabel: string | undefined
 
 function pickedPipeline(pipeline: (typeof FIXTURE_DAY_WIRE.queueSurfaces)[number]["pipeline"], safety: boolean, categoryKey: string,
   { status, unknownWrite }: ReturnType<typeof pickedStatus>) {
-  return safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" : status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : pipeline.map(stage => ({ ...stage, state: status === "failed" && stage.state === "active" ? "failed" : stage.state }));
+  return safety ? [{ id: categoryKey, label: UCPATH_TRANSACTION_STEP.label, state: status === "done" ? "done" :
+    status === "failed" ? "failed" : unknownWrite ? "blocked" : "active" }] : pipeline.map(stage => ({ ...stage,
+    state: status === "failed" && stage.state === "active" ? "failed" : stage.state }));
 }
 
 function pickedRow(state: PickedRunState, flags: ReturnType<typeof pickedStatus>) {

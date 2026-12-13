@@ -36,7 +36,9 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
   if (!scenario) throw new Error("log-sample-scenario-missing");
   const basis = scenarioId === "preview" && selection ? `${scenarioId}:${selection.row.updatedAt}:${selection.row.status}` : scenarioId;
   const { steps, timeline } = edited?.basis === basis ? edited : scenario;
-  const answerSteps = (current: typeof edited, id: string, { optionId, label, answeredInput }: { optionId: string; label: string; answeredInput?: string }) => (current?.basis === basis ? current.steps : scenario.steps).map(step => ({ ...step, entries: step.entries.map(entry => entry.id !== id || entry.kind !== "decision" ? entry
+  const answerSteps = (current: typeof edited, id: string, { optionId, label, answeredInput }: { optionId: string;
+    label: string; answeredInput?: string }) => (current?.basis === basis ? current.steps : scenario.steps).map(step =>
+    ({ ...step, entries: step.entries.map(entry => entry.id !== id || entry.kind !== "decision" ? entry
     : { ...entry, decision: { ...withoutServed(entry.decision), ...(answeredInput ? { answeredInput } : {}), answered: { optionId, label, at: PREVIEW_ANSWERED_AT, actor: { kind: "person" as const, name: "Alex Rivera" } } } }) }));
   const decide: LogDecisionHandler = (id, option, answer) => {
     const label = answeredRow(option, answer)?.name ?? option.label;
@@ -48,10 +50,14 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
       return { basis, timeline: scenarioId === "preview" ? continuedLookupTimeline(current?.basis === basis ? current.timeline : scenario.timeline, option.id) : scenario.timeline, steps: nextSteps };
     });
   };
-  const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ? current.timeline : scenario.timeline, steps: answerSteps(current, id, { optionId: "cancel-run", label: "Cancel run" }) }));
+  const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ?
+    current.timeline : scenario.timeline, steps: answerSteps(current, id, { optionId: "cancel-run", label: "Cancel run" }) }));
   const title = scenarioTitle(scenarioId, selected, scenario.subject);
   const controls = previewControls(scenarioId, selection, onAction);
-  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />} title={title} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} {...controls} />;
+  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />}
+    title={title} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined}
+    onDecision={scenarioId === "selected" ? undefined : decide}
+    onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} {...controls} />;
 }
 
 const PREVIEW_ANSWERED_AT = IsoInstantSchema.parse("2026-08-03T16:41:05.000Z");

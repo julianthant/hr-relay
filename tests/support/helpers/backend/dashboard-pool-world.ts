@@ -72,7 +72,11 @@ function poolPreflight(database: AuthorityDatabase, holdPreflight?: boolean) {
 function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness, "database" | "lifecycle" | "clock" | "workers">, intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors">) {
   return createCommandKernel({
     lifecycle, appVersion: "0.1.0",
-    configIdentity: (() => { const active = database.authority.runtimeConfig.get(); assert.ok(active); return { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId }; })(),
+    configIdentity: (() => {
+      const active = database.authority.runtimeConfig.get();
+      assert.ok(active);
+      return { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId };
+    })(),
     intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
     authority: { withAuthorityTransaction: work => database.withAuthorityTransaction(work) },
     clock, ids: sequentialIdFactory("b"),
@@ -122,7 +126,8 @@ async function openControlHarness(cleanups: (() => Promise<void> | void)[], beha
   });
   cleanups.push(async () => { await workers.pool.stopAll("shutdown"); });
   const kernel = poolKernel({ database, lifecycle, clock, workers }, options.intake);
-  return { database, admission: profile.admission, profileRoot: join(root, "browsers"), stateRoot: root, lifecycle, clock, scheduler, kernel, workers, children, spawnRequests, faults, detachedStartupFailures, startupPending, preflight, settled, changes };
+  return { database, admission: profile.admission, profileRoot: join(root, "browsers"), stateRoot: root, lifecycle,
+    clock, scheduler, kernel, workers, children, spawnRequests, faults, detachedStartupFailures, startupPending, preflight, settled, changes };
 }
 
 const settleMicrotasks = async (turns = 4): Promise<void> => {
@@ -199,5 +204,6 @@ export function createDashboardPoolTestWorld() {
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { failures.push(error); } }
     if (failures.length > 0) throw new AggregateError(failures, "pool fixture cleanup failed");
   };
-  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness: openControlHarness.bind(undefined, cleanups), nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
+  return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness: openControlHarness.bind(undefined, cleanups),
+    nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
 }

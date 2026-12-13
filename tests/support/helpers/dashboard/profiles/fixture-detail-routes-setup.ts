@@ -53,7 +53,8 @@ function attemptHistory({ FIXTURE_RUN_DETAILS, FIXTURE_DAY, uuidOf }: Setup, { a
   });
 }
 
-function runSections({ FIXTURE_RUN_DETAILS, FIXTURE_SECTIONS, FIXTURE_RUN_CAPTURE_DETAILS, FIXTURE_RUN_CAPTURE_RECEIPTS, FIXTURE_RUN_CAPTURE_SECTIONS }: Setup, { app, runCaptureEvidence }: RouteInput) {
+function runSections({ FIXTURE_RUN_DETAILS, FIXTURE_SECTIONS, FIXTURE_RUN_CAPTURE_DETAILS, FIXTURE_RUN_CAPTURE_RECEIPTS,
+  FIXTURE_RUN_CAPTURE_SECTIONS }: Setup, { app, runCaptureEvidence }: RouteInput) {
   app.get("/api/v1/runs/:runId", (c) => {
     const runId = c.req.param("runId");
     const detail = runCaptureEvidence && FIXTURE_RUN_CAPTURE_DETAILS[runId] !== undefined

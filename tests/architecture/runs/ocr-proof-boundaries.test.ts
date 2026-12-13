@@ -125,7 +125,10 @@ function checkDatabaseUse(node: ts.Identifier, capture: ts.VariableDeclaration, 
   if (ts.isPropertySignature(node.parent) && node.parent.name === node) return;
   if (inside(node, capture.name)) return;
   if (!ts.isPropertyAccessExpression(node.parent) || node.parent.expression !== node || node.parent.name.text !== "prepare"
-    || !ts.isCallExpression(node.parent.parent) || node.parent.parent.expression !== node.parent) { issues.push("handle alias or escape"); return; }
+    || !ts.isCallExpression(node.parent.parent) || node.parent.parent.expression !== node.parent) {
+    issues.push("handle alias or escape");
+    return;
+  }
   if (!withinTransaction(node) && (latest.initializer === undefined || !inside(node, latest.initializer))) issues.push("SQL outside authority transaction");
 }
 

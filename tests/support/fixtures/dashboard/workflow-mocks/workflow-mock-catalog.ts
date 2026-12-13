@@ -14,7 +14,8 @@ export type MockWorkflow = Readonly<{
   inputLabel: string; placeholder: string; example: string; dryRun: boolean;
   steps: readonly MockStep[]; result: readonly (readonly [string, string])[];
 }>;
-const step = (key: string, label: string, system: string | undefined, { message, write = false }: { message: string; write?: boolean }): MockStep => ({ key, label, system, message, ...(write ? { write } : {}) });
+const step = (key: string, label: string, system: string | undefined, { message, write = false }: { message: string;
+  write?: boolean }): MockStep => ({ key, label, system, message, ...(write ? { write } : {}) });
 type Contract = Omit<MockWorkflow, "id" | "label" | "category">;
 const contracts: Record<MockWorkflowId, Contract> = {
   "person-lookup": { typedInput: {

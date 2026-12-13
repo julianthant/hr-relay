@@ -329,7 +329,8 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
 it.each([
   ["synchronous", false], ["synchronous", true], ["asynchronous", false], ["asynchronous", true],
 ] as const)("preserves a stored answer after %s logger failure (closure=%s)", async (mode, closure) => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request(), cause = new Error("PRIVATE_LOG_CANARY");
     const error = closure ? new ChatGptResourceClosureUnprovedError(cause) : cause;
     w.logFailure(() => {

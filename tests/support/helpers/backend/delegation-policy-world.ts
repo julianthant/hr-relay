@@ -30,9 +30,7 @@ interface DelegationFixtureOptions {
   readonly protectedChild?: ReturnType<typeof childPolicyModules>;
 }
 
-export async function createDelegationFixture(world: ReturnType<typeof createRunExecutorTestWorld>, {
-  policy, unawaited = false, continuation = false, stores = plan1Stores, observeExecution, nested = false, protectedChild,
-}: DelegationFixtureOptions) {
+function delegationModules({ policy, unawaited = false, continuation = false, nested = false, protectedChild }: DelegationFixtureOptions) {
   const { root: compiled, modules } = protectedChild ?? (nested ? { root: childExecutionRoot, modules: childExecutionModules } : continuation ? { root: childContinuationRoot, modules: childContinuationModules }
     : unawaited ? childUnawaitedModules(policy) : childPolicyModules(policy));
   bindWorkflowDelegationTargets(modules.map(module => module.descriptor));
@@ -41,6 +39,12 @@ export async function createDelegationFixture(world: ReturnType<typeof createRun
     assert.ok(descriptorRuntimeNodes(module.descriptor).every(node => node.kind !== "transaction"));
     assert.deepEqual(workflowProjections(module.descriptor).systems, []);
   }
+  return { compiled, modules };
+}
+
+export async function createDelegationFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: DelegationFixtureOptions) {
+  const { stores = plan1Stores, observeExecution, protectedChild } = options;
+  const { compiled, modules } = delegationModules(options);
   const h = await world.executorHarness({ descriptor: compiled.descriptor, stores });
   const { database, clock, path, stateRoot } = h.authority;
   const patch = { "actor.label": { set: "Synthetic operator" } } as const;
@@ -68,7 +72,13 @@ export async function createDelegationFixture(world: ReturnType<typeof createRun
     assert.notEqual(changed.configSnapshotId, active.configSnapshotId);
     return changed;
   };
-  const execution = canonicalChildExecution(h.deps, database, path, { resolve: id => modules.find(module => module.descriptor.id === id)?.descriptor, options: { resources: (_reader, run) => { observeExecution?.(run); return {}; } } });
+  const execution = canonicalChildExecution(h.deps, database, path, {
+    resolve: id => modules.find(module => module.descriptor.id === id)?.descriptor,
+    options: { resources: (_reader, run) => {
+      observeExecution?.(run);
+      return {};
+    } }
+  });
   const root = execution.start(compiled.descriptor, { emplId: "10800000", text: "same", mode: "ok" }, { dryRun: false,
     ...(protectedChild === undefined ? {} : { protectedSubmissionBindings: [{ kind: "test-data-local", sourceId: UUID_4,
       inputPath: "emplId", name: "personLookupCanaryEid" }] }) });

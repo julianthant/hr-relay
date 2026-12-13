@@ -14,7 +14,11 @@ afterAll(() => profileFixtures.close());
 
 const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose(); });
-async function harness(parallel = false) { const h = await sourceBoundHarness(parallel ? writeFixtureParallelDescriptor : writeFixtureDescriptor, undefined, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose); return h; }
+async function harness(parallel = false) {
+  const h = await sourceBoundHarness(parallel ? writeFixtureParallelDescriptor : writeFixtureDescriptor, undefined, undefined, { profileFixture: profileFixtures.create });
+  disposers.push(h.dispose);
+  return h;
+}
 async function completed(h: Awaited<ReturnType<typeof harness>>) {
   const run = h.start(h.proposal());
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
@@ -31,7 +35,11 @@ function effects(h: Awaited<ReturnType<typeof harness>>) {
 
 describe("source-bound repeat through planner, kernel, service and interpreter", () => {
   it("keeps protected source proof and key digests out of serialized rerun warnings", async () => {
-    const documentHarness = async () => { const h = await sourceBoundHarness(writeFixtureDocumentDescriptor, undefined, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose); return h; };
+    const documentHarness = async () => {
+      const h = await sourceBoundHarness(writeFixtureDocumentDescriptor, undefined, undefined, { profileFixture: profileFixtures.create });
+      disposers.push(h.dispose);
+      return h;
+    };
     const original = await documentHarness(); const completedSource = await completed(original);
     const { sessionId: _sessionId, completion: _completion, ...sourceWithoutSession } = completedSource;
     const originalIntent = original.database.authority.writeIntents.listByRun(completedSource.envelope.runId)[0];
@@ -244,12 +252,14 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
   });
 
   it("retains acknowledgment across changed/cleared non-key values while keeping submitted input authoritative", async () => {
-    const h = await sourceBoundHarness(writeFixtureMemoDescriptor, undefined, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose);
+    const h = await sourceBoundHarness(writeFixtureMemoDescriptor, undefined, undefined, { profileFixture: profileFixtures.create });
+    disposers.push(h.dispose);
     const sourceRun = h.start(h.proposal(undefined, undefined, false, { memo: "old memo" }));
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     assert.equal((await h.execute(sourceRun)).state, "done");
     const source = h.fresh(sourceRun);
-    const warning = h.proposal(source, undefined, false, { memo: "old memo" }); assert.ok(warning.rerun);
+    const warning = h.proposal(source, undefined, false, { memo: "old memo" });
+    assert.ok(warning.rerun);
     const changed = h.proposal(source, warning.rerun.warningDigest, false, { memo: "new memo" });
     const cleared = h.proposal(source, warning.rerun.warningDigest, false, { memo: "" });
     assert.equal(changed.rerun?.warningDigest, warning.rerun.warningDigest);
@@ -311,7 +321,8 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
   });
 
   it("executes selected reads from submitted cleared values and preserves source checkpoints", async () => {
-    const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose);
+    const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores, undefined, { profileFixture: profileFixtures.create });
+    disposers.push(h.dispose);
     const first = h.start(h.proposal(undefined, undefined, false, { memo: "old memo" }));
     const outcome = await h.execute(first);
     assert.equal(outcome.state, "done", JSON.stringify(outcome.state === "failed" ? h.database.authority.failures.get(outcome.failureId) : outcome)); const source = h.fresh(first);
@@ -326,7 +337,8 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
   });
 
   it("derives a fresh item without false retry lineage when submitted match key changes", async () => {
-    const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose);
+    const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores, undefined, { profileFixture: profileFixtures.create });
+    disposers.push(h.dispose);
     const first = h.start(h.proposal()); assert.equal((await h.execute(first)).state, "done");
     const source = h.fresh(first);
     const repeat = h.start(h.proposal(source, undefined, false, { eid: "10812346" }));
@@ -341,7 +353,8 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
     const h = await sourceBoundHarness(writeFixtureOmittableDescriptor, (world) => {
       const write = buildWriteFixtureRegistry(world); const read = sourceBoundReadStores(world);
       return defineTaskStoreRegistry([...write.stores, ...read.stores], { scenarioIds: [...write.corpus.scenarioIds, ...read.corpus.scenarioIds], tasks: [...write.corpus.tasks, ...read.corpus.tasks] });
-    }, undefined, { profileFixture: profileFixtures.create }); disposers.push(h.dispose);
+    }, undefined, { profileFixture: profileFixtures.create });
+    disposers.push(h.dispose);
     const source = await completed(h); const before = effects(h); h.world.events.length = 0;
     const plan = h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun: false,
       selectedStepKeys: ["reading"], stepOmissions: [{ step: "write", facts: { reason: "operator omission" } }],

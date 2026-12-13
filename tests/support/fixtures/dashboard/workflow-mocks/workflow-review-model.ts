@@ -5,7 +5,8 @@ import { mockDocumentFixture } from "./workflow-document-model.js";
 
 import type { ReviewField, ReviewRecordView } from "../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 export type ReviewRecord = ReviewRecordView & Readonly<{ targetWorkflowId?: MockWorkflowId; match: "matched" | "unresolved" | "manual" }>;
-const field = (key: string, label: string, value: string, { kind, section }: { kind?: ReviewField["kind"]; section?: string } = {}): ReviewField => ({ key, label, value, ...(kind ? { kind } : {}), ...(section ? { section } : {}) });
+const field = (key: string, label: string, value: string, { kind, section }: { kind?: ReviewField["kind"];
+  section?: string } = {}): ReviewField => ({ key, label, value, ...(kind ? { kind } : {}), ...(section ? { section } : {}) });
 function extractedReviewRecords(run: Pick<MockRun, "workflowId" | "draft">, useFixture = true): readonly ReviewRecord[] {
   const fixture = mockDocumentFixture(run.draft);
   const { kind, i9Section } = reviewShape(run);
@@ -19,8 +20,27 @@ function extractedReviewRecords(run: Pick<MockRun, "workflowId" | "draft">, useF
       field("address", "Address", "100 Example Street, San Diego, CA 92101", { section: "Emergency contact" }),
       ...[["cellPhone", "Cell phone", "(202) 555-0102"], ["homePhone", "Home phone", ""], ["workPhone", "Work phone", ""]].map(([key, label, value]) => field(key, label, value, { section: "Emergency contact" })),
     ] : []),
-    ...(kind === "verify" ? [field("printedName", "Printed name", "Lee, Jordan"), field("paperEmployeeId", "Employee ID on paper", "10000001"), field("paperEmploymentDate", "First day of service on paper", "2026-08-03", { kind: "date", section: "Paper forms" }), field("paperDateSigned", "Date signed on paper", "2026-08-03", { kind: "date", section: "Paper forms" }), field("employeeSigned", "Employee signed", "true", { kind: "boolean", section: "Paper forms" }), field("officerSigned", "Officer signed", "true", { kind: "boolean", section: "Paper forms" }), field("paperOfficialName", "Official name on paper", "Alex Morgan", { section: "Paper forms" })] : []),
-    ...(kind === "i9" ? [field("middleInitial", "Middle initial", ""), ...(i9Section !== 2 ? [field("dateOfBirth", "Date of birth", "1990-01-01", { kind: "date", section: "I-9" }), field("ssn", "Social Security number", "", { section: "I-9" }), field("section1", "Section 1 page", "1", { section: "I-9" })] : []), ...(i9Section !== 1 ? [field("hireDate", "First day of employment", "2026-08-03", { kind: "date", section: "I-9" }), field("section2", "Section 2 page", i9Section === 2 ? "1" : "2", { section: "I-9" })] : [])] : []),
+...(kind === "verify" ? [
+      field("printedName", "Printed name", "Lee, Jordan"),
+      field("paperEmployeeId", "Employee ID on paper", "10000001"),
+      field("paperEmploymentDate", "First day of service on paper", "2026-08-03", { kind: "date", section: "Paper forms" }),
+      field("paperDateSigned", "Date signed on paper", "2026-08-03", { kind: "date", section: "Paper forms" }),
+      field("employeeSigned", "Employee signed", "true", { kind: "boolean", section: "Paper forms" }),
+      field("officerSigned", "Officer signed", "true", { kind: "boolean", section: "Paper forms" }),
+      field("paperOfficialName", "Official name on paper", "Alex Morgan", { section: "Paper forms" })
+    ] : []),
+    ...(kind === "i9" ? [
+      field("middleInitial", "Middle initial", ""),
+      ...(i9Section !== 2 ? [
+        field("dateOfBirth", "Date of birth", "1990-01-01", { kind: "date", section: "I-9" }),
+        field("ssn", "Social Security number", "", { section: "I-9" }),
+        field("section1", "Section 1 page", "1", { section: "I-9" })
+      ] : []),
+      ...(i9Section !== 1 ? [
+        field("hireDate", "First day of employment", "2026-08-03", { kind: "date", section: "I-9" }),
+        field("section2", "Section 2 page", i9Section === 2 ? "1" : "2", { section: "I-9" })
+      ] : [])
+    ] : []),
     ...(kind === "separation" ? [field("kualiId", "Kuali ID", "48231"), field("separationDate", "Separation date", "2026-08-03", { kind: "date" })] : []),
   ] }];
   if (!useFixture || !fixture) return records;

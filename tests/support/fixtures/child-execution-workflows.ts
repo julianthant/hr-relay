@@ -165,7 +165,8 @@ export const childSettledObservationRoot = compileWorkflow(defineWorkflow({ ...c
 export const childSettledObservationModules = { root: childSettledObservationRoot,
   modules: [composeWorkflowModule(plan1Leaf,plan1Stores.stores),composeWorkflowModule(childSettledObservationRoot,plan1Stores.stores)] };
 
-function revisedMembershipRoot(id: string, code: string, lookupTarget: typeof leaf, contract: typeof plan1Contract | typeof plan1ExpiringContract = plan1Contract) { return compileWorkflow(defineWorkflow({ ...common, id, code,
+function revisedMembershipRoot(id: string, code: string, lookupTarget: typeof leaf,
+  contract: typeof plan1Contract | typeof plan1ExpiringContract = plan1Contract) { return compileWorkflow(defineWorkflow({ ...common, id, code,
   steps: ({ delegate, task, result }) => {
     const pages = delegate({ id: "pages", target: lookupTarget, edgeId: "pages", cardinality: "many", await: "terminal", join: "all-settled",
       policy: { ...policy, onChildFailed: "allow-partial" } }, [], { bind: ({ input }) => [

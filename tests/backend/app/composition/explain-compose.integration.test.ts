@@ -1,5 +1,6 @@
 import * as profileCredentials from "../../../../src/backend/storage/configuration/credential-store.js";
-import { createSyntheticProfileSession, finishProfileOnboarding, installationAdmission, profileFixtureStorageAdmission, releaseAdmissionFixture, type BoundProfileStorageFixture, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { createSyntheticProfileSession, finishProfileOnboarding, installationAdmission, profileFixtureStorageAdmission,
+  releaseAdmissionFixture, type BoundProfileStorageFixture, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { TargetNotFoundError } from "../../../../src/backend/runs/commands/refusals.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { canonicalInputSamples } from "../../../../src/models/workflow/canonical-input.js";

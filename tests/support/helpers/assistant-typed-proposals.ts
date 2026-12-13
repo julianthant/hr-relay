@@ -47,7 +47,8 @@ function proposalRuns(runs: Map<string, unknown>, receipts: Map<string, RunEvide
   return { run, separation };
 }
 
-function proposalPlans(inputs: Map<string, PlannedInputs>, clock: ReturnType<typeof manualClock>, knobs: { workbookVersion: number; configFingerprint: string; previewTitle?: string }, at: string): AssistantTypedProposalPorts["plans"] {
+function proposalPlans(inputs: Map<string, PlannedInputs>, clock: ReturnType<typeof manualClock>, knobs: { workbookVersion: number;
+  configFingerprint: string; previewTitle?: string }, at: string): AssistantTypedProposalPorts["plans"] {
   let plans = 0;
   return { plan(input) {
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean;
