@@ -57,16 +57,20 @@ function flatDirectories(profileRoot: string, operation: OfflineMaintenanceOpera
   return { children, add, profiles, identities };
 }
 
-function collectFlatRoot(profileRoot: string, { children, add }: ReturnType<typeof flatDirectories>) {
+function collectWorkerSlot(path: string, { children, add }: ReturnType<typeof flatDirectories>) {
+  for (const system of children(path)) {
+    if (!system.isDirectory() || !BrowserSystemIdSchema.safeParse(system.name).success) throw new StorageBackupClosureUnprovedError();
+    add(join(path, system.name));
+  }
+}
+
+function collectFlatRoot(profileRoot: string, directories: ReturnType<typeof flatDirectories>) {
+  const { children, add } = directories;
   for (const entry of children(profileRoot)) {
     if (!entry.isDirectory()) throw new StorageBackupClosureUnprovedError();
     const path = join(profileRoot, entry.name);
-    if (/^w[1-9]\d*$/u.test(entry.name)) {
-      for (const system of children(path)) {
-        if (!system.isDirectory() || !BrowserSystemIdSchema.safeParse(system.name).success) throw new StorageBackupClosureUnprovedError();
-        add(join(path, system.name));
-      }
-    } else if (/^onboarding-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-){3}g[1-9]\d*$/u.test(entry.name)) add(path);
+    if (/^w[1-9]\d*$/u.test(entry.name)) collectWorkerSlot(path, directories);
+    else if (/^onboarding-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-){3}g[1-9]\d*$/u.test(entry.name)) add(path);
     else throw new StorageBackupClosureUnprovedError();
   }
 }

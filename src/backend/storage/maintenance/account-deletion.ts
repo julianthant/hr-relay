@@ -218,7 +218,7 @@ function validateDeletionPlan(location: Location, plan: DeletionPlan) {
     || plan.priorBrowsers.roots.some(root => root.profileId === plan.profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-plan-invalid");
 }
 
-function checkCredentials(plan: DeletionPlan, credentials: readonly (readonly [string, DeletionPlan["duoFile"] | DeletionPlan["headFile"]])[], total: number) {
+function checkCredentials(plan: DeletionPlan, credentials: readonly (readonly [string, DeletionPlan["duoFile"]])[], total: number) {
   for (const [index, [path, expected]] of credentials.entries()) {
     const present = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
     if (present ? index < plan.credentialCursor || !same(witness(path), expected)

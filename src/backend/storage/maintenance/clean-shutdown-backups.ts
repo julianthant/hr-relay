@@ -12,7 +12,7 @@ import { fsyncPath, privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { backupLogPaths, parseBackupManifestFile, verifyBackupBytesAtPath, verifyBackupLogFile, verifyBackupLogFiles, type VerifiedBackup } from "../sqlite/backup-service.js";
-import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
+import { AuthorityBackupManifestSchema, type AuthorityBackupManifest } from "../sqlite/recovery-contracts.js";
 
 const ShutdownManifest = /^authority-g\d+-\d+-[0-9a-f-]{36}\.shutdown\.sqlite\.manifest\.json$/u;
 const Retiring = ".retiring";
@@ -76,7 +76,7 @@ function hasThreeNewerBackups(checked: readonly CheckedShutdownBackup[], older: 
   return checked.filter(value => isProvenNewer(value.manifest, older)).length >= 3;
 }
 
-async function retireLogs(admission: RuntimeAdmission, directory: string, backupPath: string, logFiles: NonNullable<VerifiedBackup["manifest"]["logFiles"]>) {
+async function retireLogs(admission: RuntimeAdmission, directory: string, backupPath: string, logFiles: NonNullable<AuthorityBackupManifest["logFiles"]>) {
   for (const name of LOG_DATABASE_NAMES) {
     const companion = `${backupPath}.${name}.db`;
     if (!existsSync(companion)) continue;
