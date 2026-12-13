@@ -1,14 +1,167 @@
-import { CheckCircle2, ListChecks } from "lucide-react";
+import { Check, CheckCircle2, ListChecks, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import type { z } from "zod";
+import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { dsIcon, dsText, EmptyState, MetaLine, SectionLabel, Switch, Well } from "../../ds/ui.js";
+import {
+  Badge, Button, dsIcon, dsText, EmptyState, Field, Input, MetaLine, Panel, SectionLabel, Switch,
+  Table, TBody, TD, TH, THead, TR, Well,
+} from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/utils.js";
-import { correctionText, INTAKE_REVIEW_COPY, rejectionReviewLabel } from "./intake-review-model.js";
-import { RejectedRowsTable } from "./rejected-rows.js";
+import {
+  correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
+  REJECT_KIND_LABEL, rejectionReviewLabel, rejectRawText,
+} from "./intake-review-model.js";
 
+type RowReject = z.infer<typeof RowRejectSchema>;
 type Validated = Extract<IntakeSessionWire["validation"], { state: "validated" }>;
+type LabelOf = (targetFieldId: string) => string;
+type Opener = (key: string) => (node: HTMLButtonElement | null) => void;
+type Editing = Readonly<{ sourceRow: number; field?: string; text: string }>;
+type ReviewCommands = Readonly<{
+  onCorrect: (sourceRow: number, field: string, correctedValue: string) => void;
+  onExclude: (sourceRow: number, reason: string) => void;
+}>;
 
-function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: IntakeSessionWire; validation: Validated; labelOf: (targetFieldId: string) => string }>) {
+const HIT_AREA = "relative after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-['']";
+const editKey = ({ sourceRow, field }: Pick<Editing, "sourceRow" | "field">) =>
+  field === undefined ? `exclude:${String(sourceRow)}` : `fix:${String(sourceRow)}:${field}`;
+
+function RejectSource({ reject, labelOf }: Readonly<{ reject: RowReject; labelOf: LabelOf }>) {
+  const raw = rejectRawText(reject);
+  return (
+    <span className="flex flex-col">
+      <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? labelOf(reject.field) : "—"}</span>
+      {"column" in reject && <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>“{reject.column.header}”</span>}
+      {raw !== undefined && <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{raw}</span>}
+    </span>
+  );
+}
+
+function RejectRow({ reject, locked, labelOf, opener, onEdit }: Readonly<{
+  reject: RowReject; locked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
+}>) {
+  const { sourceRow } = reject;
+  const open = (label: string, text: string, field?: string) => (
+    <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={locked}
+      aria-label={label} onClick={() => onEdit({ sourceRow, field, text: "" })}>
+      {text}
+    </Button>
+  );
+  return (
+    <TR>
+      <TD numeric align="right">{String(sourceRow)}</TD>
+      <TD>
+        <Badge tone={reject.kind === "duplicate-identity" || reject.kind === "cross-field" ? "warning" : "danger"}>
+          {REJECT_KIND_LABEL[reject.kind]}
+        </Badge>
+      </TD>
+      <TD><RejectSource reject={reject} labelOf={labelOf} /></TD>
+      <TD className="max-w-[420px]">
+        <span className="block">{reject.reason}</span>
+        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`code ${reject.code}`}</span>
+      </TD>
+      <TD align="right">
+        <span className="flex justify-end gap-[var(--ds-space-tight)]">
+          {(reject.kind === "cell-coercion" || reject.kind === "field-schema") && open(
+            `${INTAKE_REVIEW_COPY.fixCell}, row ${String(sourceRow)}, ${labelOf(reject.field)}`, INTAKE_REVIEW_COPY.fixCell, reject.field)}
+          {open(exclusionEditorLabel(sourceRow), INTAKE_REVIEW_COPY.exclude)}
+        </span>
+      </TD>
+    </TR>
+  );
+}
+
+function EditorPanel({ id, heading, children }: Readonly<{ id: string; heading: string; children: ReactNode }>) {
+  return (
+    <Panel variant="card" role="region" aria-labelledby={id} className="flex flex-col gap-[var(--ds-space-base)] p-[var(--ds-space-cozy)]">
+      <span id={id} className={cn(dsText.ui, "font-medium", "text-[color:var(--ds-fg)]")}>{heading}</span>
+      {children}
+    </Panel>
+  );
+}
+
+function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, onCorrect, onExclude }: ReviewCommands & Readonly<{
+  editing: Editing; locked: boolean; pending: string | null; labelOf: LabelOf; onChange: (next: Editing) => void; onCancel: () => void;
+}>) {
+  const { sourceRow, field, text } = editing;
+  const fixing = field !== undefined;
+  const empty = text.trim() === "";
+  return (
+    <EditorPanel
+      id={fixing ? "intake-correction-editor-heading" : "intake-exclusion-editor-heading"}
+      heading={fixing ? correctionEditorLabel(sourceRow, labelOf(field)) : exclusionEditorLabel(sourceRow)}
+    >
+      <Field
+        label={fixing ? INTAKE_REVIEW_COPY.correctedValue : INTAKE_REVIEW_COPY.reason}
+        required={!fixing}
+        error={!fixing && empty ? INTAKE_REVIEW_COPY.exclusionError : null}
+        description={fixing ? INTAKE_REVIEW_COPY.correctionDescription : INTAKE_REVIEW_COPY.exclusionDescription}
+      >
+        <Input
+          autoFocus
+          autoComplete="off"
+          name={INTAKE_REVIEW_CONTROL_NAMES[fixing ? "correctedValue" : "exclusionReason"]}
+          value={text}
+          disabled={locked}
+          placeholder={fixing ? undefined : INTAKE_REVIEW_COPY.exclusionPlaceholder}
+          onChange={(event) => onChange({ ...editing, text: event.currentTarget.value })}
+        />
+      </Field>
+      <span className="flex justify-end gap-[var(--ds-space-base)]">
+        <Button variant="secondary" icon={<X aria-hidden className={dsIcon.md} />} disabled={locked} onClick={onCancel}>
+          {INTAKE_REVIEW_COPY.cancel}
+        </Button>
+        <Button variant="primary" icon={<Check aria-hidden className={dsIcon.md} />} disabled={locked || empty} loading={pending === editKey(editing)}
+          onClick={() => fixing ? onCorrect(sourceRow, field, text) : onExclude(sourceRow, text.trim())}>
+          {fixing ? INTAKE_REVIEW_COPY.reCoerce : INTAKE_REVIEW_COPY.excludeWithReason}
+        </Button>
+      </span>
+    </EditorPanel>
+  );
+}
+
+function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExclude }: ReviewCommands & Readonly<{
+  rejects: readonly RowReject[]; locked: boolean; pending: string | null; labelOf: LabelOf;
+}>) {
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const openers = useRef(new Map<string, HTMLButtonElement>());
+  const opener: Opener = (key) => (node) => {
+    if (node === null) openers.current.delete(key);
+    else openers.current.set(key, node);
+  };
+  return (
+    <div className="flex flex-col gap-[var(--ds-space-cozy)]">
+      <div className="overflow-x-auto">
+        <Table label={INTAKE_REVIEW_COPY.tableLabel}>
+          <THead>
+            <TR>
+              {INTAKE_REVIEW_COPY.columns.map((column, index) => (
+                <TH key={column} align={index === 0 || index === 4 ? "right" : undefined}>{column}</TH>
+              ))}
+            </TR>
+          </THead>
+          <TBody>
+            {rejects.map((reject) => (
+              <RejectRow key={reject.rejectId} reject={reject} locked={locked} labelOf={labelOf} opener={opener} onEdit={setEditing} />
+            ))}
+          </TBody>
+        </Table>
+      </div>
+      {editing !== null && (
+        <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} pending={pending} labelOf={labelOf} onChange={setEditing}
+          onCorrect={onCorrect} onExclude={onExclude}
+          onCancel={() => {
+            openers.current.get(editKey(editing))?.focus();
+            setEditing(null);
+          }} />
+      )}
+    </div>
+  );
+}
+
+function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: IntakeSessionWire; validation: Validated; labelOf: LabelOf }>) {
   return <>
     {session.corrections.length > 0 && (
       <Well aria-label="Corrected cells" className="flex flex-col gap-[var(--ds-space-tight)]">
@@ -23,7 +176,6 @@ function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: Int
         ))}
       </Well>
     )}
-
     {validation.excluded.length > 0 && (
       <Well aria-label="Excluded rows" className="flex flex-col gap-[var(--ds-space-tight)]">
         <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
@@ -37,14 +189,8 @@ function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: Int
   </>;
 }
 
-type ReviewProps = Readonly<{
-  session: IntakeSessionWire;
-  busy: boolean;
-  pending: string | null;
-  reviewed: boolean;
-  onReviewed: (next: boolean) => void;
-  onCorrect: (sourceRow: number, field: string, correctedValue: string) => void;
-  onExclude: (sourceRow: number, reason: string) => void;
+type ReviewProps = ReviewCommands & Readonly<{
+  session: IntakeSessionWire; busy: boolean; pending: string | null; reviewed: boolean; onReviewed: (next: boolean) => void;
 }>;
 
 function ValidatedReview({ session, validation, busy, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
@@ -52,36 +198,20 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
   const locked = busy || session.state === "enqueued" || session.state === "discarded";
   const labelOf = (targetFieldId: string): string =>
     session.targets.find((target) => target.targetFieldId === targetFieldId)?.label ?? targetFieldId;
-  const reviewLabel = rejects.length === 0 ? "" : rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size);
 
   if (rejects.length === 0 && validation.excluded.length === 0 && session.corrections.length === 0) {
     return (
-      <EmptyState
-        icon={<CheckCircle2 aria-hidden className={dsIcon.lg} />}
-        title={INTAKE_REVIEW_COPY.noRejectionsTitle}
-        description={INTAKE_REVIEW_COPY.noRejectionsDescription}
-      />
+      <EmptyState icon={<CheckCircle2 aria-hidden className={dsIcon.lg} />} title={INTAKE_REVIEW_COPY.noRejectionsTitle}
+        description={INTAKE_REVIEW_COPY.noRejectionsDescription} />
     );
   }
   return <>
     {rejects.length > 0 && (
       <>
-        <RejectedRowsTable
-          rejects={rejects}
-          locked={locked}
-          pending={pending}
-          labelOf={labelOf}
-          onCorrect={onCorrect}
-          onExclude={onExclude}
-        />
-        <Switch
-          checked={reviewed}
-          disabled={locked}
-          className="min-h-11 items-center"
-          onCheckedChange={onReviewed}
-          label={reviewLabel}
-          description={INTAKE_REVIEW_COPY.reviewDescription}
-        />
+        <RejectedRowsTable rejects={rejects} locked={locked} pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
+        <Switch checked={reviewed} disabled={locked} className="min-h-11 items-center" onCheckedChange={onReviewed}
+          label={rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size)}
+          description={INTAKE_REVIEW_COPY.reviewDescription} />
       </>
     )}
     <ReviewHistory session={session} validation={validation} labelOf={labelOf} />
@@ -90,7 +220,8 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
 
 export function ValidationReview(props: ReviewProps) {
   const { session } = props;
-  if (session.validation.state === "none") {
+  const { validation } = session;
+  if (validation.state === "none") {
     return (
       <EmptyState
         icon={<ListChecks aria-hidden className={dsIcon.lg} />}
@@ -103,15 +234,9 @@ export function ValidationReview(props: ReviewProps) {
       />
     );
   }
-  const validation = session.validation;
   return (
     <div className="flex flex-col gap-[var(--ds-space-loose)]">
-      <MetaLine
-        items={[
-          `validated ${formatTime(validation.validatedAt)}`,
-          `values read as of ${formatTime(validation.readAt)}`,
-        ]}
-      />
+      <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />
       <ValidatedReview {...props} validation={validation} />
     </div>
   );

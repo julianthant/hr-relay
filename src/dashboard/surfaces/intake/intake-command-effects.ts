@@ -7,141 +7,153 @@ import { serverLocalDay } from "../shell/date-navigation-model.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type Request<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }>;
+type Payload<Type extends IntakeRequest["type"]> = Request<Type>["payload"];
 type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Manifest = NonNullable<IntakeSessionWire["manifest"]>;
-type EffectInput = Readonly<{ request: IntakeRequest; before: IntakeSessionWire; next: IntakeSessionWire; reply: Applied; zone: string; changed: boolean }>;
+type EffectInput = Readonly<{
+  request: IntakeRequest;
+  before: IntakeSessionWire;
+  next: IntakeSessionWire;
+  reply: Applied;
+  zone: string;
+  changed: boolean;
+}>;
 
 export function same(left: unknown, right: unknown): boolean {
   return canonicalJsonStringify(left) === canonicalJsonStringify(right);
 }
 
+function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: readonly (keyof IntakeSessionWire)[]): boolean {
+  return fields.every(field => before[field] === next[field]
+    || before[field] !== undefined && next[field] !== undefined && same(before[field], next[field]));
+}
+
+const layoutKept = (before: IntakeSessionWire, next: IntakeSessionWire) => keeps(before, next, "sheet", "headerRowIndex");
+const reviewCleared = (next: IntakeSessionWire) => next.state === "mapping" && next.validation.state === "none";
+
 export function commandChanged(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   switch (request.type) {
-    case "inspect-intake": return before.sheet !== next.sheet || before.headerRowIndex !== next.headerRowIndex
-      || (request.payload.comparisonManifestId !== undefined && before.comparisonManifestId !== request.payload.comparisonManifestId);
-    case "confirm-intake-mapping": return !before.bindings.some(row => row.targetFieldId === request.payload.targetFieldId && row.sourceColumnId === request.payload.sourceColumnId);
-    case "correct-intake-row": return !before.corrections.some(row => row.sourceRow === request.payload.sourceRow && row.field === request.payload.field && row.correctedValue === request.payload.correctedValue);
-    case "exclude-intake-row": return !before.exclusions.some(row => row.sourceRow === request.payload.sourceRow && row.reason === request.payload.reason);
-    case "validate-intake": case "enqueue-intake-manifest": return true;
+    case "inspect-intake": {
+      const { comparisonManifestId } = request.payload;
+      return !layoutKept(before, next) || comparisonManifestId !== undefined && before.comparisonManifestId !== comparisonManifestId;
+    }
+    case "confirm-intake-mapping": {
+      const { targetFieldId, sourceColumnId } = request.payload;
+      return !before.bindings.some(row => row.targetFieldId === targetFieldId && row.sourceColumnId === sourceColumnId);
+    }
+    case "correct-intake-row": {
+      const { sourceRow, field, correctedValue } = request.payload;
+      return !before.corrections.some(row => row.sourceRow === sourceRow && row.field === field && row.correctedValue === correctedValue);
+    }
+    case "exclude-intake-row": {
+      const { sourceRow, reason } = request.payload;
+      return !before.exclusions.some(row => row.sourceRow === sourceRow && row.reason === reason);
+    }
+    case "validate-intake":
+    case "enqueue-intake-manifest": return true;
   }
 }
 
 export function identityHolds(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire, reply: Applied): boolean {
+  const { intakeSessionId, expectedVersion } = request.target;
   const targets = reply.affectedTargets.filter(target => target.family === "intake");
-  return !(targets.length !== 1 || targets[0]?.intakeSessionId !== request.target.intakeSessionId
-    || before.intakeSessionId !== request.target.intakeSessionId || next.intakeSessionId !== before.intakeSessionId
-    || !same(next.targets, before.targets) || next.workflow !== before.workflow || next.sourceName !== before.sourceName || next.reservedManifestId !== before.reservedManifestId || !same(next.artifact, before.artifact)
-    || before.expectedVersion !== request.target.expectedVersion);
+  return targets.length === 1 && targets[0]?.intakeSessionId === intakeSessionId
+    && before.intakeSessionId === intakeSessionId && before.expectedVersion === expectedVersion
+    && keeps(before, next, "intakeSessionId", "targets", "workflow", "sourceName", "reservedManifestId", "artifact");
 }
 
-function inspectLayoutHolds(request: Request<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return (next.sheet === (request.payload.sheet ?? before.sheet))
-    && (request.payload.headerRowIndex === undefined ? next.sheet !== before.sheet || next.headerRowIndex === before.headerRowIndex
-      : next.headerRowIndex === request.payload.headerRowIndex);
+function inspectEffect(payload: Payload<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+  const { sheet, headerRowIndex, comparisonManifestId } = payload;
+  const headerHolds = headerRowIndex === undefined ? next.sheet !== before.sheet || next.headerRowIndex === before.headerRowIndex
+    : next.headerRowIndex === headerRowIndex;
+  const comparisonHolds = comparisonManifestId === undefined ? next.comparisonManifestId === before.comparisonManifestId
+    : next.comparisonManifestId === comparisonManifestId && next.rerun?.intakeManifestId === comparisonManifestId;
+  return next.sheet === (sheet ?? before.sheet) && headerHolds && comparisonHolds
+    && (layoutKept(before, next) ? keeps(before, next, "state", "validation", "bindings", "corrections", "exclusions")
+      : reviewCleared(next) && next.bindings.length + next.corrections.length + next.exclusions.length === 0);
 }
 
-function inspectComparisonHolds(request: Request<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return request.payload.comparisonManifestId === undefined ? next.comparisonManifestId === before.comparisonManifestId
-    : next.comparisonManifestId === request.payload.comparisonManifestId && next.rerun?.intakeManifestId === request.payload.comparisonManifestId;
+function replacesOne<Row>(before: readonly Row[], next: readonly Row[], slot: (row: Row) => boolean, holds: (row: Row) => boolean): boolean {
+  const others = (rows: readonly Row[]) => rows.filter(row => !slot(row));
+  const written = next.filter(slot);
+  return written.length === 1 && written.every(holds) && same(others(next), others(before));
 }
 
-function inspectStateHolds(before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  const layoutChanged = before.sheet !== next.sheet || before.headerRowIndex !== next.headerRowIndex;
-  return layoutChanged ? next.state === "mapping" && next.validation.state === "none" && next.bindings.length === 0 && next.corrections.length === 0 && next.exclusions.length === 0
-    : next.state === before.state && same(next.validation, before.validation) && same(next.bindings, before.bindings) && same(next.corrections, before.corrections) && same(next.exclusions, before.exclusions);
+function mappingEffect(payload: Payload<"confirm-intake-mapping">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+  const { targetFieldId, sourceColumnId, headerFingerprint } = payload;
+  const canonicalFieldId = before.targets.find(target => target.targetFieldId === targetFieldId)?.canonicalFieldId;
+  return next.headerFingerprint === headerFingerprint
+    && replacesOne(before.bindings, next.bindings, row => row.targetFieldId === targetFieldId,
+      row => row.sourceColumnId === sourceColumnId && row.canonicalFieldId === canonicalFieldId)
+    && keeps(before, next, "corrections", "exclusions");
 }
 
-function mappingEffect({ payload }: Request<"confirm-intake-mapping">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return next.headerFingerprint === payload.headerFingerprint
-    && next.bindings.filter(row => row.targetFieldId === payload.targetFieldId).length === 1
-    && next.bindings.some(row => row.targetFieldId === payload.targetFieldId && row.sourceColumnId === payload.sourceColumnId
-      && row.canonicalFieldId === before.targets.find(target => target.targetFieldId === payload.targetFieldId)?.canonicalFieldId)
-    && same(next.bindings.filter(row => row.targetFieldId !== payload.targetFieldId), before.bindings.filter(row => row.targetFieldId !== payload.targetFieldId))
-    && same(next.corrections, before.corrections) && same(next.exclusions, before.exclusions);
+function correctionEffect(payload: Payload<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+  const { sourceRow, field, correctedValue } = payload;
+  return replacesOne(before.corrections, next.corrections, row => row.sourceRow === sourceRow && row.field === field,
+    row => row.correctedValue === correctedValue)
+    && keeps(before, next, "bindings", "exclusions");
 }
 
-function correctionEffect({ payload }: Request<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return next.corrections.filter(row => row.sourceRow === payload.sourceRow && row.field === payload.field).length === 1
-    && next.corrections.some(row => row.sourceRow === payload.sourceRow && row.field === payload.field && row.correctedValue === payload.correctedValue)
-    && same(next.corrections.filter(row => row.sourceRow !== payload.sourceRow || row.field !== payload.field), before.corrections.filter(row => row.sourceRow !== payload.sourceRow || row.field !== payload.field))
-    && same(next.bindings, before.bindings) && same(next.exclusions, before.exclusions);
-}
-
-function exclusionEffect({ payload }: Request<"exclude-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return next.exclusions.filter(row => row.sourceRow === payload.sourceRow).length === 1
-    && next.exclusions.some(row => row.sourceRow === payload.sourceRow && row.reason === payload.reason)
-    && same(next.exclusions.filter(row => row.sourceRow !== payload.sourceRow), before.exclusions.filter(row => row.sourceRow !== payload.sourceRow))
-    && same(next.bindings, before.bindings) && same(next.corrections, before.corrections);
+function exclusionEffect({ sourceRow, reason }: Payload<"exclude-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+  return replacesOne(before.exclusions, next.exclusions, row => row.sourceRow === sourceRow, row => row.reason === reason)
+    && keeps(before, next, "bindings", "corrections");
 }
 
 function validateEffect(before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return next.state === "validated" && next.validation.state === "validated"
-    && next.validation.validatedAt === next.updatedAt && next.validation.readAt === next.validation.validatedAt
-    && same(next.bindings, before.bindings) && same(next.corrections, before.corrections) && same(next.exclusions, before.exclusions);
+  const { validation } = next;
+  return next.state === "validated" && validation.state === "validated"
+    && validation.validatedAt === next.updatedAt && validation.readAt === validation.validatedAt
+    && keeps(before, next, "bindings", "corrections", "exclusions");
 }
 
-function manifestStateHolds(before: IntakeSessionWire, next: IntakeSessionWire, manifest: Manifest): boolean {
-  return !(next.state !== "enqueued" || before.reservedManifestId === undefined
-    || next.intakeManifestId !== before.reservedManifestId || manifest.manifestId !== before.reservedManifestId
-    || before.validation.state !== "validated" || next.validation.state !== "validated"
-    || !same(next.validation, before.validation) || !same(next.bindings, before.bindings)
-    || !same(next.corrections, before.corrections) || !same(next.exclusions, before.exclusions));
+function manifestHolds(before: IntakeSessionWire, next: IntakeSessionWire, manifest: Manifest): boolean {
+  const { reservedManifestId, validation, headerRowIndex, headerFingerprint, workflow, sheet, bindings, constants } = before;
+  return next.state === "enqueued" && reservedManifestId !== undefined
+    && next.intakeManifestId === reservedManifestId && manifest.manifestId === reservedManifestId
+    && validation.state === "validated" && keeps(before, next, "validation", "bindings", "corrections", "exclusions")
+    && manifest.totals.valid === validation.validRows && manifest.totals.sourceRows === before.rowCount
+    && headerRowIndex !== null && headerFingerprint !== null && manifest.mappingFingerprint === headerFingerprint
+    && manifest.mappingSnapshotHash === deriveMappingSnapshotHash({ workflow, sheet, headerRowIndex, headerFingerprint, bindings, constants });
 }
 
-function manifestMappingHolds(before: IntakeSessionWire, manifest: Manifest): boolean {
-  if (before.validation.state !== "validated" || before.headerRowIndex === null || before.headerFingerprint === null) return false;
-  return manifest.totals.valid === before.validation.validRows && manifest.totals.sourceRows === before.rowCount
-    && manifest.mappingFingerprint === before.headerFingerprint
-    && manifest.mappingSnapshotHash === deriveMappingSnapshotHash({ workflow: before.workflow, sheet: before.sheet,
-      headerRowIndex: before.headerRowIndex, headerFingerprint: before.headerFingerprint, bindings: before.bindings, constants: before.constants });
-}
-
-function enqueuedRunIds(reply: Applied, manifest: Manifest): string[] | undefined {
-  const runIds = reply.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
-  if (reply.affectedTargets.length !== runIds.length + 1 || new Set(runIds).size !== runIds.length || runIds.length !== manifest.validRows.length || runIds.length === 0) return undefined;
-  return runIds;
-}
-
-async function enqueueEffect(client: DashboardClient, { request, before, next, reply, zone }: EffectInput, payload: Request<"enqueue-intake-manifest">["payload"]): Promise<boolean> {
-  const manifest = next.manifest;
-  if (manifest === undefined || !manifestStateHolds(before, next, manifest) || !manifestMappingHolds(before, manifest)) return false;
-  const runIds = enqueuedRunIds(reply, manifest);
-  if (runIds === undefined) return false;
+async function enqueueEffect(client: DashboardClient, { request, before, next, reply, zone }: EffectInput, dryRun: boolean): Promise<boolean> {
+  const { manifest } = next;
+  if (manifest === undefined || !manifestHolds(before, next, manifest)) return false;
+  const { affectedTargets } = reply;
+  const runIds = new Set(affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []));
+  if (runIds.size === 0 || affectedTargets.length !== runIds.size + 1 || runIds.size !== manifest.validRows.length) return false;
   const day = serverLocalDay({ now: manifest.createdAt, zone });
   const queue = await client.dashboardDay(day);
-  const rows = queue.queueSurfaces.filter(row => row.session.state === "present" && row.session.origin?.kind === "intake-manifest" && row.session.origin.intakeManifestId === manifest.manifestId);
+  const rows = queue.queueSurfaces.flatMap(row => {
+    const { session } = row;
+    return session.state === "present" && session.origin?.kind === "intake-manifest" && session.origin.intakeManifestId === manifest.manifestId
+      ? [{ row, sessionId: session.sessionId, openedBy: session.origin.actorId }] : [];
+  });
   const items = new Set(manifest.validRows.map(row => row.itemId));
-  const sessions = new Set(rows.flatMap(row => row.session.state === "present" ? [row.session.sessionId] : []));
-  return queue.day === day && rows.length === runIds.length && sessions.size === 1
-    && rows.every(row => runIds.includes(row.runId) && row.workflowId === before.workflow && row.descriptorHash === manifest.workflowContractFingerprint && row.actorId === request.requestedBy && row.dryRun === payload.dryRun && items.delete(row.itemId)
-      && row.session.state === "present" && row.session.origin?.kind === "intake-manifest" && row.session.origin.actorId === request.requestedBy)
+  return queue.day === day && rows.length === runIds.size && new Set(rows.map(({ sessionId }) => sessionId)).size === 1
+    && rows.every(({ row, openedBy }) => runIds.has(row.runId) && row.workflowId === before.workflow
+      && row.descriptorHash === manifest.workflowContractFingerprint && row.dryRun === dryRun
+      && row.actorId === request.requestedBy && openedBy === request.requestedBy && items.delete(row.itemId))
     && items.size === 0;
 }
 
 async function typedEffect(client: DashboardClient, input: EffectInput): Promise<boolean> {
-  const { request, before, next } = input;
+  const { request, before, next, changed } = input;
+  const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, "state", "validation");
   switch (request.type) {
-    case "inspect-intake": return inspectLayoutHolds(request, before, next) && inspectComparisonHolds(request, before, next) && inspectStateHolds(before, next);
-    case "confirm-intake-mapping": return mappingEffect(request, before, next);
-    case "correct-intake-row": return correctionEffect(request, before, next);
-    case "exclude-intake-row": return exclusionEffect(request, before, next);
+    case "inspect-intake": return inspectEffect(request.payload, before, next);
+    case "confirm-intake-mapping": return mappingEffect(request.payload, before, next) && rowHolds();
+    case "correct-intake-row": return correctionEffect(request.payload, before, next) && rowHolds();
+    case "exclude-intake-row": return exclusionEffect(request.payload, before, next) && rowHolds();
     case "validate-intake": return validateEffect(before, next);
-    case "enqueue-intake-manifest": return enqueueEffect(client, input, request.payload);
+    case "enqueue-intake-manifest": return enqueueEffect(client, input, request.payload.dryRun);
   }
 }
 
-function rowCommandHolds({ request, before, next, changed }: EffectInput): boolean {
-  if (request.type !== "confirm-intake-mapping" && request.type !== "correct-intake-row" && request.type !== "exclude-intake-row") return true;
-  const stateHolds = changed ? next.state === "mapping" && next.validation.state === "none" : next.state === before.state && same(next.validation, before.validation);
-  return stateHolds && next.sheet === before.sheet && next.headerRowIndex === before.headerRowIndex && next.headerFingerprint === before.headerFingerprint;
-}
-
-function layoutHolds({ request, before, next, reply }: EffectInput): boolean {
-  if (request.type !== "inspect-intake" && !(next.sheet === before.sheet && next.headerRowIndex === before.headerRowIndex
-    && next.headerFingerprint === before.headerFingerprint && next.comparisonManifestId === before.comparisonManifestId)) return false;
-  return request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1;
-}
-
 export async function commandEffect(client: DashboardClient, input: EffectInput): Promise<boolean> {
-  return await typedEffect(client, input) && rowCommandHolds(input) && layoutHolds(input);
+  const { request, before, next, reply } = input;
+  return await typedEffect(client, input)
+    && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
+    && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
 }

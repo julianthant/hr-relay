@@ -1817,7 +1817,6 @@
         "src/dashboard/surfaces/intake/manifest.tsx",
         "src/dashboard/surfaces/intake/mapping.tsx",
         "src/dashboard/surfaces/intake/outcome.tsx",
-        "src/dashboard/surfaces/intake/rejected-rows.tsx",
         "src/dashboard/surfaces/intake/rerun.tsx",
         "src/dashboard/surfaces/intake/source.tsx",
         "src/dashboard/surfaces/intake/validation.tsx"
@@ -1859,7 +1858,6 @@
         "src/dashboard/surfaces/intake/intake.tsx",
         "src/dashboard/surfaces/intake/manifest.tsx",
         "src/dashboard/surfaces/intake/outcome.tsx",
-        "src/dashboard/surfaces/intake/rejected-rows.tsx",
         "src/dashboard/surfaces/intake/rerun.tsx",
         "src/dashboard/surfaces/intake/validation.tsx",
         "tests/dashboard/state/intake-wiring-adapter.test.ts",
