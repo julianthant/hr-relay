@@ -1,4 +1,3 @@
-// CRM uses a security-key Duo ceremony; enroll its security-key credential for this system.
 import { resolveSystemLoginUrl } from "../../../models/config/instance.js";
 import { recordBrowserAction } from "../browser-shared/action-notes.js";
 import { assertDuoCeremonyLeaseToken, type DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
@@ -30,13 +29,10 @@ const CRM_APP_HOST = "act-crm.my.site.com";
 const CRM_POST_SSO_ENTRY = "https://crm.ucsd.edu/hr";
 
 const ACTIVE_DIRECTORY_OPTION = "Active Directory";
-// The login-type control returns its option value, never the visible option label.
 const LOGIN_TYPE_SELECTOR = 'select#authtype, select[name="authtype"]';
 const ACTIVE_DIRECTORY_VALUE = "_eventId_authn/PasswordAD";
-// Salesforce login shares the Communities host but has no sid; a nonempty sid proves a completed session.
 const SALESFORCE_SESSION_COOKIE = "sid";
 const SALESFORCE_COOKIE_DOMAIN = "my.site.com";
-/** Salesforce Communities' own login form, on the same host as the app. */
 const COMMUNITIES_LOGIN_SELECTOR = 'input#username, input[name="username"], input[name="pw"]';
 
 
@@ -53,7 +49,6 @@ function isCrmHome(rawUrl: string): boolean {
   return url?.origin === `https://${CRM_APP_HOST}` && url.pathname === "/hr/";
 }
 
-/** The two-fact proof: Salesforce's own session cookie, and no sign-in form. */
 export const verifyCrmAuthenticatedApplication: AuthenticatedApplicationVerifier = async (
   context,
 ): Promise<AuthenticationProbe> => verifyUcsdAuthenticatedApplication(SYSTEM, context.page, {
@@ -75,7 +70,6 @@ export const verifyCrmAuthenticatedApplication: AuthenticatedApplicationVerifier
   ],
 });
 
-// Wait for the SSO form before selecting login type; verify its value again after reload. An absent picker is a valid entry state.
 async function ensureActiveDirectorySelected(context: SystemLoginContext, token: DuoCeremonyLeaseToken): Promise<void> {
   context.assertCurrent();
   const { page, config } = context;
@@ -98,8 +92,7 @@ async function ensureActiveDirectorySelected(context: SystemLoginContext, token:
       SYSTEM,
       "sso-form",
       "the CRM login-type control is present but Active Directory could not be selected",
-      page.url(),
-      { cause: error },
+      { observedUrl: page.url(), options: { cause: error } },
     );
   }
 
@@ -114,7 +107,7 @@ async function ensureActiveDirectorySelected(context: SystemLoginContext, token:
       SYSTEM,
       "sso-form",
       `the CRM login type is ${settled}, not Active Directory; refusing to submit credentials against the wrong realm`,
-      page.url(),
+      { observedUrl: page.url() },
     );
   }
 }
@@ -129,20 +122,19 @@ async function submitCrmSsoForm(context: SystemLoginContext, token: DuoCeremonyL
   };
   try {
     const path = requireSsoPath(new URL(page.url()).pathname);
-    // Only the verified ACT CRM entry shares the New Kronos POST route.
     if (path === NEW_KRONOS_SSO_PATH && config.urls.crm.prod.entry !== CRM_POST_SSO_ENTRY) throw new Error("UCSD_SSO_SCOPE");
     await submitPinnedUcsdSsoCredentials(page, async () => {
       step = "credential-fill";
       return context.credentials;
-    }, assertCurrent, config.timeouts.navigationMs, path, (kind, targetId) => {
+    }, assertCurrent, { timeout: config.timeouts.navigationMs, path, onAction: (kind, targetId) => {
       if (targetId === "ucsd.sso.password") step = "sso-submit";
       recordBrowserAction(kind, targetId);
-    });
+    } });
   } catch (error) {
     if (error instanceof AggregateError) throw error;
     assertCurrent();
     throw new BrowserLoginError(
-      SYSTEM, step, "the pinned UCSD SSO form could not be proved or submitted", page.url(), { cause: error },
+      SYSTEM, step, "the pinned UCSD SSO form could not be proved or submitted", { observedUrl: page.url(), options: { cause: error } },
     );
   }
 }
@@ -172,8 +164,7 @@ export const crmLoginRecipe = defineVerifiedLoginRecipe({
         SYSTEM,
         "navigate-login-entry",
         "the ACT CRM entry route did not load",
-        page.url(),
-        { cause: error },
+        { observedUrl: page.url(), options: { cause: error } },
       );
     }
 
@@ -182,10 +173,7 @@ export const crmLoginRecipe = defineVerifiedLoginRecipe({
   ceremony: async (context, token): Promise<void> => {
     context.assertCurrent();
     const { config } = context;
-    // The form must exist BEFORE its login type can be read: the entry route is
-    // still redirecting into `a5.ucsd.edu` when `goto` resolves.
     context.assertCurrent();
-    // Duo-first: an existing SSO session skipped the form, so nothing is selected or submitted.
     if (await waitForSsoForm(SYSTEM, context, token) === "sso-form") {
       context.assertCurrent();
       await ensureActiveDirectorySelected(context, token);
@@ -193,13 +181,14 @@ export const crmLoginRecipe = defineVerifiedLoginRecipe({
       await submitCrmSsoForm(context, token);
     }
     context.assertCurrent();
-    // The default entry can visit a Salesforce redirect page under /hr/ before Communities home.
     await waitForAuthenticatedLanding(
       SYSTEM,
       context,
       token,
-      config.urls.crm.prod.entry === CRM_POST_SSO_ENTRY ? isCrmHome : isAuthenticatedCrmUrl,
-      config.timeouts.duoApprovalCrmSeconds * 1_000,
+      {
+        landed: config.urls.crm.prod.entry === CRM_POST_SSO_ENTRY ? isCrmHome : isAuthenticatedCrmUrl,
+        timeoutMs: config.timeouts.duoApprovalCrmSeconds * 1_000,
+      },
     );
     context.assertCurrent();
   },

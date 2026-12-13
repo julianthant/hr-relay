@@ -26,7 +26,7 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
   const body = section === "captures" ? undefined : await requestRunRead(deps, {
     kind: "section", runId, section, ...(cursor === undefined ? {} : { cursor }),
   }, signal, tab);
-  return body ?? JSON.stringify(await readRunSection(deps, runId, section, cursor, signal));
+  return body ?? JSON.stringify(await readRunSection(deps, runId, section, { cursorInput: cursor, signal }));
 }
 
 export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader" | "canonical" | "descriptors">, runId: string, notes: readonly TimelineEventRecord[]) {
@@ -62,7 +62,7 @@ export async function readRunPanels(deps: RunDetailQueryDeps, ids: readonly stri
 async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typeof LanePanelSchema.parse>, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>> {
   signal.throwIfAborted();
   const sections = panel.detail.captures?.state === "available"
-    ? [await readRunSection(deps, panel.detail.runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
+    ? [await readRunSection(deps, panel.detail.runId, "captures", { signal }), ...panel.sections] : panel.sections;
   signal.throwIfAborted();
   return { ...panel, state: "available", sections };
 }
@@ -87,7 +87,7 @@ export async function readPanel(
   const logs = readWholePanelLogs(deps, runId, detail);
   const sections = await Promise.all(PANEL_SECTIONS
     .filter(name => detail.availableSections.includes(name) && (name !== "captures" || detail.captures?.state === "available"))
-    .map(name => readRunSection(deps, runId, name, undefined, signal)));
+    .map(name => readRunSection(deps, runId, name, { signal })));
   signal.throwIfAborted();
   return { state: "available", detail, logs, sections };
 }

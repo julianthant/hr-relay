@@ -37,7 +37,6 @@ let root: Root | undefined;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0)); vi.stubGlobal("cancelAnimationFrame", clearTimeout); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.unstubAllGlobals(); finish(); await execution; execution = undefined; await world.cleanup(); });
 
-// The task holds its step open, so the run stays running while the Logs panel reads it.
 let entered: () => void = () => undefined;
 let finish: () => void = () => undefined;
 let execution: ReturnType<typeof executeClaimedRun> | undefined;
@@ -78,14 +77,12 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
     assert.equal(row.status, "running");
     return row;
   };
-  // A live worker renews its claim every few seconds; each renewal is a new run revision.
   const heartbeat = () => {
     const renewed = database.authority.runs.renewClaim({ runId, claim: claimed.claim, now: clock.now().toISOString() });
     assert.equal(renewed.state, "renewed");
   };
-  // The stream's panel is read by the server, never by the page: the page's own client must see no run reads.
   const server = { runDetail: (id: string, signal?: AbortSignal) => readRunDetail(deps, id, signal),
-    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, cursor, signal) };
+    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, { cursorInput: cursor, signal }) };
   const pageReads: string[] = [];
   const client = { artifactUrl: (id: string) => `/artifacts/${id}`,
     runDetail: async (id: string) => { pageReads.push(`detail ${id}`); throw new Error("the page does not read run detail"); },
@@ -115,7 +112,6 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
   assert.equal(skeleton(), false, "the streamed panel replaces the skeleton");
   assert.doesNotMatch(panelText(), /Refreshing/u);
   for (let cycle = 0; cycle < 3; cycle++) {
-    // A day frame re-serves the row at its new revision before the stream's panel for it arrives.
     heartbeat();
     await frame();
     assert.equal(skeleton(), false, `cycle ${String(cycle)}: the running run keeps its last logs`);
@@ -127,7 +123,6 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
     assert.doesNotMatch(panelText(), /Refreshing/u);
     assert.match(panelText(), /Search for person.*Deterministic, Person/u);
   }
-  // A panel ahead of the row is shown without asking the day to catch up.
   heartbeat();
   await serve();
   assert.equal(skeleton(), false);

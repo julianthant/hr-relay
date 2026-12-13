@@ -35,7 +35,7 @@ it.each([false, true])("guards credential effects and retains element disposal a
     },
   } as unknown as Page;
   const operation = submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture-user", password: "fixture-password" }),
-    () => { if (!current) throw refusal; }, 1000, "/tritON/profile/SAML2/Redirect/SSO");
+    () => { if (!current) throw refusal; }, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" });
   if (revoke) await assert.rejects(operation, error => error === refusal);
   else await operation;
   assert.deepEqual(effects, revoke ? ["fill:ssousername"] : ["fill:ssousername", "fill:ssopassword", "click:sso-submit"]);

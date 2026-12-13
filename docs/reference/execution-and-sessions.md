@@ -7,7 +7,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 
 ## 0. Execution model
 
-`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
+`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker through `worker-turn.ts`.
 Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
@@ -68,8 +68,7 @@ attempts survive window recovery without an automatic enrollment retry.
 
 ### 2.1 Gates and parks
 
-`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")`
-before returning a parked outcome.
+`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")` before parking at a gate. `run-walk-child.ts` closes sessions before delegation.
 
 `WorkerSessionManager.closeAll` in `src/backend/runtime/workers/worker-sessions.ts` rejects new
 leases while closing. It waits behind each system's pending callbacks and attempts every owned
@@ -84,7 +83,7 @@ binds its process custody, then runs `runWorkerLoop`. The dashboard launches
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
-`parseWorkerArgumentSyntax` validates the launch fields.
+`parseWorkerArgumentSyntax` in `src/backend/app/composition/worker-startup.ts` validates the launch fields.
 
 The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
 preparation loads the selected workflow’s task stores before the synchronous claim transaction.
@@ -476,9 +475,9 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners, then closes
-the database before releasing its runtime custody. Database closure failure retains custody;
-aggregated cleanup preserves the runtime error.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
+`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and

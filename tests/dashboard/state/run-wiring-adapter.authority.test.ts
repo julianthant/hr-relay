@@ -66,7 +66,7 @@ describe("served Logs decision authority", () => {
     const dropped = ["10000001", "10000002"].map(emplId => ({ emplId, name: emplId === "10000002" ? "Person, Fixture" : "Other, Person" }));
     const match = SearchPersonMatchOutputSchema.parse({ hits: dropped, confirmed: [], dropped: dropped.map(hit => ({ ...hit, reason: "Last name does not match" })) });
     const names = { firstName: "Fixture", middleName: "", lastName: "Person", preferredFirstName: "", preferredMiddleName: "", preferredLastName: "", ssn: null };
-    const decision = hireReviewDecision("new-hire", match, names, gateDecisionFor("onboarding", "hire-review").arms, "hire-review", 3);
+    const decision = hireReviewDecision("new-hire", match, names, { arms: gateDecisionFor("onboarding", "hire-review").arms, gateId: "hire-review", expectedVersion: 3 });
     assert.ok(decision !== undefined);
     const selected = selectionAt(3);
     const open = detailAt(selected, 3, { gate: { state: "open", gateId: NOTE, nodeId: "hire-review", label: "Review the hire", openedAt: AT, revision: 1, decision } });
