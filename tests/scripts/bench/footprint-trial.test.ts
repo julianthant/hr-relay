@@ -9,13 +9,13 @@ vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), fork,
 }));
 vi.mock("../../../src/backend/runtime/browser/native-browser.js", () => ({ DEFAULT_BROWSER_LAUNCHER: {
-  launch({ ownedProcess }: { ownedProcess(process: { stop: typeof stopBrowser }): void }) {
+  launch({ ownedProcess }: { ownedProcess: (process: { stop: typeof stopBrowser }) => void }) {
     ownedProcess({ stop: stopBrowser });
     throw new Error("fixture-launch-failed");
   },
 } }));
 vi.mock("../../../src/dashboard/client/index.js", () => ({
-  createDashboardClient: ({ fetchImpl }: { fetchImpl(url: string): Promise<Response> }) => ({
+  createDashboardClient: ({ fetchImpl }: { fetchImpl: (url: string) => Promise<Response> }) => ({
     readProfileSession: () => ({ state: "signed-out" }),
     async signInProfile() {
       await fetchImpl("http://127.0.0.1:1234/session");
@@ -36,7 +36,10 @@ it.each([
   });
   const child = Object.assign(new EventEmitter(), {
     pid: 123, exitCode: null, signalCode: null,
-    kill(signal: string) { events.push(signal); child.emit("close", code, null); },
+    kill(signal: string) {
+      events.push(signal);
+      child.emit("close", code, null);
+    },
   });
   fork.mockImplementationOnce(() => {
     queueMicrotask(() => child.emit("message", { type: "hrauto-dashboard-ready", port: 1234 }));

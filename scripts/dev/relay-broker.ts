@@ -172,7 +172,9 @@ function handleRequest({ token, control, outcome }: Broker, socket: Socket, valu
   const { action, nonce } = request.data;
   if (action === "stop") control.stop();
   const response: Promise<StopResult> = action === "stop" ? outcome : control.reopen().then(() => ({ type: "relay-window-opened" as const }), error => {
-    const reason = relayFailureReason(error); control.writeError(reason); return { type: "relay-launcher-failed" as const, reason };
+    const reason = relayFailureReason(error);
+    control.writeError(reason);
+    return { type: "relay-launcher-failed" as const, reason };
   });
   void response.then(result => { socket.end(`${JSON.stringify({ nonce, result, proof: proof(token, ["relay-result", action, nonce, result]) })}\n`, destroy); });
 }
@@ -200,7 +202,10 @@ export async function withBroker(directory: string, control: Control, run: (fini
     server.once("error", reject);
     server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, resolve);
   });
-  server.on("error", error => { control.failures.push(error); control.stop(); });
+  server.on("error", error => {
+    control.failures.push(error);
+    control.stop();
+  });
   let owned: ReturnType<typeof readBroker>;
   try {
     const address = server.address();

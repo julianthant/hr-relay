@@ -106,13 +106,10 @@ export function roleChargeDrift(
   checkpoint: readonly Pick<Measured, "role" | "privateBytes">[],
 ): Map<string, number> {
   if (preceding.length === 0) throw new IncompleteTrialError("footprint-idle-drift-coverage-missing");
-  const charges = [...preceding, checkpoint].map(rows => {
-    const byRole = new Map<string, number>();
-    for (const row of rows) byRole.set(row.role, (byRole.get(row.role) ?? 0) + row.privateBytes);
-    return byRole;
-  });
-  const roles = new Set(charges.flatMap(byRole => [...byRole.keys()]));
-  return new Map([...roles].map(role => [role, spreadPercent(charges.map(byRole => byRole.get(role) ?? 0))]));
+  const readings = [...preceding, checkpoint];
+  const roles = new Set(readings.flatMap(rows => rows.map(row => row.role)));
+  const charges = (role: string) => readings.map(rows => rows.filter(row => row.role === role).reduce((sum, row) => sum + row.privateBytes, 0));
+  return new Map([...roles].map(role => [role, spreadPercent(charges(role))]));
 }
 
 type ProcessIdentity = Pick<Classified, "pid" | "role" | "browserPid">;

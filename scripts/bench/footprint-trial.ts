@@ -122,7 +122,7 @@ async function shutdown({ startup, expire, child, browser, closed, SHUTDOWN_BACK
   }
 }
 
-async function listen({ ready, closed, startup, expire, start, child }: Backend) {
+async function awaitBackendReady({ ready, closed, startup, expire, start, child }: Backend) {
   const { port } = await Promise.race([ready, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })]);
   startup.removeEventListener("abort", expire);
   const backendReadyMs = systemClock.monotonicMs() - start;
@@ -197,7 +197,7 @@ export async function trial(options: TrialOptions): Promise<Trial> {
   const { startLoad, active, dashboardDirectory } = backend;
   const { workspace, logTarget } = options;
   try {
-    const { backendReadyMs, pid, origin } = await listen(backend);
+    const { backendReadyMs, pid, origin } = await awaitBackendReady(backend);
     const dashboard = await openWindow(deps, backend, origin, options);
     const { page, readyAt, readyMs } = dashboard;
     const sample = processSampler(pid, dashboardDirectory, workspace, () => assertWindow(dashboard));

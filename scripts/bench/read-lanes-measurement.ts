@@ -242,6 +242,19 @@ async function collectSamples({ deps, input, startLoad, receive, page }: {
   }, () => restoreSetting(deps, page));
 }
 
+function checkG4Stores(stateRoot: string, installationId: string, profileId: string, benchReader: typeof import("./bench-store.js").benchReader) {
+  const archive = benchReader(join(stateRoot, "files", "imported-history.sqlite"), 250);
+  try {
+    const binding = z.object({ installation_id: z.uuid(), profile_id: z.uuid() })
+      .parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
+    if (binding.installation_id !== installationId || binding.profile_id !== profileId
+      || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined) throw new Error("read-lanes-g4-copy-history-required");
+  } finally { archive.close(); }
+  const path = join(stateRoot, "state.db");
+  const database = benchReader(path, 250);
+  try { assertBenchRunsParked(database); } finally { database.close(); }
+}
+
 export async function admitG4Copy(workspace: string) {
   const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchReader }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
@@ -257,16 +270,7 @@ export async function admitG4Copy(workspace: string) {
         || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
       const person = machine.profiles.admitProfile(row.profileId);
       try {
-        const archive = benchReader(join(person.stateRoot, "files", "imported-history.sqlite"), 250);
-        try {
-          const binding = z.object({ installation_id: z.uuid(), profile_id: z.uuid() })
-            .parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
-          if (binding.installation_id !== installationId || binding.profile_id !== row.profileId
-            || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined) throw new Error("read-lanes-g4-copy-history-required");
-        } finally { archive.close(); }
-        const path = join(person.stateRoot, "state.db");
-        const database = benchReader(path, 250);
-        try { assertBenchRunsParked(database); } finally { database.close(); }
+        checkG4Stores(person.stateRoot, installationId, row.profileId, benchReader);
         return row.profileId;
       } finally { person.release(); }
     } finally { machine.release(); }

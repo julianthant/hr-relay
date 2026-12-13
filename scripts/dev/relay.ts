@@ -93,10 +93,17 @@ class Launcher {
   }
 
   readonly stop = (): void => {
-    if (this.phase === "starting") { this.phase = "stop-pending"; this.write("Relay is still starting; stop is queued."); return; }
+    if (this.phase === "starting") {
+      this.phase = "stop-pending";
+      this.write("Relay is still starting; stop is queued.");
+      return;
+    }
     if (this.phase !== "running") return;
     this.phase = "stopping";
-    if (this.child === undefined || !this.child.connected) { this.failures.push(new Error("relay-backend-ipc-disconnected")); return; }
+    if (this.child === undefined || !this.child.connected) {
+      this.failures.push(new Error("relay-backend-ipc-disconnected"));
+      return;
+    }
     this.child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }), error => { if (error !== null) this.failures.push(error); });
     this.write("Relay is stopping; waiting for active work to drain.");
   };
@@ -132,24 +139,34 @@ class Launcher {
   private message(message: unknown) {
     const failed = DashboardFailedSchema.safeParse(message);
     if (failed.success) {
-      this.readiness.resolve(false); this.phase = "stopping";
+      this.readiness.resolve(false);
+      this.phase = "stopping";
       const failure = new RelayPublicFailure(failed.data.reason);
-      this.failures.push(failure); this.printedFailures.add(failure); this.writeError(failed.data.reason); return;
+      this.failures.push(failure);
+      this.printedFailures.add(failure);
+      this.writeError(failed.data.reason);
+      return;
     }
     const stopped = DashboardStoppedSchema.safeParse(message);
     if (stopped.success) {
       if (this.phase === "starting" || this.phase === "stop-pending") this.failures.push(new Error("relay-backend-stopped-before-readiness"));
       if (this.report !== undefined) this.failures.push(new Error("relay-backend-duplicate-stop-report"));
-      this.report = stopped.data; return;
+      this.report = stopped.data;
+      return;
     }
     if (!z.strictObject({ type: z.literal("hrauto-dashboard-ready") }).safeParse(message).success) return;
     const pending = this.phase === "stop-pending";
     if (this.phase !== "starting" && !pending) return;
     this.phase = "running";
     this.readiness.resolve(true);
-    if (pending) { this.stop(); return; }
+    if (pending) {
+      this.stop();
+      return;
+    }
     this.windowOpened = Promise.resolve().then(() => (this.options.openWindow ?? openRelayWindow)(this.directory)).then(() => { this.write("Relay is ready. Use relay.cmd stop to shut down."); }, error => {
-      this.windowFailures.push(error); this.writeError(`Relay window could not open: ${relayFailureReason(error)}`); this.stop();
+      this.windowFailures.push(error);
+      this.writeError(`Relay window could not open: ${relayFailureReason(error)}`);
+      this.stop();
     });
   }
 

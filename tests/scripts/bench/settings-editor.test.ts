@@ -32,8 +32,11 @@ it("reports only measured editor reads and closes the copy in ownership order", 
   vi.doMock("../../../src/backend/runtime/settings/settings-runtime.js", () => ({ activeSettingsRuntimeIdentity: vi.fn() }));
   vi.doMock("../../../src/backend/runs/queries/settings-editor.js", () => ({ buildSettingsEditor: close("build") }));
   vi.doMock("../../../src/backend/app/composition/dashboard/settings.js", () => ({
-    composeSettings: ({ credentials, buildEditor }: { credentials: { read(): void }; buildEditor(): void }) => ({
-      editable: () => { credentials.read(); buildEditor(); },
+    composeSettings: ({ credentials, buildEditor }: { credentials: { read(): void }; buildEditor: () => void }) => ({
+      editable: () => {
+        credentials.read();
+        buildEditor();
+      },
     }),
   }));
   const argv = process.argv;

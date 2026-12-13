@@ -30,7 +30,10 @@ vi.mock("node:child_process", async importOriginal => ({
     queueMicrotask(() => child.emit("message", { type: "hrauto-dashboard-ready", port: 1234 }));
     return Object.assign(child, {
       send: () => child.emit("message", { type: "g4-started" }),
-      kill: () => { events.push("stop"); child.emit("close", 0, null); },
+      kill: () => {
+        events.push("stop");
+        child.emit("close", 0, null);
+      },
       exitCode: null, signalCode: null,
     });
   },
@@ -38,7 +41,7 @@ vi.mock("node:child_process", async importOriginal => ({
 vi.mock("../../../scripts/profiles/copy-signin.js", () => ({ operatorCredentials: () => ({}), resumeKey: "fixture" }));
 vi.mock("../../../src/backend/app/bootstrap/secure-env-bootstrap.js", () => ({ SHUTDOWN_BACKUP_WAIT_MS: 1000 }));
 vi.mock("../../../src/dashboard/client/index.js", () => ({
-  createDashboardClient: ({ fetchImpl }: { fetchImpl(url: string): Promise<Response> }) => ({
+  createDashboardClient: ({ fetchImpl }: { fetchImpl: (url: string) => Promise<Response> }) => ({
     ...client, async signInProfile() {
       await fetchImpl("http://127.0.0.1:1234/session");
       return { state: "active", profileId: "fixture", duoState: "ready" };
@@ -86,7 +89,10 @@ const page = {
 };
 vi.mock("playwright", () => ({ chromium: { launch: () => ({
   newContext: () => ({ setDefaultTimeout: vi.fn(), route: vi.fn(), newPage: () => page, addInitScript: vi.fn(), pages: () => [page] }),
-  close: () => { events.push("browser"); return Promise.resolve(); },
+  close: () => {
+    events.push("browser");
+    return Promise.resolve();
+  },
 }) } }));
 
 it("runs browser reads and restores the original sound after a failed contended sample", async () => {

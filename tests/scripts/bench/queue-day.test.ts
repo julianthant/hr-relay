@@ -35,7 +35,10 @@ it("validates five refused GETs before closing the hub, server and lane", async 
   const events: string[] = [];
   const close = (name: string) => () => { events.push(name); };
   const day = run.day;
-  const today = Object.defineProperty({}, "queueSurfaces", { get() { events.push("validate"); return []; } });
+  const today = Object.defineProperty({}, "queueSurfaces", { get() {
+    events.push("validate");
+    return [];
+  } });
   const history = { authority: { timelineEvents: { highWaterMark: () => 0 } }, withAuthorityReadSnapshot: (read: () => unknown) => read() };
   const profile = { stateRoot: "copy", release: close("profile") };
   vi.doMock("../../../scripts/bench/profile-clone.js", () => ({
@@ -69,7 +72,10 @@ it("validates five refused GETs before closing the hub, server and lane", async 
   vi.doMock("../../../src/backend/transports/http/routes/shell.js", () => ({ registerShellRoutes: vi.fn() }));
   vi.doMock("node:http", () => ({ createServer: () => ({
     once: vi.fn(), listen: (_options: unknown, ready: () => void) => ready(), address: () => ({ port: 1234 }),
-    close: (done: () => void) => { events.push("server"); done(); },
+    close: (done: () => void) => {
+      events.push("server");
+      done();
+    },
   }) }));
   vi.doMock("@hono/node-server", () => ({ getRequestListener: vi.fn() }));
   vi.stubGlobal("fetch", (url: string) => {

@@ -145,12 +145,16 @@ class DashboardSession {
       try { if (readFileSync(frontendOwnerFile, "utf8") === launchNonce) unlinkSync(frontendOwnerFile); }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          writeError("[dashboard] frontend ownership handoff cleanup failed.\n"); this.result = 1;
+          writeError("[dashboard] frontend ownership handoff cleanup failed.\n");
+          this.result = 1;
         }
       }
     }
     try { releasePreview(); }
-    catch { writeError("[dashboard] could not clean up the preview launch directories.\n"); this.result = 1; }
+    catch {
+      writeError("[dashboard] could not clean up the preview launch directories.\n");
+      this.result = 1;
+    }
     this.completion.resolve(this.result);
   }
 
@@ -192,7 +196,10 @@ class DashboardSession {
         else if (signal !== null && signal !== this.forwardedSignal) this.result = 1;
       }
     });
-    child.on("close", () => { item.closed = true; this.completeIfClosed(); });
+    child.on("close", () => {
+      item.closed = true;
+      this.completeIfClosed();
+    });
     return child;
   }
 
@@ -237,7 +244,10 @@ class DashboardSession {
     const { copySignin, webArgs, launchNonce, frontendOwnerFile, writeError } = this.config;
     this.ready = true;
     this.stopProgress();
-    if (webArgs !== undefined) { this.launch("web", webArgs); copySignin?.ready(launchNonce); }
+    if (webArgs !== undefined) {
+      this.launch("web", webArgs);
+      copySignin?.ready(launchNonce);
+    }
     else {
       try {
         mkdirSync(dirname(frontendOwnerFile), { recursive: true });
