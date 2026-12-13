@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { benchGit, listenBench } from "./profile-launch.js";
 import { strictEqual } from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -254,11 +255,14 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   await runReadBenchOnClone(profile, entryPath, async workspace => {
     const runs: Run[] = [];
     for (let index = 0; index < count; index++) runs.push(await measure(workspace, 0, day));
+    const complete = RunSchema.extend({ stampMs: trials(SAMPLES), get: z.array(SampleSchema).length(SAMPLES), sse: z.array(SampleSchema).length(SAMPLES) });
+    runBench("queue day", { runs: z.array(complete).length(count) }, { runs });
     const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
       commit: benchGit(), host: { cpus: availableParallelism(), loadavg: loadavg() },
       summary: summarize(runs), runs };
     const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
     writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`${JSON.stringify(report.summary, null, 2)}\nwrote ${path}\n`);
+    return report.summary.verdict === "pass";
   });
 }

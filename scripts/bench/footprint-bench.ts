@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { benchGit, launchBenchBackend, sampleBenchProcesses } from "./profile-launch.js";
 import { arch, availableParallelism, loadavg, release } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
@@ -496,18 +497,17 @@ function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
       for (const [metric, bytes] of Object.entries(totals(measurements))) values.set(`${checkpoint} / ${group} / ${metric}`, bytes);
     }
   }
-  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error("footprint-sample-missing");
+  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error(`FAIL footprint-sample-missing: ${[...pending].join(", ") || "readyMs"}`);
   return values;
 }
 
 export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
-  if (runs.length !== 3) throw new Error("footprint-sample-missing");
+  runBench("footprint-sample-missing", { readyMs: trials(3) }, { readyMs: runs.map(run => run.readyMs) });
   const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
   const measures = [...keys].map(key => {
     const ordered = tables.map(table => {
       const value = table.get(key);
-      if (!table.has(key) && key.includes(" / ") && !key.includes(" / total / ")) return 0;
-      if (value === undefined || !Number.isFinite(value)) throw new Error("footprint-sample-missing");
+      if (value === undefined || !Number.isFinite(value)) throw new Error(`FAIL footprint-sample-missing: ${key}`);
       return value;
     }).sort((a, b) => a - b);
     const spread = spreadPercent(ordered);

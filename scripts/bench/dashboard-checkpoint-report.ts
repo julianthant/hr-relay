@@ -169,7 +169,12 @@ export function parseTraceProfile(events: readonly unknown[]): SampledProfile {
       profile.startUs = start.data.data.startTime;
     }
   }
-  const busiest = [...profiles.values()].map(validateSamples).filter(profile => profile.samples.length > 0).sort((a, b) => sampledMs(b) - sampledMs(a))[0];
+  const validated = [...profiles.values()].map(validateSamples);
+  for (const [key, profile] of profiles) {
+    if (!profile.samples.length) throw new Error(`checkpoint-trace-profile-missing: samples-missing ${key}`);
+    if (profile.endUs === undefined) throw new Error(`checkpoint-profile-end-missing: ${key}`);
+  }
+  const busiest = validated.sort((a, b) => sampledMs(b) - sampledMs(a))[0];
   if (busiest === undefined) throw new Error("checkpoint-trace-profile-missing");
   return busiest;
 }

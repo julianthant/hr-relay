@@ -238,8 +238,12 @@ it("attributes the last requested growth even when both replies arrive backwards
 });
 
 it.each([["between", 128], ["quit peak", 132]] as const)("marks peak heap unmeasured for %s", async (scenario, rss) => {
+  const initialExit = process.exitCode;
   const { output, result } = run(scenario);
-  await result;
+  try {
+    await result;
+    expect(process.exitCode).toBe(1);
+  } finally { process.exitCode = initialExit; }
   const report = readFileSync(join(output, "checkpoint.md"), "utf8");
   expect(report).toContain(`Backend memory at peak RSS, profiled launch: RSS ${String(rss)}.0 MiB, unmeasured`);
   expect(report).toContain("Backend memory at last growth, profiled launch: RSS 120.0 MiB");

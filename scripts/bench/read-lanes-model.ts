@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { runBench } from "./bench-result.js";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -37,7 +39,10 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
   writeKeylessWorkload(database, workload);
   const changed = keylessInvalidations(database, after);
   await model.whenAt(changed.through, signal);
-  return { seed, changed, modelSequence: model.position().seq };
+  const target = z.strictObject({ table: z.enum(KEYLESS_MODEL_TABLES), rowsReadPerRefresh: z.int(), changedEntries: z.int(),
+    invalidatedPages: z.int(), changedRowsAcrossPages: z.int() });
+  const counts = z.strictObject({ entries: z.int(), pages: z.int(), through: z.int(), targets: z.array(target).length(KEYLESS_MODEL_TABLES.length) });
+  return runBench("model counts", { seed: counts, changed: counts, modelSequence: z.int() }, { seed, changed, modelSequence: model.position().seq });
 }
 
 export function startModelStallSeries() {

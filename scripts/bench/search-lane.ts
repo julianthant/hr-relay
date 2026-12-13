@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { benchGit, startBenchHttp } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
@@ -138,6 +139,9 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
           throw new Error("search-lane-bench-xlsx-selection-or-write-missing");
         }
         const xlsx = { selectionMainSqliteCalls: selected - before, effectMainSqliteCalls: after - selected };
+        const timings = z.array(z.strictObject({ requestMs: z.number(), stallMs: z.number(), mainSqliteCalls: z.int() })).length(repeats);
+        const exportCalls = z.strictObject({ selectionMainSqliteCalls: z.int(), effectMainSqliteCalls: z.int() });
+        runBench("search", { search: timings, calendar: timings, xlsx: exportCalls }, { search, calendar, xlsx });
         const maxStallMs = Math.max(...[...search, ...calendar].map(row => row.stallMs));
         return { day, runsOnDay, search, calendar, xlsx, maxStallMs, stallLimitMs: STALL_LIMIT_MS,
           passed: maxStallMs <= STALL_LIMIT_MS && xlsx.selectionMainSqliteCalls === 0

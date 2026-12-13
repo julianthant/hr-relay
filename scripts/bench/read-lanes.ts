@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { awaitBenchReady, benchGit, launchBenchBackend, runBenchShape } from "./profile-launch.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -19,13 +20,11 @@ import { runG4Workload } from "./read-lanes-queue-admission.js";
 import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
 import { fetchG4Days, G4AdmissionError, g4DayEvidence } from "./read-lanes-queue-rows.js";
 import { ADDED_RSS_LIMIT_BYTES, collectFirstReads, G2_LIMITS, g2Limiters, READY_LIMIT_MS, summarizeFirstReads } from "./read-lanes-first-read.js";
-
+import { checkContention } from "./bench-trials.js";
 import { LANES, measure, RunSchema, ShapeSchema, type Run, type Shape } from "./read-lanes-measure.js";
-
 const G4_READ_HOST_URL = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
-
 export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   const range = (select: (run: Run) => number) => [Math.min(...runs.map(select)), Math.max(...runs.map(select))];
   const limiters = g2Limiters(shape, runs);
@@ -33,7 +32,6 @@ export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   return { shape, lanes: LANES[shape], runCount: runs.length, verdict: limiters.length === 0 ? "pass" : "fail", limiters,
     ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
 }
-
 const G4_SAMPLES = 20;
 const G4_TIMEOUT_MS = 30_000;
 const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20 };
@@ -49,7 +47,6 @@ const G2EvidenceSchema = z.object({
     ranges: z.object({ readyMs: z.tuple([z.number(), z.number()]), addedRssMiB: z.tuple([z.number(), z.number()]) }),
   })).length(2),
 });
-
 export function admitG2Evidence(input: unknown, commit: string, profile: CopyProfile) {
   const evidence = G2EvidenceSchema.parse(input);
   if (evidence.commit !== commit) throw new Error("read-lanes-g4-g2-commit-mismatch");
@@ -436,6 +433,7 @@ async function runG4(profile: CopyProfile, args: { days: string | undefined; wor
     writeReport({ decision: "inconclusive" });
     throw new Error(`read-lanes-g4-incomplete (wrote ${path})`, { cause });
   }
+  for (const shape of selected) checkContention(results[shape], repetitions, G4_SAMPLES);
   const shapes = selected.map(shape => summarizeG4(shape, results[shape], startGate));
   const eligible = shapes.find(shape => shape.passesG2 && shape.verdict !== "fail");
   const decision = eligible === undefined ? "stop-for-design" : eligible.verdict === "pass" ? eligible.shape : "inconclusive";
@@ -480,6 +478,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
           results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
         }
       }
+      const series = (shape: Shape) => z.array(RunSchema.refine(row => row.shape === shape && (row.model !== undefined) === (measureMode === "model"))).length(runs);
+      runBench("G2", { A: series("A"), B: series("B") }, results);
       const shapes = ShapeSchema.options.map(shape => ({ ...summarizeShape(shape, results[shape]),
         lanes: values.seeded ? [...LANES[shape], "model"] : LANES[shape] }));
       const firstRead = summarizeFirstReads({ firstReads: collectFirstReads(results) });

@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { benchGit, startBenchRuntime } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -99,6 +100,9 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             results.push({ routes, panelMs });
           }
           unexpectedWorker.signal.throwIfAborted();
+          const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
+          const trial = z.strictObject({ panelMs: z.number(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
+          runBench("run detail", { results: z.array(trial).length(repetitions) }, { results });
           return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }

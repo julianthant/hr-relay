@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { benchDirectory, listenProbe } from "./profile-launch.js";
 import { createHash } from "node:crypto";
 import { createReadStream, lstatSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -31,6 +32,9 @@ type Probe = z.infer<typeof ProbeSchema>;
 type IdleMetrics = Pick<Probe, "stalls" | "busyPercent" | "rssStartBytes" | "rssEndBytes"> & { readonly errors: number };
 
 export function summarizeIdleRuns(runs: readonly [IdleMetrics, IdleMetrics]) {
+  const trial = z.strictObject({ stalls: StallsSchema, busyPercent: z.number(), rssStartBytes: z.number(), rssEndBytes: z.number(), errors: z.int() });
+  runBench("idle", { runs: z.array(trial).length(2) }, { runs: runs.map(({ stalls, busyPercent, rssStartBytes, rssEndBytes, errors }) =>
+    ({ stalls, busyPercent, rssStartBytes, rssEndBytes, errors })) });
   const range = (select: (run: IdleMetrics) => number) => {
     const values = runs.map(select);
     return [Math.min(...values), Math.max(...values)];

@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -145,6 +146,8 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
     }
     return { runs: retained.length, failures, receipts, publications: database.authority.notificationPublications.list().length };
   });
+  const sample = z.strictObject({ startupMs: z.number(), scanMs: z.number(), clickMs: z.number(), order: z.array(z.string()) });
+  runBench("notification scan", { samples: z.array(sample).length(runs) }, { samples });
   const passed = samples.every(sample => sample.scanMs <= SCAN_LIMIT_MS && sample.order.join(",") === "click,scan,rerun");
   return { gate: "G2-4", passed, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
