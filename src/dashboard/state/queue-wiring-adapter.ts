@@ -8,7 +8,15 @@ import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { QueueHandlers, QueueViewState } from "../surfaces/queue/queue.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 
-export function useQueueWiring(input: Readonly<{
+type AttemptTimings = ReadonlyMap<string, NonNullable<DashboardDayWire["attemptHistory"]>[number]>;
+
+interface QueueScope {
+  readonly rows: readonly QueueSurfaceWire[];
+  readonly activeWorkflowId: string;
+  readonly metadata: AttemptTimings | undefined;
+}
+
+type QueueWiringInput = Readonly<{
   allRows: readonly QueueSurfaceWire[] | undefined;
   attemptHistory?: DashboardDayWire["attemptHistory"];
   rows: readonly QueueSurfaceWire[];
@@ -27,50 +35,85 @@ export function useQueueWiring(input: Readonly<{
   setBatchGrouping: NonNullable<QueueHandlers["onSetBatchGrouping"]>;
   runQueueAction: NonNullable<QueueHandlers["onAction"]>;
   renameTitle?: QueueHandlers["onRenameTitle"];
-}>) {
-  const { allRows, attemptHistory, rows, activeWorkflowId, kept = false, filter, selectedRunId, openWells, now, sort,
-    selectRun, openRelatedRun, selectedMember, openMember, onWells, setBatchGrouping,
-    runQueueAction, renameTitle } = input;
-  const surfaces = useMemo((): readonly QueueSurfaceWire[] => {
+}>;
+
+function scopeCandidates(allRows: readonly QueueSurfaceWire[], { rows, activeWorkflowId, metadata }: QueueScope) {
+  const canonical = new Map(allRows.map(surface => [surface.runId, surface]));
+  const visible = rows.flatMap(row => {
+    const surface = canonical.get(row.runId);
+    return surface === undefined ? [] : [surface];
+  });
+  const batches = new Set(visible.map(lookupBatchId).filter(id => id !== undefined));
+  const inBatch = (surface: QueueSurfaceWire): boolean => {
+    const id = lookupBatchId(surface);
+    return id !== undefined && batches.has(id);
+  };
+  const items = new Set(visible.map(queueItemKey));
+  const visibleIds = new Set(visible.map(surface => surface.runId));
+  const candidates = metadata === undefined && batches.size === 0 ? [...visible, ...allRows.filter(surface => !visibleIds.has(surface.runId))] : allRows;
+  const shown = (surface: QueueSurfaceWire): boolean => inBatch(surface) || (metadata === undefined ? visibleIds.has(surface.runId) : items.has(queueItemKey(surface)));
+  const roots = candidates.filter(surface => shown(surface) && (surface.workflowId === activeWorkflowId
+    || surface.workflowUnavailable === true && isQueueTopLevel(surface)));
+  const mayFollow = (surface: QueueSurfaceWire): boolean => metadata !== undefined || surface.workflowId !== activeWorkflowId || visibleIds.has(surface.runId) || inBatch(surface);
+  return { candidates, roots, mayFollow };
+}
+
+function includedRuns({ candidates, roots, mayFollow }: ReturnType<typeof scopeCandidates>): ReadonlySet<string> {
+  const included = new Set(roots.map(surface => String(surface.runId)));
+  const followers = candidates.filter(mayFollow);
+  let size: number;
+  do {
+    size = included.size;
+    for (const { runId, parent } of followers) {
+      if (parent !== null && parent.visibility !== "linked" && included.has(parent.runId)) included.add(runId);
+    }
+  } while (included.size > size);
+  return included;
+}
+
+function scopedSurface(surface: QueueSurfaceWire, metadata: AttemptTimings | undefined, kept: boolean): QueueSurfaceWire {
+  const timing = metadata?.get(surface.runId);
+  if (metadata !== undefined && timing === undefined) throw new Error("queue run has no selected-day attempt metadata");
+  const actions = kept ? [] : surface.actions.filter(action => action.kind !== "command" || action.command !== "archive");
+  if (timing === undefined && actions.length === surface.actions.length) return surface;
+  return { ...surface, ...(timing === undefined ? {} : { startedAt: timing.startedAt, endedAt: timing.endedAt }), actions };
+}
+
+function useQueueSurfaces({ allRows, attemptHistory, rows, activeWorkflowId, kept = false, filter }: QueueWiringInput): readonly QueueSurfaceWire[] {
+  return useMemo(() => {
     if (allRows === undefined) return [];
     const metadata = attemptHistory === undefined ? undefined : new Map(attemptHistory.map(entry => [entry.runId, entry]));
-    const canonical = new Map(allRows.map(surface => [surface.runId, surface]));
-    const visible = rows.flatMap(row => {
-      const surface = canonical.get(row.runId);
-      return surface === undefined ? [] : [surface];
-    });
-    const batches = new Set(visible.map(lookupBatchId).filter(id => id !== undefined));
-    const inBatch = (surface: QueueSurfaceWire): boolean => {
-      const id = lookupBatchId(surface);
-      return id !== undefined && batches.has(id);
-    };
-    const items = new Set(visible.map(queueItemKey));
-    const visibleIds = new Set(visible.map(surface => surface.runId));
-    const candidates = metadata === undefined && batches.size === 0 ? [...visible, ...allRows.filter(surface => !visibleIds.has(surface.runId))] : allRows;
-    const roots = metadata === undefined ? candidates.filter(surface => visibleIds.has(surface.runId) || inBatch(surface))
-      : candidates.filter(surface => items.has(queueItemKey(surface)) || inBatch(surface));
-    const included = new Set(roots.filter(surface => surface.workflowId === activeWorkflowId
-      || surface.workflowUnavailable === true && isQueueTopLevel(surface)).map(surface => String(surface.runId)));
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const surface of candidates) {
-        if (metadata === undefined && surface.workflowId === activeWorkflowId && !visibleIds.has(surface.runId) && !inBatch(surface)) continue;
-        if (surface.parent === null || surface.parent.visibility === "linked" || !included.has(surface.parent.runId) || included.has(surface.runId)) continue;
-        included.add(surface.runId);
-        changed = true;
-      }
-    }
-    const scoped = candidates.flatMap((surface) => {
-      if (!included.has(surface.runId)) return [];
-      const timing = metadata?.get(surface.runId);
-      if (metadata !== undefined && timing === undefined) throw new Error("queue run has no selected-day attempt metadata");
-      const actions = kept ? [] : surface.actions.filter((action) => action.kind !== "command" || action.command !== "archive");
-      if (timing === undefined && actions.length === surface.actions.length) return [surface];
-      return [{ ...surface, ...(timing === undefined ? {} : { startedAt: timing.startedAt, endedAt: timing.endedAt }), actions }];
-    });
-    return filterQueueSurfaces(scoped, filter);
+    const scope = scopeCandidates(allRows, { rows, activeWorkflowId, metadata });
+    const included = includedRuns(scope);
+    return filterQueueSurfaces(scope.candidates.filter(surface => included.has(surface.runId)).map(surface => scopedSurface(surface, metadata, kept)), filter);
   }, [allRows, attemptHistory, rows, activeWorkflowId, kept, filter]);
+}
+
+function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
+  const { kept = false, openWells, selectRun, openRelatedRun, openMember, onWells, setBatchGrouping, runQueueAction, renameTitle } = input;
+  return useMemo(
+    (): QueueHandlers => ({
+      ...(kept ? {} : { onSetBatchGrouping: setBatchGrouping, onAction: runQueueAction }),
+      onSelect: runId => selectRun(runId),
+      ...(openMember === undefined ? {} : { onOpenMember: openMember }),
+      onToggleWell: (runId) => {
+        const next = new Set(openWells);
+        if (next.has(runId)) next.delete(runId);
+        else next.add(runId);
+        onWells(next);
+      },
+      onOpenParent: openRelatedRun,
+      onOpenLinked: openRelatedRun,
+      ...(renameTitle === undefined || kept ? {} : { onRenameTitle: renameTitle }),
+    }),
+    [kept, setBatchGrouping, selectRun, runQueueAction, openWells, onWells, openRelatedRun, openMember, renameTitle],
+  );
+}
+
+export function useQueueWiring(input: QueueWiringInput) {
+  const { activeWorkflowId, selectedRunId, selectedMember, openWells, now, sort } = input;
+  const surfaces = useQueueSurfaces(input);
+  const queueHandlers = useQueueHandlers(input);
 
   const outcomes = useMemo((): ReadonlyMap<string, QueueBusinessOutcome> => new Map(
     surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[surface.runId, surface.outcome] as const]),
@@ -90,24 +133,6 @@ export function useQueueWiring(input: Readonly<{
       nowIso,
     }),
     [selectedRunId, selectedMember, openWells, activeWorkflowId, nowIso],
-  );
-
-  const queueHandlers = useMemo(
-    (): QueueHandlers => ({
-      ...(kept ? {} : { onSetBatchGrouping: setBatchGrouping, onAction: runQueueAction }),
-      onSelect: runId => selectRun(runId),
-      ...(openMember === undefined ? {} : { onOpenMember: openMember }),
-      onToggleWell: (runId) => {
-        const next = new Set(openWells);
-        if (next.has(runId)) next.delete(runId);
-        else next.add(runId);
-        onWells(next);
-      },
-      onOpenParent: openRelatedRun,
-      onOpenLinked: openRelatedRun,
-      ...(renameTitle === undefined || kept ? {} : { onRenameTitle: renameTitle }),
-    }),
-    [kept, setBatchGrouping, selectRun, runQueueAction, openWells, onWells, openRelatedRun, openMember, renameTitle],
   );
 
   const actionsOf = useCallback((surface: QueueSurfaceWire): readonly ActionDescriptorWire[] => surface.actions, []);
