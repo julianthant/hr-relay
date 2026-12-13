@@ -11,6 +11,25 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { groupCrmWorksheetDocuments } from "../../../rules/crm-doc-download/worksheets.js";
 import { defineTask } from "../../../workflow-kit/task.js";
 
+async function readRetainedPdf(
+  artifacts: ContentAddressedArtifactWriter,
+  document: CrmWorksheetPerson["documents"][number],
+  signal: AbortSignal,
+) {
+  const chunks: Buffer[] = []; let length = 0;
+  for await (const chunk of await artifacts.open(document.artifact)) {
+    signal.throwIfAborted();
+    if (!(chunk instanceof Uint8Array)) throw new Error("CRM retained PDF yielded non-byte data");
+    length += chunk.byteLength;
+    if (length > document.artifact.bytes) throw new Error("CRM retained PDF size changed");
+    chunks.push(Buffer.from(chunk));
+  }
+  const bytes = Buffer.concat(chunks);
+  if (bytes.byteLength !== document.artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== document.artifact.sha256
+    || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("CRM retained PDF bytes changed");
+  return bytes;
+}
+
 export async function packageCrmWorksheetArchives(artifacts: ContentAddressedArtifactWriter, people: readonly CrmWorksheetPerson[], signal: AbortSignal) {
   signal.throwIfAborted();
   const archives = [];
@@ -19,17 +38,7 @@ export async function packageCrmWorksheetArchives(artifacts: ContentAddressedArt
     const zip = new JSZip();
     for (const person of worksheet.people) {
       for (const document of person.source.documents) {
-        const chunks: Buffer[] = []; let length = 0;
-        for await (const chunk of await artifacts.open(document.artifact)) {
-          signal.throwIfAborted();
-          if (!(chunk instanceof Uint8Array)) throw new Error("CRM retained PDF yielded non-byte data");
-          length += chunk.byteLength;
-          if (length > document.artifact.bytes) throw new Error("CRM retained PDF size changed");
-          chunks.push(Buffer.from(chunk));
-        }
-        const bytes = Buffer.concat(chunks);
-        if (bytes.byteLength !== document.artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== document.artifact.sha256
-          || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("CRM retained PDF bytes changed");
+        const bytes = await readRetainedPdf(artifacts, document, signal);
         zip.file(`${person.folderName}/${document.fileName}`, bytes, { date: new Date("1980-01-01T00:00:00.000Z"), createFolders: false });
       }
     }

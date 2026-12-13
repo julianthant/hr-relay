@@ -69,7 +69,7 @@ export const onboardingWorkflow = defineWorkflow({
     const ucpath = onboardingUcpathSearchDefinition.build(author, crm);
     const i9 = onboardingI9SearchDefinition.build(author, crm, ucpath);
     const reviewed = buildHireReview(author, crm, ucpath, i9);
-    const writes = onboardingHireWritesDefinition.build(author, crm, ucpath, i9, reviewed);
+    const writes = onboardingHireWritesDefinition.build(author, { crm, ucpath, i9, reviewed });
     return { steps: [...crm.steps, ...ucpath.steps, ...i9.steps, ...reviewed.steps, ...writes.steps], result: writes.result };
   },
 });
