@@ -648,7 +648,7 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+Before every `fleet done --pushed` or `fleet done --prepare-metadata`, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
 to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
 including references to deleted files and both names of a renamed file. Each reference resolves to
