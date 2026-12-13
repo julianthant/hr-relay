@@ -23,6 +23,6 @@ export const onbaseLoginRecipe = defineVerifiedLoginRecipe({
   ceremony: async (context, token) => {
     await waitForSsoForm("onbase", context, token);
     await submitSsoForm("onbase", context, token);
-    await waitForAuthenticatedLanding("onbase", context, token, appUrl, context.config.timeouts.duoApprovalSeconds * 1000);
+    await waitForAuthenticatedLanding("onbase", context, token, { landed: appUrl, timeoutMs: context.config.timeouts.duoApprovalSeconds * 1000 });
   },
 });
