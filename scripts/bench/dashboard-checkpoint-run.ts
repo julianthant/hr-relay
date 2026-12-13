@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { measurement, runBench } from "./bench-result.js";
 import { checkScreenTrials } from "./bench-trials.js";
 import { benchGit } from "./profile-launch.js";
@@ -56,13 +57,17 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
   return [backend, ...lanes, ...browser, heapSection(profiled, output, files)].join("\n\n");
 }
 
+const HeapCaptureSchema = z.strictObject({ attempts: z.int().positive() });
+
 function heapSection(profiled: CheckpointLaunch, output: string, files: readonly Capture[]): string {
   const moments = ["ready", "peak", "quit"];
   const last = files.findLast(entry => entry.role.startsWith("growth-") && entry.id.endsWith(".heapprofile"));
   const profiles = files.flatMap(entry => {
     const file = heapProfileFile(entry.id);
     if (file === undefined) return [];
-    const { profile } = runBench(`checkpoint-heap-profile-invalid: ${entry.id}`, { profile: HeapProfileSchema }, { profile: readArtifact(output, entry) });
+    const { attempts } = HeapCaptureSchema.parse(entry.data);
+    const name = `checkpoint-heap-profile-invalid: ${entry.id} attempts=${String(attempts)}`;
+    const { profile } = runBench(name, { profile: HeapProfileSchema }, { profile: readArtifact(output, entry) });
     if (file.moment === "peak" && entry.role !== last?.role) return [];
     return [{ ...file, profile }];
   }).sort((a, b) => moments.indexOf(a.moment) - moments.indexOf(b.moment) || a.thread.localeCompare(b.thread));

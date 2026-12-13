@@ -48,6 +48,11 @@ const quitReplies = new Map<string, object>([
   ["missing at quit", orphanSampleHeapProfile], ["duplicate at quit", duplicateOrdinalHeapProfile], ["mixed at quit", orphanAndDuplicateHeapProfile],
 ]);
 
+function allocationReply(scenario: string, call: number) {
+  if (call === 2 && growthReplies.has(scenario)) return growthReplies.get(scenario);
+  return call > 1 ? quitReplies.get(scenario) : undefined;
+}
+
 function inspector(scenario: string) {
   const sessions: Session[] = [];
   let main = 0;
@@ -59,10 +64,8 @@ function inspector(scenario: string) {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
-        const quitReply = main > 1 ? quitReplies.get(scenario) : undefined;
-        if (quitReply !== undefined) return params(null, { profile: quitReply });
-        const growthReply = main === 2 ? growthReplies.get(scenario) : undefined;
-        if (growthReply !== undefined) return params(null, { profile: growthReply });
+        const profileReply = allocationReply(scenario, main);
+        if (profileReply !== undefined) return params(null, { profile: profileReply });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
           const profile = allocated(main * MiB);
           return reverse("main", () => { params(null, { profile }); });
