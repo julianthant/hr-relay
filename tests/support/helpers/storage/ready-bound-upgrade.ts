@@ -38,16 +38,14 @@ import { RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkb
 import { StartPlanRecordSchema, derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
 import { type JsonValue, canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { QUEUED_RUN, START_PLAN } from "../../fixtures/phase1f-run-fixtures.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../helpers/admission-fixture.js";
 import { update as artifactUpdate } from "../../helpers/database-foundation/fixtures.js";
 import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
 
-// node:sqlite loads on first use so importing this helper stays pure.
 const sqlite = () => createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: typeof DatabaseSyncType };
 
 
 export const hostFacts = { primaryDisplay: null };
-// Tables the schema-22 hook changes while it settles and tombstones pre-build runs.
 export const PRE_BUILD_RUN_TABLES = new Set(["runs", "deleted_runs", "commands", "command_audits", "timeline_events", "run_search"]);
 export const workbookReferenceValue = RunWorkbookReferenceSchema.parse({
   request: { typeId: "upgrade-roster", libraryId: "upgrade-workbook", keys: ["retained-key"], fields: ["eid"] },
@@ -124,6 +122,7 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
   assert.ok(existsSync(join(profile.machine.stateRoot, "machine", "credential-keys", `${binding.profileId}.json`)));
   assert.equal(profile.machine.readProfileRegistry().profiles.find(value => value.profileId === binding.profileId)?.credentialState, "saved");
   profile.admission.release();
+  prepareUnenrolledPredecessor(profile.machine, binding.profileId);
   const raw = new (sqlite().DatabaseSync)(profile.path);
   try {
     raw.exec("PRAGMA foreign_keys=ON");
@@ -211,7 +210,6 @@ export function assertUpgradedWorkbookRows(database: DatabaseSync, predecessor: 
 export function rawEight(path: string, version = 8) {
   const raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
   try {
-    // The empty grant table is dropped by schema 29; `assertGrantTableRetired` checks that separately.
     const present = new Set(raw.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)));
     return Object.fromEntries(migrationTableNames(version).filter(table => table !== "explorer_overrides" && table !== "assistant_grants" && !isWorkerCustodyDroppedTable(table) && present.has(table)).map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
   } finally { raw.close(); }
@@ -248,7 +246,6 @@ export const workbookFormats = [
   { format: "selected-row", schema: RunWorkbookSelectedRowReferenceSchema, value: { request: { ...workbookReferenceValue.request, versionId: "selected", selectedRow: { sheetId: "people", rowId: "person" } }, snapshot: namedWorkbookSnapshot } },
 ];
 
-/** Expected `run_search` rows after upgrading to current: no OCR terms, and migration 54 turns queued-event actor sources into admission sources. */
 export function upgradedRunSearch(rows: readonly Record<string, unknown>[]) {
   return rows.map(row => {
     if (typeof row.actor_source_json !== "string") return { ...row, ocr_subject_terms: null };
