@@ -74,7 +74,6 @@
     "tests/architecture/storage/table-sql-owner.test.ts": 526,
     "tests/architecture/tooling/guard-manifest.test.ts": 783,
     "tests/architecture/tooling/helpers/ratchet-arms.ts": 603,
-    "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts": 784,
     "tests/backend/runs/commands/command-kernel.intake-command-arms.integration.test.ts": 655,
     "tests/backend/runs/exports/operator-xlsx-export-service.integration.test.ts": 658,
     "tests/backend/runs/lifecycle/ocr-review-authority.integration.test.ts": 611,

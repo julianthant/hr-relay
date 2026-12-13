@@ -82,9 +82,13 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
         : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Started.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
-    const history = await createAssistantHistory(client as Required<typeof client>, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, new AbortController().signal);
-    if (history.chats.read().length === 0) await history.chats.create();
-    const chatId = history.chats.selectedId?.() ?? history.chats.read()[0]?.id; assert.ok(chatId);
+    const openChat = async () => {
+      const history = await createAssistantHistory(client as Required<typeof client>, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, new AbortController().signal);
+      if (history.chats.read().length === 0) await history.chats.create();
+      const chatId = history.chats.selectedId?.() ?? history.chats.read()[0]?.id; assert.ok(chatId);
+      return { history, chatId };
+    };
+    const { history, chatId } = await openChat();
     const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} }, feedback: CommandOutcome[] = [];
     let outcomeReads = 0;
     const controller = createAssistantController(client, { authority: 'a', commands: { executor: new CommandExecutor(() => scope), scope, feedback: value => { feedback.push(value); } } }, {
@@ -103,19 +107,22 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const [accepted] = deliveries; assert.ok(accepted);
     assert.deepEqual(deliveries, [{ messageId: accepted.messageId, kind: 'result' }, { messageId: accepted.messageId, kind: 'delivery' }]);
     const chip = controller.snapshot().sessions?.[0]; assert.ok(chip?.stop);
-    const { runId } = chip;
+    const { runId, stop } = chip;
 
-    const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');
-    try {
-      const conversation = served.assistantConversation?.bind(served); assert.ok(conversation);
-      const current = (await conversation(chatId)).sessions.find(session => session.runId === runId);
-      assert.ok(current?.stop);
-      assert.equal(current.stop.descriptor.expectedVersion, current.rowRevision);
-      assert.equal(current.label, chip.label);
-      assert.equal(projectOnMain.mock.calls.some(([projected]) => projected === runId), false, 'Assistant projected the Queue row on the BFF thread');
-    } finally {
-      projectOnMain.mockRestore();
-    }
+    const assertConversationProjection = async () => {
+      const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');
+      try {
+        const conversation = served.assistantConversation?.bind(served); assert.ok(conversation);
+        const current = (await conversation(chatId)).sessions.find(session => session.runId === runId);
+        assert.ok(current?.stop);
+        assert.equal(current.stop.descriptor.expectedVersion, current.rowRevision);
+        assert.equal(current.label, chip.label);
+        assert.equal(projectOnMain.mock.calls.some(([projected]) => projected === runId), false, 'Assistant projected the Queue row on the BFF thread');
+      } finally {
+        projectOnMain.mockRestore();
+      }
+    };
+    await assertConversationProjection();
 
     const starts = context.database.authority.assistantProposals.sessions;
     const commandId = z.object({ id: z.string() }).array().parse(readFixtureAuthority(context, database =>
@@ -155,12 +162,15 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });
     assert.equal(logs.status, 200); assert.equal(RunDetailWireSchema.parse(await logs.json()).header.runId, runId);
 
-    await controller.stop(chip.stop);
-    assert.equal(feedback.at(-1)?.kind, 'confirmed', JSON.stringify(feedback));
-    const after = context.database.authority.runs.get(runId); assert.ok(after);
-    assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
-    assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
-    controller.retire();
+    const stopSession = async () => {
+      await controller.stop(stop);
+      assert.equal(feedback.at(-1)?.kind, 'confirmed', JSON.stringify(feedback));
+      const after = context.database.authority.runs.get(runId); assert.ok(after);
+      assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
+      assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
+      controller.retire();
+    };
+    await stopSession();
   }, { spawn: scriptedWorkerSpawner(workers) });
 });
 
