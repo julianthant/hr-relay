@@ -211,11 +211,8 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
     const original = readFileSync(f.path);
     const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      for (const damage of ["not-a-database", "malformed-pages"] as const) {
-        const bytes = Buffer.from(original);
-        if (damage === "not-a-database") bytes.fill(0x5a, 0, 100);
-        else bytes.fill(0xff, 4096);
-        writeFileSync(f.path, bytes);
+      for (const [value, start, end] of [[0x5a, 0, 100], [0xff, 4096, original.length]] as const) {
+        writeFileSync(f.path, Buffer.from(original).fill(value, start, end));
         assert.deepEqual(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId), { kind: "damaged" });
       }
     } finally { writeFileSync(f.path, original); machine.release(); }
