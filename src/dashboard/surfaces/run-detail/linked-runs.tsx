@@ -29,7 +29,10 @@ export function LinkedRunsButton({ entries, onOpen }: { entries: readonly Linked
     <PopoverTrigger asChild><IconButton size="md" label={`Linked runs (${entries.length})`} icon={<GitBranch aria-hidden className="size-4" />} /></PopoverTrigger>
     <PopoverContent title="Linked runs" align="end" width="md" hideClose>
       <ul ref={list} onKeyDown={move} className="m-0 list-none space-y-1 p-0">{entries.map(entry => <li key={entry.target.runId}>
-        <LinkedRunRow entry={entry} onChoose={() => { setOpen(false); onOpen?.(entry.target); }} />
+        <LinkedRunRow entry={entry} onChoose={() => {
+          setOpen(false);
+          onOpen?.(entry.target);
+        }} />
       </li>)}</ul>
     </PopoverContent>
   </Popover>;

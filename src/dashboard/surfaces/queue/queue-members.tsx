@@ -177,11 +177,17 @@ function WellFooter({ surface, itemKey, wellOpen, canExpand, canOpenRoster, hand
     "[&>button]:h-[var(--ds-h-member-line)] [&>button]:w-full [&>button]:justify-center",
     "[&>button+button]:border-l [&>button+button]:border-[color:var(--ds-border-subtle)]",
   )}>
-    {canToggle && <BareButton type="button" aria-expanded={wellOpen} onClick={event => { event.stopPropagation(); onToggleWell(itemKey); }} className={disclosureLink}>
+    {canToggle && <BareButton type="button" aria-expanded={wellOpen} className={disclosureLink} onClick={event => {
+      event.stopPropagation();
+      onToggleWell(itemKey);
+    }}>
       {wellOpen ? <ChevronUp aria-hidden className={dsIcon.sm} /> : <ChevronDown aria-hidden className={dsIcon.sm} />}
       {wellOpen ? "Collapse" : "Expand"}
     </BareButton>}
-    {canOpenRoster && onOpenRoster !== undefined && <BareButton type="button" onClick={event => { event.stopPropagation(); if (!("kind" in surface)) onOpenRoster(surface.runId); }} className={disclosureLink}>
+    {canOpenRoster && onOpenRoster !== undefined && <BareButton type="button" className={disclosureLink} onClick={event => {
+      event.stopPropagation();
+      if (!("kind" in surface)) onOpenRoster(surface.runId);
+    }}>
       <ArrowRight aria-hidden className={dsIcon.sm} />
       View full list
     </BareButton>}

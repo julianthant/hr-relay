@@ -4,7 +4,11 @@ export type CaptureMode = "width" | "whole" | "actual";
 export function captureKindLabel(kind: LogScreenshot["kind"]): string {
   return kind === "fields" ? "Filled fields" : kind === "form" ? "Full form" : kind === "person" ? "Person record" : kind === "browser" ? "Browser" : "Screenshot";
 }
-export function captureGeometry(capture: Pick<LogScreenshot, "width" | "height">, viewport: { width: number; height: number }, { mode, zoom, rotation }: Readonly<{ mode: CaptureMode; zoom: number | undefined; rotation: number }>) {
+type CaptureView = Readonly<{ mode: CaptureMode; zoom: number | undefined; rotation: number }>;
+
+export function captureGeometry(
+  capture: Pick<LogScreenshot, "width" | "height">, viewport: { width: number; height: number }, { mode, zoom, rotation }: CaptureView,
+) {
   if (![capture.width, capture.height].every(value => Number.isFinite(value) && value > 0)) throw new Error("log-screenshot-invalid-dimensions");
   const turned = rotation % 180 !== 0;
   const width = turned ? capture.height : capture.width;

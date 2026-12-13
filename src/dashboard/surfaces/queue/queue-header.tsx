@@ -21,7 +21,8 @@ function calendarDay(day: string, today: string) {
 function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   return <Tooltip side="bottom" content="Options">
     <DropdownMenuTrigger asChild>
-      <IconButton variant="ghost" size="sm" className="queue-options-trigger" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title="" icon={<span className="relative inline-flex"><Settings2 aria-hidden strokeWidth={1.75} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
+      <IconButton variant="ghost" size="sm" className="queue-options-trigger" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
+        icon={<span className="relative inline-flex"><Settings2 aria-hidden strokeWidth={1.75} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
     </DropdownMenuTrigger>
   </Tooltip>;
 }
@@ -45,7 +46,10 @@ function SortMenu({ sort, order, onSort }: SortProps) {
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger><ArrowDownUp aria-hidden />Sort by<span className="queue-options-value">{ORDERS.find(entry => entry.key === order)?.label}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Sort by" className="queue-options-sub w-[260px]">
-      <DropdownMenuRadioGroup value={order} onValueChange={value => { const next = value as QueueOrder; onSort(sort === "attention" ? "attention" : next, next); }}>
+      <DropdownMenuRadioGroup value={order} onValueChange={value => {
+        const next = value as QueueOrder;
+        onSort(sort === "attention" ? "attention" : next, next);
+      }}>
         {ORDERS.map(entry => <DropdownMenuRadioItem key={entry.key} value={entry.key}>{entry.label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
       <DropdownMenuSeparator />
@@ -61,7 +65,8 @@ function StatusMenu({ active, counts, onFilter }: Readonly<{ active: readonly St
     <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub w-[280px]">
       {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
         {index > 0 && <DropdownMenuSeparator />}{group.label !== undefined && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
-        {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)} onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
+        {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)}
+          onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
           <span className="flex-1">{queueStatusFilterLabel(status)}</span><span className="queue-options-count">{count(status)}</span>
         </DropdownMenuCheckboxItem>)}
       </DropdownMenuGroup>)}

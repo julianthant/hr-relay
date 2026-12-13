@@ -20,6 +20,7 @@ describe("screenshot workspace sizing", () => {
     assert.equal(captureGeometry(form, viewport, { mode: "whole", zoom: 1.25, rotation: 0 }).imageWidth, 1062.5);
   });
   it("refuses corrupt dimensions instead of inventing a plausible size", () => {
-    for (const width of [0, -1, NaN, Infinity]) assert.throws(() => captureGeometry({ width, height: 300 }, { width: 900, height: 600 }, { mode: "width", zoom: undefined, rotation: 0 }), /invalid-dimensions/u);
+    for (const width of [0, -1, NaN, Infinity]) assert.throws(
+      () => captureGeometry({ width, height: 300 }, { width: 900, height: 600 }, { mode: "width", zoom: undefined, rotation: 0 }), /invalid-dimensions/u);
   });
 });

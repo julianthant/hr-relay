@@ -68,7 +68,9 @@ function noticeGroups(items: readonly NotificationItem[]) {
   return { needsYou, history, rest };
 }
 
-function NoticeList({ state, all, items, show, handlers }: Readonly<{ state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers }>) {
+function NoticeList({ state, all, items, show, handlers }: Readonly<{
+  state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers;
+}>) {
   if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
   if (state.state === "unavailable") return <p role="alert" className="notice-message">Notifications unavailable. {state.reason}</p>;
   const filtered = show === "unread" && all.length > 0;

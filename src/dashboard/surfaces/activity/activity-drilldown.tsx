@@ -25,7 +25,17 @@ type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;
 type RunsTableProps = Readonly<{ result: LoadedDrilldown; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; title: string; locked: boolean }>;
 
 function RunName({ run, selection, onSelection, locked }: Readonly<{ run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
-  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined} className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-info hover:underline" onClick={event => { event.preventDefault(); if (!locked) onSelection({ ...selection, run: run.id }); }}><span className="flex min-w-0 flex-col"><span className="text-control">{run.subject}</span><span className="text-caption tabular-nums text-ui-muted">{run.displayId}</span></span></ButtonLink>;
+  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined}
+    className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-info hover:underline"
+    onClick={event => {
+      event.preventDefault();
+      if (!locked) onSelection({ ...selection, run: run.id });
+    }}>
+    <span className="flex min-w-0 flex-col">
+      <span className="text-control">{run.subject}</span>
+      <span className="text-caption tabular-nums text-ui-muted">{run.displayId}</span>
+    </span>
+  </ButtonLink>;
 }
 
 function RunsTable({ result, selection, onSelection, title, locked }: RunsTableProps) {
@@ -60,7 +70,12 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
       {!result.rows.length && <p className="m-0 px-4 py-6 text-center text-body text-ui-secondary">{searching ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ui-stroke px-4 py-2 text-caption text-ui-muted">
         <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
-        <span className="flex gap-2"><Button size="sm" variant="ghost" disabled={locked || selection.page === 0} onClick={() => onSelection({ ...selection, page: selection.page - 1 })}>Previous</Button><Button size="sm" variant="ghost" disabled={locked || result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches} onClick={() => onSelection({ ...selection, page: selection.page + 1 })}>Next</Button></span>
+        <span className="flex gap-2">
+          <Button size="sm" variant="ghost" disabled={locked || selection.page === 0}
+            onClick={() => onSelection({ ...selection, page: selection.page - 1 })}>Previous</Button>
+          <Button size="sm" variant="ghost" disabled={locked || result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches}
+            onClick={() => onSelection({ ...selection, page: selection.page + 1 })}>Next</Button>
+        </span>
       </div>
     </div>
   </>;

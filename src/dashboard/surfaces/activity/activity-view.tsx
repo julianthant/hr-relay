@@ -22,7 +22,8 @@ function ReportContent({ data, range, workflow, held, pending, blocked, browse, 
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
   if (selection && onSelection) return <ActivityDrilldown report={data.report} selection={selection} onSelection={onSelection} browse={browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
-  return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held} onOpenRuns={onSelection && data.report.runs ? (metric, id) => onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
+  return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held}
+    onOpenRuns={onSelection && data.report.runs ? (metric, id) => onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
 }
 
 function ReportBody(props: ReportBodyProps) {
@@ -38,7 +39,10 @@ function ReportToolbar({ range, today, onRange, reading, loaded, held, workflow,
   const disabled = !loaded || noRuns(loaded.analytics) || locked || csv.exporting;
   return <AnalyticsToolbar range={range} shown={held && loaded ? loaded.range : range} reading={reading} today={today} onRange={onRange}
     workflows={loaded ? loaded.analytics.workflows : []} workflow={workflow} onWorkflow={onWorkflow}
-    exportButton={<span className="flex items-center gap-2"><Button variant="secondary" aria-busy={csv.exporting || undefined} disabled={disabled} icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button></span>} />;
+    exportButton={<span className="flex items-center gap-2">
+      <Button variant="secondary" aria-busy={csv.exporting || undefined} disabled={disabled}
+        icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>
+    </span>} />;
 }
 
 function ReportNotices({ error, notice }: Readonly<{ error?: string; notice?: string }>) {
