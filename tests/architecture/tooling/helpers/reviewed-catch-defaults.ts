@@ -69,7 +69,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     statements: [
       statement("try", "51f359b7eab4fbc82b3ecadfb4a367a33ac34d2ad6cc0f4484f85a993638f504", 1),
       statement("try", "456840c0df9943a924b575468bdfb1eddb126aad11da7299659a65ce12b6e8fb", 1),
-      statement("try", "561d6c2837ad01ac131c22b623f6114c6b60c107301eb624574080c9ba7cd4ef", 1),
+      statement("try", "d9adf1ad3686a193c43a882b9442b793f381fe57c58b52885083e07c5c9bbe01", 1),
       statement("try", "8bacb3f2ccc0f1cfd35a669053ab410b6db5ed13ef3944b88e2662f363184006", 1)
     ]
   },
