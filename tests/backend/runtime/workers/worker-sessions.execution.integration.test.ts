@@ -20,7 +20,7 @@ describe("worker execution session identity", () => {
       started.resolve();
       await release.promise;
     } });
-    await started.promise;
+    assert.equal(await Promise.race([started.promise, first.then(() => "settled")]), undefined);
     const cancel = new AbortController();
     const waiter = manager.withDriver(need, "prod", cancel.signal, { operation: async () => assert.fail("aborted waiter used the browser") });
     cancel.abort();

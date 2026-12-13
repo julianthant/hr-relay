@@ -65,7 +65,7 @@ describe("worker browser sessions", () => {
       } },
     );
     const first = run(true);
-    await firstDidStart;
+    assert.equal(await Promise.race([firstDidStart, first]), undefined);
     const second = run(false);
     assert.equal(harness.opens(), 1);
     releaseFirst();
@@ -120,7 +120,7 @@ describe("worker browser sessions", () => {
       await operationMayFinish;
       return "result";
     } });
-    await operationDidStart;
+    assert.equal(await Promise.race([operationDidStart, inFlight]), undefined);
     const closing = sessions.closeAll("parked");
     await Promise.resolve();
     assert.equal(harness.closes(), 0);
@@ -147,7 +147,7 @@ describe("worker browser sessions", () => {
       operationStarted();
       return new Promise<string>(() => undefined);
     } });
-    await operationDidStart;
+    assert.equal(await Promise.race([operationDidStart, lease]), undefined);
     controller.abort();
     await assert.rejects(lease, /driver lease was aborted during use/);
     assert.equal(harness.closes(), 1);
@@ -185,7 +185,7 @@ describe("worker browser sessions", () => {
       leaseSettled = true;
     });
 
-    await operationDidStart;
+    assert.equal(await Promise.race([operationDidStart, lease]), undefined);
     controller.abort(parentFailure);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(leaseSettled, false);
@@ -216,7 +216,7 @@ describe("worker browser sessions", () => {
       } },
     );
 
-    await operationDidStart;
+    assert.equal(await Promise.race([operationDidStart, lease]), undefined);
     controller.abort(new Error("parent cancelled before the durable fence"));
     await assert.rejects(lease, /parent cancelled before the durable fence/u);
     assert.equal(harness.closes(), 1);

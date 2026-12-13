@@ -162,8 +162,7 @@ describe("source-bound Rerun value read", () => {
   });
   it("requires repeat acknowledgment for an independent settled key when the failed source has no transaction checkpoint", async () => {
     const descriptor = launchDescriptor("reject-active", { readReplay: "always-rerun" });
-    const h = await launchHarness({ enqueue: "reject-active", selection: { descriptor, protectedSecrets: protectedSecretSource() } });
-    disposers.push(h.dispose);
+    const h = await launchHarness({ enqueue: "reject-active", selection: { descriptor, protectedSecrets: protectedSecretSource() } }); disposers.push(h.dispose);
     const prior = await h.completeSource();
     const source = await failedLaunch(h, 4, true);
     assert.notEqual(source.envelope.runId, prior.envelope.runId);
@@ -207,8 +206,7 @@ describe("source-bound Rerun value read", () => {
       const repositories = { ...h.database.authority,
         runCheckpoints: { ...h.database.authority.runCheckpoints, listByItem: () => rows,
           listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => rows.filter(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt),
-          get: ({ workflowId, itemId, nodeId, attempt, claimGeneration: generation }: Parameters<typeof h.database.authority.runCheckpoints.get>[0]) =>
-            rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
+          get: ({ workflowId, itemId, nodeId, attempt, claimGeneration: generation }: Parameters<typeof h.database.authority.runCheckpoints.get>[0]) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
       const refuses = (error: unknown) => error instanceof RerunRefusedError
         && error.code === (incompatible ? "schema-mismatch" : "invalid-value");
       assert.throws(() => previewRerunWarnings(repositories, h.descriptor, rerunSource), refuses);

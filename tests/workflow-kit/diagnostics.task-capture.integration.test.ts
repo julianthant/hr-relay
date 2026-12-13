@@ -137,7 +137,7 @@ it("refuses a task capture that resolves after cancellation", async () => {
   const { sessions, captures, owner } = await world(undefined, async () => { started(); await delayed; });
   const controller = new AbortController();
   const operation = sessions.withDriver(need, "prod", controller.signal, { operation: async (_driver, captureScreenshot) => { await captureScreenshot(); }, screenshotOwner: owner });
-  await waiting;
+  assert.equal(await Promise.race([waiting, operation.then(() => "settled")]), undefined);
   controller.abort();
   release();
   await assert.rejects(operation, /aborted/);
