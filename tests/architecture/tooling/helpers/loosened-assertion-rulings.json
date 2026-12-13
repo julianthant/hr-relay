@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native immutable parked positive settlement > rolls back genuine audit and all proof effects after %s",
+    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native permanent confirmation publication > retains exact immutable publication and proof after authenticated terminal deletion, with no hidden run",
+    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native permanent confirmation publication > refuses ordinary confirmation checkpoint substitution before any mutation: %s",
+    "line": "expect(f.db.authority.runCheckpoints.get(checkpoint.workflowId,checkpoint.itemId,checkpoint.nodeId,checkpoint.attempt,checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
+    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
+    "line": "expect(history.runCheckpoints.get(workflowId, itemId, nodeId, attempt, claimGeneration, runId)).toEqual(checkpoint);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
+    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
+    "line": ".toThrow(\"isolated-history-checkpoint-owner-required\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
+    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
+    "line": "expect(history.runCheckpoints.get(local.workflowId, local.itemId, local.nodeId, 1, 1, randomUUID())).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/transaction-history.integration.test.ts",
+    "title": "retained confirmed history and shared retry deletion > preserves permanent write proof through source and last retry deletion",
+    "line": "checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/transaction-history.integration.test.ts",
+    "title": "retained confirmed history and shared retry deletion > preserves permanent write proof through source and last retry deletion",
+    "line": "checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  }
+]
