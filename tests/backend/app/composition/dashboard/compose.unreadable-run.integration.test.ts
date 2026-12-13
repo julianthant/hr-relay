@@ -14,6 +14,7 @@ import { isStartupProfileHeld } from "../../../../../src/backend/storage/mainten
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import * as readHosts from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import * as retention from "../../../../../src/backend/storage/sqlite/authority-database/diagnostic-retention.js";
 import { historyArchivePath, writeHistoryArchive } from "../../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -71,9 +72,19 @@ function seedRunReferences(writer: AuthorityDatabase, runIds: readonly string[])
   sessions.settle(actionId, { state: "started", runIds: [...runIds] });
 }
 
+function seedDueDiagnostic(writer: AuthorityDatabase, run: ReturnType<typeof runRecordOf>) {
+  const bundleId = randomUUID(), { runId, configFingerprint, contractFingerprint } = run.envelope;
+  writer.authority.diagnosticBundles.insert({ bundleId, runId, origin: { kind: "operator-request", requestedBy: "local-operator" },
+    createdAt: "2026-09-01T00:00:00.000Z", contentDigest: HASH_A, configFingerprint, descriptorFingerprint: contractFingerprint,
+    redaction: { fields: [], warnings: [] }, retention: { kind: "ordinary", purgeAfter: "2026-10-01T00:00:00.000Z" }, attachments: [] });
+  return bundleId;
+}
+
 async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
   const damaged = runRecordOf({ seed: 931, enqueuedAt: AT, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 932, enqueuedAt: AT });
+  const finished = runRecordOf({ seed: 933, enqueuedAt: AT });
+  let bundles: { readonly damaged: string; readonly finished: string } | undefined;
   {
     using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
       boundProfileCredentials(fixture.admission));
@@ -81,10 +92,13 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
     expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
     writer.authority.runs.enqueue(healthy);
-    writer.authority.runs.enqueue(damaged);
+    for (const run of [damaged, finished]) {
+      writer.authority.runs.enqueue(run);
+      expect(testRunService(writer, clock).transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
+        lifecycle: { state: "terminal", outcome: "cancelled", endedAt: AT } }).state).toBe("applied");
+    }
+    bundles = { damaged: seedDueDiagnostic(writer, damaged), finished: seedDueDiagnostic(writer, finished) };
     const { runId, workflow, itemId, attempt, descriptorVersion, contractFingerprint } = damaged.envelope;
-    expect(testRunService(writer, clock).transition({ commandId: randomUUID(), runId, expectedVersion: damaged.version,
-      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: AT } }).state).toBe("applied");
     expect(writer.authority.runCheckpoints.insert({ workflowId: workflow, itemId, nodeId: "crm-dates", attempt, claimGeneration: damaged.claimGeneration,
       runId, output: { schemaHash: HASH_A, value: "Z".repeat(300_000) }, descriptorVersion, contractFingerprint, implFingerprint: HASH_A,
       provenance: [], writtenAt: AT }).state).toBe("inserted");
@@ -97,7 +111,8 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
   expect(output).toBeGreaterThan(0);
   bytes[output + 256] = 89;
   writeFileSync(fixture.path, bytes);
-  return { damaged: damaged.envelope.runId, healthy: healthy.envelope.runId };
+  if (bundles === undefined) throw new Error("fixture diagnostics missing");
+  return { damaged: damaged.envelope.runId, healthy: healthy.envelope.runId, finished: finished.envelope.runId, bundles };
 }
 
 async function bootPerson(fixture: Fixture, profileId: string, clock: ReturnType<typeof manualClock>) {
@@ -133,7 +148,10 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
     expect(rows.find(row => row.runId === runs.damaged)).toMatchObject({ title: "Run unreadable", actions: [], availableSections: [] });
   }, { timeout: 10_000 });
   for (const id of runs.healthy) await expect(client.runDetail(id)).resolves.toMatchObject({ runId: id });
-  await expect(client.searchRuns({ q: "" })).resolves.toMatchObject({ snapshot: expect.any(Object) });
+  const query = { q: "", scope: "all" as const, facets: {}, limit: 50 };
+  const page = await client.searchRuns(query);
+  await expect(client.exportSearchMetadata({ format: "csv", selection: { kind: "search", query,
+    snapshot: { ...page.snapshot, generatedAt: page.generatedAt } } }, page.generatedAt)).resolves.toBeDefined();
   const notices = await client.notificationSnapshot();
   expect(notices).toHaveLength(2);
   expect(notices.filter(notice => notice.context.state === "unavailable")).toHaveLength(1);
@@ -154,7 +172,7 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
   const clock = manualClock(new Date(AT));
   const original = readHosts.createDashboardReadHost;
   const hosts: readHosts.DashboardReadLanes[] = [];
-  const spy = vi.spyOn(readHosts, "createDashboardReadHost").mockImplementation(input => {
+  vi.spyOn(readHosts, "createDashboardReadHost").mockImplementation(input => {
     const lanes = original(input);
     hosts.push(lanes);
     return lanes;
@@ -164,7 +182,8 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
   try {
     const { profileId } = fixture.admission.profileBinding;
     const archived = archive ? [await attachArchive(fixture)] : [];
-    const { damaged, healthy } = await seedConfinedRun(fixture, clock);
+    const { damaged, healthy, finished, bundles } = await seedConfinedRun(fixture, clock);
+    const sweeps = vi.spyOn(retention, "sweepOrdinaryDiagnostics");
     await bootPerson(fixture, profileId, clock);
     const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(fixture.workspace, name));
@@ -178,11 +197,16 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
     const lanes = hosts.find(host => host.model !== undefined);
     if (lanes?.model === undefined) throw new Error("production composition did not request the model lane");
     const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
-    const before = { damaged, healthy: [healthy, ...archived] };
+    expect(sweeps.mock.results.length).toBeGreaterThanOrEqual(2);
+    expect(sweeps.mock.results.map(result => result.type)).not.toContain("throw");
+    const { database } = runtime.storage.selectedContext(active.token);
+    expect(database.authority.diagnosticBundles.get(bundles.damaged)?.availability).toBeUndefined();
+    const swept = database.authority.diagnosticBundles.get(bundles.finished);
+    expect(swept === undefined || swept.availability?.state === "purged").toBe(true);
+    const before = { damaged, healthy: [healthy, finished, ...archived] };
     await expectModelServes(lanes.model, before);
     await expectHttpServes(baseUrl, before);
 
-    const { database } = runtime.storage.selectedContext(active.token);
     const added = runRecordOf({ seed: 937, enqueuedAt: AT });
     database.authority.runs.enqueue(added);
     lanes.refreshModel?.();
@@ -192,7 +216,7 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
     await expectHttpServes(baseUrl, after);
     expect(() => database.authority.runs.get(damaged)).toThrow(/Run unreadable/u);
   } finally {
-    spy.mockRestore();
+    vi.restoreAllMocks();
     try { if (dashboard !== undefined) await dashboard.stop(); else await runtime?.logout.close(); }
     finally { await fixture.close(); }
   }
