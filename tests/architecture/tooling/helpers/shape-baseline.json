@@ -187,7 +187,6 @@
     "src/models/workflow/rerun-values.ts": 1,
     "src/models/workflow/step-omission.ts": 2,
     "src/models/workflows/ocr/review-seed.ts": 2,
-    "src/workflows/person-lookup/tasks/read-resolved-identity.ts": 1,
     "tests/architecture/dashboard/dashboard-consistency.test.ts": 1,
     "tests/architecture/dashboard/dashboard-refresh-boundary.test.ts": 1,
     "tests/architecture/dashboard/dashboard-wire-boundary.test.ts": 1,
@@ -278,9 +277,7 @@
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 1,
     "tests/support/helpers/storage/ready-bound-upgrade.ts": 1,
     "tests/support/processes/browser-root-retention.ts": 1,
-    "tests/support/processes/credential-source-retention-worker.ts": 1,
-    "tests/workflows/i9-check-start/workflow.integration.test.ts": 2,
-    "tests/workflows/separations/workflow.name-search-safety.test.ts": 1
+    "tests/support/processes/credential-source-retention-worker.ts": 1
   },
   "eslint/max-depth": {
     "scripts/bench/footprint-bench.ts": 10,
@@ -337,7 +334,6 @@
     "src/models/runtime/runtime-dependencies.ts": 2,
     "src/models/workflow/checkpoint.ts": 3,
     "src/models/workflow/step-omission.ts": 1,
-    "src/workflows/crm-doc-download/tasks/read-worksheet-archives.ts": 4,
     "tests/architecture/dashboard/dashboard-refresh-boundary.test.ts": 3,
     "tests/architecture/dashboard/dashboard-wire-boundary.test.ts": 1,
     "tests/architecture/dashboard/wire-connectivity.test.ts": 2,
@@ -545,12 +541,6 @@
     "src/models/validation/canonical-input-schema.ts": 2,
     "src/models/validation/contract-boundary.ts": 3,
     "src/models/workflow/step-omission.ts": 1,
-    "src/workflows/ocr/steps/source-pages/step.ts": 1,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 2,
-    "src/workflows/separations/steps/kronos-timecard/step.ts": 2,
-    "src/workflows/separations/steps/kuali-extraction/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 3,
     "tests/architecture/dashboard/helpers/dashboard-route-source.ts": 3,
     "tests/architecture/dashboard/helpers/ui-boundary-audit.ts": 3,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 4,
@@ -688,9 +678,6 @@
     "src/models/validation/contract-boundary.ts": 1,
     "src/models/workflow/checkpoint.ts": 1,
     "src/models/workflows/ocr/page-accounting.ts": 1,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 1,
     "tests/architecture/dashboard/dashboard-design-rules.test.ts": 1,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 2,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 2,
@@ -750,11 +737,7 @@
     "src/dashboard/app/loaded-app.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/log-sample.tsx": 1,
     "src/models/dashboard/run-detail.ts": 1,
-    "src/models/trust/evidence-classification.ts": 1,
-    "src/workflows/ocr/steps/source-pages/step.ts": 1,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 1
+    "src/models/trust/evidence-classification.ts": 1
   },
   "react/jsx-max-depth": {
     "src/dashboard/app/dashboard-app.tsx": 3,
@@ -981,8 +964,7 @@
     "src/dashboard/surfaces/queue/queue-model.ts": 29,
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 11,
     "src/dashboard/surfaces/run-start/run-start-model.ts": 12,
-    "src/dashboard/surfaces/sessions/session-panel-model.ts": 3,
-    "src/workflows/separations/steps/identity-check/step.ts": 6
+    "src/dashboard/surfaces/sessions/session-panel-model.ts": 3
   },
   "vitest/no-identical-title": {
     "tests/backend/storage/sqlite/backup-service.test.ts": 1

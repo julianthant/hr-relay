@@ -100,11 +100,6 @@
     "src/models/workflow/presentation.ts": 288,
     "src/models/workflow/step-omission.ts": 527,
     "src/models/workflows/ocr/review-seed.ts": 220,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 780,
-    "src/workflows/separations/steps/identity-check/step.ts": 751,
-    "src/workflows/separations/steps/kronos-timecard/step.ts": 475,
-    "src/workflows/separations/steps/kuali-extraction/step.ts": 392,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 731,
     "tests/architecture/dashboard/wire-connectivity.test.ts": 630,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 450,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 648,
@@ -187,8 +182,7 @@
     "src/dashboard/surfaces/settings/editor/settings-editor-model.ts#useEditableSettings": 229,
     "src/dashboard/surfaces/settings/general/chatgpt-account-model.ts#createServedChatGptAccountPort": 258,
     "src/dashboard/surfaces/settings/settings.tsx#SettingsPage": 213,
-    "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
-    "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308
+    "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208
   },
   "classes": {
     "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25,
