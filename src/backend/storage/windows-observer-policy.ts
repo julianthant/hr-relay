@@ -7,6 +7,7 @@ import { WindowsPrivatePathError } from "./windows-private-path.js";
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const fixedInputs = new Set([
   "src/backend/storage/private-path.ts", "src/backend/storage/windows-private-path.ts", "src/backend/storage/source-closure.ts",
+  "src/backend/storage/windows-native-path.ts", "src/backend/storage/windows-path-security.ts",
   "src/models/failures/boundary-failure.ts", "src/models/failures/error-catalog.ts", "src/rules/identity/ids.ts",
   "src/models/failures/error-catalog-assistant.ts", "src/models/failures/error-catalog-entry.ts",
   "src/models/failures/error-catalog-profile.ts", "src/models/failures/error-catalog-run.ts",
