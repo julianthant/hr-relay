@@ -197,6 +197,8 @@ for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses s
   if (replacement === "other-profile") assert.notEqual(next.profileId, old.profileId);
   else { assert.equal(next.profileId, old.profileId); assert.notEqual(next.epoch, old.epoch); }
   assert.deepEqual(PublicProfileStateSchema.parse(await (await tabA.read()).json()), next);
+  releaseHealth();
+  assert.equal(await nextPass, "completed");
   const logs = join(f.machine.stateRoot, "logs");
   mkdirSync(logs, { recursive: true, mode: 0o700 });
   const snapshot = () => ({ registry: f.machine.readProfileRegistry(),
@@ -204,8 +206,6 @@ for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses s
     keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
   const before = snapshot(); assert.equal(existsSync(f.retained), true); assert.equal(existsSync(f.otherRetained), true);
   const control = join(f.workspace, ".tracker", "control"), controlBefore = fixedLayoutEntries(control);
-  releaseHealth();
-  assert.equal(await nextPass, "completed");
 
   const response = await tabA.post("delete-account", confirmation);
 
