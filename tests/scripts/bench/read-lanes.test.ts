@@ -1,8 +1,9 @@
 import { BroadcastChannel } from "node:worker_threads";
 import { runInNewContext } from "node:vm";
+import { LANES } from "../../../scripts/bench/read-lanes-measure.js";
 import { provedModelStep } from "../../../src/backend/storage/sqlite/read-model/model-lane.js";
-import { collectNotificationRefreshes } from "../../../scripts/bench/read-lanes-g4-backend.js";
-import { instrumentModelRecovery, refreshProbe } from "../../../scripts/bench/read-lanes-notification-probe.js";
+import { collectNotificationRefreshes, instrumentG4Host } from "../../../scripts/bench/read-lanes-g4-backend.js";
+import { instrumentModelLaunch, instrumentNotificationRefresh, instrumentModelStep, instrumentModelRecovery, refreshProbe } from "../../../scripts/bench/read-lanes-notification-probe.js";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
@@ -14,27 +15,7 @@ import { admitG4Queue, G4AdmissionError, g4QueueDayRows } from "../../../scripts
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
-
-const commit = "a".repeat(40);
-const receipt = {
-  gate: "G2", commit, profile: "development", freshCopy: true,
-  shapes: [
-    { shape: "A", verdict: "pass", runCount: 5, ranges: { readyMs: [2_000, 3_000], addedRssMiB: [230, 260] } },
-    { shape: "B", verdict: "fail", runCount: 5, ranges: { readyMs: [5_500, 6_000], addedRssMiB: [370, 410] } },
-  ],
-};
-
-const click = { start: 0, end: 400 };
-const work = { start: 10, end: 550 };
-const scan = { start: 20, end: 30, cached: false };
-const sample = { click, search: work, calendar: work, settings: work, sse: { ...work, firstFrameMs: 500 } };
-const run = {
-  baseline: [{ start: 0, end: 100 }],
-  uncontendedSse: [{ start: 0, end: 100, firstFrameMs: 100 }],
-  contention: [sample],
-  metrics: { stallMs: 20, stallSamples: 1, scans: [scan], scanFailures: 0 },
-  startLoad: [0, 0, 0], endLoad: [0, 0, 0],
-};
+import { commit, receipt, run, sample, scan, startupReport, work } from "../../support/fixtures/read-lanes.js";
 
 it("reports ratios above their former bounds and passes when the absolute bounds are met", () => {
   const result = summarizeG4("A", [run], admitG2Evidence(receipt, commit, "development"));
@@ -102,6 +83,33 @@ it("reports the G4 worker log cause using only safe diagnostic detail", () => {
 
 const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
     { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
+
+it.each([
+  { shape: "A", expected: ["navigation", "model"] },
+  { shape: "B", expected: ["navigation", "search", "model"] },
+] as const)("launches the installed clone with shape $shape and the model worker", ({ shape, expected }) => {
+  const runtime = compiled("../../../src/backend/app/composition/dashboard/runtime-resources.ts");
+  const call = /createComposedDashboardReadHost\(\{[^}]+\}\)/u.exec(runtime)?.[0];
+  const source = instrumentG4Host(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"), LANES[shape]);
+  const setup = /const names=.*?const navigationStart=/u.exec(source)?.[0].split("const navigationStart=")[0];
+  if (!call || !setup) throw new Error("missing dashboard launch");
+  const started: string[] = [];
+  runInNewContext(call, { admission: {}, database: {}, clock: {}, createComposedDashboardReadHost(input: unknown) {
+    runInNewContext(setup, { input, owner: {}, database: {}, prepareReadLaneStart: (_owner: unknown, _database: unknown, name: string) => started.push(name) });
+  } });
+  expect(started).toEqual(expected);
+});
+
+it("instruments the compiled model launch, notification refresh and model step for G4", () => {
+  const model = instrumentModelLaunch(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"));
+  expect(model).toContain('lane.name === "model"');
+  const refresh = instrumentNotificationRefresh(compiled("../../../src/backend/runs/projections/read-model/notification-view.ts"));
+  expect(refresh).toContain('globalThis[Symbol.for("relay.g4.refresh")]');
+  expect(() => transformSync(refresh, { loader: "js", format: "esm" })).not.toThrow();
+  const step = instrumentModelStep(compiled("../../../src/backend/storage/sqlite/read-model/model-lane.ts"));
+  expect(step).toContain('.step(provedModelStep,');
+  expect(() => transformSync(step, { loader: "js", format: "esm" })).not.toThrow();
+});
 
 it("counts a recovered change-page failure before render even when the next publication overlaps", () => {
   const replica = instrumentModelRecovery(compiled("../../../src/backend/storage/sqlite/read-model/model-replica.ts"));
@@ -218,10 +226,7 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
 const startupReads = (shape: "A" | "B") => Object.fromEntries(
   (shape === "A" ? loaderIds().slice(0, 5) : loaderIds().slice(5)).map(id => [id, 1_000]),
 );
-const startupRun = {
-  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
-  rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
-};
+const startupRun = startupReport(startupReads("A"));
 
 it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and accepts measured zero", field => {
   const run = { ...startupRun, readyMs: 0, addedRssBytes: 0 };
