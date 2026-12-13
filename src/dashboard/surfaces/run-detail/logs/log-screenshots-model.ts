@@ -4,7 +4,11 @@ export type CaptureMode = "width" | "whole" | "actual";
 export function captureKindLabel(kind: LogScreenshot["kind"]): string {
   return kind === "fields" ? "Filled fields" : kind === "form" ? "Full form" : kind === "person" ? "Person record" : kind === "browser" ? "Browser" : "Screenshot";
 }
-export function captureGeometry(capture: Pick<LogScreenshot, "width" | "height">, viewport: { width: number; height: number }, mode: CaptureMode, zoom: number | undefined, rotation: number) {
+type CaptureView = Readonly<{ mode: CaptureMode; zoom: number | undefined; rotation: number }>;
+
+export function captureGeometry(
+  capture: Pick<LogScreenshot, "width" | "height">, viewport: { width: number; height: number }, { mode, zoom, rotation }: CaptureView,
+) {
   if (![capture.width, capture.height].every(value => Number.isFinite(value) && value > 0)) throw new Error("log-screenshot-invalid-dimensions");
   const turned = rotation % 180 !== 0;
   const width = turned ? capture.height : capture.width;
@@ -18,7 +22,6 @@ export function captureLoadProblem(capture: LogScreenshot, actual: { width: numb
   return actual.width === capture.width && actual.height === capture.height ? undefined : `Screenshot dimensions differ: expected ${capture.width} × ${capture.height}, received ${actual.width} × ${actual.height}.`;
 }
 
-/** Measure the decoded source independently of its rendered preview. */
 export async function captureSourceDimensions(src: string): Promise<{ width: number; height: number }> {
   const image = new Image();
   image.src = src;
