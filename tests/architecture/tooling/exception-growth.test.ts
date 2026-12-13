@@ -25,6 +25,24 @@ function sqlSource(tables: Record<string, number>) {
   return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
 }
 
+function catchError(kind: string, text: string) {
+  const key = JSON.stringify(["extra.ts", kind, createHash("sha256").update(text).digest("hex")]);
+  return helpers + "reviewed-catch-defaults.ts: " + key + " 0 -> 1 requires a ruling";
+}
+
+function catchTransfer(kind: string, original: string) {
+  type Owner = { path: string; text: string };
+  const register = (owners: Owner[]) => "export const REVIEWED_CATCH_DEFAULTS = " + JSON.stringify(owners.map(({ path, text }) => ({
+    path, statements: [{ kind, sha256: createHash("sha256").update(text).digest("hex"), occurrences: 1 }],
+  })));
+  const before = register([{ path: "old.ts", text: original }]);
+  return (owners: Owner[]) => {
+    const delta = owners.map(({ path, text }) => ({ path, before: "", after: text }));
+    delta.push({ path: "old.ts", before: original, after: "" });
+    return auditCatchGrowth(helpers + "reviewed-catch-defaults.ts", { before, after: register(owners), delta }, []);
+  };
+}
+
 describe("exception growth", () => {
   it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
     const before = sqlSource({ commands: 1, run_search: 1 });
@@ -163,6 +181,32 @@ describe("exception growth", () => {
     assert.equal(audit(register(row("new.ts", "unrelated"))).length, 1);
     delta[1].after = "try { different(); } catch { return false; }";
     assert.equal(audit(register(row("new.ts", delta[1].after))).length, 1);
+  });
+
+  it.each([
+    ["try", "try { readA(); } catch { log(); return false; }", "try { readB(); } catch { log(); return true; }"],
+    ["promise", "readA().catch(() => { log(); return false; })", "readB().catch(() => { log(); return true; })"],
+  ])("reserves exact %s moves before comparing other owners", (kind, original, unrelated) => {
+    const audit = catchTransfer(kind, original);
+    const reformatted = original.replace("log();", " log();");
+    for (const text of [unrelated, reformatted]) {
+      const extra = { path: "extra.ts", text };
+      const exact = { path: "exact.ts", text: original };
+      const expected = [catchError(kind, text)];
+      if (text === unrelated) assert.deepEqual(audit([extra]), expected);
+      assert.deepEqual(audit([extra, exact]), expected);
+      assert.deepEqual(audit([exact, extra]), expected);
+    }
+  });
+
+  it.each([
+    ["promise", "refresh().catch(() => undefined)", "refresh().catch( () => undefined )", "undefined"],
+    ["try", "try { return read(); } catch { return false; }", "try { return read(); } catch { /* moved */ return false; }", "false"],
+  ])("matches the complete %s owner without trivia and preserves its default", (kind, original, formatted, value) => {
+    const audit = catchTransfer(kind, original);
+    assert.deepEqual(audit([{ path: "extra.ts", text: formatted }]), []);
+    const text = formatted.replace(value, "true");
+    assert.deepEqual(audit([{ path: "extra.ts", text }]), [catchError(kind, text)]);
   });
 
   it("requires a fresh link when an assertion ruling changes identity", () => {
