@@ -231,11 +231,15 @@ it("traces the profile-copy.ts:172 requirement to the staging subprocess case", 
 });
 
 it.each([
-  ["test", "tests/damage.test.ts", "rejects", 'it("rejects", () => verify());', 'it("other", () => verify());'],
-  ["type", "src/damage.tsx", "Result", "type Result = 'unknown';", "interface Other { valid: boolean }"],
-  ["type", "src/profile.ts", "Profile", "interface Profile { id: string }", "type Other = number;"],
-  ["lint", ".oxlintrc.shape.json", "max-depth", '"max-depth": ["error", 3]', '"complexity": "error"'],
-])("checks the exact changed %s reference in %s", (kind, path, name, target, other) => {
+  { kind: "test", path: "tests/damage.test.ts", name: "rejects",
+    target: 'it("rejects", () => verify());', other: 'it("other", () => verify());' },
+  { kind: "type", path: "src/damage.tsx", name: "Result",
+    target: "type Result = 'unknown';", other: "interface Other { valid: boolean }" },
+  { kind: "type", path: "src/profile.ts", name: "Profile",
+    target: "interface Profile { id: string }", other: "type Other = number;" },
+  { kind: "lint", path: ".oxlintrc.shape.json", name: "max-depth",
+    target: '"max-depth": ["error", 3]', other: '"complexity": "error"' },
+])("checks the exact changed $kind reference in $path", ({ kind, path, name, target, other }) => {
   const content = (parts: string[]) => kind === "lint" ? `{"rules":{${parts.join(",")}}}` : parts.join("\n");
   const draft = `${citation}${kind} ${path} | ${name}`;
   const check = (prior: string[], current: string[], body = draft) =>
