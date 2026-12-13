@@ -1,6 +1,7 @@
 import { createElement, memo, type ReactNode } from "react";
 import { Plus } from "lucide-react";
-import { Tooltip, dsFocus } from "../../ds/ui.js";
+import { Tooltip } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import type { WorkflowCategoryGroup, WorkflowGroupEntry } from "../workflows/workflow-category.js";
 import { categoryIcon, workflowInitials, type WorkflowNavigationEntry } from "./workflow-rail-model.js";
 import { WorkflowHarnessTag } from "./workflow-harness-tag.js";

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AddWorkers } from "../../../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { ConsoleToggle } from "../../../../../../src/dashboard/surfaces/sessions/session-rail-controls.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";

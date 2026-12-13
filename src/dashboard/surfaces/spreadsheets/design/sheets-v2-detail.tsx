@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { PageBreadcrumbs, PageHeading, Skeleton, dsIcon, dsRadius, useToasts } from '../../../ds/ui.js';
+import { PageBreadcrumbs, PageHeading, Skeleton } from '../../../ds/ui.js';
+import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
+import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { MappingGrid } from './sheets-v2-grid.js';

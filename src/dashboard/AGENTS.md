@@ -23,7 +23,10 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
   operator. Approved components are built first in a UI-only task with mock data and their unit
   tests, then wired.
 - `.tsx` files under `app/` and `surfaces/` export components only. Hooks, folds, constants and
-  vocabulary go in a sibling `*-model.ts`. The `ds/ui.tsx` barrel is the exception.
+  vocabulary go in a sibling `*-model.ts`.
+- `ds/ui.tsx` is the component barrel and re-exports only components and types. Import `ds*` tokens
+  from `ds/theme/tokens.ts`, the demo theme from `ds/theme/theme.ts`, and design-system hooks and
+  status vocabulary from their sibling `ds/primitives/*-model.ts`.
 - Use served data for availability, identity, status and write results. Never invent them in the
   browser. Keep exact run joins.
 - Declare a workflow `served` or `hidden` in `config/dashboard-workflow-sources.json` once it is

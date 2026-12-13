@@ -15,11 +15,8 @@ import {
   ConfirmDialog,
   FailureNotice,
   Notice,
-  dsFocus,
-  dsIcon,
-  dsMotion,
-  dsRadius,
 } from "../../../ds/ui.js";
+import { dsFocus, dsIcon, dsMotion, dsRadius } from "../../../ds/theme/tokens.js";
 import {
   actionsAt,
   type ActionDescriptorWire,

@@ -17,9 +17,8 @@ import {
   TabPanel,
   Tabs,
   Well,
-  dsIcon,
-  dsText,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 
 export function PanelBaseRow() {
   return (
