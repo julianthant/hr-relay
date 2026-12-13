@@ -270,6 +270,66 @@ describe("full-suite run command", () => {
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
+  it("refuses skips declared through a local registrar binding inside a platform gate", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: `
+      it("ran", () => {});
+      describe.skipIf(process.platform === "${process.platform}")("gate", () => {
+        test("gated case", () => {});
+        const it = test.skip;
+        const describe = suite.skip;
+        it("parked case", () => {});
+        describe("parked suite", () => { test("child", () => {}); });
+      });
+    ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: gate > gated case\n`);
+    expect(stderr.mock.calls.join("")).toContain("Vitest reported 2 run error(s)");
+    for (const title of ["gate > parked case", "gate > parked suite > child"]) {
+      expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
+    }
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("accepts cases Vitest leaves pending under nested platform gates and refuses other pending cases", async () => {
+    const f = fixture();
+    const gate = `describe.skipIf(process.platform === "${process.platform}")`;
+    const run = realVitest(f.host.root, { [green]: `
+      it("ran", () => {});
+      ${gate}("outer", () => { ${gate}("inner", () => { it("nested", () => {}); }); });
+      ${gate}("gated", () => { describe.skip("parked", () => { it("hidden", () => {}); }); });
+      describe.skip("parked outer", () => { describe.skip("parked inner", () => { it("buried", () => {}); }); });
+    ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: outer > inner > nested\n`);
+    expect(stderr.mock.calls.join("")).toContain("Vitest reported 2 run error(s)");
+    expect(stderr.mock.calls.join("")).toContain(`${green}: gated > parked > hidden: pending`);
+    expect(stderr.mock.calls.join("")).toContain(`${green}: parked outer > parked inner > buried: pending`);
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("lists platform skips beside a failed root hook and refuses cases the hook alone stopped", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: `
+      afterAll(() => { throw new Error("teardown could not close its store"); });
+      it("ran", () => {});
+      it.skipIf(process.platform === "${process.platform}")("native", () => {});
+      describe("hooked", () => {
+        beforeAll(() => { throw new Error("setup could not open its store"); });
+        it.runIf(process.platform === "${process.platform}")("blocked", () => {});
+      });
+    ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files[0]?.error).toContain("teardown could not close its store");
+    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: native\n`);
+    expect(stdout.mock.calls.join("")).not.toContain("hooked > blocked");
+  });
+
   it("confirms only the exact file and keeps the beforeEach error from #2777 7c32fb9c38", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, {
