@@ -15,7 +15,7 @@ it("starts a session under the accepted turn in ask mode and appends its server-
     w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), call("start_session", { workflow: "Person Lookup", entries: [String(EXECUTOR_EID)] }), message("Started"));
     const answer = result(await w.send(input)); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.equal(starts.length, 1);
-    const [accepted, request, mode] = starts[0] ?? assert.fail();
+    const [accepted, request, { approvalMode: mode }] = starts[0] ?? assert.fail();
     assert.equal(accepted.messageId, input.messageId); assert.deepEqual(request, { workflowId: "person-lookup", entries: [String(EXECUTOR_EID)] }); assert.equal(mode, "ask");
     const session = answer.reply.parts.at(-1); assert.ok(session?.kind === "session");
     assert.equal(session.runId, w.run().envelope.runId); assert.equal(session.meta, "queued");

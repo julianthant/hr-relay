@@ -76,7 +76,7 @@ describe("THE run/queue projection", () => {
         notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
         .tools.find(candidate => candidate.name === "read_run_logs");
       assert.ok(tool?.kind === "read");
-      const references = createAssistantReferenceTable(3), run = references.issue("R", runId, "selected run", runId, detail.rowRevision);
+      const references = createAssistantReferenceTable(3), run = references.issue("R", runId, "selected run", { expand: runId, version: detail.rowRevision });
       const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
         operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
       const read = () => tool.invoke({ run, last: 5 }, context);
@@ -214,7 +214,6 @@ describe("THE run/queue projection", () => {
     w.projection.onChange(change => w.database.withAuthorityTransaction(() => { publications.push(change.kind); }));
     w.projection.ingestFromTimeline();
 
-    // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
     assert.deepEqual(publications, ["runs"]);
     assert.equal(w.database.getMeta().authorityGeneration, generation);
     assert.equal(w.projection.health().state, "live");
@@ -235,12 +234,9 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
       uuidOf(1),
     );
-    // A branch this run did not take is not a step of this run.
     assert.equal(detail.timeline.events.some((event) => event.label === "crm-dates"), false);
 
-    // "Cancelled" names an act someone took; nobody acted on this run.
     assert.deepEqual(detail.timeline.events.filter((event) => event.state === "cancelled"), []);
-    // Every step that DID run keeps an explicit, reasoned absence.
     for (const event of detail.timeline.events.filter((event) => event.state !== "skipped")) {
       assert.equal(event.notRun.state, "absent");
     }
@@ -250,7 +246,6 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     const w = await world();
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
-    // A missing skip reason remains absent; do not infer a familiar reason.
     taskEventsOf(w, 1, "crm-dates", "skipped");
 
     const detail = buildRunDetail(

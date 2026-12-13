@@ -92,7 +92,8 @@ function observeSnapshots(state: Observations, faults: ReturnType<typeof startup
     return rows.some(row => typeof row.file === "string" && row.file.includes(`${sep}relay-readonly-authority-`));
   };
   DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
-    if (!keyFault && !bindingFault && state.phase === "service-inspection" && state.native === undefined && snapshotConnection(this)) {
+    if (!keyFault && state.phase === (bindingFault ? "binding-inspection" : "service-inspection")
+      && state.native === undefined && snapshotConnection(this)) {
       state.native = { database: this };
       const row = prepare.call(this, "PRAGMA database_list").all().find(item => typeof item.file === "string" && item.file.includes(`${sep}relay-readonly-authority-`));
       assert.ok(row && typeof row.file === "string"); state.snapshotDirectory = dirname(row.file);
@@ -123,7 +124,7 @@ function observeFiles(state: Observations, faults: ReturnType<typeof startupFaul
     close(fd);
   };
   fs.rmSync = (path, options) => {
-    const selected = state.phase === (bindingFault ? "binding-inspection" : "service-inspection");
+    const selected = bindingFault ? state.snapshotDirectory === String(path) : state.phase === "service-inspection";
     if (!keyFault && !unprovedClose && selected && String(path).includes(`${sep}relay-readonly-authority-`)
       && (state.snapshotDirectory === undefined || state.snapshotDirectory === String(path))) {
       state.snapshotDirectory = String(path);

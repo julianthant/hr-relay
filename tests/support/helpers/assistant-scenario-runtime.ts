@@ -107,7 +107,7 @@ function peopleTools({ controls, chainLookups }: State) {
     async invoke(input, context) {
       const { query } = personQuery.parse(input);
       if (context.references.expandArgument(query, ["E"]) !== SCENARIO_PERSON.eid) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-      const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
+      const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
       return { person };
     },
   };
@@ -117,7 +117,7 @@ function peopleTools({ controls, chainLookups }: State) {
       const { query } = personQuery.parse(input);
       chainLookups.push(query);
       if (query === controls.failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-      const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
+      const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
       return { people: [{ person }], more: false, morePeople: false };
     },
   };

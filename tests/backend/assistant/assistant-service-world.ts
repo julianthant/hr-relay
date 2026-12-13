@@ -83,7 +83,9 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
     output: z.strictObject({ person: referenceSchema("P") }), privacy: [{ path: "person", origin: "repository-authored" }],
     async invoke(_input, context) {
       tools++; if (refuseTool) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-      const token = context.references.issue("P", row.envelope.runId, personLabel, EXECUTOR_EID, row.version); tokens.add(token); return { person: token };
+      const token = context.references.issue("P", row.envelope.runId, personLabel, { expand: EXECUTOR_EID, version: row.version });
+      tokens.add(token);
+      return { person: token };
     } };
   const options: AssistantM1ServiceOptions = { account: account.service, proposals: { open: id => typed.owner.open(id), supersede: id => typed.owner.supersede(id), issue: (...args) => { if (failIssue) throw new Error("PRIVATE_ISSUE_CANARY"); return typed.owner.issue(...args); }, answer: (...args) => typed.owner.answer(...args), needsYou: () => typed.owner.needsYou() }, history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },

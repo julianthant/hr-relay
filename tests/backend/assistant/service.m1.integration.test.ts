@@ -308,7 +308,7 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
       const view = await w.service().conversation(input.conversationId), recording = view?.messages[0]?.payload.recording;
       assert.equal(recording?.kind, "accepted-turn"); if (recording?.kind !== "accepted-turn") assert.fail();
       const table = createAssistantReferenceTable(recording.acceptedTurn.ordinal);
-      const reference = table.issue("P", w.run().envelope.runId, "x", EXECUTOR_EID, w.run().version);
+      const reference = table.issue("P", w.run().envelope.runId, "x", { expand: EXECUTOR_EID, version: w.run().version });
       const parts = resolveAssistantReply(reference.repeat(276), table, [assistantPersonBinding(table, reference, w.run())]);
       const stored = { parts, recording: { kind: "reply", acceptedMessageId: input.messageId } };
       const complete = { parts, acceptedTurn: recording.acceptedTurn, usage: { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 } };

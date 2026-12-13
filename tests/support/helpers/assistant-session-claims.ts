@@ -59,6 +59,6 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
   const authorization = createAssistantSessionAuthorization(ports);
   const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask",
     assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
-    authorization.start(accepted, { workflowId, entries }, mode, new AbortController().signal, assertCurrent);
+    authorization.start(accepted, { workflowId, entries }, { approvalMode: mode, signal: new AbortController().signal, assertCurrent });
   return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) { fullAccess = next; } };
 }

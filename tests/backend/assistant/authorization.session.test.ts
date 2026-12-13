@@ -112,7 +112,7 @@ it("refuses a plan that would touch another run or refuse an entry", async () =>
 it("claims identical requests for separate chain steps once each in the accepted turn", async () => {
   const s = sessionAuthorizationFixture(), accepted = turn(s.owner), first = randomUUID(), second = randomUUID();
   const start = (id: string) => s.authorization.start(accepted, { workflowId: "person-lookup", entries: ["10000001"] },
-    "ask", new AbortController().signal, () => {}, { id, claim: (_claim, admit) => admit() });
+    { approvalMode: "ask", signal: new AbortController().signal, assertCurrent() {}, chainStep: { id, claim: (_claim, admit) => admit() } });
   await start(first);
   await start(second);
   await assert.rejects(start(first), refused);

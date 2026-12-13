@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
-import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, useDuoBrowser, usePublicProfileSession, useServedDuoSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { useDuoBrowser, useServedDuoSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-duo-model.js";
+import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { type ProfileOnboardingMethodState } from "../../../../src/models/profiles/public-profile.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
