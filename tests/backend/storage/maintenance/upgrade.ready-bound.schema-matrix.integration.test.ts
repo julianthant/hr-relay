@@ -1,4 +1,5 @@
-import { assertUpgradedRunSettlementRows } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { assertUpgradedRunSettlementRows, restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
 import { insertMalformedLegacyOcrExtraction, historicalOcrExtractions } from "../../../support/fixtures/storage/ocr-extractions.js";
@@ -18,6 +19,31 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, assertGrantTableRetired, hostFacts, readyBoundEight, rawEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+
+const witnessRefusal = { name: "StoreWitnessRefused", message: "stopped-store-witness-generation" };
+
+it("refuses a schema rollback that retains the enrolled current witness", async () => {
+  const profile = await createBoundProfileFixture();
+  try {
+    const profileId = profile.admission.profileBinding.profileId;
+    profile.admission.release();
+    { using raw = new DatabaseSync(profile.path); restoreSchema42AssistantStorage(raw); }
+    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, profile.machine, profileId,
+      { plan: false, hostFacts }, systemClock), witnessRefusal);
+  } finally { await profile.close(); }
+});
+
+it("refuses admission after a generation increment without witness publication", async () => {
+  const profile = await createBoundProfileFixture();
+  try {
+    const profileId = profile.admission.profileBinding.profileId;
+    {
+      using raw = new DatabaseSync(profile.path);
+      raw.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+    }
+    assert.throws(() => profile.machine.profiles.admitProfile(profileId), witnessRefusal);
+  } finally { await profile.close(); }
+});
 
 type TableRows = ReturnType<typeof rawEight>[string];
 
