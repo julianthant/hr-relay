@@ -6,7 +6,6 @@ import { z } from "zod";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { addPathReferences, pathReferenceLiterals } from "./path-references.js";
 import { isDirectExecution } from "./scope-files.js";
-import { treeExclusions } from "./tree-exclusions.js";
 
 const shardSeconds = 300;
 const shardLimit = 8;
@@ -161,10 +160,6 @@ function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
 }
 
-export function planMergeDelta(root: string, base: string, head: string): string[][] {
-  return pack(createAffectedTestsPlanner(root, treeExclusions(root, head))(base, head, 0).pastCap, readDurations(root));
-}
-
 export function createAffectedTestsPlanner(root: string, excludedTests: ReadonlySet<string> = defaultExcluded): (base: string, head: string, limit?: number) => AffectedTestsPlan {
   const durations = readDurations(root);
   const parsedBlobs = new Map<string, readonly string[]>();
@@ -286,11 +281,7 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, flag, ...extra] = process.argv.slice(2);
-  const mergeDelta = flag === "--merge-delta";
-  if (!base || !head || extra.length > 0 || (flag !== undefined && !mergeDelta)) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> [--merge-delta]");
-  }
-  const output = mergeDelta ? planMergeDelta(process.cwd(), base, head) : createAffectedTestsPlanner(process.cwd())(base, head);
-  process.stdout.write(JSON.stringify(output) + "\n");
+  const [base, head, ...extra] = process.argv.slice(2);
+  if (!base || !head || extra.length > 0) throw new Error("Usage: affected-tests <base-ref> <head-ref>");
+  process.stdout.write(JSON.stringify(createAffectedTestsPlanner(process.cwd())(base, head)) + "\n");
 }

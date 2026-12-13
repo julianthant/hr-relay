@@ -7,22 +7,22 @@ import { metadataGitDir } from "../../support/fixtures/docs-existence.js";
 import {
   expression, filters, job, jobNames, load, planFor, portableResults, selectUsingAdapter, summary, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
-const { development, full, pr, staging, production, checks } = workflowSources;
+const { development, pr, staging, production, checks } = workflowSources;
 const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
-    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: [development, 'task/**', 'feasibility/**']\n");
+    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
-    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development", "past-cap-plan", "past-cap", "past-cap-bugs"]);
+    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
-    expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
-    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(["    if: github.ref_name != 'development'"]);
+    expect(call).toContain("kind: fast");
+    expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
     const gate = job(development, "development");
-    expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
+    expect(gate).not.toMatch(/^ {4}name:/mu);
     expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair]");
-    expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
+    expect(gate).toContain("if: ${{ !cancelled() }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
   });
@@ -184,51 +184,14 @@ describe("development pull requests", () => {
   });
 });
 
-describe("staging push full run", () => {
-  it("runs every full job on the staging push or dispatch, with no schedule or decision", () => {
-    const trigger = full.split("\npermissions:\n")[0];
-    expect(trigger).toContain("on:\n  push:\n    branches: [staging]\n  workflow_dispatch:\n");
-    expect(trigger).not.toMatch(/schedule:|cron:|pull_request:/u);
-    expect(full).not.toMatch(/decide/u);
-    expect(jobNames(full)).toEqual(["full-checks", "codeql", "dependencies", "full"]);
-    for (const name of ["full-checks", "codeql", "dependencies"]) {
-      expect(job(full, name)).not.toMatch(/^ {4}(?:needs|if):/mu);
-    }
-    expect(job(full, "full-checks")).toContain("kind: full");
-    expect(job(full, "full")).toContain("needs: [full-checks, codeql, dependencies]");
-  });
-
-  it("passes the full gate only when every full job passed", () => {
-    const push = { event_name: "push", ref: "refs/heads/staging" };
-    const ok = { "full-checks": { result: "success", outputs: { "coverage-result": "success" } },
-      codeql: { result: "success" }, dependencies: { result: "success" } };
-    const plan = selectUsingAdapter("full", "push", { head: "staging" }, {});
-    expect(summary(full, "full", plan, { outcomes: ok, context: push })).toBe("success");
-    for (const name of ["full-checks", "codeql", "dependencies"] as const) {
-      for (const result of ["failure", "cancelled", "skipped"]) {
-        expect(summary(full, "full", plan, { outcomes: { ...ok, [name]: { ...ok[name], result } }, context: push })).toBe("failure");
-      }
-    }
-    for (const result of ["failure", "cancelled", "skipped", ""]) {
-      const checks = { result: "success", outputs: { "coverage-result": result } };
-      expect(summary(full, "full", plan, { outcomes: { ...ok, "full-checks": checks }, context: push })).toBe("failure");
-    }
-    expect(summary(full, "full", plan, { outcomes: { ...ok, "full-checks": { result: "success", outputs: {} } }, context: push })).toBe("failure");
-    expect(selectUsingAdapter("full", "workflow_dispatch", { head: "staging" }, {})).toEqual(plan);
-    for (const head of ["development", "main", "task/ci/demo"]) {
-      expect(() => selectUsingAdapter("full", "push", { head }, {})).toThrow("staging push or dispatch");
-    }
-  });
-});
-
 describe("separate event and admitted proof workflows", () => {
   it("keeps the expected entry and reusable workflows", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
-      "checks.yml", "development.yml", "full.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
+      "checks.yml", "development.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
     ]);
     const stagingTrigger = staging.split("\npermissions:\n")[0];
     const productionTrigger = production.split("\npermissions:\n")[0];
-    expect(stagingTrigger).toContain("run-name: ${{ github.event.pull_request.title || github.event.head_commit.message }}");
+    expect(stagingTrigger).toContain("run-name: ${{ github.event.pull_request.title }}\n");
     expect(stagingTrigger).not.toMatch(/\n {2}push:|auto_merge_enabled/u);
     expect(stagingTrigger).toContain("pull_request:\n    branches: [staging]");
     const pullRequestTypes = stagingTrigger.match(/types:\s*\[([^\]]*)\]/u)?.[1] ?? "";
@@ -241,12 +204,12 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(staging, "checks")).toContain("uses: ./.github/workflows/checks.yml");
     expect(job(staging, "checks")).toContain("kind: portable");
     expect(job(production, "checks")).toContain("uses: ./.github/workflows/checks.yml");
-    expect(job(production, "checks")).toContain("kind: ${{ github.head_ref == 'staging' && 'portable' || 'release' }}");
+    expect(job(production, "checks")).toContain("kind: release");
     expect(checks).not.toMatch(/uses: \.\/\.github\/workflows\//u);
     expect(checks).not.toMatch(/windows/iu);
     expect(checks.split("\njobs:\n")[0]).toContain("value: ${{ toJSON(jobs) }}");
-    expect(jobNames(staging)).toEqual(["names", "checks", "full-proof", "staging"]);
-    expect(jobNames(production)).toEqual(["checks", "codeql", "dependencies", "full-proof", "production"]);
+    expect(jobNames(staging)).toEqual(["names", "checks", "staging"]);
+    expect(jobNames(production)).toEqual(["checks", "codeql", "dependencies", "production"]);
     expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "red-on-base", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
     expect(job(checks, "lint")).toContain("run: npm run lint");
     expect(job(checks, "lint")).toContain("working-directory: fast-duo");
@@ -255,27 +218,25 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(checks, "static")).not.toContain("npm run lint");
   });
 
-  it("runs codeql on hotfix pull requests and main pushes, dependencies on main pull requests, and both in the full run", () => {
+  it("runs codeql on main pull requests and pushes, and dependencies on main pull requests", () => {
     const codeql = job(production, "codeql").match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
     assert.ok(codeql);
     const runsCodeql = (event_name: string, head_ref: string) => expression(codeql, {}, { event_name, head_ref });
     expect(runsCodeql("pull_request", "hotfix/x-y")).toBe(true);
     expect(runsCodeql("push", "")).toBe(true);
-    expect(runsCodeql("pull_request", "staging")).toBe(false);
+    expect(runsCodeql("pull_request", "staging")).toBe(true);
     expect(runsCodeql("workflow_dispatch", "")).toBe(false);
-    for (const workflow of [production, full]) {
-      expect(job(workflow, "codeql")).toContain("security-events: write");
-      expect(job(workflow, "codeql")).toContain("github/codeql-action/init@v4");
-      expect(job(workflow, "codeql")).toContain("github/codeql-action/analyze@v4");
-      expect(job(workflow, "dependencies")).toContain("run: npm audit --omit=dev --audit-level=high");
-    }
+    expect(job(production, "codeql")).toContain("security-events: write");
+    expect(job(production, "codeql")).toContain("github/codeql-action/init@v4");
+    expect(job(production, "codeql")).toContain("github/codeql-action/analyze@v4");
+    expect(job(production, "dependencies")).toContain("run: npm audit --omit=dev --audit-level=high");
     expect(job(production, "dependencies")).toContain("if: ${{ github.event_name == 'pull_request' }}");
     expect(job(production, "checks")).toContain("if: ${{ github.event_name != 'push' }}");
     expect(job(production, "production")).toContain("github.event_name != 'push'");
     expect(staging).not.toMatch(/codeql|npm audit/u);
   });
 
-  const productionOk = { checks: { result: "success" }, codeql: { result: "success" }, dependencies: { result: "success" }, "full-proof": { result: "success" } };
+  const productionOk = { checks: { result: "success" }, codeql: { result: "success" }, dependencies: { result: "success" } };
   it.each([
     { event_name: "pull_request", head_ref: "staging", checks: "success", expected: "success" },
     { event_name: "pull_request", head_ref: "hotfix/x", checks: "success", expected: "success" },
@@ -289,52 +250,35 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it.each([
-    { head_ref: "staging", name: "full-proof", other: "codeql" },
-    { head_ref: "hotfix/x", name: "codeql", other: "full-proof" },
-    { head_ref: "staging", name: "dependencies", other: "codeql" },
-    { head_ref: "hotfix/x", name: "dependencies", other: "full-proof" },
-  ])("requires $name for a $head_ref pull request and ignores the skipped $other", ({ head_ref, name, other }) => {
+    { head_ref: "staging", name: "codeql" },
+    { head_ref: "hotfix/x", name: "codeql" },
+    { head_ref: "staging", name: "dependencies" },
+    { head_ref: "hotfix/x", name: "dependencies" },
+  ])("requires $name for a $head_ref pull request", ({ head_ref, name }) => {
     const context = { event_name: "pull_request", head_ref };
-    const ok = { ...productionOk, [other]: { result: "skipped" } };
-    expect(summary(production, "production", planFor("release"), { outcomes: ok, context })).toBe("success");
+    expect(summary(production, "production", planFor("release"), { outcomes: productionOk, context })).toBe("success");
     for (const result of ["failure", "cancelled", "skipped"]) {
-      expect(summary(production, "production", planFor("release"), { outcomes: { ...ok, [name]: { result } }, context })).toBe("failure");
-    }
-  });
-
-  it("runs full-proof only for staging pull requests and staging releases", () => {
-    const runs = (workflow: string, event_name: string, head_ref: string) => runInNewContext(
-      job(workflow, "full-proof").match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1] ?? "", { github: { event_name, head_ref } }) as boolean;
-    expect(runs(staging, "pull_request", "development")).toBe(true);
-    expect(runs(staging, "pull_request", "main")).toBe(true);
-    expect(runs(production, "pull_request", "staging")).toBe(true);
-    expect(runs(production, "pull_request", "hotfix/x")).toBe(false);
-    expect(runs(production, "workflow_dispatch", "")).toBe(false);
-    for (const workflow of [staging, production]) {
-      expect(job(workflow, "full-proof")).toContain("checks: read");
-      expect(job(workflow, "full-proof")).toContain("sparse-checkout: scripts/ci");
-      expect(job(workflow, "full-proof")).toContain("await fullRunProof({ github, context })");
+      expect(summary(production, "production", planFor("release"), { outcomes: { ...productionOk, [name]: { result } }, context })).toBe("failure");
     }
   });
 
   it("skips the production gate on a push to main", () => {
-    const skipped = { checks: { result: "skipped" }, codeql: { result: "success" }, dependencies: { result: "skipped" }, "full-proof": { result: "skipped" } };
+    const skipped = { checks: { result: "skipped" }, codeql: { result: "success" }, dependencies: { result: "skipped" } };
     expect(summary(production, "production", planFor("release"), { outcomes: skipped, context: { event_name: "push", head_ref: "" } })).toBe("skipped");
   });
 
   it.each(["failure", "cancelled"])("fails the staging gate when a needed job is %s", result => {
     const pull = { event_name: "pull_request", event: { action: "synchronize" } };
     const plan = planFor("portable");
-    const ok = { names: { result: "success" }, checks: { result: "success" }, "full-proof": { result: "success" } };
+    const ok = { names: { result: "success" }, checks: { result: "success" } };
     expect(summary(staging, "staging", plan, { outcomes: ok, context: pull })).toBe("success");
     expect(summary(staging, "staging", plan, { outcomes: { ...ok, checks: { result } }, context: pull })).toBe("failure");
     expect(summary(staging, "staging", plan, { outcomes: { ...ok, names: { result }, checks: { result: "skipped" } }, context: pull })).toBe("failure");
-    expect(summary(staging, "staging", plan, { outcomes: { ...ok, "full-proof": { result } }, context: pull })).toBe("failure");
   });
 });
 
 describe("per-PR cancellation with complete FIFO pipelines", () => {
-  it.each([staging, production])("supersedes the same PR/manual branch while separating other keys", source => {
+  it.each([staging, production])("supersedes the same PR while separating other keys", source => {
     const header = source.split("\njobs:\n")[0];
     const group = header.match(/^ {2}group: (.+)$/mu)?.[1];
     assert.ok(group);
@@ -343,16 +287,16 @@ describe("per-PR cancellation with complete FIFO pipelines", () => {
       github: { workflow: name, event: { action, pull_request: { number } }, ref },
     })));
     expect(key(90, "refs/pull/90/merge")).toBe(key(90, "refs/heads/updated-source"));
-    expect(key(undefined, "refs/heads/staging", "")).toBe(`ci-${name}-refs/heads/staging`);
+    expect(key(90, "refs/pull/90/merge")).toBe(`ci-${name}-90`);
     expect(key(90, "refs/pull/90/merge")).not.toBe(key(91, "refs/pull/91/merge"));
-    expect(key(undefined, "refs/heads/staging", "")).not.toBe(key(undefined, "refs/heads/other", ""));
+    if (source === production) {
+      expect(key(undefined, "refs/heads/main", "")).toBe("ci-Production-refs/heads/main");
+      expect(key(undefined, "refs/heads/main", "")).not.toBe(key(undefined, "refs/heads/other", ""));
+    }
     const cancel = header.match(/^ {2}cancel-in-progress: (.+)$/mu)?.[1];
     assert.ok(cancel);
     const cancels = (event_name: string, action: string): unknown => runInNewContext(cancel.replace(/^\$\{\{\s*|\s*\}\}$/gu, ""), { github: { event_name, event: { action } } });
     expect(cancels("pull_request", "synchronize")).toBe(true);
-    if (source === staging) {
-      expect(cancels("push", "")).toBe(false);
-    }
   });
 
   it.each([staging, production])("queues the transitive whole proof pipeline through the shared final proof", source => {
