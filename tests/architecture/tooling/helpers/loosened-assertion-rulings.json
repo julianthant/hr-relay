@@ -1,5 +1,11 @@
 [
   {
+    "path": "tests/scripts/bench/dashboard-checkpoint-screens.test.ts",
+    "title": "opens every %s screen once per pass and ends on the Queue",
+    "line": "expect(checkpointTraceFile(\"Run Detail with Logs\")).toBe(\"trace-run-detail-with-logs.json\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
+  },
+  {
     "path": "tests/scripts/test/ci-files.test.ts",
     "title": "CI file selection > refuses a pinned file Vitest no longer lists",
     "line": "expect(() => selectCiFiles(portable, \"integration\", \"ubuntu\", 1, 1, durations)).toThrow(/does not list/u);",

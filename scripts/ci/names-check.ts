@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -204,9 +204,7 @@ export function isDocsImpactTrigger(path: string): boolean {
   return !DOCS_IMPACT_EXEMPT.has(path);
 }
 
-function checkDocsImpact(request: Request): void {
-  if (!request.closingLine && request.draft === undefined) return;
-  const body = readFileSync(request.draft ?? 0, "utf8");
+function checkDocsImpact(request: Request, body: string): void {
   if (request.closingLine && !/^Closes #[1-9][0-9]*[ \t]*\r?$/mu.test(body)) {
     reject(report("PR_BODY", 'pull request body must include "Closes #<issue>" on its own line'));
   }
@@ -220,14 +218,27 @@ function checkDocsImpact(request: Request): void {
   if (result.status !== 0) process.exit(1);
 }
 
-async function main(): Promise<void> {
-  const request = parse(process.argv.slice(2));
-  await checkDeclarations(request);
-  if (request.all) {
-    const lines = listOffPattern(request.originBranches);
-    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
-    return;
+async function checkObligations(branch: string | undefined, draft: string): Promise<void> {
+  const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
+  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
+  const current = gitText(["branch", "--show-current"]);
+  const merge = sparse && !current;
+  if (!merge && branch && current !== branch) {
+    reject(report(branch, "requested topic does not match the current checkout"));
   }
+  const development = merge ? gitText(["rev-parse", "--verify", "HEAD^1"]) : "origin/development";
+  const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";
+  if (merge && shallow) gitText(["fetch", "--no-tags", "--unshallow", "origin", development, head]);
+  const base = gitText(["merge-base", development, head]);
+  if (merge && !existsSync("node_modules/typescript")) {
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
+  }
+  const { draftProblems } = await import("./names-check-obligations.ts");
+  const problems = draftProblems((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  if (problems.length) reject(problems.join("\n"));
+}
+
+function checkBranch(request: Request): void {
   const branch = request.branch ?? (request.worktree !== undefined && request.base === undefined && !request.titleSet
     ? undefined
     : currentBranch());
@@ -243,11 +254,26 @@ async function main(): Promise<void> {
       reject(report(branch, "a staging pull request head must be development or main"));
     }
   }
+}
+
+async function main(): Promise<void> {
+  const request = parse(process.argv.slice(2));
+  await checkDeclarations(request);
+  if (request.all) {
+    const lines = listOffPattern(request.originBranches);
+    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+  checkBranch(request);
   if (request.titleSet) {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);
   }
-  checkDocsImpact(request);
+  if (request.closingLine || request.draft !== undefined) {
+    const body = readFileSync(request.draft ?? 0, "utf8");
+    checkDocsImpact(request, body);
+    if (request.closingLine) await checkObligations(request.branch, body);
+  }
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);
     if (problem) reject(problem);
