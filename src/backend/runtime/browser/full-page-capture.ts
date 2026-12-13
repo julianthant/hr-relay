@@ -1,11 +1,11 @@
-import { captureWithNativeMasks, FullPageCaptureRefusedError, FullPageCaptureRestoreError } from "./capture-native-masks.js";
+import { captureWithNativeMasks, FullPageCaptureRefusedError, FullPageCaptureRestoreError, waitForPaint } from "./capture-native-masks.js";
 import { observeSecrets, prepareScrollCapture, type CaptureWindow } from "./capture-scroll.js";
 import { PNG } from "pngjs";
 import type { Frame, Locator, Page } from "playwright";
 import type { BrowserCaptureFailure } from "../../../workflow-kit/session.js";
 import { overrideNativeViewport } from "./native-viewport.js";
 
-const CAPTURE = { width: 1280, maxWidth: 6000, sliceHeight: 1200, sliceOverlap: 120, maxSlices: 30, maxPixels: 40_000_000, paintTimeoutMs: 1000 };
+const CAPTURE = { width: 1280, maxWidth: 6000, sliceHeight: 1200, sliceOverlap: 120, maxSlices: 30, maxPixels: 40_000_000 };
 
 export { FullPageCaptureRefusedError, FullPageCaptureRestoreError };
 
@@ -171,12 +171,7 @@ function captureNavigation({ page, assertCurrent }: CaptureSession) {
     assertCurrent();
     const moved = await page.evaluate(([left, top]) => (window as CaptureWindow).__relayCapture!.scroll(left, top), [left, top] as const);
     assertCurrent();
-    if (moved) {
-      const painted = await page.waitForFunction(() => new Promise<boolean>(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
-      }), undefined, { timeout: CAPTURE.paintTimeoutMs });
-      await painted.dispose();
-    }
+    if (moved) await waitForPaint(page);
   };
   const readGeometry = async (): Promise<BandGeometry> => {
     assertCurrent();

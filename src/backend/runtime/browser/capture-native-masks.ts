@@ -17,6 +17,15 @@ interface NativeCaptureMasks {
 }
 type AppliedMask = { frame: Frame; handle: JSHandle<NativeCaptureMasks> };
 
+const PAINT_TIMEOUT_MS = 1000;
+
+export async function waitForPaint(page: Page): Promise<void> {
+  const painted = await page.waitForFunction(() => new Promise<boolean>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+  }), undefined, { timeout: PAINT_TIMEOUT_MS });
+  await painted.dispose();
+}
+
 function installMasks(nodes: Node[]): NativeCaptureMasks {
   const hidden = [["transition-property", "none"], ["opacity", "0"]] as const;
   const entries = [...new Set(nodes)].map(element => {
@@ -115,6 +124,7 @@ export async function captureWithNativeMasks(page: Page, mask: (frame: Frame) =>
   page.on("framenavigated", frameNavigated);
   try {
     await maskFrames(frames, mask, applied);
+    if (applied.length > 0) await waitForPaint(page);
     await assertMasked();
     assertFrameSet();
     const result = await capture();

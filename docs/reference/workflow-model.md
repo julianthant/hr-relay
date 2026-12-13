@@ -215,6 +215,9 @@ harnesses for `identity-check`, `kronos-timecard`, `kuali-extraction`, `kuali-fi
 `ucpath-transaction`. Its `job-summary` group has no harness folder.
 The `workflow-layout` guard in `tests/architecture/workflow-kit/workflow-layout.test.ts` checks
 registered and retained modules against their role, owning composition, and declared groups.
+It also checks that each private helper is reachable from its step and that only files in that
+step folder import it. See [Files and registration](../guides/workflow-authoring.md#3--files-and-registration)
+for the step helper rules.
 The hand-kept `CHILD_ONLY_WORKFLOWS` list in `src/workflows/registry.ts` includes OCR and OCR Page;
 `STEP_PROOF_MODULES` collects their retained harnesses from each registration's proofs. These source audits cover both inventories without exposing
 children or proofs as public starts.
