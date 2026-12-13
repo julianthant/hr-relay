@@ -90,11 +90,13 @@ it("serves every retired workflow under one neutral ID while rows and gates stay
   const firstRetired = runRecordOf({ seed: 81, workflow: "retired-workflow", displayName: "First retained" });
   const secondRetired = runRecordOf({ seed: 82, workflow: "other-retired-workflow", displayName: "Second retained" });
   const retired = [firstRetired, { ...secondRetired, envelope: { ...secondRetired.envelope, itemId: firstRetired.envelope.itemId } }];
+  const sharedItem = [firstRetired.envelope.itemId, 1];
+  assert.deepEqual(retired.map(run => [run.envelope.itemId, run.envelope.attempt]), [sharedItem, sharedItem], "both retired runs are attempt 1 of one item ID");
   for (const run of retired) w.authority.put(run);
   const day = w.projection.buildDashboardDayWire(DAY);
   const rows = retired.map(run => day.queueSurfaces.find(row => row.runId === run.envelope.runId));
   assert.deepEqual(rows.map(row => [row?.workflowId, row?.workflowUnavailable]), [["unavailable-workflow", true], ["unavailable-workflow", true]]);
-  assert.equal(new Set(rows.map(row => row?.runId)).size, 2);
+  assert.equal(new Set(rows.map(row => row?.runId)).size, 2, "only run identity keeps the two retired runs apart");
   const retiredIds = retired.map(run => String(run.envelope.runId));
   assert.deepEqual(visibleQueueKeys(day.queueSurfaces).filter(key => retiredIds.includes(key)).toSorted(), retiredIds.toSorted());
   assert.equal(day.queueSurfaces.find(row => row.runId === current.envelope.runId)?.workflowId, personLookupDescriptor.id);
