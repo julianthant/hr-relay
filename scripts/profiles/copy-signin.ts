@@ -29,9 +29,7 @@ type SignInCredentials = z.infer<typeof SignInCredentialsSchema>;
 export const stateRoute = "/api/v1/profile/state", resumeRoute = "/api/v1/profile/resume";
 export const resumeKey = "relay.profile.resume";
 
-export class CopySigninError extends Error {
-  constructor(code: string) { super(code); this.name = "CopySigninError"; }
-}
+export class CopySigninError extends Error { constructor(code: string) { super(code); this.name = "CopySigninError"; } }
 
 function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string | undefined): void {
   if (profile !== "development" || runtimeProfile !== "development" || fixtureWorkspace !== undefined || disposableProfileWorkspace === undefined) {
@@ -60,9 +58,7 @@ export function readCopySigninCredentials(path: string): SignInCredentials {
     if (noSymlinkAncestry(dirname(path), new Map())) file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
   } catch { throw new CopySigninError("copy-signin-env-unavailable"); }
   if (file === undefined || (Number(file.stat.mode) & 0o7777) !== 0o600) throw new CopySigninError("copy-signin-env-unavailable");
-  try {
-    return SignInCredentialsSchema.parse(parseEnv(file.bytes.toString("utf8")));
-  } catch { throw new CopySigninError("copy-signin-env-invalid"); }
+  try { return SignInCredentialsSchema.parse(parseEnv(file.bytes.toString("utf8"))); } catch { throw new CopySigninError("copy-signin-env-invalid"); }
 }
 
 export function assertCopySigninTarget(profile: CopyProfile, workspace: string,

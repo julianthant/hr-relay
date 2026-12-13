@@ -139,7 +139,7 @@ function observeLookups(passes = 1, fault?: "request_json" | "unlisted_json") {
 it("loads no candidates for a missing run and one origin per requested run across snapshot pages", async () => {
   const h = await sourceBoundHarness(sourceBoundReadDescriptor, sourceBoundReadStores);
   cleanups.push(h.dispose);
-  const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, eid)).envelope.runId);
+  const ids = ["10800001", "10800002", "10800003"].map(eid => h.start(h.proposal(undefined, undefined, false, { eid })).envelope.runId);
   const journal = h.database.authority.lifecycleJournal;
   using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
   const keys = fixtureOrigins(raw, ids);
