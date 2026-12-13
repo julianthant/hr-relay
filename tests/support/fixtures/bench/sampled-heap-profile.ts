@@ -18,3 +18,11 @@ export const duplicateOrdinalHeapProfile = {
 export const orphanAndDuplicateHeapProfile = {
   head, samples: [{ nodeId: 2, size: MiB, ordinal: 1 }, { nodeId: 2, size: MiB, ordinal: 1 }, { nodeId: 3, size: MiB, ordinal: 621 }],
 };
+
+export const orphanSharingOrdinalHeapProfile = {
+  head, samples: [{ nodeId: 2, size: 2 * MiB, ordinal: 1 }, { nodeId: 3, size: MiB, ordinal: 1 }],
+};
+
+export const orphansSharingOrdinalHeapProfile = {
+  head, samples: [{ nodeId: 2, size: 2 * MiB, ordinal: 1 }, { nodeId: 3, size: MiB, ordinal: 621 }, { nodeId: 4, size: MiB, ordinal: 621 }],
+};

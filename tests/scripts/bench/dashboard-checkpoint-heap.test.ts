@@ -10,7 +10,8 @@ import {
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 import {
-  duplicateOrdinalHeapProfile, orphanAndDuplicateHeapProfile, orphanSampleHeapProfile, sampledHeapProfile,
+  duplicateOrdinalHeapProfile, orphanAndDuplicateHeapProfile, orphanSampleHeapProfile, orphanSharingOrdinalHeapProfile,
+  orphansSharingOrdinalHeapProfile, sampledHeapProfile,
 } from "../../support/fixtures/bench/sampled-heap-profile.js";
 
 const MiB = 1024 * 1024;
@@ -229,6 +230,8 @@ it.each([
   ["no profile", null],
   ["a duplicate sample ordinal", duplicateOrdinalHeapProfile],
   ["a missing node beside a duplicate sample ordinal", orphanAndDuplicateHeapProfile],
+  ["a missing-node sample sharing a kept sample's ordinal", orphanSharingOrdinalHeapProfile],
+  ["two missing-node samples sharing an ordinal", orphansSharingOrdinalHeapProfile],
 ])("keeps %s from V8 without asking again", async (_name, profile) => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
   created.push(directory);
@@ -237,4 +240,7 @@ it.each([
   inspector.attach();
   await probe.ready(MiB);
   expect(inspector.calls).toEqual({ main: 1, worker: 1 });
+  const files = readdirSync(directory);
+  expect(files).toHaveLength(profile === null ? 0 : 2);
+  for (const file of files) expect(() => heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout")).toThrow();
 });
