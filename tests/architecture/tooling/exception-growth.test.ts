@@ -7,7 +7,7 @@ import inventory from "../../../docs/guard-inventory.json" with { type: "json" }
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
-import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, listRulingFiles } from "./helpers/exception-growth.js";
+import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
@@ -78,6 +78,22 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(helpers + file, empty, before, []).length, 1);
     assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
     assert.deepEqual(auditGrowth(helpers + file, after, empty, []), []);
+  });
+
+  it("matches deleted shape findings once across the merge-base delta", () => {
+    const before = "first(); second();\nconst sum = " + "other + ".repeat(30) + "last;";
+    const path = "src/moved.ts";
+    const moved = { path, before: "", after: before };
+    const removed = { path: "src/original.ts", before, after: "" };
+    assert.deepEqual(auditShapeDelta([moved, removed]), []);
+    assert.deepEqual(auditShapeDelta([removed, { ...moved, after: before + "\nthird(); fourth();" }]), [
+      path + ": joined statements third(); fourth();",
+    ]);
+    const copy = { ...moved, after: "first(); second();" };
+    assert.deepEqual(auditShapeDelta([copy, { ...removed, after: before }]), [path + ": joined statements first(); second();"]);
+    assert.deepEqual(auditShapeDelta([removed, moved, { ...copy, path: "src/copy.ts" }]), [
+      "src/copy.ts: joined statements first(); second();",
+    ]);
   });
 
   it("rejects long code even when a string appears on the same line", () => {
