@@ -18,12 +18,11 @@ import { restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCat
   removeEmptyExclusiveSessionLeaseFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { removeSchema16PersonPreferences } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { restorePreReadingArtifactRetention } from "../../../support/fixtures/storage/pre-reading-artifact-retention.js";
-import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 import { restoreEmptyPreMasterWorkbookFixture } from "../../../support/helpers/workbooks/pre-master-schema.js";
 
 const hostFacts = { primaryDisplay: null };
 
-/** Rewinds a current authority database to schema 10, so the next boot runs the stopped startup upgrade. */
 function historicalTen(path: string): void {
   const database = new DatabaseSync(path);
   try {
@@ -41,7 +40,6 @@ function historicalTen(path: string): void {
   finally { database.close(); }
 }
 
-/** A ready person whose open Duo re-enrolment registered its setup browser root, then quit with the database at schema 10. */
 async function registeredReenrolRoot(lifetime: RuntimeLifetimeLock) {
   const f = await createBoundProfileFixture({ lifetime });
   const profileId = f.admission.profileBinding.profileId;
@@ -52,6 +50,7 @@ async function registeredReenrolRoot(lifetime: RuntimeLifetimeLock) {
     credentialFingerprint: null, owner: { kind: "signup", operationId: operation.operationId, accountId: operation.draft.accountId, providerGeneration: operation.draft.generation } });
   mkdirSync(launch.input.profileDirectory, { recursive: true, mode: 0o700 }); launch.opened();
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${operation.operationId}.json`);
+  prepareUnenrolledPredecessor(f.machine, profileId);
   await f.closeController(); historicalTen(f.path);
   return { f, operationPath, profileDirectory: launch.input.profileDirectory };
 }
@@ -62,7 +61,6 @@ it("upgrades a person at boot whose registered setup browser root belongs to the
   try {
     const operation = readFileSync(operationPath);
     await upgradeRegisteredPersonStores(f.workspace, lifetime, hostFacts);
-    // A held person keeps their schema; only an inventory that bound the root to its draft lets the upgrade run.
     assert.equal(readProfileDatabaseBinding(f.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(readFileSync(operationPath), operation);
     assert.equal(existsSync(profileDirectory), true);
