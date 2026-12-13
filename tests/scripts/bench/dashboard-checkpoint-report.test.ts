@@ -223,7 +223,7 @@ it("attributes a read lane's profile time before the window load, during the fir
   expect(() => laneAttribution({ ...launch, reads: [] }, { name: "navigation-1", profile }, { backendStartUs: 0, checkout })).toThrow("checkpoint-queue-read-missing");
 });
 
-it("refuses a sampled stack ending at a disconnected second root", () => {
+it("refuses a sampled Inspector stack ending at a disconnected second root", () => {
   const nodes = [{ id: 1, callFrame: frame("(root)") }, { id: 2, callFrame: frame("render") }];
   expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [1] })).toThrow("checkpoint-profile-root-conflict");
 });

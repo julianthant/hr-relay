@@ -1,4 +1,3 @@
-import { runBench } from "./bench-result.js";
 import { basename, dirname, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
 import { z } from "zod";
