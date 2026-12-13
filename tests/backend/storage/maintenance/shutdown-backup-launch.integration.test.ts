@@ -79,7 +79,7 @@ it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown 
 });
 
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
-type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[4];
+type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[2]["owner"];
 
 const changes: { custody: string; refusal: string; change: (fixture: Fixture, owner: ProbeOwner) => void }[] = [
   { custody: "source file identity", refusal: "authority-readonly-source-changed", change(fixture) {
@@ -102,7 +102,7 @@ it.each(changes)("refuses to publish a shutdown backup after a change to the $cu
   fixture.machine.release();
   const backup = shutdownBackupAfterProbe(async (...args) => {
     await profileBrowserClosure.probeClosed(...args);
-    change(fixture, args[4]);
+    change(fixture, args[2].owner);
   });
   try {
     await assert.rejects(backup(fixture.workspace, fixture.lifetime), error => {

@@ -35,6 +35,7 @@ describe("shape arms", () => {
         function fixed(a, ...[b, c, d]: [B, C, D]) {}
         const contextual: (a: A, b: B, c: C, d: D) => void = (...[a, , , d]) => {};
         function inferred(a, ...[b, , d]) {}
+        function spread(...[a, b, c, d, ...tail]) {}
         function many<T>(...args: T[]) {}
         function options({ a, b, c, d, e }: Options) {}
       `);

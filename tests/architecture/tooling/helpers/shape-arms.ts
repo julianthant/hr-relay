@@ -1,6 +1,5 @@
 import { posix, resolve } from "node:path";
 import ts from "typescript";
-
 export const SHAPE_ARM_RULES = {
   restTupleParams: "shape/rest-tuple-params",
   failureDefault: "shape/failure-default",
@@ -11,8 +10,8 @@ export const SHAPE_ARM_RULES = {
   effectHooks: "shape/effect-hooks",
   timerCalls: "shape/timer-calls",
 } as const;
-
 export const SHAPE_RULE_FIXES: Readonly<Record<string, string>> = Object.freeze({
+  [SHAPE_ARM_RULES.restTupleParams]: "Use an options object for more than four positional parameters.",
   [SHAPE_ARM_RULES.failureDefault]: "Reject missing measurements or results explicitly.",
   [SHAPE_ARM_RULES.effectHooks]: "Derive the value during render, move the subscription behind the shared hook that owns it, or use the store's own timing instead of an effect.",
   [SHAPE_ARM_RULES.timerCalls]: "Derive the value during render, move the timer behind the shared hook that owns it, or use the store's own timing instead of a timer call.",
@@ -266,9 +265,10 @@ export function effectAndTimerFindings(
 
 function exceedsRestLimit(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
   const rest = node.parameters.at(-1);
-  if (!rest?.dotDotDotToken || !rest.type) return false;
+  if (!rest?.dotDotDotToken || (!rest.type && !ts.isArrayBindingPattern(rest.name))) return false;
   const prefix = node.parameters.length - 1 - Number(node.parameters[0].name.getText() === "this");
-  const type = checker.getTypeFromTypeNode(rest.type);
+  if (!rest.type && ts.isArrayBindingPattern(rest.name) && prefix + rest.name.elements.filter(item => ts.isOmittedExpression(item) || !item.dotDotDotToken).length > 4) return true;
+  const type = rest.type ? checker.getTypeFromTypeNode(rest.type) : checker.getTypeAtLocation(rest);
   return (type.isUnion() ? type.types : [type]).some(variant => {
     if (!checker.isTupleType(variant)) return false;
     const length = variant.getProperty("length");

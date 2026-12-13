@@ -31,12 +31,11 @@ import { proveProfileRootsUnused } from "./process-closure.js";
 import { assertCredentialCopyResourcesClosed,configuredBrowserRoots,retainedBrowserProfiles,type BrowserProfileCustody,type BrowserRegistryMembership } from "./profile-custody.js";
 import { isStartupReceiptFile } from "../sqlite/startup-file-proof.js";
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
-
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
 export interface ProfileBrowserClosure {
   workerDirectory(input: Readonly<{ profileRoot: string; slotOrdinal: number; system: BrowserSystemId }>): string;
-  probeClosed(profiles: readonly RetainedBrowserProfile[], timing: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>, clock: Clock,
-    signal: AbortSignal, owner: RuntimeAdmission | InstallationLease, flatSource?: FlatProfileBrowserSource): Promise<void>;
+  probeClosed(profiles: readonly RetainedBrowserProfile[], timing: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>,
+    options: Readonly<{ clock: Clock; signal: AbortSignal; owner: RuntimeAdmission | InstallationLease; flatSource?: FlatProfileBrowserSource }>): Promise<void>;
 }
 interface FlatProfileBrowserSource {
   readonly operation: OfflineMaintenanceOperation;
@@ -53,15 +52,16 @@ export async function probeRetainedBrowsersClosed(input: Readonly<{
   browserClosure: ProfileBrowserClosure; clock: Clock; signal: AbortSignal;
 }>): Promise<void> {
   input.admission.assertLive();
-  await input.browserClosure.probeClosed(retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot, input.browserClosure, registryMembership(input.admission)),
-    { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs }, input.clock, input.signal, input.admission);
+  const profiles = retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot, input.browserClosure, registryMembership(input.admission));
+  await input.browserClosure.probeClosed(profiles,
+    { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs }, { clock: input.clock, signal: input.signal, owner: input.admission });
   input.admission.assertLive();
 }
 
 export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, operation: OfflineMaintenanceOperation, root: string, clock: Clock, browserClosure: ProfileBrowserClosure) {
   const capture = () => flatBackupBrowserCensus(root, operation, clock);
   const census = capture();
-  await browserClosure.probeClosed(census.profiles, census.timing, clock, new AbortController().signal, owner, { operation, capture });
+  await browserClosure.probeClosed(census.profiles, census.timing, { clock, signal: new AbortController().signal, owner, flatSource: { operation, capture } });
 }
 
 function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, processLockRoot?: string) {
@@ -78,7 +78,7 @@ function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, processL
 export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmission, clock: Clock, browserClosure: ProfileBrowserClosure, processLockRoot?: string): Promise<void> {
   const { custody, config } = stoppedBrowserFacts(admission, clock, processLockRoot);
   await browserClosure.probeClosed(stoppedBrowserProfiles(admission, custody, config.paths.browserProfileRoot, browserClosure),
-    { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs }, clock, new AbortController().signal, admission);
+    { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs }, { clock, signal: new AbortController().signal, owner: admission });
   admission.assertLive();
 }
 
@@ -233,7 +233,7 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
     const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, clock, processLockRoot, layout));
     const before = capture();
     const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
-    await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
+    await browserClosure.probeClosed(before.profiles, before.timing, { clock, signal: new AbortController().signal, owner: admission, flatSource });
     held();
     const after = capture();
     if (before.identity !== after.identity) throw new StorageBackupClosureUnprovedError();
@@ -393,7 +393,7 @@ async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission,
     assertHeld();
     if (process.platform !== "darwin") throw new ProfileRestoreBrowserCustodyUnprovedError();
     const census = restoreBrowserCensus(admission, scope);
-    await browserClosure.probeClosed(census.profiles, { launchTimeoutMs: 5_000, closeProofMs: 3_000 }, clock, new AbortController().signal, admission);
+    await browserClosure.probeClosed(census.profiles, { launchTimeoutMs: 5_000, closeProofMs: 3_000 }, { clock, signal: new AbortController().signal, owner: admission });
     assertHeld();
     if (JSON.stringify(restoreBrowserCensus(admission, scope)) !== JSON.stringify(census)) throw new ProfileRestoreBrowserCustodyUnprovedError();
   } catch (error) {
