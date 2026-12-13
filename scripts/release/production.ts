@@ -7,13 +7,12 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
-import {
-  acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock,
-} from "../../src/backend/storage/admission/lifetime-lock.js";
+import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../src/models/dashboard/application-lifecycle.js";
 import { ProfileLoginRequestSchema, PublicProfileStateSchema } from "../../src/models/profiles/public-profile.js";
 import { ApplicationCommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { backendBundle, GENERATION } from "../dev/relay-start.js";
 import { remote, type PublishedReleaseTarget } from "./github.js";
 import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError, type ProductionReleaseTarget } from "./production-smoke.js";
 import { waitForIdleDashboard } from "./release.js";
@@ -49,8 +48,8 @@ async function stopSpawnedDashboard(pid: number | undefined): Promise<void> {
 
 function runsBundledBackend(pid: string, checkout: string): boolean {
   const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
-  return /^[a-f0-9]{64}$/u.test(generation ?? "") && entry === "relay-backend.js" && rest.length === 0;
+  const generation = command.split("/").findLast(part => GENERATION.test(part));
+  return generation !== undefined && command.endsWith(` ${backendBundle(checkout).entry(generation)}`);
 }
 
 interface Control {
