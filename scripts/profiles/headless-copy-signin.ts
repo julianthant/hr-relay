@@ -16,11 +16,10 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
-import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
+import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, CopySigninError, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
 
 const profile = "development";
-const ports = runtimeProfiles[profile];
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 
 export function checkoutGit(checkout: string, args: readonly string[]): string {
@@ -28,6 +27,17 @@ export function checkoutGit(checkout: string, args: readonly string[]): string {
 }
 
 function developmentCopyCheckout(namedProfile: string | undefined) {
+  if (namedProfile !== undefined && namedProfile !== profile && namedProfile !== "staging") {
+    const selected = resolveCheckoutProfile(repository);
+    if (selected.branch?.binding.branch !== namedProfile || checkoutGit(repository, ["status", "--porcelain"]) !== "") {
+      throw new CopySigninError("copy-signin-profile-mismatch");
+    }
+    return { checkout: repository, branch: selected.branch };
+  }
+  return installedDevelopmentCheckout(namedProfile);
+}
+
+function installedDevelopmentCheckout(namedProfile: string | undefined) {
   const checkout = join(userInfo().homedir, "Projects", "hr-relay-dev");
   const commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   if (realpathSync(checkout) !== checkout || !lstatSync(join(checkout, ".git")).isFile()
@@ -36,15 +46,16 @@ function developmentCopyCheckout(namedProfile: string | undefined) {
     || checkoutGit(checkout, ["status", "--porcelain"]) !== "") {
     throw new CopySigninError("copy-signin-headless-worktree-refused");
   }
-  const branchProfile = resolveCheckoutProfile(checkout);
-  if (branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
+  const { profile: branchProfile, branch } = resolveCheckoutProfile(checkout);
+  if (branch !== undefined || branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
     throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${branchProfile}`);
   }
-  return { checkout, branchProfile };
+  return { checkout, branch };
 }
 
-async function enrolledProfile(workspace: string, beforeStart?: (profile: CopyProfile) => void) {
-  assertCopySigninTarget(profile, workspace, ports);
+async function enrolledProfile(workspace: string, branch: CheckoutProfile["branch"], beforeStart?: (profile: CopyProfile) => void) {
+  const ports = branch?.binding ?? runtimeProfiles[profile];
+  assertCopySigninTarget(profile, workspace, ports, branch);
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const admission = acquireEntrypointAdmission(workspace, "shared", lock);
@@ -89,9 +100,10 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   readonly backendPreload?: URL;
 } = {}, namedProfile?: string): Promise<T> {
   options.signal?.throwIfAborted();
-  const { checkout, branchProfile } = developmentCopyCheckout(namedProfile);
-  const workspace = applicationDataWorkspace(undefined, branchProfile);
-  const selected = await enrolledProfile(workspace, options.beforeStart);
+  const { checkout, branch } = developmentCopyCheckout(namedProfile);
+  const ports = branch?.binding ?? runtimeProfiles[profile];
+  const workspace = branch?.workspace ?? applicationDataWorkspace(undefined, profile);
+  const selected = await enrolledProfile(workspace, branch, options.beforeStart);
   const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
   const requireHead = (expected: string) => {
     if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
@@ -105,7 +117,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
-  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: branchProfile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
+  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(branch), [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
   let stopping = false;
   const halt = () => {
@@ -133,7 +145,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   try {
     signal.throwIfAborted();
     const preload = options.backendPreload === undefined ? [] : ["--import", options.backendPreload.href];
-    const backend = launch(["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", branchProfile], true);
+    const backend = launch(["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
     const ready = Promise.withResolvers<void>();
     backend.child.on("message", (message: unknown) => {
       if (message === null || typeof message !== "object" || !("type" in message)) return;
@@ -182,7 +194,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
       }
       return state;
     };
-    await driveCopySignin(branchProfile, {
+    await driveCopySignin(profile, {
       async readProfileSession() { return check(await dashboard.readProfileSession()); },
       async resumeProfile() { return check(await dashboard.resumeProfile()); },
       async signInProfile(request) { return check(await dashboard.signInProfile(request)); },

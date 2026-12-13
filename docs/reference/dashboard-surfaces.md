@@ -57,8 +57,8 @@ and the result feed sit above the Queue/Logs region and retain results when a ta
 The bottom-right corner label names what is running. The build stamps the branch and short commit
 into the page; a preview build takes the branch from its `--ref`. The backend serves
 `GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
-scenario recorded in its store marker. Production and the staging and development copies show
-`<branch> · <commit>` or `Production · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
+scenario recorded in its store marker. Staging, development and branch copies show
+`<branch> · <commit>`. Production shows `Production · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
 seeded data carries the `Seeded` tag. A missing branch or commit shows Unknown environment. A failed read
 shows the failure notice in place of the label.
 

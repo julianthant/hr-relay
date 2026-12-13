@@ -35,7 +35,7 @@ it.each([
   ["binding", undefined], ["binding", "{"], ["id", JSON.stringify({ ...row, id: randomUUID() })],
   ["folder", JSON.stringify({ ...row, binding: { ...binding, folder: "Relay" } })],
   ["backendPort", JSON.stringify({ ...row, binding: { ...binding, backendPort: 18004, lockPort: 18005, launcherLockPort: 18006, frontendPort: 18007 } })],
-])("rejects an invalid launch field %s (%s)", (field, raw) => {
+] as const)("rejects an invalid launch field %s (%s)", (field, raw) => {
   prepare();
   expect(() => registeredBranch(directory, binding.branch, raw)).toThrow(expect.objectContaining({
     name: "BranchProfileRefusedError", message: expect.stringContaining(field),
