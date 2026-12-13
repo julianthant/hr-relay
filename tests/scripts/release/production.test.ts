@@ -182,23 +182,25 @@ describe("failed production release", () => {
     const home = temporaryHome();
     const build = new ChildProcess();
     vi.mocked(fork).mockReturnValueOnce(build);
-    vi.spyOn(build, "send").mockImplementation(() => {
+    build.send = () => {
       queueMicrotask(() => {
         build.emit("message", { type: "relay-built", generation: "b".repeat(64) });
         build.emit("exit", 0);
       });
       return true;
-    });
+    };
     const intercepted = new Error("intercept backend spawn");
     let command = "";
     vi.mocked(spawn).mockImplementationOnce((program, args) => {
       command = [program, ...(args ?? [])].join(" ");
       throw intercepted;
     });
+    let backendArguments: readonly string[] | undefined;
     const code = await startRelayFromCheckout(["serve"], {
       directory: join(home, "launcher"), lockPort: 0, write: vi.fn(), writeError: vi.fn(),
       load: async () => ({
         runRelayCommand: (args, options) => {
+          backendArguments = options.backendArguments;
           const address = options.bind?.address();
           if (!address || typeof address === "string") throw new Error("Missing launcher bind");
           return runRelayCommand(args, { ...options, lockPort: address.port });
@@ -208,8 +210,12 @@ describe("failed production release", () => {
     expect(code).toBe(1);
     expect(vi.mocked(spawn).mock.results.at(-1)?.value).toBe(intercepted);
     expect(command).toContain("b".repeat(64));
+    const root = resolve(import.meta.dirname, "../../..");
+    const entry = backendBundle(root).entry("b".repeat(64));
+    expect(backendArguments).toEqual([entry]);
+    expect(command).toBe(`${process.execPath} ${entry}`);
     const checkout = join(home, "Projects", "hr-relay-production");
-    const listener = { home, command: command.replace(resolve(import.meta.dirname, "../../.."), checkout) };
+    const listener = { home, command: command.replace(root, checkout) };
     const { release, operations } = failedRelease(true, { listener });
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
     expect(operations).toContain("stop dashboard");
@@ -217,8 +223,13 @@ describe("failed production release", () => {
 
   it("refuses a different backend entry in the production checkout", async () => {
     const home = temporaryHome();
-    const command = `node ${join(home, "Projects", "hr-relay-production", "dist", "backend", "a".repeat(64), "other.js")}`;
-    const { release } = failedRelease(true, { listener: { home, command } });
+    const directory = join(home, "Projects", "hr-relay-production", "dist", "backend", "a".repeat(64));
+    const other = join(directory, "other.js");
+    const listener = { home, command: `node ${join(directory, "relay-backend.js")} ${other}` };
+    const { release } = failedRelease(true, { listener });
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at signed-out startup.");
+    expect(fetch).not.toHaveBeenCalled();
+    listener.command = `node ${other}`;
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at signed-out startup.");
     expect(fetch).not.toHaveBeenCalled();
   });
