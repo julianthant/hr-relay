@@ -5,8 +5,6 @@
     "src/models/dashboard/xlsx-export.ts": 48,
     "src/models/systems/kuali/match-separation-finalization.ts": 30,
     "src/models/systems/kuali/verify-separation-finalization.ts": 31,
-    "src/workflows/separations/steps/identity-check/step.ts": 35,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 35,
     "tests/architecture/runs/control-command-single-path.test.ts": 85,
     "tests/architecture/runs/start-plan-contract.test.ts": 38,
     "tests/backend/app/registries/test-target-registry.separations-chain-test-target-resolution.integration.test.ts": 49,
