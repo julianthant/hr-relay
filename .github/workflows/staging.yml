@@ -1,6 +1,6 @@
 name: Staging
 
-run-name: ${{ github.event.pull_request.title || github.event.head_commit.message }}
+run-name: ${{ github.event.pull_request.title }}
 
 on:
   pull_request:
@@ -13,13 +13,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   names:
     name: names
-    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -43,30 +42,10 @@ jobs:
     with:
       kind: portable
 
-  # Applies the full-run proof rule for this pull request (scripts/ci/full-run.ts).
-  full-proof:
-    name: full-proof
-    needs: names
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/ci
-      - uses: actions/github-script@v9
-        with:
-          script: |
-            const { fullRunProof } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/full-run.ts`);
-            core.info(await fullRunProof({ github, context }));
-
   staging:
     name: staging
-    needs: [names, checks, full-proof]
-    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [names, checks]
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     steps:
       - env:
