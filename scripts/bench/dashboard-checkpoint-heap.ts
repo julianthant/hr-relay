@@ -111,7 +111,7 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
   const capture = options.profiled ? startHeapSampling(options.directory, captures) : undefined;
   let growth = 0, readAt = 0, capturedAt = 0;
   const readNow = (context: CaptureContext, memory: NodeJS.MemoryUsage) => {
-    readAt = context.rssBytes;
+    if (context.role !== "peak") readAt = context.rssBytes;
     const entry = requestCapture(captures, "checkpoint-heap-read-pending", "heap read", context);
     const reading = read(context, memory).then(breakdown => {
       entry.data = breakdown;
@@ -143,6 +143,7 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
       }
       return rssBytes - readAt >= readStepBytes ? readNow(context, memory) : undefined;
     },
+    peak(memory: NodeJS.MemoryUsage) { return readNow({ role: "peak", rssBytes: memory.rss }, memory); },
     quit(rssBytes = process.memoryUsage.rss()) { capture?.("quit", { role: "quit", rssBytes }); },
     result() {
       requireCaptures(captures);

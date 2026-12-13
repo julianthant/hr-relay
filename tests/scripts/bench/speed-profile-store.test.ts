@@ -8,7 +8,7 @@ import { upgradeStages, withLogStore } from "../../../scripts/bench/speed-profil
 
 const builders = vi.hoisted(() => ({ seed: vi.fn(), clone: vi.fn(), prepare: vi.fn<(root: string, observe: unknown) => { stateRoot: string; activeProfileId: string }>() }));
 vi.mock("../../../scripts/bench/profile-clone.js", () => ({
-  withBenchProfileClone: builders.clone,
+  withBenchClone: builders.clone,
 }));
 vi.mock("../../../scripts/bench/seeded-store.js", () => ({
   withSeededStore: builders.seed, nativeStatePath: (root: string) => join(root, "target", "state.db"),
