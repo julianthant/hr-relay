@@ -193,6 +193,30 @@ describe("full-suite run command", () => {
     }
   });
 
+  it("refuses confirmation when a passing file contains a skipped callback", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stderr.mock.calls.join("")).toContain("parked: skipped");
+    expect(existsSync(f.resultFile)).toBe(false);
+  });
+
+  it("accounts for a file containing only platform-gated cases", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: `it.skipIf(process.platform === "${process.platform}")("native", () => {});` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(0);
+    expect(stdout.mock.calls.join("")).toContain("1 skipped");
+  });
+
+  it("rejects a focused case even when it is the only case", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: 'it.only("focused", () => {});' });
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files[0]?.error).toContain("only");
+  });
+
   it("refuses undeclared skips even beside a platform gate", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `
