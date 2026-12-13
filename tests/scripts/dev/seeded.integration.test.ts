@@ -72,6 +72,15 @@ function makeScenarioBranch(holding: string): string {
   return source;
 }
 
+function makeUnsupportedRef(source: string, sentinel: string): void {
+  git(source, "switch", "-q", "-c", "seeded-unsupported-ref", "seeded-scenario-branch");
+  git(source, "rm", "-q", "scripts/dev/seeded-serve.ts");
+  writeFileSync(join(source, "scripts/dev/dashboard.ts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(sentinel)}, "installed startup");\nexport const runDevDashboard = () => Promise.resolve(0);\n`);
+  git(source, "add", "scripts/dev/dashboard.ts");
+  git(source, "-c", "user.name=Seeded", "-c", "user.email=seeded@example.test", "commit", "-qm", "Drop seeded serving");
+  git(source, "switch", "-q", "staging");
+}
+
 function seededPaths(temporary: string): string[] {
   return readdirSync(temporary).filter(path => path.startsWith("relay-seeded-"));
 }
@@ -87,6 +96,22 @@ it("lists available values for an unknown ref or scenario and removes temporary 
     expect(unknownScenario.code).toBe(1);
     expect(unknownScenario.stderr).toMatch(/seed-arguments.*absent-scenario.*empty, everyday, needs-you, signed-out/u);
     expect(seededPaths(temporary)).toEqual([]);
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+}, 30_000);
+
+it("refuses a ref without the seeded-only serve entry before installing or starting it", async () => {
+  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-unsupported-"));
+  try {
+    const source = makeScenarioBranch(temporary);
+    const sentinel = join(temporary, "installed-startup");
+    makeUnsupportedRef(source, sentinel);
+    const worktrees = git(source, "worktree", "list", "--porcelain");
+    const refused = await seeded(source, temporary, "--ref", "seeded-unsupported-ref").closed;
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toMatch(/SeededRefUnsupportedError.*seeded-unsupported-ref.*scripts\/dev\/seeded-serve\.ts/su);
+    expect(existsSync(sentinel)).toBe(false);
+    expect(seededPaths(temporary)).toEqual([]);
+    expect(git(source, "worktree", "list", "--porcelain")).toBe(worktrees);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 30_000);
 
