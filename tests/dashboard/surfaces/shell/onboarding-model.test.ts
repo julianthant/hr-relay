@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, vi } from "vitest";
-import { createServedOnboardingPort, duoSummary, signInProblems, useDuoBrowser, usePublicProfileSession, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { createServedOnboardingPort, duoSummary, signInProblems, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { useDuoBrowser } from "../../../../src/dashboard/surfaces/shell/onboarding-duo-model.js";
+import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { PROFILE_PENDING_WAITS } from "../../../../src/models/profiles/public-profile.js";
 
 describe("onboarding validation", () => {

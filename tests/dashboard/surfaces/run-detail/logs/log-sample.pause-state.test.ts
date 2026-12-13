@@ -10,7 +10,7 @@ import { QueueSurfaceWireSchema, type StepInterruptWire } from "../../../../../s
 import { FIXTURE_DAY_WIRE } from "../../../../support/fixtures/dashboard/fixture-day.js";
 
 const { useRunWiring, projectRunLogs } = vi.hoisted(() => ({ useRunWiring: vi.fn(), projectRunLogs: vi.fn() }));
-vi.mock("../../../../../src/dashboard/state/client-context.js", () => ({ useDashboardClient: () => ({}), useDashboardCommandBinding: () => undefined }));
+vi.mock("../../../../../src/dashboard/state/client-context-model.js", () => ({ useDashboardClient: () => ({}), useDashboardCommandBinding: () => undefined }));
 vi.mock("../../../../../src/dashboard/state/run-wiring-adapter.js", () => ({ projectRunLogs, useRunWiring }));
 vi.mock("../../../../../src/dashboard/surfaces/run-detail/review/review.js", () => ({ RunReview: () => null }));
 
