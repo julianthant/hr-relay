@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { History, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
-import { useDashboardClient } from "../../state/client-context.js";
+import { useDashboardClient } from "../../state/client-context-model.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
 import { chatAge, chatListView } from "./hub-shell-model.js";
 import type { ChatEditor, ChatModel, EditChat, HistoryFilter } from "./hub-shell-body-model.js";

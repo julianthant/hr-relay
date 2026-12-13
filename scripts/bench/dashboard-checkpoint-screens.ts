@@ -149,9 +149,11 @@ async function closeAssistant(page: Page): Promise<void> {
   await page.locator('[aria-label="Assistant conversation"]').waitFor({ state: "hidden" });
 }
 
-export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
-  warmReads: number; traceDirectory?: string; captures: Ledger;
-}) {
+type WalkOptions = {
+  captures: Ledger; warmReads: number; traceDirectory?: string; afterQueue?: () => Promise<void>;
+};
+
+export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: WalkOptions) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);
   let failures = 0;
@@ -186,6 +188,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   if (queue === undefined || !("url" in queue.step.open)) throw new Error("checkpoint-queue-step-missing");
   const queueUrl = origin + queue.step.open.url;
   await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
+  if (options.afterQueue) await options.afterQueue();
   for (let pass = 0; pass <= options.warmReads; pass++) {
     for (const { screen, step } of steps) {
       session.signal.throwIfAborted();

@@ -1,5 +1,5 @@
 import type { CommandExecutionScope } from "../../../app/commands/command-executor.js";
-import { useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import type { ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
 import { commandSaveState, settingsScopeRecoveryState, type ProtectedSettingsAttempt, type SettingsSaveState } from "../editor/settings-attempt-model.js";

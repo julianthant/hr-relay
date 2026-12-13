@@ -6,7 +6,7 @@ import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assis
 import type { HubChatsPort } from "./hub-shell-model.js";
 import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellPanel, type ShellHistory } from "./hub-shell-body-model.js";
 import "./hub-shell.css";
-import { useDashboardClient } from '../../state/client-context.js';
+import { useDashboardClient } from '../../state/client-context-model.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
 import { CodeLoading, preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';

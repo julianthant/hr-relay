@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useDashboardClient } from "../../state/client-context.js";
+import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/ui.js";
 import { publishAssistantModelChoice } from "./assistant-approval-model.js";
 import { assistantOpen, useAssistantOpen } from "./assistant-launcher-model.js";
