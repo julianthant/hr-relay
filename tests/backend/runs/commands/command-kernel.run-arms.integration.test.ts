@@ -170,7 +170,7 @@ describe("run arms", () => {
     const parent = harness.database.authority.runs.get(parentId);
     assert.ok(parent !== undefined);
     const orphanId = "aaaaaaaa-9999-4999-8999-aaaaaaaaaaaa";
-    assert.equal(harness.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, parentId, orphanId, "child:orphan", "kr-170000-9999", "orphan-edge", NOW)).state, "inserted");
+    assert.equal(harness.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, { parentRunId: parentId, runId: orphanId, itemKey: "child:orphan", traceId: "kr-170000-9999", edgeId: "orphan-edge", now: NOW })).state, "inserted");
 
     assert.throws(
       () => harness.kernel.execute(runCommand("cancel", parentId, parent.version)),
@@ -192,15 +192,12 @@ describe("run arms", () => {
       assert.equal(stale.currentVersion, version());
       assert.match(stale.message, /refresh before bumping it/);
     }
-    // The refusal wrote nothing: the run is still at its authored priority.
     assert.equal(harness.database.authority.runs.get(runId)?.envelope.priority, "bulk");
 
     const bumped = harness.kernel.execute(runCommand("bump", runId, version()));
     assert.equal(bumped.state, "applied");
     assert.equal(harness.database.authority.runs.get(runId)?.envelope.priority, "interactive");
 
-    // Re-bumping an already-interactive run is the no-op arm: it advances no
-    // version, so the SAME expected version is still live and still accepted.
     const again = harness.kernel.execute(runCommand("bump", runId, version()));
     assert.equal(again.state, "applied");
 
@@ -273,8 +270,6 @@ describe("run arms", () => {
     );
     assert.equal(result.state, "conflict", "a stale rename applied over a current name");
     if (result.state === "conflict") {
-      // The server's own sentence names the version that IS live, because it
-      // is the only party that knows it.
       assert.equal(result.currentVersion, live);
       assert.match(result.message, new RegExp(`not ${String(stale)}`));
     }

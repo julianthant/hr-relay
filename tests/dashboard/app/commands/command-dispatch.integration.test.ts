@@ -143,7 +143,6 @@ afterEach_m0(_afterEachFixture0);
     assert_m0.ok(currentRun !== undefined);
     assert_m0.equal(currentRun.version, 2);
 
-    // Cancel action with stale expectedVersion (1 instead of 2)
     const staleAction: CommandAction_m0 = {
       key: "cancel",
       label: "Cancel run",
@@ -174,7 +173,6 @@ afterEach_m0(_afterEachFixture0);
     assert_m0.equal(settlement.reason, "conflict");
     assert_m0.equal(settlement.currentVersion, 2);
 
-    // Record into persistent failure feed
     const feed = commandResultFeedEntry_m0({
       settlement,
       targetRunId: runId,
@@ -191,7 +189,6 @@ afterEach_m0(_afterEachFixture0);
     assert_m0.equal(feed.targetRunId, runId);
     assert_m0.equal(feed.expectedVersion, 1);
 
-    // Confirm authority row is completely unchanged
     const after = harness.database.authority.runs.get(runId);
     assert_m0.deepEqual(after, currentRun);
   });
@@ -263,19 +260,15 @@ afterEach_m0(_afterEachFixture0);
       return "dispatched";
     };
 
-    // First click: dispatches
     assert_m0.equal(triggerDispatch(), "dispatched");
     assert_m0.equal(dispatches, 1);
 
-    // Rapid second & third clicks while in flight: suppressed
     assert_m0.equal(triggerDispatch(), "suppressed");
     assert_m0.equal(triggerDispatch(), "suppressed");
     assert_m0.equal(dispatches, 1);
 
-    // First finishes and clears inFlight
     inFlight.delete(inFlightKey);
 
-    // Subsequent click is allowed
     assert_m0.equal(triggerDispatch(), "dispatched");
     assert_m0.equal(dispatches, 2);
   });
@@ -308,7 +301,6 @@ afterEach_m0(_afterEachFixture0);
     };
     const target: ActionTarget_m0 = { runId, expectedVersion: 1 };
 
-    // Initial dispatch retains commandId & requestedAt
     const commandId = "33333333-3333-4000-8000-333333333333";
     const requestedAt = "2026-09-22T12:00:00.000Z";
 
@@ -321,7 +313,6 @@ afterEach_m0(_afterEachFixture0);
     assert_m0.equal(composed1.state, "ready");
     if (composed1.state !== "ready") return;
 
-    // Simulate successful kernel execution
     const request1 = CommandRequestSchema_m0.parse(composed1.request);
     const result1 = harness.kernel.execute(request1);
     assert_m0.equal(result1.state, "applied");
@@ -330,8 +321,8 @@ afterEach_m0(_afterEachFixture0);
     const composedReplay = composeCommandRequest_m0(action, target, {
       actorId: LOCAL_OPERATOR_ACTOR_ID,
       source: "queue",
-      commandId, // exact same commandId
-      requestedAt, // exact same requestedAt
+      commandId,
+      requestedAt,
     });
     assert_m0.equal(composedReplay.state, "ready");
     if (composedReplay.state !== "ready") return;
@@ -339,7 +330,6 @@ afterEach_m0(_afterEachFixture0);
     const requestReplay = CommandRequestSchema_m0.parse(composedReplay.request);
     const resultReplay = harness.kernel.execute(requestReplay);
 
-    // Idempotent replay recognized by the journal: already-applied
     assert_m0.equal(resultReplay.state, "already-applied");
     assert_m0.equal(resultReplay.commandId, commandId);
 
@@ -425,7 +415,7 @@ it_m0("verifies real cascade tombstones after a lost delete reply and explicit e
     const childId = "aaaaaaaa-4444-4444-8444-aaaaaaaaaaaa", manifestId = "bbbbbbbb-4444-4444-8444-bbbbbbbbbbbb", dependencyId = "cccccccc-4444-4444-8444-cccccccccccc";
     const childItemId = deriveItemId_m0("kernel-reject", "child:delete");
     const policy = { onChildFailed: "fail-parent" as const, cascadeCancel: "cascade" as const, afterChildRetry: "resume-parent" as const, visibility: "inline" as const };
-    assert_m0.equal(h.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, parentId, childId, "child:delete", "kr-170000-4444", "delete-edge", NOW_m0)).state, "inserted");
+    assert_m0.equal(h.database.authority.runs.enqueue(kernelRejectMemberRecord(parent, { parentRunId: parentId, runId: childId, itemKey: "child:delete", traceId: "kr-170000-4444", edgeId: "delete-edge", now: NOW_m0 })).state, "inserted");
     h.database.authority.delegationManifests.insert({ manifestId, parentRunId: parentId, edgeId: "delete-edge", inputSchemaHash: HASH_A_m0, resultSchemaHash: HASH_B_m0,
       cardinality: "one", join: "one", policy, children: [{ dependencyId, childRunId: childId, childItemId, canonicalInputFingerprint: HASH_A_m0 }], createdAt: NOW_m0, manifestFingerprint: HASH_A_m0 });
     h.database.authority.dependencies.insert({ dependencyId, manifestId, edgeId: "delete-edge", parentRunId: parentId, childRunId: childId, childItemId, policy, state: "active", version: 1, createdAt: NOW_m0, updatedAt: NOW_m0 });

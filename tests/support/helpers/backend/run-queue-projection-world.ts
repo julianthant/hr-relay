@@ -38,14 +38,13 @@ export function createRunQueueProjectionTestWorld(profileFixture: () => Promise<
   }
 
 
-  /** Exactly the exit run's node walk, at one run attempt. */
   function seedExitRunShape(w: DashboardWorld): void {
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
     taskEventsOf(w, 1, "searching", "done");
     taskEventsOf(w, 1, "cross-verify", "done");
     taskEventsOf(w, 1, "active-status", "done");
-    taskEventsOf(w, 1, "crm-dates", "skipped", "condition-false");
+    taskEventsOf(w, 1, "crm-dates", { outcome: "skipped", notRunReason: "condition-false" });
     w.writer.emit({
       t: "span.ended", kind: "run", ts: w.clock.now().toISOString(), workflow: "person-lookup",
       runId: uuidOf(1), attempt: 1, traceId: traceOf(1), spanPath: traceOf(1), outcome: "done",

@@ -7,6 +7,45 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../synthetic-storage-admission.js";
 
+function daySnapshot(block: string) {
+  const data = block.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
+  if (!data) return undefined;
+  const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(data));
+  if (envelope.type === "snapshot" && envelope.topic === "dashboard-day") return envelope.payload;
+  return undefined;
+}
+
+function consumeDayBlocks(buffered: string) {
+  let end: number;
+  while ((end = buffered.indexOf("\n\n")) >= 0) {
+    const snapshot = daySnapshot(buffered.slice(0, end));
+    buffered = buffered.slice(end + 2);
+    if (snapshot !== undefined) return { snapshot, buffered };
+  }
+  return { snapshot: undefined, buffered };
+}
+
+async function readDayStream(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  const decoder = new TextDecoder();
+  let buffered = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("date-proof-stream-ended-before-snapshot");
+    const result = consumeDayBlocks(buffered + decoder.decode(value, { stream: true }));
+    if (result.snapshot !== undefined) return result.snapshot;
+    buffered = result.buffered;
+  }
+}
+
+async function readDateSnapshot(baseUrl: string, day: string) {
+  const response = await fetch(`${baseUrl}/events/v1?topics=dashboard-day:${day}`, { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok || response.body === null) throw new Error("date-proof-stream-unavailable");
+  const reader = response.body.getReader();
+  try {
+    return await readDayStream(reader);
+  } finally { await reader.cancel(); }
+}
+
 export function createDateNavigationServerSetup() {
   const DATE_HISTORY = ["2024-12-31", "2025-01-02", "2026-06-15", "2026-07-01", "2026-07-30"] as const;
 
@@ -35,29 +74,6 @@ export function createDateNavigationServerSetup() {
         lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
     }
     Object.assign(database.dashboard, { readRunSummaries: () => { throw new Error("date-proof-whole-history-forbidden"); } });
-  }
-
-  async function readDateSnapshot(baseUrl: string, day: string) {
-    const response = await fetch(`${baseUrl}/events/v1?topics=dashboard-day:${day}`, { signal: AbortSignal.timeout(10_000) });
-    if (!response.ok || response.body === null) throw new Error("date-proof-stream-unavailable");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) throw new Error("date-proof-stream-ended-before-snapshot");
-        buffered += decoder.decode(value, { stream: true });
-        let end: number;
-        while ((end = buffered.indexOf("\n\n")) >= 0) {
-          const block = buffered.slice(0, end); buffered = buffered.slice(end + 2);
-          const data = block.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
-          if (!data) continue;
-          const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(data));
-          if (envelope.type === "snapshot" && envelope.topic === "dashboard-day") return envelope.payload;
-        }
-      }
-    } finally { await reader.cancel(); }
   }
 
   return { DATE_HISTORY, dateRunId, dateNavigationReader, seedDateNavigation, readDateSnapshot };

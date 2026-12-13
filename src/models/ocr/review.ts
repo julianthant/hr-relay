@@ -1,7 +1,7 @@
-import { OcrReviewRecordSchema, OcrOperatorPagesSchema } from "./review-record.js";
+import { OcrReviewRecordSchema } from "./review-record.js";
 import { z } from "zod";
-import { admitOcrExtraction, answersFingerprint, SubmittedAnswerSchema, type AdmittedRecord } from "./extraction.js";
-import { fieldOnPageKind, ocrForm } from "./form-registry.js";
+import type { AdmittedRecord } from "./extraction.js";
+import { ocrForm } from "./form-registry.js";
 import { hasRetainedAnswerEvidence } from "../workflows/ocr/page-accounting.js";
 import { RetainedOcrReviewSeedSchema } from "../workflows/ocr/review-seed.js";
 import { OcrResultSchema } from "../workflows/ocr/result.js";
@@ -11,6 +11,9 @@ import { sha256Hex } from "../../rules/validation/sha256.js";
 import { TimelineCheckpointReferenceSchema } from "../events/timeline.js";
 import { ArtifactRefSchema } from "../artifacts/artifacts.js";
 import { personMatchKey } from "./stack.js";
+
+import { operatorOcrRecordId, retainedBlankOperatorFields } from "./operator-record.js";
+export { validateOcrCorrection, operatorOcrRecordId, operatorOcrFields, retainedBlankOperatorFields, blankOperatorOcrFields } from "./operator-record.js";
 
 export const OcrSourceUploadSchema = z.strictObject({
   artifact: ArtifactRefSchema.extend({ mediaType: z.literal("application/pdf"), bytes: z.number().int().positive().max(25 * 1024 * 1024) }),
@@ -32,7 +35,6 @@ export const OcrIdentityHoldSchema = z.strictObject({ recordId: StableRecordIdSc
 type OcrSeed = z.output<typeof OcrResultSchema>;
 type IdentityAssessment = { readonly eid: z.output<typeof EidSchema> } | { readonly hold: z.output<typeof OcrIdentityHoldReasonSchema> };
 
-/** An agreeing searched EID lets the form carry given or family names UCPath does not show; a name-only search needs the whole name. */
 function namesAgree(documentName: string | null, observedName: string | null, eidAgrees: boolean): boolean {
   const document = documentName === null ? null : personMatchKey(documentName), observed = observedName === null ? null : personMatchKey(observedName);
   if (document === null || observed === null) return false;
@@ -43,15 +45,25 @@ function namesAgree(documentName: string | null, observedName: string | null, ei
   return fewer.every(token => more.includes(token));
 }
 
-function assessOcrIdentity(seed: OcrSeed, recordId: StableRecordId, subjectName: string | null, fields: AdmittedRecord, nameRule: "exact" | "subset"): IdentityAssessment {
+function lookupStatus(seed: OcrSeed, recordId: StableRecordId) {
   const identities = seed.identities.filter(identity => identity.recordIds.includes(recordId));
   const outcome = identities.length === 1 ? identities[0]?.outcome : undefined;
-  if (outcome === undefined) return { hold: "not-looked-up" };
-  if (outcome.state !== "done") return { hold: "lookup-failed" };
-  if (!("activeStatus" in outcome.output)) return { hold: "not-looked-up" };
+  if (outcome === undefined) return { hold: "not-looked-up" } as const;
+  if (outcome.state !== "done") return { hold: "lookup-failed" } as const;
+  if (!("activeStatus" in outcome.output)) return { hold: "not-looked-up" } as const;
   const status = outcome.output.activeStatus;
-  if (status.ucpathSelection === "ambiguous") return { hold: "multiple-matches" };
-  if (status.ucpathSelection !== "resolved" || status.details.ucpath !== "Found" || status.details.foundInUcpath === false) return { hold: "no-match" };
+  if (status.ucpathSelection === "ambiguous") return { hold: "multiple-matches" } as const;
+  if (status.ucpathSelection !== "resolved" || status.details.ucpath !== "Found" || status.details.foundInUcpath === false) return { hold: "no-match" } as const;
+  return { details: status.details };
+}
+
+function assessOcrIdentity(
+  seed: OcrSeed,
+  { recordId, subjectName, fields }: Pick<OcrSeed["review"]["records"][number], "recordId" | "subjectName" | "fields">,
+  nameRule: "exact" | "subset",
+): IdentityAssessment {
+  const status = lookupStatus(seed, recordId);
+  if (status.hold !== undefined) return { hold: status.hold };
   const observed = EidSchema.parse(status.details.eid);
   const fieldEid = ocrEmployeeIdAnswer(fields);
   if (fieldEid?.state === "read" && fieldEid.value !== observed) return { hold: "eid-differs" };
@@ -60,77 +72,18 @@ function assessOcrIdentity(seed: OcrSeed, recordId: StableRecordId, subjectName:
 
 export function initialOcrReviewRecords(seed: OcrSeed, nameRule: "exact" | "subset" = "subset"): z.output<typeof OcrReviewRecordSchema>[] {
   return seed.review.records.map(record => {
-    const assessment = assessOcrIdentity(seed, record.recordId, record.subjectName, record.fields, nameRule);
+    const assessment = assessOcrIdentity(seed, record, nameRule);
     return { recordId: record.recordId, fields: record.fields, assertedEid: "eid" in assessment ? assessment.eid : null, discarded: false };
   });
 }
 
-/** Why each record of a revision has no asserted identity: its current fields read against the lookup its seed retains. */
 export function ocrIdentityHolds(revision: Pick<OcrReviewRevision, "seed" | "records">): z.output<typeof OcrIdentityHoldSchema>[] {
   return revision.records.flatMap(record => {
     if (record.assertedEid !== null) return [];
-    const assessment = record.provenance === undefined ? assessOcrIdentity(revision.seed, record.recordId, ocrRecordName(record.fields), record.fields, "subset")
+    const assessment = record.provenance === undefined ? assessOcrIdentity(revision.seed, { ...record, subjectName: ocrRecordName(record.fields) }, "subset")
       : { hold: "not-looked-up" as const };
     return [{ recordId: record.recordId, reason: "eid" in assessment ? "awaiting-assertion" as const : assessment.hold }];
   });
-}
-
-export function operatorOcrRecordId(seed: z.output<typeof OcrResultSchema>, commandId: string) {
-  return StableRecordIdSchema.parse(`${seed.review.accounting.manifest.document.sha256}#operator-added-${seed.review.formType}-${CommandIdSchema.parse(commandId)}#1`);
-}
-
-export function operatorOcrFields(seed: z.output<typeof OcrResultSchema>, pages: z.output<typeof OcrOperatorPagesSchema>,
-  values: Readonly<Record<string, z.input<typeof SubmittedAnswerSchema>>>, readAt: string): AdmittedRecord {
-  const form = ocrForm(seed.review.formType);
-  if (pages.length !== form.pageKinds.length || form.pageKinds.some((kind, index) => pages[index]?.pageKind !== kind)
-    || pages.some(binding => !seed.review.accounting.manifest.pages.some(page => page.sourcePage === binding.sourcePage))
-    || Object.keys(values).length !== form.fields.length || form.fields.some(field => values[field.path] === undefined)) {
-    throw new Error("ocr-operator-record-source-invalid");
-  }
-  const readings = pages.map(binding => {
-    const admitted = admitOcrExtraction({ formType: form.formType, ...binding,
-      source: { kind: "operator", actorId: "local-operator" }, readAt,
-      sourceSha256: seed.review.accounting.manifest.document.sha256,
-      record: { answers: Object.fromEntries(form.fields.map(field => [field.path, fieldOnPageKind(field, binding.pageKind)
-        ? values[field.path] : { state: "absent", reason: "not-on-form" }])) } });
-    if (!admitted.admitted || admitted.extraction.record === null) throw new Error("ocr-operator-record-fields-invalid");
-    return { ...binding, record: admitted.extraction.record };
-  });
-  const answers = form.fields.map(field => {
-    const reading = readings.find(reading => fieldOnPageKind(field, reading.pageKind));
-    const answer = reading?.record.answers.find(answer => answer.path === field.path);
-    if (answer === undefined) throw new Error("ocr-operator-record-field-missing");
-    return answer;
-  }).sort((left, right) => left.path.localeCompare(right.path));
-  return { answers, blockingPaths: [...new Set(readings.flatMap(reading => reading.record.blockingPaths))].sort(),
-    answersFingerprint: answersFingerprint(answers) };
-}
-
-export function blankOperatorOcrFields(seed: z.output<typeof OcrResultSchema>, pages: z.output<typeof OcrOperatorPagesSchema>, readAt: string) {
-  return operatorOcrFields(seed, pages, Object.fromEntries(ocrForm(seed.review.formType).fields.map(field => [field.path,
-    field.localKind === "boolean" ? { state: "read", raw: "false", confidence: 1 } : { state: "absent", reason: "blank" }])), readAt);
-}
-// A pages-only add command produces one of these blank layouts. The emergency-contact layouts differ by one optional field.
-const operatorLayouts = {
-  "emergency-contact": {
-    optional: ["employee.employeeId", "employee.dateCompleted", "employee.address1", "employee.city", "employee.state", "employee.postalCode",
-      "employee.cellPhone", "employee.homePhone", "contact.cellPhone", "contact.homePhone", "contact.workPhone", "contact.address1",
-      "contact.city", "contact.state", "contact.postalCode"],
-    required: ["contact.name", "contact.relationship", "employee.name"], flags: [],
-  },
-  oath: { optional: ["employeeId", "signatureDate"], required: ["printedName"], flags: ["employeeSigned", "officerSigned"] },
-  i9: { optional: ["middleInitial", "dateOfBirth", "ssn", "hireDate"], required: ["firstName", "lastName"], flags: [] },
-} as const;
-
-export function retainedBlankOperatorFields(formType: OcrSeed["review"]["formType"], saved: AdmittedRecord): AdmittedRecord {
-  const { optional, required, flags } = operatorLayouts[formType];
-  const hasPid = saved.answers.some(answer => answer.path === "employee.pid");
-  const paths = [...optional, ...required].map(path => path === "employee.dateCompleted" && hasPid ? "employee.pid" : path);
-  const answers = [
-    ...paths.map(path => ({ state: "absent" as const, path, reason: "blank" as const })),
-    ...flags.map(path => ({ state: "read" as const, path, raw: "false", value: false, confidence: 1 })),
-  ].sort((left, right) => left.path.localeCompare(right.path));
-  return { answers, answersFingerprint: answersFingerprint(answers), blockingPaths: [...required] };
 }
 
 export const OcrReviewRevisionSchema = z.strictObject({
@@ -153,49 +106,37 @@ export const OcrReviewRevisionSchema = z.strictObject({
     || record.revision === 1 && record.origin.kind !== "checkpoint") {
     context.addIssue({ code: "custom", message: "OCR revision must retain its exact run, seed and record membership" });
   }
+}).superRefine((record, context) => {
   for (const entry of record.records) {
     const fieldEid = ocrEmployeeIdAnswer(entry.fields);
     if (entry.assertedEid !== null && fieldEid?.state === "read" && fieldEid.value !== entry.assertedEid) {
       context.addIssue({ code: "custom", message: "The asserted identity must agree with the corrected employee ID" });
     }
     if (!hasRetainedAnswerEvidence(entry.fields)) context.addIssue({ code: "custom", message: "OCR correction answer fingerprint or paths conflict" });
-    if (entry.provenance !== undefined) {
-      const { pages } = entry.provenance;
-      const form = ocrForm(record.seed.review.formType);
-      const blank = retainedBlankOperatorFields(form.formType, entry.fields);
-      const creation = record.origin.kind === "command" && record.origin.commandId === entry.provenance.commandId;
-      if (pages.length !== form.pageKinds.length || form.pageKinds.some((kind, index) => pages[index]?.pageKind !== kind)
-        || pages.some(page => !record.seed.review.accounting.manifest.pages.some(source => source.sourcePage === page.sourcePage))
-        || blank.answers.length !== entry.fields.answers.length || blank.answers.some((answer, index) => answer.path !== entry.fields.answers[index]?.path)
-        || creation && canonicalJsonStringify(entry.fields) !== canonicalJsonStringify(blank)) context.addIssue({ code: "custom", message: "Operator-added OCR records require their exact fields and original page bindings" });
-    } else {
-      const source = record.seed.review.records.find(seed => seed.recordId === entry.recordId);
-      if (source === undefined || entry.fields.answers.length !== source.fields.answers.length
-        || entry.fields.answers.some((answer, index) => answer.path !== source.fields.answers[index]?.path)) {
-        context.addIssue({ code: "custom", message: "OCR correction fields do not match their source record" });
-      }
-    }
+    checkRecordSource(record, entry, context);
   }
 });
-export type OcrReviewRevision = z.infer<typeof OcrReviewRevisionSchema>;
-export function validateOcrCorrection(seed: OcrSeed, entry: OcrReviewRevision["records"][number]): void {
-  const answers = Object.fromEntries(entry.fields.answers.map(answer => [answer.path, answer.state === "absent"
-    ? { state: "absent" as const, reason: answer.reason } : { state: "read" as const, raw: answer.raw, confidence: answer.confidence }]));
-  let fields: AdmittedRecord | null;
+
+function checkRecordSource(record: OcrReviewRevision, entry: OcrReviewRevision["records"][number], context: z.RefinementCtx) {
   if (entry.provenance !== undefined) {
-    fields = operatorOcrFields(seed, entry.provenance.pages, answers, entry.provenance.createdAt);
+    const { pages } = entry.provenance;
+    const form = ocrForm(record.seed.review.formType);
+    const blank = retainedBlankOperatorFields(form.formType, entry.fields);
+    const creation = record.origin.kind === "command" && record.origin.commandId === entry.provenance.commandId;
+    if (pages.length !== form.pageKinds.length || form.pageKinds.some((kind, index) => pages[index]?.pageKind !== kind)
+      || pages.some(page => !record.seed.review.accounting.manifest.pages.some(source => source.sourcePage === page.sourcePage))
+      || blank.answers.length !== entry.fields.answers.length || blank.answers.some((answer, index) => answer.path !== entry.fields.answers[index]?.path)
+      || creation && canonicalJsonStringify(entry.fields) !== canonicalJsonStringify(blank)) context.addIssue({ code: "custom", message: "Operator-added OCR records require their exact fields and original page bindings" });
   } else {
-    const source = seed.review.records.find(record => record.recordId === entry.recordId);
-    const outcome = seed.review.accounting.outcomes.find(page => page.state === "done" && page.output.extractionId === source?.extractionId);
-    if (outcome?.state !== "done") throw new Error("ocr-review-record-source-missing");
-    const { record: _record, pageFingerprint: _fingerprint, ...metadata } = outcome.output.extraction;
-    const admitted = admitOcrExtraction({ ...metadata, record: { answers } });
-    if (!admitted.admitted) throw new Error("ocr-review-correction-invalid");
-    fields = admitted.extraction.record;
+    const source = record.seed.review.records.find(seed => seed.recordId === entry.recordId);
+    if (source === undefined || entry.fields.answers.length !== source.fields.answers.length
+      || entry.fields.answers.some((answer, index) => answer.path !== source.fields.answers[index]?.path)) {
+      context.addIssue({ code: "custom", message: "OCR correction fields do not match their source record" });
+    }
   }
-  if (canonicalJsonStringify(fields) !== canonicalJsonStringify(entry.fields)) throw new Error("ocr-review-correction-invalid");
 }
 
+export type OcrReviewRevision = z.infer<typeof OcrReviewRevisionSchema>;
 export const OcrReviewChangeSchema = z.strictObject({ sourcePage: PositiveIntSchema, revision: PositiveIntSchema });
 
 function recordEvidence(seed: OcrReviewRevision["seed"], recordId: OcrReviewRevision["records"][number]["recordId"]) {
