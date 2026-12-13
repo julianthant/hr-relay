@@ -2,17 +2,10 @@ import { fileModified, fileChanged, asyncFileStatus, descriptorStatus, fileStatu
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock } from "../../../rules/time/clock.js";
-import { FingerprintSchema } from "../../../rules/identity/ids.js";
+import { ArtifactIdSchema, FingerprintSchema } from "../../../rules/identity/ids.js";
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, constants, openSync, closeSync, fstatSync, lstatSync, readSync, unlinkSync, fsyncSync, linkSync, readdirSync } from "node:fs";
-import {
-  link,
-  mkdir,
-  open,
-  readdir,
-  realpath,
-  unlink,
-} from "node:fs/promises";
+import { link, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
@@ -21,12 +14,7 @@ import { type RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { noSymlinkAncestry, removeExactPath, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects } from "../private-path.js";
-import {
-  ArtifactPutMetadataSchema,
-  ArtifactRefSchema,
-} from "../../../models/artifacts/artifacts.js";
-import type { ArtifactPutMetadata, ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { ArtifactIdSchema } from "../../../rules/identity/ids.js";
+import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 
 export class ArtifactReadClosureUnprovedError extends Error {
   readonly code = "ARTIFACT_READ_CLOSURE_UNPROVED";
@@ -352,29 +340,42 @@ function syncArtifactDirectory(root: string): void {
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string) {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, publishing = false) {
   admission.checks.assertArtifactRoot(path);
-  return inspectOwnedStoredFile(path, digest);
+  return inspectOwnedStoredFile(path, digest, publishing);
 }
 
-function inspectOwnedStoredFile(path: string, digest: string) {
+function readDiagnosticBytes(descriptor: number, size: number) {
+  const buffer = Buffer.alloc(size + 1);
+  let length = 0;
+  while (length < buffer.byteLength) {
+    const read = readSync(descriptor, buffer, length, buffer.byteLength - length, length);
+    if (read === 0) break;
+    length += read;
+  }
+  if (length !== size) throw new Error("diagnostic-stage-custody-changed");
+  return buffer.subarray(0, length);
+}
+
+function winnerStageReleased(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
+  return privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
+}
+
+function inspectOwnedStoredFile(path: string, digest: string, publishing = false) {
   const descriptor = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = descriptorStatus(descriptor);
     if (!status.isFile()) throw new Error("diagnostic-stage-not-regular");
     if (status.size > MAX_DIAGNOSTIC_ENVELOPE_BYTES) throw new Error("diagnostic-stage-size-exceeded");
-    const buffer = Buffer.alloc(privateFileNumber(status.size) + 1);
-    let length = 0;
-    while (length < buffer.byteLength) {
-      const read = readSync(descriptor, buffer, length, buffer.byteLength - length, null);
-      if (read === 0) break;
-      length += read;
-    }
-    const stored = buffer.subarray(0, length);
-    const after = descriptorStatus(descriptor), pathStatus = fileStatus(path);
-    if (stored.byteLength !== privateFileNumber(status.size) || after.size !== status.size || fileModified(after) !== fileModified(status)
-      || fileChanged(after) !== fileChanged(status) || !pathStatus.isFile() || pathStatus.isSymbolicLink()
-      || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino) throw new Error("diagnostic-stage-custody-changed");
+    const stored = readDiagnosticBytes(descriptor, privateFileNumber(status.size));
+    const after = descriptorStatus(descriptor);
+    if (after.size !== status.size || fileModified(after) !== fileModified(status)) throw new Error("diagnostic-stage-custody-changed");
+    if (publishing && winnerStageReleased(status, after)) {
+      if (!stored.equals(readDiagnosticBytes(descriptor, stored.length)) || fileChanged(descriptorStatus(descriptor)) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
+    } else if (fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
+    const pathStatus = fileStatus(path);
+    if (!pathStatus.isFile() || pathStatus.isSymbolicLink() || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino)
+      throw new Error("diagnostic-stage-custody-changed");
     const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
     return { path, device: status.dev, inode: status.ino, storedDigest: createHash("sha256").update(stored).digest("hex"), ...decoded };
   } finally { closeSync(descriptor); }
@@ -468,7 +469,6 @@ export function createContentAddressedArtifactWriter(
     return admission.artifactRoot;
   };
   return Object.freeze({
-
     get ready(): Promise<void> {
       return inspectRoot().then(() => { admission.assertReadable(); });
     },
@@ -539,7 +539,7 @@ export function createContentAddressedArtifactWriter(
           try { linkSync(path, finalPath); published = true; }
           catch (error) {
             if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-            const winner = inspectStoredFile(admission, finalPath, digest);
+            const winner = inspectStoredFile(admission, finalPath, digest, true);
             assertMatchingMediaType(winner, metadata);
             result = winner.ref;
             published = true;
