@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       kind:
-        description: Calling workflow, fast, feasibility, portable, release or full.
+        description: Calling workflow, fast, portable or release.
         required: true
         type: string
     outputs:
@@ -14,9 +14,6 @@ on:
       results:
         description: Job results for the caller's proof gate.
         value: ${{ toJSON(jobs) }}
-      coverage-result:
-        description: Full coverage merge and threshold result.
-        value: ${{ jobs.coverage.result }}
 
 permissions:
   contents: read
@@ -45,7 +42,6 @@ jobs:
           cache: npm
       - run: npm ci
       - id: smoke-matrix
-        if: inputs.kind != 'feasibility'
         run: |
           matrix=$(python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -133,7 +129,7 @@ jobs:
           '
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: github.event_name != 'workflow_dispatch' && inputs.kind != 'full' && inputs.kind != 'feasibility'
+        if: github.event_name != 'workflow_dispatch'
         with:
           base: ${{ github.event_name == 'push' && 'development' || '' }}
           predicate-quantifier: every
@@ -220,18 +216,14 @@ jobs:
         run: npm run typecheck -- --version
       - run: npm run typecheck
       - run: npm ci
-        if: inputs.kind != 'feasibility'
         working-directory: fast-duo
       - run: npm test
-        if: inputs.kind != 'feasibility'
         working-directory: fast-duo
       - run: npm run build:backend
-        if: inputs.kind != 'feasibility'
 
   privacy:
     name: privacy
     needs: changes
-    if: inputs.kind != 'feasibility'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -268,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      COVERAGE_FLAGS: ${{ inputs.kind == 'full' && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
+      COVERAGE_FLAGS: ${{ fromJSON(needs.changes.outputs.plan).coverage && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
       SIZE_CEILINGS_BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
     strategy:
       fail-fast: false
@@ -334,12 +326,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Verify coverage report
-        if: inputs.kind == 'full'
+        if: fromJSON(needs.changes.outputs.plan).coverage
         run: |
           test -s "$RUNNER_TEMP/full-coverage/ubuntu/coverage-final.json"
           pwd -P > "$RUNNER_TEMP/full-coverage/root"
       - uses: actions/upload-artifact@v7
-        if: inputs.kind == 'full'
+        if: fromJSON(needs.changes.outputs.plan).coverage
         with:
           name: coverage-ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/full-coverage/
@@ -353,7 +345,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     env:
-      COVERAGE_FLAGS: ${{ inputs.kind == 'full' && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
+      COVERAGE_FLAGS: ${{ fromJSON(needs.changes.outputs.plan).coverage && '--coverage --no-coverage.thresholds --coverage.reporter=json' || '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.plan).macos }}
@@ -443,7 +435,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Verify coverage reports
-        if: inputs.kind == 'full'
+        if: fromJSON(needs.changes.outputs.plan).coverage
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -455,7 +447,7 @@ jobs:
           done
           pwd -P > "$RUNNER_TEMP/full-coverage/root"
       - uses: actions/upload-artifact@v7
-        if: inputs.kind == 'full'
+        if: fromJSON(needs.changes.outputs.plan).coverage
         with:
           name: coverage-macos-${{ matrix.shard }}
           path: ${{ runner.temp }}/full-coverage/
@@ -465,7 +457,7 @@ jobs:
   coverage:
     name: coverage
     needs: [changes, ubuntu, macos]
-    if: inputs.kind == 'full'
+    if: ${{ fromJSON(needs.changes.outputs.plan).coverage }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -488,7 +480,7 @@ jobs:
 
   unit-proofs:
     needs: [changes, ubuntu, macos]
-    if: ${{ !cancelled() && (inputs.kind == 'release' || inputs.kind == 'full') }}
+    if: ${{ !cancelled() && inputs.kind == 'release' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -505,7 +497,7 @@ jobs:
   integration:
     name: integration
     needs: [changes, ubuntu, macos]
-    if: ${{ !cancelled() && inputs.kind != 'fast' && inputs.kind != 'feasibility' }}
+    if: ${{ !cancelled() && inputs.kind != 'fast' }}
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -532,7 +524,7 @@ jobs:
   architecture:
     name: architecture
     needs: [changes, ubuntu]
-    if: ${{ !cancelled() && inputs.kind != 'fast' && inputs.kind != 'feasibility' }}
+    if: ${{ !cancelled() && inputs.kind != 'fast' }}
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -547,7 +539,6 @@ jobs:
             test "$SELECTED" = true
             test "$UBUNTU_RESULT" = success
           fi
-
 
   perf:
     name: perf
@@ -633,7 +624,7 @@ jobs:
   unit:
     name: unit
     needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]
-    if: ${{ !cancelled() && inputs.kind != 'fast' && inputs.kind != 'feasibility' }}
+    if: ${{ !cancelled() && inputs.kind != 'fast' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
