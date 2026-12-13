@@ -112,7 +112,7 @@ describe("operational isolation", () => {
 
 
 
-  it.each(["", ", undefined", ", rawBinding"])("refuses a missing or unvalidated third argument %s", replacement => {
+  function assertThirdArgumentRefused(replacement: string): void {
     withFixture(root => {
       const config = isolation.rebuild.runtimeConfig;
       assert.ok(config);
@@ -120,6 +120,14 @@ describe("operational isolation", () => {
         .replace(", runtimeBranch);", replacement + ");"));
       assert.match(fixtureViolations(root).join("\n"), /exact isolated values/u);
     });
+  }
+
+  it("refuses a runtime config call without the validated branch argument", () => {
+    assertThirdArgumentRefused("");
+  });
+
+  it.each([", undefined", ", rawBinding"])("refuses an unvalidated third argument %s", replacement => {
+    assertThirdArgumentRefused(replacement);
   });
 
   it("requires an exported direct-const factory call carrying the exact isolated values", () => {
