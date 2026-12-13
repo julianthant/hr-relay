@@ -600,8 +600,10 @@ including references to deleted files and both names of a renamed file. Each ref
 one path. The check searches for paths under the section or row owner in both revisions before
 falling back to the repository root. A shortened path can identify a file or
 directory when its suffix is unique. Moving or removing the directory flags its reference.
-Editing a file inside the directory keeps the directory reference valid. Update each
-reported passage.
+Editing a file inside the directory keeps the directory reference valid.
+The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
+`scripts/ci/names-check.ts`. A change to any other file named in the same passage still
+flags it. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for
