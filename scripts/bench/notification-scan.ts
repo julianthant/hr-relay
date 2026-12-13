@@ -1,5 +1,5 @@
+import { runBench } from "./bench-result.js";
 import { availableParallelism, loadavg } from "node:os";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { getEnvironmentData, isMainThread, setEnvironmentData } from "node:worker_threads";
@@ -137,29 +137,32 @@ export async function measureNotificationScan(admission: RuntimeAdmission, datab
     }
     return { runs: retained.length, failures, receipts, publications: database.authority.notificationPublications.list().length };
   });
+  const sampleSchema = z.strictObject({
+    startupMs: z.number(), seq: z.number(), candidates: z.number(), scanMs: z.number(), warmMs: z.number(),
+    clickMs: z.number(), observations: z.number(), diagnostics: z.number(), listed: z.number(),
+  });
+  runBench("notification scan", { samples: z.array(sampleSchema).length(runs) }, { samples });
   const reportOnly = seeded?.runs === 18_260;
   const passed = reportOnly || samples.every(sample => sample.scanMs < SCAN_LIMIT_MS);
   return { gate: "G2-4", passed, reportOnly, scanLimitMs: SCAN_LIMIT_MS, counts, samples };
 }
 
 async function measureProfileClone(workspace: string, runs: number, seeded?: SeededStoreSize) {
-  const [{ acquireRuntimeLifetimeLock }, { acquireEntrypointAdmission }, { createCredentialStore }, { AuthorityDatabase }] = await Promise.all([
+  const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/configuration/credential-store.js"),
-    import("../../src/backend/storage/sqlite/authority-database.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "notification-scan-bench" }, systemClock, undefined, undefined, undefined, credentials);
+        const database = benchAuthority(admission, "notification-scan-bench", credentials);
         try {
           if (seeded === undefined && database.history.dashboardHistory() === database) throw new Error("notification-scan-bench-profile-copy-required");
           return await measureNotificationScan(admission, database, runs, seeded);

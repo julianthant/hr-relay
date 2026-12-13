@@ -1,3 +1,4 @@
+import { measurement, runBench } from "./bench-result.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +63,11 @@ function incompleteReason(entry: Capture, output?: string): string | undefined {
 }
 
 export function requireCaptures(ledger: Ledger, output?: string): void {
+  const captures = measurement((observed: Ledger) => validateCaptures(observed, output));
+  runBench("checkpoint", { captures }, { captures: ledger });
+}
+
+function validateCaptures(ledger: Ledger, output?: string): void {
   const ids = new Set<string>();
   const missing = ledger.entries.flatMap(entry => {
     if (entry.runId !== ledger.runId || ids.has(entry.id)) throw new Error(`checkpoint-capture-identity-invalid: ${entry.id}`);
