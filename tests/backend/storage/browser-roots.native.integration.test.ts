@@ -36,7 +36,10 @@ it("exposes one leased page per CDP attachment and leaves the authenticated docu
     const pipe = shared;
     assert.ok(pipe);
     const [crm, ucpath] = await Promise.all([context.newPage(), context.newPage()]);
-    await Promise.all([crm.setContent("<title>CRM</title>"), ucpath.setContent("<title>UCPath</title>")]);
+    await Promise.all([
+      crm.evaluate(() => { document.title = "CRM"; }),
+      ucpath.evaluate(() => { document.title = "UCPath"; }),
+    ]);
     const attach = async (tab: Page) => {
       const session = await context.newCDPSession(tab);
       const { targetInfo } = await session.send("Target.getTargetInfo").finally(() => session.detach());

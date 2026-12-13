@@ -16,7 +16,6 @@ export class FullPageCaptureRefusedError extends Error {
   }
 }
 
-/** A capture the page's geometry or safety observer could not complete, named for the operator. */
 export class FullPageCaptureFailedError extends Error {
   constructor(readonly reason: BrowserCaptureFailure, readonly detail?: string) { super(reason); this.name = "FullPageCaptureFailedError"; }
 }
@@ -34,6 +33,13 @@ interface NativeCaptureMasks {
   restore(): void;
 }
 type CaptureWindow = Window & { __relayCapture?: CaptureState; __relayCaptureSecrets?: { observer: MutationObserver; seen: boolean; restore: () => void } };
+
+async function waitForPaint(frame: Frame): Promise<void> {
+  const painted = await frame.waitForFunction(() => new Promise<boolean>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+  }), undefined, { timeout: CAPTURE.paintTimeoutMs });
+  await painted.dispose();
+}
 
 async function captureWithNativeMasks(page: Page, mask: (frame: Frame) => Locator[], capture: () => Promise<Buffer>): Promise<Buffer> {
   const frames = new Set(page.frames());
@@ -110,6 +116,7 @@ async function captureWithNativeMasks(page: Page, mask: (frame: Frame) => Locato
         applied.push({ frame, handle });
       } finally { await Promise.all(elements.map(element => element.dispose())); }
     }
+    await Promise.all(applied.map(({ frame }) => waitForPaint(frame)));
     await assertMasked();
     assertFrameSet();
     const result = await capture();
@@ -129,7 +136,6 @@ async function captureWithNativeMasks(page: Page, mask: (frame: Frame) => Locato
     try {
       if (!frame.isDetached()) await handle.evaluate(masks => masks.restore());
     } catch (error) {
-      // A replaced document no longer owns live mask styles. Same-document navigation still needs restoration.
       if (!navigatedFrames.has(frame) || !(error instanceof Error)
         || !/^jsHandle\.evaluate: Execution context was destroyed, most likely because of a navigation\.?$/u.test(error.message)) throw error;
     }
@@ -185,8 +191,6 @@ function stitchCaptureBands(bands: CaptureBand[]): { bytes: Uint8Array; width: n
 
 async function observeSecrets(frame: Frame, selector: string): Promise<void> {
   await frame.evaluate(selector => {
-    // Matches Playwright's visible filter: a never-painted control cannot reach the pixels.
-    // An object method: tsx wraps a named inner function in a __name helper the page realm lacks.
     const controls = { painted(): boolean {
       return [...document.querySelectorAll<HTMLElement>(selector)].some(el => {
         const rect = el.getBoundingClientRect();
@@ -205,7 +209,6 @@ async function observeSecrets(frame: Frame, selector: string): Promise<void> {
       for (const record of records) {
         if (record.type === "attributes" && record.target instanceof HTMLInputElement && ((record.attributeName === "type" && record.oldValue?.toLowerCase() === "password")
           || (record.attributeName === "autocomplete" && record.oldValue !== null && ["one-time-code", "current-password", "new-password"].includes(record.oldValue)))) state.seen = true;
-        // A secret control that left this document (removed, or moved into a shadow tree or another frame) is no longer watched.
         for (const node of record.removedNodes) if (node instanceof Element && [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)].some(el => !document.contains(el))) state.seen = true;
       }
     }), seen: controls.painted() };
@@ -219,7 +222,6 @@ async function sizeCaptureViewport(page: Page, assertCurrent: () => void, native
   const height = native === undefined ? Math.min(await page.evaluate(() => window.innerHeight), CAPTURE.sliceHeight) : CAPTURE.sliceHeight;
   if (native !== undefined) {
     assertCurrent();
-    // Measure responsive content at the same size regardless of the presentation window.
     await native.resize({ width: CAPTURE.width, height });
   }
   let widest = 0;
@@ -241,7 +243,6 @@ async function prepareScrollCapture(page: Page): Promise<void> {
   await page.evaluate(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    // The viewport scrolls only its scrolling element; a body that scrolls under a clipped root is an element target.
     const viewportScroller = document.scrollingElement ?? document.documentElement;
     const docH = viewportScroller.scrollHeight;
     const winOverflow = Math.max(0, docH - vh);
@@ -333,13 +334,11 @@ async function prepareScrollCapture(page: Page): Promise<void> {
         if (mode === "window" && contentHeight <= innerHeight) {
           const range = document.createRange();
           range.selectNodeContents(document.body);
-          // A root that cannot scroll shows one viewport; the range also spans content clipped below it.
           contentHeight = Math.max(1, Math.min(innerHeight, Math.ceil(range.getBoundingClientRect().bottom + window.scrollY)));
         }
         const r = target?.getBoundingClientRect();
         const clientWidth = target?.clientWidth ?? innerWidth;
         const clientHeight = target?.clientHeight ?? Math.min(innerHeight, contentHeight);
-        // Chromium paints a box at its pixel-snapped edges, scrolled content with it; a sub-pixel clip loses a band row.
         const dpr = window.devicePixelRatio || 1;
         const left0 = (r?.left ?? 0) + (target?.clientLeft ?? 0);
         const top0 = (r?.top ?? 0) + (target?.clientTop ?? 0);
@@ -448,13 +447,7 @@ export async function captureFullPage(page: Page, options: Readonly<{
       assertCurrent();
       const moved = await page.evaluate(([left, top]) => (window as CaptureWindow).__relayCapture!.scroll(left, top), [left, top] as const);
       assertCurrent();
-      if (moved) {
-        // Instant scrolling updates offsets before scroll listeners and paint have run.
-        const painted = await page.waitForFunction(() => new Promise<boolean>(resolve => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
-        }), undefined, { timeout: CAPTURE.paintTimeoutMs });
-        await painted.dispose();
-      }
+      if (moved) await waitForPaint(page.mainFrame());
     };
     const readGeometry = async (): Promise<BandGeometry> => {
       assertCurrent();
@@ -462,7 +455,6 @@ export async function captureFullPage(page: Page, options: Readonly<{
       assertCurrent();
       return geometry;
     };
-    // A target wider than its box, such as a timecard grid, is captured in columns as well as bands.
     await scrollTo(0, 0);
     const first = await readGeometry();
     if (first.contentWidth > CAPTURE.maxWidth) throw new FullPageCaptureFailedError("horizontal-overflow");
@@ -501,7 +493,6 @@ export async function captureFullPage(page: Page, options: Readonly<{
         await assertSafe();
         const detail = bandGeometryChange(before, await readGeometry());
         if (detail !== undefined) {
-          // A reflow can invalidate even the bands already painted. Replan once from the origin.
           const remaining = sliceBudget - bands.length - 1;
           if (mayRestart && remaining > 0) {
             options.onBandRetry?.(detail);
