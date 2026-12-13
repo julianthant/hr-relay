@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import nativeFs, { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { Session } from "node:inspector/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
 import { describe, it, vi } from "vitest";
@@ -64,12 +66,54 @@ function workspaceSnapshot(root: string): Record<string, string> {
 }
 
 function watchPayloadReads(paths: readonly string[]) {
-  const watched = new Set(paths), reads = vi.spyOn(nativeFs, "openSync");
+  const watched = new Set(paths), stacks: string[] = [], original = nativeFs.openSync;
+  const reads = vi.spyOn(nativeFs, "openSync").mockImplementation((...args: Parameters<typeof nativeFs.openSync>) => {
+    if (watched.has(String(args[0])) && stacks.length < 4) {
+      const limit = Error.stackTraceLimit; Error.stackTraceLimit = 40;
+      stacks.push(new Error(`open ${String(args[0])}`).stack ?? "");
+      Error.stackTraceLimit = limit;
+    }
+    return original(...args);
+  });
   syncBuiltinESMExports();
   return {
-    assertUnread() { assert.deepEqual(reads.mock.calls.filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
+    assertUnread() { assert.deepEqual(reads.mock.calls.filter(args => watched.has(String(args[0]))), [], `maintenance payload opened before refusal\n${stacks.join("\n---\n")}`); },
     close() { reads.mockRestore(); syncBuiltinESMExports(); },
   };
+}
+
+type ProfileNode = { id: number; callFrame: { functionName: string; url: string; lineNumber: number }; children?: number[] };
+
+function profileSummary(profile: { nodes: ProfileNode[]; samples?: number[]; timeDeltas?: number[] }): string {
+  const parent = new Map<number, number>(), byId = new Map(profile.nodes.map(node => [node.id, node]));
+  for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+  const key = (node: ProfileNode) => `${node.callFrame.functionName || "(anonymous)"} ${node.callFrame.url.replace(/^.*?\/(src|tests|node_modules)\//, "$1/")}:${node.callFrame.lineNumber + 1}`;
+  const self = new Map<string, number>(), total = new Map<string, number>();
+  (profile.samples ?? []).forEach((sample, index) => {
+    const delta = (profile.timeDeltas?.[index] ?? 0) / 1000, seen = new Set<string>();
+    let current: number | undefined = sample;
+    const leaf = byId.get(sample); if (leaf !== undefined) self.set(key(leaf), (self.get(key(leaf)) ?? 0) + delta);
+    while (current !== undefined) {
+      const node = byId.get(current);
+      if (node !== undefined && !seen.has(key(node))) { seen.add(key(node)); total.set(key(node), (total.get(key(node)) ?? 0) + delta); }
+      current = parent.get(current);
+    }
+  });
+  const top = (map: Map<string, number>, count: number) => [...map].sort((a, b) => b[1] - a[1]).slice(0, count).map(([name, ms]) => `  ${Math.round(ms)}ms ${name}`).join("\n");
+  return `self:\n${top(self, 20)}\ninclusive:\n${top(total, 60)}`;
+}
+
+async function profiled(label: string, body: (mark: (phase: string) => void) => Promise<void>): Promise<void> {
+  const session = new Session(), start = performance.now();
+  session.connect();
+  await session.post("Profiler.enable"); await session.post("Profiler.setSamplingInterval", { interval: 1000 }); await session.post("Profiler.start");
+  const mark = (phase: string) => { process.stderr.write(`[custody-diagnostic] ${label} ${phase} +${Math.round(performance.now() - start)}ms\n`); };
+  try { await body(mark); } finally {
+    mark("end");
+    const { profile } = await session.post("Profiler.stop");
+    session.disconnect();
+    process.stderr.write(`[custody-diagnostic] ${label} profile\n${profileSummary(profile)}\n`);
+  }
 }
 
 function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: string) {
@@ -132,10 +176,12 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
 }
 
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
-  it("refuses service and direct backup capture while preserving source and credentials", async () => {
+  it("refuses service and direct backup capture while preserving source and credentials", async () => profiled("service-backup", async mark => {
     const f = await createBoundProfileFixture();
+    mark("fixture");
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    mark("open");
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
@@ -146,8 +192,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       assert.equal(existsSync(target), false);
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
       assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credential), protectedBytes);
-    } finally { database.close(); await f.close(); }
-  });
+      mark("refusals");
+    } finally { database.close(); mark("database-close"); await f.close(); mark("fixture-close"); }
+  }));
 
   it("refuses ready-account deletion while preserving registry and credential files", async () => {
     const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
@@ -272,20 +319,23 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     } finally { reads?.close(); await f.close(); await lifetime.close(); }
   });
 
-  it("refuses a held profile layout migration before profile or credential capture", async () => {
+  it("refuses a held profile layout migration before profile or credential capture", async () => profiled("layout-migration", async mark => {
     const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
+    mark("fixture");
     const operation = f.machine.machine.acquireOfflineMaintenance(); operation.consume();
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       const before = workspaceSnapshot(f.workspace);
+      mark("snapshot");
       reads = watchPayloadReads([f.path, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`)]);
       await assert.rejects(f.machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
         error => assertRefusal(error, "layout-migration"));
+      mark("refusal");
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       operation.assertHeld(); assert.throws(() => operation.assertAvailable()); f.machine.assertLive(); f.lifetime.assertHeld();
-    } finally { reads?.close(); operation.release(); await f.close(); }
-  });
+    } finally { reads?.close(); operation.release(); await f.close(); mark("fixture-close"); }
+  }));
 
 });
