@@ -4,14 +4,14 @@ import { heapAttribution, heapSites } from "../../../scripts/bench/dashboard-che
 const checkout = "/checkout";
 const MiB = 1024 * 1024;
 const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
-const heapProfile = { head: { callFrame: frame("(root)"), selfSize: 0, children: [
-  { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
-    { callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
-      { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
+const heapProfile = { head: { id: 0, callFrame: frame("(root)"), selfSize: 0, children: [
+  { id: 1, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
+    { id: 2, callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
+      { id: 3, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
     ] },
   ] },
-  { callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
-] } };
+  { id: 4, callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
+] }, samples: [1, 6, 2, 3].map((size, index) => ({ size: size * MiB, ordinal: index, nodeId: index + 1 })) };
 
 it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
   expect(heapSites(heapProfile, checkout)).toEqual({
