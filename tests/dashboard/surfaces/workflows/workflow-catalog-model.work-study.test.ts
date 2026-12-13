@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { WORKFLOW_SOURCES } from "../../../../src/dashboard/app/workflow-sources.js";
-import { changeTypedInput, previewRunInput, restoreTypedInput, typedInputDefaults } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { changeTypedInput, restoreTypedInput, typedInputDefaults } from "../../../../src/dashboard/surfaces/run-start/run-start-typed-draft.js";
+import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { InputRunSurfaceSchema } from "../../../../src/models/workflow/ingress.js";
 import { WORK_STUDY_INPUT_PARSER, WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
 
