@@ -58,7 +58,6 @@ export function dayOffsetOf(offset: number): string {
   return localDatePart(new Date(AT.getTime() + offset * DAY_MS));
 }
 
-/** Move the world's wall clock to the same time of day, `offset` days on. */
 export function atDayOffset(world: DashboardWorld, offset: number): void {
   world.clock.setWall(new Date(AT.getTime() + offset * DAY_MS));
 }
@@ -89,7 +88,6 @@ export interface AuthorityFake {
   putCheckpoint(record: RunCheckpointRecord): void;
   listCheckpoints(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
   latestCheckpoint(workflowId: string, itemId: string, nodeId: string): RunCheckpointRecord | undefined;
-  /** Durable inbox rows keyed by actor. */
   readonly notifications: NotificationRecord[];
   listNotificationCheckpoints(workflowId: string, itemId: string, nodeId: string, attempt: number): readonly RunCheckpointRecord[];
 
@@ -98,7 +96,6 @@ export interface AuthorityFake {
 
   readonly receipts: Map<string, RunEvidenceReceipt>;
   getReceipt(runId: string): RunEvidenceReceipt | undefined;
-  /** Ref write-safety: the durable write-safety rows the parked-write section reads. */
   readonly writeIntents: Map<string, WriteIntentRecord>;
   getWriteIntent(writeIntentId: string): WriteIntentRecord | undefined;
   putWriteIntent(record: WriteIntentRecord): void;
@@ -111,7 +108,6 @@ export interface AuthorityFake {
   listWorkerSlots(): readonly WorkerSlotRecord[];
   listWorkerRuns(workerId: string): readonly RunRecord[];
   putWorkerSlot(record: unknown): void;
-  /** The pool's in-memory members by worker id. */
   readonly members: Map<string, WorkerMemberView>;
   workerMembers(): readonly WorkerMemberView[];
   putWorkerMember(view: WorkerMemberView): void;
@@ -243,7 +239,6 @@ export async function makeWorld(input?: Readonly<{
       if (saved === undefined) database.authority.runSessions.insert(batch);
       else if (saved.workflow !== batch.workflow || saved.sessionId !== batch.sessionId || saved.startedAt !== batch.startedAt || JSON.stringify(saved.origin) !== JSON.stringify(batch.origin)) throw new Error("fixture native batch identity mismatch");
     }
-    // The canonical fake varies independently; timeline storage owns a real queued envelope.
     const owner = RunRecordSchema.parse({
       envelope: run.envelope, input: run.input, lifecycle: { state: "queued" },
       claimGeneration: 0, version: 1, createdAt: run.envelope.enqueuedAt, updatedAt: run.envelope.enqueuedAt,
@@ -295,8 +290,6 @@ export async function makeWorld(input?: Readonly<{
   });
   const runReaderState = { records: authority.records, deleted: new Map(), generation: 0 };
   const canonical = input?.reader ?? inMemoryRunReaderFake(runReaderState);
-  // Keep the consumed port instrumentable for structural read-count proofs;
-  // the underlying canonical reader retains its own frozen implementation.
   const runReader: CanonicalRunReader = {
     read: (runId) => canonical.read(runId),
     withRunTreeSnapshot: (ids, work) => canonical.withRunTreeSnapshot(ids, work),
@@ -373,9 +366,9 @@ export function fixtureStateFact(event: z.infer<typeof SpanEventWireSchema>): Ru
   return undefined;
 }
 
-/* ── seeded rows ─────────────────────────────────────────────────────────── */
 
 export interface SeedRunInput {
+  readonly runInput?: RunRecord["input"];
   readonly descriptor?: Pick<AnyWorkflowDescriptor, "version" | "contractFingerprint">;
   readonly seed: number;
   readonly attempt?: number;
@@ -383,7 +376,6 @@ export interface SeedRunInput {
   readonly shape?: "single" | "preview" | "operation" | "operation-member";
   readonly parentSeed?: number;
   readonly title?: string;
-  /** Plain-object lifecycle input; `RunRecordSchema.parse` proves it legal. */
   readonly lifecycle?: unknown;
   readonly version?: number;
   readonly claimGeneration?: number;
@@ -392,18 +384,15 @@ export interface SeedRunInput {
   readonly injected?: unknown;
 
   readonly dryRun?: boolean;
-  /** The operator's own name for the run — the `rename` command's durable field. */
   readonly displayName?: string;
 
   readonly priority?: "interactive" | "bulk";
-  // Undefined is the stored pre-ordinal shape, not a guessed default.
   readonly runNumber?: number;
 
   readonly sessionId?: string;
 }
 
 
-/** A pool member view for a slot `declareProjectionWorker` declared. */
 export function workerMemberOf(authority: AuthorityFake, input: Readonly<{
   workerId?: string;
   state?: WorkerMemberView["state"];
@@ -466,7 +455,7 @@ export function runRecordOf(input: SeedRunInput): RunRecord {
       attempt: input.attempt ?? 1,
       enqueuedAt,
     },
-    input: { raw: { emplId: "10873698" }, parsed: { schemaHash: HASH_B, protectedBindings: [], value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } }, ingressSchemaHash: HASH_A },
+    input: input.runInput ?? { raw: { emplId: "10873698" }, parsed: { schemaHash: HASH_B, protectedBindings: [], value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } }, ingressSchemaHash: HASH_A },
     lifecycle,
     claimGeneration,
     ...(completion === undefined ? {} : {completion}),
@@ -654,7 +643,6 @@ export function cleanReceiptOf(input: Readonly<{ seed: number; workflow?: string
   });
 }
 
-/** A durable inbox row, at the one instant the wire orders and dedupes on. */
 export function notificationRecordOf(input: Readonly<{
   seed: number;
   title: string;
@@ -696,7 +684,6 @@ export function claimEventOf(world: DashboardWorld, seed: number, workerId = "pe
   });
 }
 
-/** A worker claim as the store makes it: the run row moves to running with its claimed fact; the span feeds Logs. */
 export function claimRunOf(world: DashboardWorld, seed: number, workerId = "person-lookup-worker-1"): void {
   const run = world.authority.getRun(uuidOf(seed));
   if (run?.lifecycle.state !== "queued") throw new Error("claim fixture run is not queued");

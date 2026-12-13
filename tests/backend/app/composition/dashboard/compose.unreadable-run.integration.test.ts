@@ -14,7 +14,7 @@ import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run
 import { profileBrowserClosure } from "../../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
-import { isStartupProfileHeld } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { isStartupProfileHeld, startupStandingForProfile } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import * as readHosts from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -24,6 +24,7 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { ConfigSnapshotIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
+import { TERMINAL_SEPARATIONS_RUN } from "../../../../support/fixtures/integration/separations-run-fixtures.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -101,7 +102,8 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
   const snapshot = profileSnapshot(fixture, clock);
   const { id, version, subjectProjection } = separationsDescriptor;
   if (subjectProjection === undefined) throw new Error("Separations subject projection missing");
-  const damaged = runRecordOf({ seed: 931, workflow: id, descriptor: separationsDescriptor, enqueuedAt: AT, claimGeneration: 1 });
+  const damaged = runRecordOf({ seed: 931, workflow: id, descriptor: separationsDescriptor,
+    runInput: TERMINAL_SEPARATIONS_RUN.input, enqueuedAt: AT, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 932, enqueuedAt: AT });
   const finished = runRecordOf({ seed: 933, enqueuedAt: AT });
   let bundles: { readonly damaged: string; readonly finished: string } | undefined;
@@ -144,7 +146,9 @@ async function bootPerson(fixture: Fixture, profileId: string, clock: ReturnType
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
   try { await initializeRegisteredPersonStores(fixture.workspace, fixture.lifetime, { primaryDisplay: null }, clock); }
   finally { closed.mockRestore(); }
-  expect(isStartupProfileHeld(fixture.lifetime, profileId)).toBe(false);
+  const standing = startupStandingForProfile(fixture.lifetime, profileId);
+  const reason = standing?.standing === "held" ? `${standing.step} ${standing.code}` : undefined;
+  expect(isStartupProfileHeld(fixture.lifetime, profileId), reason).toBe(false);
 }
 
 async function viewOf(model: ReadModel, key: Parameters<ReadModel["open"]>[0]): Promise<unknown> {
