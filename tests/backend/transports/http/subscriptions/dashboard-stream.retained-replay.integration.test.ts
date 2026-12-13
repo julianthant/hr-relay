@@ -47,6 +47,9 @@ const cursorOf = (envelope: DashboardStreamEnvelope): number | undefined => "cur
 describe("dashboard stream retained replay", () => {
   it("hands a paused reconnect its retained entries on demand, in cursor order, and converges to a fresh read", async () => {
     const { world, held, resumed } = await setup();
+    const hello = resumed.initial[0];
+    assert.ok(hello?.type === "hello");
+    assert.equal(hello.cursor, world.projection.cursor());
     assert.equal(resumed.initial.length, 1 + MAX_PENDING, "the hello and at most maxPending replayed envelopes go out before demand");
     assert(resumed.pending > 0, "the rest of the replay waits for demand");
     // Live arrivals within the bound queue behind the held replay without a reset.
