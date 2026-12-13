@@ -13,12 +13,12 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { TimelineEventRecordSchema } from "../../../models/events/timeline.js";
 import { ActorIdSchema, ErrorCodeSchema, IsoInstantSchema, LocalDateSchema, NodeIdSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { type PredecessorRunRecord } from "../../../models/run/record.js";
-import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import { CROSS_DATE_SEARCH_MATCH_ORDER, CROSS_DATE_SEARCH_QUERY_LIMIT, SearchMetadataSchema } from "../../../models/dashboard/search.js";
 import { RunSearchDeclarationSchema, RunSearchIndexRecordSchema, RunSearchPublicationSchema, RunSearchReadRequestSchema, RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-index.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-
+import { isNativeRecordIntegrityFailure, nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { runRecordFromRow } from "./run-record-row.js";
 import { CommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { runStateFactFromRow, type RunAdmissionFact } from "./run-state-facts.js";
@@ -53,7 +53,6 @@ export function readFailurePatternPage(database: DatabaseSync, hasArchive: boole
   }
   return { rows: rows.slice(0, limit), next: rows.length > limit ? rows[limit - 1] : undefined };
 }
-
 const ActorSourcesSchema = z.array(z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("queued"), event: TimelineEventRecordSchema }),
   z.strictObject({ kind: z.literal("admission"), runId: RunIdSchema, actorId: ActorIdSchema }),
@@ -106,7 +105,6 @@ export function runSearchIndexFromRow(input: unknown, run: PredecessorRunRecord,
   }
   return record;
 }
-
 function runSearchColumns(run: PredecessorRunRecord, metadata: z.infer<typeof SearchMetadataSchema>,
   generation: number, declaration: z.infer<typeof RunSearchDeclarationSchema> | null, sources: z.infer<typeof ActorSourcesSchema>,
   createdAt: string, updatedAt: string) {
@@ -137,7 +135,6 @@ function declarationKey(run: PredecessorRunRecord): string {
   return `${run.envelope.workflow}:${String(run.envelope.descriptorVersion)}:${run.envelope.contractFingerprint}`;
 }
 type SearchQueries = Pick<DatabaseSync, "prepare">;
-
 function prepareCoverageQueries(database: DatabaseSync): SearchQueries {
   const statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
   return {
@@ -155,20 +152,29 @@ function safeSubject(database: SearchQueries, run: PredecessorRunRecord, declara
   if (declaration === null) return { state: "unavailable", reason: "declaration-unavailable" };
   const { subjectProjection } = declaration;
   if (subjectProjection === null) return { state: "unavailable", reason: "subject-unavailable" };
-  const checkpoint = database.prepare(`SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=? ORDER BY attempt DESC,claim_generation DESC LIMIT 1`)
+  const checkpoint = database.prepare(`SELECT * FROM run_checkpoints WHERE run_id=? AND node_id=? ORDER BY attempt DESC,claim_generation DESC LIMIT 1`)
     .get(run.envelope.runId, subjectProjection.nodeId);
   if (checkpoint === undefined) return { state: "unavailable", reason: "subject-unavailable" };
-  const stored = parse(RunCheckpointRecordSchema, checkpoint);
+  let stored: RunCheckpointRecord;
+  try { stored = nativeOrdinaryRecordFromRow("run_checkpoints", checkpoint); }
+  catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError || (error instanceof Error && isNativeRecordIntegrityFailure(error))) {
+      return { state: "unavailable", reason: "subject-unavailable" };
+    }
+    throw error;
+  }
   if (stored.descriptorVersion !== run.envelope.descriptorVersion || stored.contractFingerprint !== run.envelope.contractFingerprint) return { state: "unavailable", reason: "declaration-unavailable" };
-  let value: unknown = stored.output.value;
-  for (const part of subjectProjection.fieldPath.split(".")) {
+  return projectSubject(stored.output.value, subjectProjection.fieldPath);
+}
+
+function projectSubject(value: unknown, fieldPath: string): z.infer<typeof SearchMetadataSchema>["subject"] {
+  for (const part of fieldPath.split(".")) {
     if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, part)) return { state: "unavailable", reason: "subject-unavailable" };
     value = Reflect.get(value, part);
   }
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 500) throw new Error("run-search-subject-invalid");
   return { state: "available", value: value.trim() };
 }
-
 const OCR_SUBJECT_STRENGTH = deepFreeze({ exact: 0, prefix: 1, contains: 2 });
 const OCR_UNFINISHED_OUTCOMES = deepFreeze(["cancelled", "discarded", "superseded"]);
 const OCR_UNFINISHED_SQL = OCR_UNFINISHED_OUTCOMES.map(outcome => `'${outcome}'`).join(",");
@@ -185,13 +191,10 @@ function ftsSubjectMatch(field: string, query: string, ocrDigest: string | undef
 function ocrSubjectDigest(term: string): string {
   return hash("sha256", Buffer.from(`relay:run-search-ocr-subject:v1\0${term}`, "utf16le"), "base64url");
 }
-
 const OcrSearchRecordsSchema = z.strictObject({ records_json: z.string() });
-
 function ocrSubjectWithheld(subject: z.infer<typeof SearchMetadataSchema>["subject"] | undefined): boolean {
   return subject?.state === "unavailable" && subject.reason === "withheld";
 }
-
 function ocrSubjectTermsFor(database: SearchQueries, runId: string, subject: z.infer<typeof SearchMetadataSchema>["subject"]): string | null {
   if (ocrSubjectWithheld(subject)) return null;
   const reviews = database.prepare(`SELECT json_extract(review.payload_json,'$.records') AS records_json FROM runs ocr
@@ -241,9 +244,7 @@ export function backfillRunSearchOcrSubjects(database: DatabaseSync): void {
     update.run(ocrSubjectTermsFor(database, run_id, metadata.subject), run_id);
   }
 }
-
 type RunSearchPublication = z.infer<typeof RunSearchPublicationSchema>;
-
 export const SearchStateColumnSchema = z.enum(["unbuilt", "ready", "invalid"]);
 const SearchColumnsSchema = z.strictObject({ authority_generation: z.number().int(), search_generation: z.number().int().nullable(), search_state: SearchStateColumnSchema });
 const StoredPublicationSchema = RunSearchPublicationSchema.omit({ rowCount: true });
@@ -273,7 +274,6 @@ const UNPUBLISHED_ROW = {
   "authority-write": INVALID, register: INVALID, "register-bulk": INVALID, "native-cancellation": INVALID, "projection-repair": INVALID,
   "restart-chunk": BUILDING, "restart-last-chunk": PUBLISHED, "continue-chunk": RESTART_REQUIRED, "continue-last-chunk": RESTART_REQUIRED, search: REBUILD_REQUIRED,
 } as const;
-
 export const RUN_SEARCH_TRANSITIONS = deepFreeze({
   published: {
     "authority-write": PUBLISHED, register: PUBLISHED, "register-bulk": INVALID, "native-cancellation": INVALID, "projection-repair": INVALID,
