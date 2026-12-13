@@ -39,3 +39,14 @@ export function sharedProfileCookieTabs(base: string) {
   };
   return { tabA: tab(), tabB: tab() };
 }
+
+export async function completeKeyOnboarding(tab: ReturnType<typeof sharedProfileCookieTabs>["tabA"], operationId: string) {
+  const started = PublicProfileStateSchema.parse(await (await tab.post("onboarding/duo/start", { operationId, method: "key" })).json());
+  assert.ok(started.state === "onboarding");
+  if (started.methods.key.state !== "complete") {
+    const { attemptId } = started.methods.key;
+    const confirmed = await tab.post("onboarding/duo/confirm", { operationId, method: "key", attemptId, operatorConfirmed: true });
+    assert.equal(confirmed.status, 200);
+  }
+  assert.equal((await tab.post("onboarding/complete", { operationId })).status, 200);
+}

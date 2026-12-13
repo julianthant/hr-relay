@@ -182,7 +182,7 @@
     "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,
     "tests/backend/storage/configuration/canonical-credential-store.stopped-conversion.integration.test.ts": 603,
     "tests/backend/storage/configuration/credential-safe-file.test.ts": 483,
-    "tests/backend/storage/maintenance/custody-availability.integration.test.ts": 682,
+    "tests/backend/storage/maintenance/custody-availability.integration.test.ts": 680,
     "tests/backend/storage/maintenance/existing-data-backup-files.test.ts": 407,
     "tests/backend/storage/maintenance/isolated-history-import.integration.test.ts": 668,
     "tests/backend/storage/maintenance/upgrade.integration.test.ts": 664,

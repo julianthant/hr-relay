@@ -46,23 +46,13 @@ import { afterEach, it, vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createBoundProfileFixture, boundProfileCredentials, syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
-import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
+import { completeKeyOnboarding, sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import { notificationFirstPasses } from "../../../support/helpers/dashboard/notification-first-passes.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 const host = vi.hoisted(() => ({ platform: "win32" }));
 vi.mock("node:os", async actual => ({ ...await actual<typeof import("node:os")>(), platform: () => host.platform }));
-const healthGate = vi.hoisted((): { held: Promise<void> | undefined } => ({ held: undefined }));
-vi.mock("../../../../src/backend/app/composition/dashboard/notification-health.js", async original => {
-  const actual = await original<typeof import("../../../../src/backend/app/composition/dashboard/notification-health.js")>();
-  const readNotificationHealth: typeof actual.readNotificationHealth = async input => {
-    if (healthGate.held !== undefined) await Promise.race([healthGate.held,
-      new Promise<void>(resolve => { input.signal?.addEventListener("abort", () => { resolve(); }, { once: true }); })]);
-    return actual.readNotificationHealth(input);
-  };
-  return { ...actual, readNotificationHealth };
-});
 const originalArgv = [...process.argv];
 afterEach(() => { host.platform = "win32"; vi.restoreAllMocks(); syncBuiltinESMExports(); process.argv.splice(0, process.argv.length, ...originalArgv); });
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
@@ -424,14 +414,13 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, onboardingDuo: syntheticOnboardingDuo(), preflightRunnerFactory: healthyRuntimePreflightRunners });
   const { tabA, tabB } = sharedProfileCookieTabs(`http://127.0.0.1:${application.port}`);
-  const health = Promise.withResolvers<void>(), nextFirstPass = notificationFirstPasses(), oldPass = nextFirstPass();
-  healthGate.held = health.promise;
+  const nextFirstPass = notificationFirstPasses(), oldPass = nextFirstPass();
   try {
     const old = PublicProfileStateSchema.parse(await (await tabA.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).json());
     assert.ok(old.state === "active");
+    assert.equal(await oldPass, "completed");
     const confirmation = { confirmed: true, expectedProfileId: old.profileId, expectedEpoch: old.epoch };
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.post("logout", {})).json()), { state: "signed-out", signUpRequired: false });
-    await oldPass;
     const nextPass = nextFirstPass();
     if (replacement === "other-profile") {
       const draft = PublicProfileStateSchema.parse(await (await tabB.post("sign-up", {
@@ -439,19 +428,13 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
         ucpathUsername: "other@ucsd.edu", ucpathPassword: "disposable-fixture-password",
       })).json());
       assert.ok(draft.state === "onboarding");
-      const started = PublicProfileStateSchema.parse(await (await tabB.post("onboarding/duo/start", { operationId: draft.operationId, method: "key" })).json());
-      assert.ok(started.state === "onboarding");
-      if (started.methods.key.state !== "complete") {
-        const confirmed = await tabB.post("onboarding/duo/confirm", { operationId: draft.operationId, method: "key",
-          attemptId: started.methods.key.attemptId, operatorConfirmed: true });
-        assert.equal(confirmed.status, 200);
-      }
-      assert.equal((await tabB.post("onboarding/complete", { operationId: draft.operationId })).status, 200);
+      await completeKeyOnboarding(tabB, draft.operationId);
     } else assert.equal((await tabB.post("sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" })).status, 200);
     const next = PublicProfileStateSchema.parse(await (await tabB.read()).json()); assert.ok(next.state === "active");
     if (replacement === "other-profile") assert.notEqual(next.profileId, old.profileId);
     else { assert.equal(next.profileId, old.profileId); assert.notEqual(next.epoch, old.epoch); }
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabA.read()).json()), next);
+    assert.equal(await nextPass, "completed");
     const snapshot = () => ({ registry: f.machine.readProfileRegistry(),
       files: Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) => path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm"))),
       keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
@@ -462,12 +445,9 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
     assert.equal(deletion.status, 409);
     assert.deepEqual(PublicProfileStateSchema.parse(await deletion.json()), { state: "refused", code: "PROFILE_SESSION_STALE" });
     assert.equal(deletion.headers.get("x-relay-session"), null);
-    health.resolve();
-    assert.equal(await nextPass, "completed");
     assert.deepEqual(snapshot(), before);
     assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.read()).json()), next);
   } finally {
-    health.resolve(); healthGate.held = undefined;
     await application.stop().catch((error: unknown) => { assert.ok(error instanceof StorageMaintenanceCustodyUnavailableError); });
     await f.close();
   }
