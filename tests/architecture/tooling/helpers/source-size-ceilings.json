@@ -3,7 +3,7 @@
   "files": {
     "scripts/bench/footprint-bench.ts": 602,
     "scripts/bench/read-lanes.ts": 497,
-    "scripts/dev/relay.ts": 369,
+    "scripts/dev/relay.ts": 358,
     "src/backend/storage/admission/lifetime-lock.ts": 396,
     "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 655,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
