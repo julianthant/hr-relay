@@ -8,7 +8,7 @@ import { describe, it, vi } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { AuthorityBackupService, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService, verifiedBackupFiles, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectOpenDatabase, openAuthorityBackupSourceReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StorageMaintenanceCustodyUnavailableError, type StorageMaintenanceOperation } from "../../../../src/backend/storage/maintenance/custody-availability.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
@@ -31,6 +31,7 @@ import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/s
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
+import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -89,6 +90,14 @@ function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: strin
   return { intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), run: database.authority.runs.get(run.envelope.runId) };
 }
 
+function copyBackupLog(root: string, backup: string, name: "timeline" | "dashboard") {
+  const source = join(root, `${name}.db`), target = `${backup}.${name}.db`;
+  assert.equal(lstatSync(`${source}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
+  copyFileSync(source, target, constants.COPYFILE_EXCL);
+  const bytes = readFileSync(target);
+  return { byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
 async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, createdAt: string) {
   assert.equal(existsSync(`${f.path}-wal`), false, "close the owned SQLite writer before copying test bytes");
   assert.equal(existsSync(`${f.path}-shm`), false);
@@ -104,6 +113,7 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
   renameSync(stagedPath, path);
   const bytes = readFileSync(path);
   const manifest = AuthorityBackupManifestSchema.parse({ kind: "hrauto-authority-backup", manifestVersion: 4,
+    logFiles: { timeline: copyBackupLog(f.stateRoot, path, "timeline"), dashboard: copyBackupLog(f.stateRoot, path, "dashboard") },
     backupFileName, sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }),
     applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding,
     pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
@@ -118,7 +128,7 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
   writePrivateStage(manifestPath, Buffer.from(JSON.stringify(manifest)));
   const verified = await verifyBackupManifestAtPath(f.admission, manifestPath);
   assert.deepEqual(verified.manifest, manifest); assert.equal(verified.backupPath, path);
-  return { path, manifestPath, manifest };
+  return { path, manifestPath, files: verifiedBackupFiles(verified) };
 }
 
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
@@ -186,7 +196,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       }, async () => { assert.fail("Windows refusal must precede projection rebuild"); }, clock, undefined, boundProfileCredentials(f.admission));
       operation = f.admission.machine.acquireOfflineMaintenance();
       const before = workspaceSnapshot(f.workspace);
-      reads = watchPayloadReads([candidate.path, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
+      reads = watchPayloadReads([...candidate.files, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`)]);
       await assert.rejects(restore.restore({ manifestPath: candidate.manifestPath }, operation), error => assertRefusal(error, "restore"));
       reads.assertUnread(); reads.close(); reads = undefined;
@@ -217,7 +227,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const marker = `${oldest.manifestPath}.retiring`;
       renameSync(oldest.manifestPath, marker);
       const before = workspaceSnapshot(f.workspace);
-      reads = watchPayloadReads([marker, ...backups.flatMap(backup => [backup.path, backup.manifestPath])]);
+      reads = watchPayloadReads([marker, ...backups.flatMap(backup => [...backup.files, backup.manifestPath])]);
       await assert.rejects(resumeShutdownBackupRetirement(f.admission, clock), error => assertRefusal(error, "backup-retirement"));
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
@@ -240,13 +250,21 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
         assert.equal(observed.schemaVersion, 19); assert.equal(observed.installationId, binding.installationId); assert.equal(observed.profileId, binding.profileId);
       } finally { raw.close(); }
       const before = workspaceSnapshot(f.workspace);
+      const bootLog = join(f.workspace, rebuildRuntimeIsolation.stateRoot, "logs", "boot.jsonl");
+      const previous = readFileSync(bootLog);
       reads = watchPayloadReads([key, join(f.stateRoot, "credentials", "protected.json")]);
       await assert.rejects(upgradeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock), error => {
         assert.ok(error instanceof RegisteredPersonUpgradeRefusedError);
         return assertRefusal(error.cause, "schema-upgrade");
       });
       reads.assertUnread(); reads.close(); reads = undefined;
-      assert.deepEqual(workspaceSnapshot(f.workspace), before);
+      const current = readFileSync(bootLog);
+      assert.deepEqual(current.subarray(0, previous.length), previous);
+      const { payload } = TimelineAppendSchema.parse(JSON.parse(current.toString("utf8", previous.length)));
+      assert.equal(payload.kind, "debug");
+      const { category, phase, area, reason } = payload.event;
+      assert.deepEqual({ category, phase, area, reason }, { category: "boot", phase: "started", area: "profile-startup-upgrade", reason: "admission" });
+      assert.deepEqual(workspaceSnapshot(f.workspace), { ...before, [relative(f.workspace, bootLog)]: createHash("sha256").update(current).digest("hex") });
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
       const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       try { machine.assertLive(); } finally { machine.release(); }
