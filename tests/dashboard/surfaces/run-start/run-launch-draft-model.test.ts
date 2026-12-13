@@ -11,44 +11,12 @@ import { initialRunDialogState, visibleRunDialog, type RunDialogState } from "..
 import { sourceBadge, startRowsOf, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
-import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
+import { AT, candidate, OMIT_FORM, other, plain, snapshot, workStudy } from "../../../support/fixtures/dashboard/run-launch-draft-fixtures.js";
 
-const OMIT_FORM = { fields: [{ key: "reason", label: "Reason", kind: "text" }, { key: "confirmed", label: "Confirmed", kind: "boolean" }] } as unknown as Extract<RunStartWorkflow["steps"][number]["control"], { state: "omittable" }>["form"];
-const plain: RunStartWorkflow = {
-  workflowId: "plain", version: 1, label: "Plain", categoryId: "operations", role: { kind: "standalone" }, icon: "Search",
-  enqueue: "reject-active", spreadsheetIntake: false, requiredWorkbookFields: [],
-  inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: {
-    split: { kind: "whole-text" }, rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "eid" }],
-  } } },
-  steps: [
-    { key: "read", label: "Read", includedByDefault: true, control: { state: "omittable", form: OMIT_FORM, forces: ["write"] } },
-    { key: "write", label: "Write", includedByDefault: true, control: { state: "omittable", form: { fields: [] }, forces: [] } },
-    { key: "finish", label: "Finish", includedByDefault: true, control: { state: "required", reason: "Required" } },
-    { key: "extra", label: "Extra", includedByDefault: false, control: { state: "omittable", form: { fields: [] }, forces: [] } },
-  ],
-};
-const other: RunStartWorkflow = { ...plain, workflowId: "other", steps: plain.steps.slice(2) };
-const workStudy: RunStartWorkflow = { ...plain, workflowId: "work-study",
-  inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: plain.inputRun.state === "present" ? plain.inputRun.surface.parser : (() => { throw new Error("fixture"); })(), typedInput: WORK_STUDY_TYPED_INPUT } } };
 const onboardingSurface = DESCRIPTORS.find(workflow => workflow.id === "onboarding")?.surfaces.inputRun;
 assert.ok(onboardingSurface?.typedInput);
 const modal: RunStartWorkflow = { ...plain, workflowId: "onboarding", inputRun: { state: "present", surface: onboardingSurface },
   steps: [{ key: "a", label: "A", includedByDefault: true, control: { state: "required", reason: "Required" } }] };
-
-const snapshot = RerunValuesSnapshotSchema.parse({
-  sourceInput: { state: "available", value: { eid: "10812345" } },
-  source: { runId: "10000000-0000-4000-8000-000000000001", version: 3, workflow: "plain",
-    descriptorVersion: 1, contractFingerprint: "a".repeat(64), outcome: "failed", dryRun: false, priority: "interactive", browserMode: "headed" },
-  steps: [{ key: "read", state: "completed", nodes: [{ nodeId: "read", state: "completed", reason: "checkpoint" }] },
-    { key: "write", state: "completed", nodes: [{ nodeId: "write", state: "completed", reason: "checkpoint" }] },
-    { key: "finish", state: "failed", nodes: [{ nodeId: "finish", state: "failed", reason: "failure" }] }],
-  values: [], transactions: [],
-});
-
-const AT = "2026-08-03T10:00:00.000Z";
-const candidate = (field: string, value: unknown, target: Record<string, string> = { targetStepKey: "read", targetFieldPath: field }) => ({
-  state: "available", sourceStepKey: "read", nodeId: "read", fieldPath: field, ...target, label: field, value,
-  checkpoint: { attempt: 1, writtenAt: AT }, provenance: { path: field, source: "live", observedAt: AT, originalObservedAt: AT } });
 
 const row = (key: string): StepRow => {
   const found = startRowsOf(plain).find(entry => entry.key === key);
@@ -67,7 +35,6 @@ describe("the launch request fingerprint", () => {
     spreadsheets: [], worksheetSources: [], checks: { pending: false, selections: [] }, request: "request" };
   const sheet = { libraryId: "l", sheetIds: ["s"] };
   const source = { libraryId: "l", version: 1, sheetId: "s" };
-  /** One change per draft field and per input; a field added without one fails to typecheck here. */
   const DRAFT = {
     text: "x", typed: { workflowId: "plain", draft: { mode: "match" } }, sourceInputUnchanged: true, interruptedRerun: true,
     stepSelection: { workflowId: "plain", keys: ["read"] },

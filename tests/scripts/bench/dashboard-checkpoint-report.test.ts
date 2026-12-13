@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { comparisonTable } from "../../../scripts/bench/dashboard-checkpoint-compare.js";
 import {
   backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
@@ -14,7 +15,7 @@ const cpuProfile = {
     { id: 4, callFrame: frame("step", "file:///checkout/node_modules/zod/index.js") },
     { id: 5, callFrame: frame("(idle)") },
   ],
-  startTime: 1_000_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
+  startTime: 1_000_000, endTime: 3_700_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
 };
 
 it("credits each sample once to every distinct function on its stack", () => {
@@ -37,6 +38,128 @@ it("refuses a profile whose child node is missing", () => {
     .toThrow("checkpoint-profile-child-missing");
 });
 
+it("refuses a missing CPU time delta while retaining a measured zero", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, timeDeltas: [0] })).toThrow("checkpoint-profile-delta-missing");
+  expect(topInclusive(parseCpuProfile({ ...cpuProfile, samples: [2], timeDeltas: [0] }), { checkout })[0]?.ms).toBe(0);
+});
+
+it.each([
+  ["missing end", undefined, [1000, 1000], "invalid"],
+  ["negative delta", 1_002_000, [1000, -1000], "invalid"],
+  ["fractional delta", 1_002_000, [1000, 0.5], "invalid"],
+  ["reversed interval", 999_999, [0, 0], "end-before-start"],
+  ["cumulative overrun", 1_001_999, [1000, 1000], "sample-after-end"],
+] as const)("refuses an Inspector profile with a %s", (_reason, endTime, timeDeltas, error) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [2, 2], endTime, timeDeltas })).toThrow(`checkpoint-profile-${error}`);
+});
+
+it("refuses an empty backend CPU capture", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [], timeDeltas: [] })).toThrow("checkpoint-profile-samples-missing");
+});
+
+it("refuses backend CPU samples without a matching node", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [99], timeDeltas: [1] })).toThrow("checkpoint-profile-node-missing");
+});
+
+const identity = { pid: 7, id: 1 };
+const header = { ...identity, name: "Profile", args: { data: { startTime: 0 } } };
+const traceNode = { id: 2, callFrame: frame("render") };
+const traceChunk = (data: unknown) => ({ ...identity, name: "ProfileChunk", args: { data } });
+const sampleChunk = traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [1000] });
+const root = traceChunk({ cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }] } });
+const render = traceChunk({ cpuProfile: { nodes: [{ ...traceNode, parent: 1 }] } });
+
+it.each([
+  ["missing header", [sampleChunk, render, root], "start-missing"],
+  ["repeated header", [header, header, sampleChunk, render, root], "start-duplicate"],
+  ["missing process", [header, { ...sampleChunk, pid: undefined }, render, root], "identity-invalid"],
+  ["missing ID", [{ ...header, id: undefined }, sampleChunk, render, root], "identity-invalid"],
+  ["blank ID", [header, { ...sampleChunk, id: " " }, render, root], "identity-invalid"],
+  ["mixed ID types", [header, { ...sampleChunk, id: "1" }, render, root], "start-missing"],
+  ["truncated stack", [header, sampleChunk, traceChunk({ cpuProfile: { nodes: [traceNode] } })], "root-invalid"],
+] as const)("refuses a trace with %s", (_reason, events, error) => {
+  expect(() => parseTraceProfile(events)).toThrow(`checkpoint-profile-${error}`);
+});
+
+const timedTrace = [{ ...header, args: { data: { startTime: 50, source: "devtools" } } }, root, render,
+  traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [100] })];
+
+it.each([
+  ["end time", { endTime: 60 }],
+  ["samples", { cpuProfile: { samples: [2] }, timeDeltas: [100] }],
+] as const)("refuses a Profile header carrying %s", (_reason, extra) => {
+  const start = { ...header, args: { data: { startTime: 50, source: "devtools", ...extra } } };
+  expect(() => parseTraceProfile([start, ...timedTrace.slice(1)])).toThrow("checkpoint-profile-start-invalid");
+});
+
+it.each([
+  ["function name", { url: "", lineNumber: 0, columnNumber: 0 }],
+  ["URL", { functionName: "", lineNumber: 0, columnNumber: 0 }],
+  ["line", { functionName: "", url: "", columnNumber: 0 }],
+  ["column", { functionName: "", url: "", lineNumber: 0 }],
+] as const)("refuses a sampled frame missing its %s", (_reason, callFrame) => {
+  const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2] }, { id: 2, callFrame }];
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [100] })).toThrow("checkpoint-profile-invalid");
+  const child = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } });
+  expect(() => parseTraceProfile([header, root, child, sampleChunk])).toThrow("checkpoint-trace-chunk-invalid");
+});
+
+it("rejects undeclared Inspector fields while retaining explicit anonymous frames", () => {
+  const child = { id: 2, callFrame: { ...frame(""), scriptId: "1" }, hitCount: 1 };
+  const parent = { id: 1, callFrame: frame("(root)"), children: [2] };
+  const profile = { ...cpuProfile, nodes: [parent, child], samples: [2], timeDeltas: [1000] };
+  expect(topInclusive(parseCpuProfile(profile), { checkout })).toEqual([{ name: "(anonymous)", ms: 1 }]);
+  expect(() => parseCpuProfile({ ...profile, unexpected: true })).toThrow("checkpoint-profile-invalid");
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, unexpected: true }] })).toThrow("checkpoint-profile-invalid");
+  const callFrame = { ...child.callFrame, unexpected: true };
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, callFrame }] })).toThrow("checkpoint-profile-invalid");
+});
+
+it("accepts a completed trace through its exact end and refuses a sample past it", () => {
+  const complete = parseTraceProfile([...timedTrace, traceChunk({ endTime: 150 })]);
+  expect(topInclusive(complete, { checkout })).toEqual([{ name: "render", ms: 0.1 }]);
+  expect(() => parseTraceProfile([...timedTrace, traceChunk({ endTime: 60 })])).toThrow("checkpoint-profile-sample-after-end");
+});
+
+it.each([
+  ["reversed interval", [traceChunk({ endTime: 49 })], "end-before-start"],
+  ["duplicate end", [traceChunk({ endTime: 150 }), traceChunk({ endTime: 150 })], "end-duplicate"],
+  ["conflicting end", [traceChunk({ endTime: 150 }), traceChunk({ endTime: 151 })], "end-duplicate"],
+  ["chunk after finalization", [traceChunk({ endTime: 1200 }), sampleChunk], "chunk-after-end"],
+  ["cumulative overrun", [sampleChunk, traceChunk({ endTime: 1149 })], "sample-after-end"],
+] as const)("refuses a trace with a %s", (_reason, chunks, error) => {
+  expect(() => parseTraceProfile([...timedTrace, ...chunks])).toThrow(`checkpoint-profile-${error}`);
+});
+
+it("resolves trace samples across chunks before ranking threads", () => {
+  const events = [header, sampleChunk, render, root];
+  expect(topInclusive(parseTraceProfile(events), { checkout })).toEqual([{ name: "render", ms: 1 }]);
+  expect(() => parseTraceProfile([...events, { ...header, id: 2 }, { ...sampleChunk, id: 2 }])).toThrow("checkpoint-profile-node-missing");
+});
+
+it("requires the sampled stack to resolve before attributing a trace", () => {
+  const sample = traceChunk({ cpuProfile: { nodes: [{ id: 3, parent: 2, callFrame: frame("render") }], samples: [3] }, timeDeltas: [1000] });
+  const parent = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame: frame("dispatch") }] } });
+  expect(() => parseTraceProfile([header, sample, parent])).toThrow("checkpoint-profile-node-missing: 1");
+  expect(topInclusive(parseTraceProfile([header, sample, parent, root]), { checkout })).toEqual([
+    { name: "render", ms: 1 }, { name: "dispatch", ms: 1 },
+  ]);
+});
+
+it("rejects a cycle above a sampled trace node before attribution", () => {
+  const nodes = [
+    { id: 3, parent: 2, callFrame: frame("render") },
+    { id: 2, parent: 1, callFrame: frame("dispatch") },
+    { id: 1, parent: 2, callFrame: frame("loop") },
+  ];
+  const chunk = traceChunk({ cpuProfile: { nodes, samples: [3] }, timeDeltas: [1000] });
+  expect(() => parseTraceProfile([header, chunk])).toThrow("checkpoint-profile-cycle: 2");
+});
+
+it("refuses a trace that exhausted its chunks without samples", () => {
+  expect(() => parseTraceProfile([header])).toThrow("checkpoint-trace-profile-missing");
+});
+
 it("reads the busiest sampled thread from trace events", () => {
   const chunk = (id: string, samples: number[], timeDeltas: number[], named: string) => ({ name: "ProfileChunk", id, pid: 7, args: { data: {
     cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }, { id: 2, parent: 1, callFrame: frame(named, "http://127.0.0.1:4000/assets/app.js") }], samples },
@@ -45,10 +168,12 @@ it("reads the busiest sampled thread from trace events", () => {
   const profile = parseTraceProfile([
     { name: "Profile", id: "0x1", pid: 7, args: { data: { startTime: 50 } } },
     chunk("0x1", [2, 2], [100, 300], "render"),
+    { ...header, id: "0x2" },
     chunk("0x2", [2], [50], "quiet"),
     { name: "RunTask", pid: 7 },
   ]);
   expect(profile.startUs).toBe(50);
+  expect(() => parseTraceProfile([header, sampleChunk, render, root, chunk("0x2", [2], [50], "quiet")])).toThrow("checkpoint-profile-start-missing");
   expect(topInclusive(profile, { checkout })).toEqual([{ name: "render (assets/app.js:10:5)", ms: 0.4 }]);
   expect(() => parseTraceProfile([{ name: "RunTask" }])).toThrow("checkpoint-trace-profile-missing");
 });
@@ -107,10 +232,10 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Quit to verified backup (detached finisher)")?.samples).toEqual([31_000]);
 });
 
-it("marks a skipped screen's reads with its note in place of a verdict", () => {
-  const measures = checkpointMeasures([launch], ["Queue", "OCR review"], { skipped: { screens: ["OCR review"], note: "not seeded (#2712)" } }).map(summarizeMeasure);
+it("reports missing OCR reads as unmeasured", () => {
+  const measures = checkpointMeasures([launch], ["Queue", "OCR review"]).map(summarizeMeasure);
   const table = checkpointTable(measures);
-  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | not seeded (#2712) |");
+  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | unmeasured |");
   expect(table).toContain("| Queue warm read | ms | 80.0 | 80.0 | 80.0–80.0 | 1 | p95 ≤ 150 | met |");
 });
 
@@ -204,4 +329,59 @@ it("attributes a read lane's profile time before the window load, during the fir
     `**Read lane navigation-1, day stream response to Queue visible (100 ms)**\n- 170.0 ms ${serve}`,
   ]);
   expect(() => laneAttribution({ ...launch, reads: [] }, { name: "navigation-1", profile }, { backendStartUs: 0, checkout })).toThrow("checkpoint-queue-read-missing");
+});
+
+it("refuses offsetting sample and delta counts across trace chunks", () => {
+  expect(() => parseTraceProfile([
+    header, traceChunk({ cpuProfile: { nodes: [traceNode], samples: [2, 2] }, timeDeltas: [100] }),
+    traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [200, 300] }),
+  ])).toThrow("checkpoint-profile-delta-missing");
+});
+
+it("refuses a trace node redefinition that erases a missing parent", () => {
+  expect(() => parseTraceProfile([
+    header, traceChunk({ cpuProfile: { nodes: [{ ...traceNode, parent: 1 }], samples: [2] }, timeDeltas: [100] }),
+    traceChunk({ cpuProfile: { nodes: [traceNode] } }),
+  ])).toThrow("checkpoint-profile-node-duplicate: 2");
+});
+
+it("refuses undeclared fields inside trace call frames", () => {
+  const node = { ...traceNode, callFrame: { ...traceNode.callFrame, unexpected: true } };
+  expect(() => parseTraceProfile([header, traceChunk({ cpuProfile: { nodes: [node], samples: [2] }, timeDeltas: [1] })]))
+    .toThrow("checkpoint-trace-chunk-invalid");
+});
+
+it("refuses a sampled stack ending at a disconnected second root", () => {
+  const nodes = [{ id: 1, callFrame: frame("(root)") }, traceNode];
+  expect(() => parseTraceProfile([header, traceChunk({ cpuProfile: { nodes, samples: [2] }, timeDeltas: [1] })]))
+    .toThrow("checkpoint-profile-root-conflict");
+});
+
+it.each([
+  { node: traceNode, error: "checkpoint-profile-node-duplicate: 2" },
+  { node: { id: 6, callFrame: frame("other"), children: [2] }, error: "checkpoint-profile-parent-duplicate: 2" },
+])("refuses ambiguous backend stacks with $error", ({ node, error }) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [...cpuProfile.nodes, node] })).toThrow(error);
+});
+
+it("keeps Queue timing without attributing Queue work to an unobserved day stream", () => {
+  const missing = { ...launch, dayStream: undefined };
+  const profile = parseCpuProfile({ ...cpuProfile, startTime: 2_049_000, samples: [3], timeDeltas: [200_000] });
+  const report = laneAttribution(missing, { name: "navigation-1", profile }, { backendStartUs: 0, checkout });
+  expect(report.split("\n\n").slice(2)).toEqual([
+    "**Read lane navigation-1, first day stream, request to response (unmeasured)**",
+    "**Read lane navigation-1, day stream response to Queue visible (unmeasured)**",
+  ]);
+  expect(checkpointTable(checkpointMeasures([missing], ["Queue"]).map(summarizeMeasure))).toContain("| Queue first read | ms | 400 | 400 |");
+});
+
+it("withholds a mixed day-stream aggregate and compares both Queue paints", () => {
+  const timed = { ...launch, kind: "timed" as const };
+  const missing = { ...timed, dayStream: undefined };
+  const faster = { ...timed, dayStream: { requestEpochMs: 12_150, responseEpochMs: 12_200 } };
+  const rows = (first: CheckpointLaunch, second: CheckpointLaunch) => checkpointMeasures([first, second], ["Queue"]).map(summarizeMeasure);
+  const mixed = rows(timed, missing);
+  expect(mixed.find(row => row.name === "First day stream, request to response")).toMatchObject({ runs: 0 });
+  expect(mixed.find(row => row.name === "Launch to first Queue paint")).toMatchObject({ runs: 2, p95: 2400 });
+  expect(comparisonTable(mixed, rows(faster, faster))).toContain("| First day stream, request to response | ms | n/a | n/a | n/a–n/a | 0 | 50.0 | 50.0 | 50.0–50.0 | 2 | unmeasured |");
 });

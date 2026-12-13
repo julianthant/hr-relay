@@ -5,9 +5,6 @@ import ts from "typescript";
 import { describe, it } from "vitest";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
-
-
-/** Isolation-contract properties whose values are real, operator-owned roots. */
 const ISOLATION_ROOT_PROPERTIES = new Set([
   "browserProfileRoot",
   "stateRoot",
@@ -15,10 +12,8 @@ const ISOLATION_ROOT_PROPERTIES = new Set([
   "processLockRoot",
 ]);
 
-/** `.auth`, `.auth-rebuild`, `.tracker`, `.tracker-rebuild` and anything beneath them. */
 const REAL_ROOT_LITERAL = /^\.(?:auth|tracker)(?:-rebuild)?(?:[/\\]|$)/;
 
-/** The config constant that already holds the resolved real profile root. */
 const REAL_ROOT_IDENTIFIERS = new Set(["DEFAULT_BROWSER_PROFILE_ROOT", "defaultBrowserProfileRoot"]);
 
 const FS_MUTATORS = new Set([
@@ -38,16 +33,13 @@ const FS_MUTATORS = new Set([
   "writeFile", "writeFileSync",
 ]);
 
-/** Mutators whose SECOND argument is also a path, not payload/options. */
 const TWO_PATH_MUTATORS = new Set([
   "copyFile", "copyFileSync", "cp", "cpSync",
   "link", "linkSync", "rename", "renameSync", "symlink", "symlinkSync",
 ]);
 
-/** Calls that root a relative segment somewhere else entirely. */
 const PATH_JOINERS = new Set(["join", "resolve", "resolvePath", "relative", "normalize"]);
 
-// Resolve mutators only from node:fs bindings; another object method named open is not a filesystem write.
 function fsMutatorName(expression: ts.Expression): string | undefined {
   if (ts.isIdentifier(expression)) {
     return FS_MUTATORS.has(expression.text) ? expression.text : undefined;
@@ -65,14 +57,20 @@ function calleeSimpleName(expression: ts.Expression): string | undefined {
   return undefined;
 }
 
-/** `<something isolation-ish>.browserProfileRoot` and friends. */
 function isIsolationRootAccess(node: ts.Node): boolean {
   return ts.isPropertyAccessExpression(node)
     && ISOLATION_ROOT_PROPERTIES.has(node.name.text)
     && /isolation/i.test(node.expression.getText());
 }
 
-// Only the first join argument establishes a path root; mentioning an isolated root later is insufficient.
+function realRootCall(node: ts.CallExpression, tainted: ReadonlySet<string>): boolean {
+  const name = calleeSimpleName(node.expression);
+  if (name !== undefined && REAL_ROOT_IDENTIFIERS.has(name)) return true;
+  const [first] = node.arguments;
+  return name !== undefined && PATH_JOINERS.has(name) && first !== undefined
+    && isRealRootPath(first, tainted);
+}
+
 function isRealRootPath(node: ts.Node, tainted: ReadonlySet<string>): boolean {
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isAwaitExpression(node)
     || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) {
@@ -82,16 +80,14 @@ function isRealRootPath(node: ts.Node, tainted: ReadonlySet<string>): boolean {
   if (ts.isIdentifier(node)) {
     return REAL_ROOT_IDENTIFIERS.has(node.text) || tainted.has(node.text);
   }
-  if (ts.isCallExpression(node)) {
-    const name = calleeSimpleName(node.expression);
-    if (name !== undefined && REAL_ROOT_IDENTIFIERS.has(name)) return true;
-    const [first] = node.arguments;
-    return name !== undefined && PATH_JOINERS.has(name) && first !== undefined
-      && isRealRootPath(first, tainted);
-  }
+  if (ts.isCallExpression(node)) return realRootCall(node, tainted);
   if (ts.isConditionalExpression(node)) {
     return isRealRootPath(node.whenTrue, tainted) || isRealRootPath(node.whenFalse, tainted);
   }
+  return isLiteralRoot(node, tainted);
+}
+
+function isLiteralRoot(node: ts.Node, tainted: ReadonlySet<string>): boolean {
   if (ts.isTemplateExpression(node)) {
     if (REAL_ROOT_LITERAL.test(node.head.text)) return true;
     const [firstSpan] = node.templateSpans;
@@ -100,7 +96,6 @@ function isRealRootPath(node: ts.Node, tainted: ReadonlySet<string>): boolean {
   return ts.isStringLiteralLike(node) && REAL_ROOT_LITERAL.test(node.text);
 }
 
-// Resolve root aliases to a fixpoint so indirection cannot hide filesystem mutation.
 function taintedBindings(source: ts.SourceFile): ReadonlySet<string> {
   const tainted = new Set<string>();
   const declarations: ts.VariableDeclaration[] = [];
@@ -148,8 +143,6 @@ export function auditTestRuntimeRootWrites(path: string, content: string): reado
   detectFactory(source);
 
   const visit = (node: ts.Node): void => {
-    // Only a file that actually opens sessions is making a BINDING here; every
-    // other `browserProfileRoot:` is an assertion about the isolation contract.
     if (usesSessionFactory && ts.isPropertyAssignment(node)
       && ts.isIdentifier(node.name) && node.name.text === "browserProfileRoot") {
       boundProfileRoot = true;
@@ -163,13 +156,10 @@ export function auditTestRuntimeRootWrites(path: string, content: string): reado
       const name = fsMutatorName(node.expression);
       if (name !== undefined) {
         const paths = TWO_PATH_MUTATORS.has(name) ? node.arguments.slice(0, 2) : node.arguments.slice(0, 1);
-        for (const argument of paths) {
-          if (isRealRootPath(argument, tainted)) {
-            violations.push(
-              `${position(source, node)}: ${name}() targets a real runtime-isolation root; tests must mutate only temp roots`,
-            );
-            break;
-          }
+        if (paths.some(argument => isRealRootPath(argument, tainted))) {
+          violations.push(
+            `${position(source, node)}: ${name}() targets a real runtime-isolation root; tests must mutate only temp roots`,
+          );
         }
       }
     }
@@ -202,14 +192,12 @@ describe("test runtime-root isolation", () => {
     assert.equal(direct.length, 1, direct.join("\n"));
     assert.match(direct.join("\n"), /rmSync\(\) targets a real runtime-isolation root/);
 
-    // One indirection must not launder it.
     assert.match(auditTestRuntimeRootWrites("fixture.test.ts", [
       "const profileRoot = rebuildRuntimeIsolation.browserProfileRoot;",
       'const worker = join(profileRoot, "worker-1");',
       "mkdirSync(worker, { recursive: true });",
     ].join("\n")).join("\n"), /mkdirSync\(\) targets a real runtime-isolation root/);
 
-    // A bare literal is the same hazard without the binding.
     assert.match(auditTestRuntimeRootWrites("fixture.test.ts", [
       'rmSync(".auth-rebuild/hrauto-rebuild", { recursive: true, force: true });',
     ].join("\n")).join("\n"), /targets a real runtime-isolation root/);
@@ -217,7 +205,6 @@ describe("test runtime-root isolation", () => {
       'writeFileSync(".tracker-rebuild/runs.sqlite", "");',
     ].join("\n")).join("\n"), /targets a real runtime-isolation root/);
 
-    // Both halves of a two-path mutator are paths.
     assert.match(auditTestRuntimeRootWrites("fixture.test.ts", [
       'renameSync(temporary, ".auth-rebuild/duo-webauthn.json");',
     ].join("\n")).join("\n"), /renameSync\(\) targets a real runtime-isolation root/);
@@ -236,7 +223,6 @@ describe("test runtime-root isolation", () => {
       "const factory = new PlaywrightWorkerSessionFactory({ config, isolation, clock, scheduler, newSessionId, bindings, launcher });",
     ].join("\n")), []);
 
-    // Binding it to the real root is worse than not binding it.
     assert.match(auditTestRuntimeRootWrites("fixture.test.ts", [
       'import { PlaywrightWorkerSessionFactory } from "../../../src/backend/runtime/browser/browser-session-factory.js";',
       "const config = { ...base, paths: { ...base.paths, browserProfileRoot: rebuildRuntimeIsolation.browserProfileRoot } };",
@@ -249,8 +235,6 @@ describe("test runtime-root isolation", () => {
       'const root = mkdtempSync(join(tmpdir(), "hrauto-fixture-"));',
       "mkdirSync(join(root, \"profiles\"), { recursive: true });",
       "rmSync(root, { recursive: true, force: true });",
-      // Naming the contract is how the isolation guard stays meaningful; only
-      // MUTATING it is banned.
       "assert.equal(config.paths.browserProfileRoot, resolve(rebuildRuntimeIsolation.browserProfileRoot));",
       "assert.doesNotMatch(directory, /\\.auth\\/|hrauto-legacy/u);",
     ].join("\n")), []);

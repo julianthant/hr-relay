@@ -19,7 +19,7 @@ import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 
@@ -58,6 +58,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
       sessions.settle(actionId, { state: "started", runIds: [runId] });
       assert.ok(history.settle(turn, { delivery: "answered", usage: aggregateAssistantUsage([]) }, enqueuedAt));
     } finally { database.close(); }
+    prepareUnenrolledPredecessor(profile.machine, profileId);
     profile.admission.release();
 
     clock.advanceWall(1000);

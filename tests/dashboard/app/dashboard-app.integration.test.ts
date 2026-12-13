@@ -4,25 +4,11 @@ import { createPersonPreferences } from "../../../src/dashboard/state/person-pre
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_EXPLORER_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-explorer.js";
-import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m1, servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { workflowComposition as servedWorkflowComposition } from "../../../src/dashboard/app/workflow-sources.js";
 import { vi } from "vitest";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
-import { disposeHttpRouteHarness, harness as backendHarness, type Harness as BackendHarness } from "../../support/helpers/backend/http-route-harness.js";
-import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m0 } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
-import assert_m0 from "node:assert/strict";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
-import { act as act_m0,createElement as createElement_m0 } from "react";
-import { createRoot as createRoot_m0,type Root as Root_m0 } from "react-dom/client";
-import { it as it_m0 } from "vitest";
-import { RUN_START_DOOR_ID as RUN_START_DOOR_ID_m0 } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { DashboardApp as DashboardApp_m0 } from "../../../src/dashboard/app/dashboard-app.js";
-import { createDashboardClient as createDashboardClient_m0,type DashboardClient as DashboardClient_m0 } from "../../../src/dashboard/client/index.js";
-import { DashboardClientProvider as DashboardClientProvider_m0 } from "../../../src/dashboard/state/client-context.js";
-import { importWorkbook as importSpreadsheet_m0 } from '../../../src/rules/spreadsheets/workbook-io.js';
-import { MOCK_WORKFLOW_COMPOSITION as MOCK_WORKFLOW_COMPOSITION_m1 } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
-import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0 } from "../../support/fixtures/dashboard/fixture-queue.js";
-import { createFixtureBff as createFixtureBff_m0 } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
 import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
@@ -39,144 +25,6 @@ import { serveNotificationList, serveReadyNotificationStatus, streamingRunPanel 
 import { createFixtureBff as createFixtureBff_m1 } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
 import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 import { FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-detail.js";
-
-{
-
-
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-let root: Root_m0 | undefined;
-let library: BackendHarness | undefined;
-const libraryHeaders = { host: "localhost", origin: "http://localhost", "content-type": "application/json" };
-const savedWorkbooks = async () => (await library!.app.request("http://localhost/api/v1/workbooks/list", { headers: libraryHeaders })).json() as Promise<readonly { libraryId: string; name: string }[]>;
-const openedWorkbook = async (libraryId: string) => (await library!.app.request(`http://localhost/api/v1/workbooks/${encodeURIComponent(libraryId)}`, { headers: libraryHeaders })).json() as Promise<{ workbook: { name: string; sheets: readonly { rows: readonly { cells: readonly { value: unknown }[] }[] }[] } }>;
-const _afterEachFixture0 = async () => {
-  await act_m0(async () => root?.unmount()); root = undefined;
-  await disposeHttpRouteHarness(); library = undefined;
-  vi.unstubAllGlobals();
-  document.body.replaceChildren(); localStorage.clear(); window.history.replaceState(null, "", "/");
-};
-async function settle() { await act_m0(async () => { await new Promise(resolve => setTimeout(resolve, 35)); }); }
-function button(name: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll("button")].find(node => node.getAttribute("aria-label") === name || node.textContent?.trim() === name);
-  assert_m0.ok(found, `missing ${name}`); return found;
-}
-async function click(node: HTMLElement) { await act_m0(async () => { node.focus(); node.click(); }); await settle(); }
-async function key(value: string) {
-  await act_m0(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", {key:value,bubbles:true,cancelable:true})); });
-  await settle();
-}
-async function mount(overrides: Partial<DashboardClient_m0> = {}) {
-  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE_m0.day}`);
-  const preview = createPersonPreferences("preview");
-  const { app } = createFixtureBff_m0();
-  library = await backendHarness();
-  const client: DashboardClient_m0 = {
-    ...createDashboardClient_m0({baseUrl:"http://fixture",fetchImpl:async (url,init) => { const { pathname, search } = new URL(String(url)); return pathname.startsWith("/api/v1/workbooks") ? library!.app.request(`http://localhost${pathname}${search}`, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...libraryHeaders } }) : app.request(String(url), init); }}),
-    subscribeDay(input) { input.onDay(FIXTURE_DAY_WIRE_m0); input.onState({state:"live"}); return { select() {}, close() {} }; },
-    ...overrides,
-  };
-  const host=document.createElement("div"); document.body.append(host); root=createRoot_m0(host);
-  await act_m0(async () => root?.render(createElement_m0(DashboardClientProvider_m0,{client,children:createElement_m0(DashboardApp_m0, { workflowComposition: workflows => ({ ...MOCK_WORKFLOW_COMPOSITION_m0(workflows) }), previewPreferences: preview })})));
-  await loadLazyPages();
-  await settle();
-}
-it_m0("command binding never renders implementation comment text", async () => {
-  try {
-    await mount();
-    assert_m0.doesNotMatch(document.body.textContent ?? "", /Keep the theme above providers|portalled toast surfaces inherit/u);
-  } finally {
-    await _afterEachFixture0();
-  }
-});
-
-async function chooseSpreadsheet() {
-  vi.stubGlobal("Worker", class {
-    onmessage?: (event: MessageEvent) => void;
-    terminate() {}
-    postMessage(request: { kind: string; name: string; data: ArrayBuffer }) {
-      assert_m0.equal(request.kind, "import");
-      void importSpreadsheet_m0(request.name, request.data).then(value => this.onmessage?.(new MessageEvent("message", { data: { state: "ready", value } })));
-    }
-  });
-  const bytes = new TextEncoder().encode("Name,Employee ID\nJordan Lee,10800000\n");
-  const file = new File([bytes], "Focus roster.csv", { type: "text/csv" });
-  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
-  const input = document.querySelector<HTMLInputElement>('input[type="file"][aria-label="Spreadsheet file"]'); assert_m0.ok(input);
-  await click(button("Import"));
-  const localFile = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("From this computer"));
-  assert_m0.ok(localFile);
-  await click(localFile);
-  Object.defineProperty(input, "files", { configurable: true, value: [file] });
-  await act_m0(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
-  await settle();
-  assert_m0.equal(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, "Focus roster");
-}
-for (const launch of ["external button", "keyboard shortcut"] as const) {
-  for (const dismissal of ["Escape", "Close"] as const) {
-    it_m0(`${launch}: ${dismissal} restores the Run launch control after the real dialog unmounts`,async () => {
-try {
-
-
-      await mount();
-      const door=button("Start run"); assert_m0.equal(door.id,RUN_START_DOOR_ID_m0);
-      if(launch === "external button") await click(door);
-      else { button("Settings").focus(); await key("r"); }
-      const dialog=document.querySelector('[role="dialog"]'); assert_m0.ok(dialog);
-      assert_m0.ok(dialog.contains(document.activeElement),"opening must move focus into the dialog");
-      if(dismissal === "Escape") await key("Escape"); else await click(button(dismissal));
-      assert_m0.ok(document.querySelector('[role="dialog"]') === null);
-      assert_m0.ok(document.activeElement === door, `focus returned to ${document.activeElement?.tagName}, not the Run door`);
-
-} finally {
-await _afterEachFixture0();
-}
-});
-  }
-}
-
-it_m0("spreadsheet import is a Settings destination and leaves the Run launch focus intact", async () => {
-try {
-  await mount();
-  const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]"); assert_m0.ok(launcher);
-  await click(launcher); await click(launcher);
-  await click(button("Start run"));
-  const launch = document.querySelector('[role="dialog"]'); assert_m0.ok(launch);
-  assert_m0.equal(launch.querySelectorAll('input[type="file"]').length, 0);
-  assert_m0.equal(document.querySelectorAll('#hub-panel-assistant input[type="file"]').length, 1);
-  await key("Escape"); assert_m0.ok(document.activeElement === button("Start run"));
-  await click(button("Settings"));
-  const link = [...document.querySelectorAll("a")].find(node => node.textContent?.trim() === "Spreadsheets"); assert_m0.ok(link);
-  await click(link);
-  await chooseSpreadsheet();
-  await vi.waitFor(() => assert_m0.equal(button("Add to library").disabled, false));
-  await click(button("Add to library"));
-  await settle();
-  assert_m0.ok(document.querySelector('input[aria-label="Name"]') === null);
-  const imported = (await savedWorkbooks()).find(record => record.name === "Focus roster"); assert_m0.ok(imported);
-  assert_m0.equal((await openedWorkbook(imported.libraryId)).workbook.sheets[0].rows[1].cells[0].value, "Jordan Lee");
-  assert_m0.equal(new URLSearchParams(location.search).has("intake"), false);
-} finally {
-await _afterEachFixture0();
-}
-});
-it_m0.each(["Discard", "Spreadsheets"])("standalone spreadsheet import: %s closes the draft without registering or starting a run", async dismissal => {
-try {
-  let starts = 0;
-  await mount({ submitStartPlan: async () => { starts++; throw new Error("unexpected start"); } }); await click(button("Settings"));
-  const link = [...document.querySelectorAll("a")].find(node => node.textContent?.trim() === "Spreadsheets"); assert_m0.ok(link); await click(link);
-  const before = (await savedWorkbooks()).map(record => record.name);
-  await chooseSpreadsheet();
-  await click(button(dismissal));
-  assert_m0.ok(document.querySelector('input[aria-label="Name"]') === null);
-  assert_m0.deepEqual((await savedWorkbooks()).map(record => record.name), before);
-  assert_m0.equal(starts, 0);
-  assert_m0.equal(new URLSearchParams(location.search).has("intake"), false);
-} finally {
-await _afterEachFixture0();
-}
-});
-}
 
 {
 

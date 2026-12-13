@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createClientDayFixtures } from "../../../support/helpers/dashboard/client-day-fixtures.js";
 import { dayStreamPath, withDayStreamPrestart } from "../../../../src/dashboard/client/subscriptions/day-stream-prestart.js";
+import { createShellQueries } from "../../../../src/dashboard/client/queries/shell-queries.js";
 import { subscribeDashboardDay } from "../../../../src/dashboard/client/subscriptions/subscription.js";
 import type { DashboardTransport, SseMessage, StreamHandle } from "../../../../src/dashboard/client/transport.js";
 import type { DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
@@ -16,6 +17,7 @@ interface OpenedStream {
   readonly lastEventId: string | undefined;
   closed: boolean;
   push(envelope: Record<string, unknown>): void;
+  finish(): void;
   fail(reason: unknown): void;
 }
 
@@ -31,6 +33,7 @@ function fakeTransport(bootstrap: () => Promise<unknown> = () => Promise.resolve
       const settled = Promise.withResolvers<void>();
       const stream: OpenedStream = { path, lastEventId: options.lastEventId, closed: false,
         push: envelope => { options.onMessage({ data: JSON.stringify(envelope) } satisfies SseMessage); },
+        finish: () => { settled.resolve(); },
         fail: reason => { settled.reject(reason); } };
       opened.push(stream);
       return { done: settled.promise, close: () => { stream.closed = true; settled.resolve(); } };
@@ -106,6 +109,26 @@ describe("day stream prestart", () => {
     const { transport, opened } = fakeTransport(() => Promise.reject(new Error("bootstrap refused")));
     await expect(withDayStreamPrestart(transport, () => DAY).requestJson("/api/v1/bootstrap")).rejects.toThrow("bootstrap refused");
     expect(opened[0]?.closed).toBe(true);
+  });
+
+  it.each(["invalid bootstrap", "replacement bootstrap", "clean EOF"])("discards buffered frames after %s", async reason => {
+    const { transport, opened } = fakeTransport();
+    const prestarting = withDayStreamPrestart(transport, () => DAY);
+    const bootstrap = reason === "invalid bootstrap"
+      ? expect(createShellQueries(prestarting).bootstrap()).rejects.toMatchObject({ kind: "schema" })
+      : prestarting.requestJson("/api/v1/bootstrap");
+    opened[0]?.push(hello("pc:1"));
+    opened[0]?.push(snapshot("pc:1"));
+    await bootstrap;
+    if (reason === "replacement bootstrap") await prestarting.requestJson("/api/v1/bootstrap");
+    if (reason === "clean EOF") opened[0]?.finish();
+    await flush();
+    expect(opened[0]?.closed).toBe(true);
+    const { days, subscription } = subscribe(prestarting);
+    await flush();
+    expect(opened).toHaveLength(2);
+    expect(days).toEqual([]);
+    subscription.close();
   });
 
   it("opens a fresh stream for the window when the unclaimed one failed", async () => {

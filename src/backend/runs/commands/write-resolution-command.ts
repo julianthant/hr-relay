@@ -30,13 +30,7 @@ export interface WriteResolutionExecutor {
   resolveAbsent(repositories: AuthorityRepositories, context: WriteResolutionContext): PreparedWriteResolution;
 }
 
-export function executeWriteResolution(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: WriteResolutionCommand,
-  now: string,
-  auditId: string,
-): CommandApplication {
+function parkedRun(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: WriteResolutionCommand) {
   const current = requireRun(repositories, request, request.target.runId);
   if (current.version !== request.target.expectedVersion) {
     conflict(
@@ -65,6 +59,10 @@ export function executeWriteResolution(
       + "the resolution is stale",
     );
   }
+  return current;
+}
+
+function parkedIntent(repositories: AuthorityRepositories, request: WriteResolutionCommand) {
   const intent = repositories.writeIntents.get(request.target.writeIntentId);
   if (intent === undefined) {
     throw new Error(
@@ -96,6 +94,17 @@ export function executeWriteResolution(
 
   if (intent.currentAttemptId !== request.target.writeAttemptId || intent.bindingProofDigest !== request.target.bindingProofDigest
     || intent.idempotencyKeyDigest !== request.payload.occurrenceKeyDigest) reject(request,"invalid-state","Resolution must bind the exact original parked attempt and permanent occurrence key");
+  return intent;
+}
+
+export function executeWriteResolution(
+  dependencies: CommandKernelDependencies,
+  repositories: AuthorityRepositories,
+  request: WriteResolutionCommand,
+  { now, auditId }: Pick<WriteResolutionContext, "now" | "auditId">,
+): CommandApplication {
+  const current = parkedRun(dependencies, repositories, request);
+  const intent = parkedIntent(repositories, request);
   const context: WriteResolutionContext = Object.freeze({ command: request, run: current, intent, now, auditId });
   const raw = request.type === "resolve-write-absent"
     ? dependencies.writeResolution.resolveAbsent(repositories, context)

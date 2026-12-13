@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/primitives-status.js';
+import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/status-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -141,6 +141,9 @@ it('says typical run time in the Analytics description and shows Needs attention
   assert.doesNotMatch(document.body.textContent, /time saved/);
   const attention = [...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith('Needs attention'));
   assert(attention);
+  for (const marker of document.querySelectorAll('section[aria-label="Runs"] dl dt [role="img"]')) {
+    assert.ok(marker.closest('[aria-hidden="true"]'), 'the adjacent metric label names the value');
+  }
   assert.equal(attention.querySelector('[role="img"]')?.getAttribute('aria-label'), dsStatusAccessibleName('parked'));
 });
 

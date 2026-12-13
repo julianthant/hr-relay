@@ -26,7 +26,7 @@ const roots: string[] = [];
 const databases: AuthorityDatabase[] = [];
 const profiles: { close(): Promise<void> }[] = [];
 
-const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures(roots, databases, profiles, CLOCK, PLAN_TTL_MS);
+const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures({ databases, profiles }, CLOCK, PLAN_TTL_MS);
 
 afterEach(async () => {
   while (databases.length > 0) databases.pop()?.close();
