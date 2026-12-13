@@ -197,6 +197,7 @@
     "src/workflows/person-lookup/workflow.ts",
     "src/workflows/onbase/steps/import-document/step.ts",
     "src/workflows/separations/steps/reference-check/step.ts",
+    "src/workflows/separations/steps/ucpath-transaction/display.ts",
     "src/workflows/separations/steps/ucpath-transaction/step.ts",
     "src/workflows/onboarding/steps/ucpath-search/step.ts",
     "src/workflows/work-study/steps/ucpath-auth/step.ts",

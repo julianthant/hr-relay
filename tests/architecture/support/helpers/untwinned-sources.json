@@ -13,6 +13,5 @@
   "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the worker card in tests/dashboard/surfaces/sessions/worker-card.pause-state.test.ts.",
   "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
-  "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts.",
-  "src/workflows/separations/steps/ucpath-transaction/step.ts": "Covered through the separations workflow in tests/workflows/separations/workflow.integration.test.ts."
+  "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts."
 }
