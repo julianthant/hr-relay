@@ -173,12 +173,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run Windows native and serial proofs
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-          TMPDIR: ${{ runner.temp }}
         shell: bash
-        run: scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
+        run: |
+          temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")
+          export TEMP="$temp" TMP="$temp" TMPDIR="$temp"
+          scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
 
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
