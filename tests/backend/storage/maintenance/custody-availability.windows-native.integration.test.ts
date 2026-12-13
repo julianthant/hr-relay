@@ -63,12 +63,26 @@ function workspaceSnapshot(root: string): Record<string, string> {
   return entries;
 }
 
-function watchPayloadReads(paths: readonly string[]) {
-  const watched = new Set(paths), reads = vi.spyOn(nativeFs, "openSync");
+const payloadObserver: { reads?: ReturnType<typeof spyOnOpenSync>; watchers: number } = { watchers: 0 };
+
+function spyOnOpenSync() {
+  const reads = vi.spyOn(nativeFs, "openSync");
   syncBuiltinESMExports();
+  return reads;
+}
+
+function watchPayloadReads(paths: readonly string[]) {
+  const watched = new Set(paths), reads = payloadObserver.reads ??= spyOnOpenSync(), start = reads.mock.calls.length;
+  payloadObserver.watchers += 1;
+  let open = true;
   return {
-    assertUnread() { assert.deepEqual(reads.mock.calls.filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
-    close() { reads.mockRestore(); syncBuiltinESMExports(); },
+    assertUnread() { assert.deepEqual(reads.mock.calls.slice(start).filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
+    close() {
+      if (!open) return;
+      open = false; payloadObserver.watchers -= 1;
+      if (payloadObserver.watchers > 0) return;
+      payloadObserver.reads = undefined; reads.mockRestore(); syncBuiltinESMExports();
+    },
   };
 }
 
