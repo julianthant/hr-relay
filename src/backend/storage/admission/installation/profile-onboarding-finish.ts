@@ -15,6 +15,7 @@ import { profileAuthorityFileWitnesses } from "../../maintenance/existing-data-b
 import { fsyncPath } from "../../private-path.js";
 import { assertCanonicalProfileBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
+import { inspectStoppedStore } from "../stopped-store-witness.js";
 import { lstatMaybe } from "../process-root.js";
 import { atomicJson, fail, readProfileEvidence, readStrict } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
@@ -109,6 +110,8 @@ function prepareProfileOnboardingFinish(control: string, locator: InstallationLo
   if (canonicalJsonStringify(continuity) !== canonicalJsonStringify(prior)
     && (!after || canonicalJsonStringify(continuity) !== canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, document)))) fail("profile-onboarding-finish-control-changed");
   return () => {
+    revalidate();
+    inspectStoppedStore({ control, stateRoot: locator.stateRoot, binding: { installationId: locator.installationId, profileId: operation.profileId } }, "enroll");
     revalidate(); if (verifierBefore) atomicJson(verifierPath, verifiers);
     revalidate(); if (before) prepareRegistryWrite(locator, priorDocument, document, "profile-registry-published")();
     revalidate(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, registryPath, document));

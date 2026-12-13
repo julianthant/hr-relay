@@ -7,6 +7,7 @@ import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { auditRatchet, git } from "./development-ratchet.js";
 import {
   effectAndTimerFindings,
+  failureDefaults,
   hasGenericFileName,
   isValueExportFile,
   reactComponentFindings,
@@ -69,9 +70,14 @@ function visibleShapeFiles(cwd: string): string[] {
 export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Baseline {
   const measured = runOxlint(cwd);
   const genericFileNames: Record<string, number> = {};
+  const defaults: Record<string, number> = {};
   const valueExports: Record<string, number> = {};
   for (const file of files) {
     if (hasGenericFileName(file)) genericFileNames[file] = 1;
+    if (/^scripts\/(bench|test)\/.*\.[cm]?[jt]sx?$/u.test(file)) {
+      const count = failureDefaults(file, readFileSync(join(cwd, file), "utf8"));
+      if (count > 0) defaults[file] = count;
+    }
     if (!isValueExportFile(file)) continue;
     const excess = valueExportExcess(file, readFileSync(join(cwd, file), "utf8"));
     if (excess > 0) valueExports[file] = excess;
@@ -80,6 +86,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
     ...measured,
     ...reactComponentFindings(cwd, files),
     ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
+    [SHAPE_ARM_RULES.failureDefault]: defaults,
     [SHAPE_ARM_RULES.genericFileName]: genericFileNames,
     [SHAPE_ARM_RULES.valueExports]: valueExports,
   };
@@ -91,7 +98,6 @@ export function measureDevelopmentShape(commit: string): Baseline {
     const archive = git(["archive", "--format=tar", commit, "--", ...ROOTS]);
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(cwd, SHAPE_LINT_CONFIG));
-    // Resolve dependency prop types in the archive using the installed CI dependencies.
     symlinkSync(join(REPO_ROOT, "node_modules"), join(cwd, "node_modules"), "junction");
     const files = git(["ls-tree", "-r", "--name-only", "-z", commit]).toString("utf8").split("\0").filter(Boolean);
     return runShapeLint(cwd, files);

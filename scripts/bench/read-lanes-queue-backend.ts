@@ -1,7 +1,5 @@
-import { fork } from "node:child_process";
+import { launchBenchBackend } from "./profile-launch.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
-import { CloneDashboardReadySchema } from "./clone-dashboard.js";
 import { G4ClosureUnprovedError, type G4Backend } from "./read-lanes-queue-admission.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -27,9 +25,8 @@ async function signIn(origin: string, profileId: string): Promise<string> {
 export async function startG4AdmissionBackend({ profile, workspace, profileId, entry }: Readonly<{
   profile: string; workspace: string; profileId: string; entry: string;
 }>): Promise<G4Backend> {
-  const child = fork(entry, [profile, "--g4-backend", "A", "--cloned-workspace", workspace], {
-    execArgv: ["--import", "tsx"], stdio: ["ignore", "ignore", "inherit", "ipc"],
-    env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
+  const { child, ready, rejectReady } = launchBenchBackend({
+    entry, profile, workspace, args: [profile, "--g4-backend", "A", "--cloned-workspace", workspace],
   });
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, signal) => resolve(code === 0 && signal === null));
@@ -42,14 +39,9 @@ export async function startG4AdmissionBackend({ profile, workspace, profileId, e
     wait.abort();
     return stopped;
   };
-  const ready = Promise.withResolvers<number>();
-  child.on("message", message => {
-    const parsed = CloneDashboardReadySchema.safeParse(message);
-    if (parsed.success) ready.resolve(parsed.data.port);
-  });
-  void closed.then(() => { ready.reject(new Error("read-lanes-g4-admission-backend-closed")); });
-  const timer = setTimeout(() => { ready.reject(new Error("read-lanes-g4-admission-backend-timeout")); }, BACKEND_TIMEOUT_MS);
-  const [started] = await Promise.allSettled([ready.promise.then(async port => {
+  void closed.then(() => { rejectReady(new Error("read-lanes-g4-admission-backend-closed")); });
+  const timer = setTimeout(() => { rejectReady(new Error("read-lanes-g4-admission-backend-timeout")); }, BACKEND_TIMEOUT_MS);
+  const [started] = await Promise.allSettled([ready.then(async ({ port }) => {
     const origin = `http://127.0.0.1:${String(port)}`;
     return { origin, session: await signIn(origin, profileId), stop };
   })]);

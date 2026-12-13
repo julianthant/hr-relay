@@ -34,7 +34,6 @@ function refuse(code: UcpathContactRefusalCode): never {
   throw new UcpathContactRefusedError(code);
 }
 
-
 function contactRowFields(row: UcpathContactPageSnapshot["rows"][number]): Omit<UcpathContactEffect, "name"> {
   if (row.sameAddressAsEmployee && row.address === null) refuse("unreadable-contact-row");
   const relationship = UcpathContactRelationshipSchema.safeParse(row.relationship.trim());
@@ -90,6 +89,33 @@ export async function readContactSetWithPort(
   return interpretContactPage(await port.snapshot(), subject, "expanded");
 }
 
+function verifyPreparedFields(afterFields: UcpathContactPageSnapshot, ready: UcpathContactSet,
+  rowIndex: number, fields: Omit<UcpathContactEffect, "name">) {
+  if (afterFields.view !== "all" || afterFields.totalRows !== ready.rowCount
+    || afterFields.rows.length !== ready.rowCount
+    || afterFields.rows.some((row, i) => row.rowIndex !== i)) refuse("contact-set-changed");
+  const prepared = afterFields.rows[rowIndex];
+  if (prepared === undefined || prepared.name.trim() !== ""
+    || canonicalJsonStringify(contactRowFields(prepared)) !== canonicalJsonStringify(fields)) refuse("staged-effect-mismatch");
+  const protectedRows = ready.rows.filter(row => row.rowIndex !== rowIndex);
+  for (const row of protectedRows) {
+    const raw = afterFields.rows.find(value => value.rowIndex === row.rowIndex);
+    if (raw === undefined) refuse("contact-set-changed");
+    if (row.kind !== "contact" || canonicalJsonStringify({ name: raw.name.trim(), ...contactRowFields(raw) })
+      !== canonicalJsonStringify(row.effect)) refuse("contact-set-changed");
+  }
+}
+
+function verifyStagedAddition(staged: UcpathContactSet, before: UcpathContactSet, effect: UcpathContactEffect,
+  target: { rowIndex: number; rowCount: number }) {
+  const actual = staged.rows[target.rowIndex];
+  if (actual?.kind !== "contact" || !sameEffect(actual.effect, effect)
+    || staged.observation !== "staged"
+    || staged.rowCount !== target.rowCount || staged.rows.some(row => row.kind === "blank")
+    || !sameContactMultiset(contactEffects(before), staged.rows.flatMap(row =>
+      row.kind === "contact" && row.rowIndex !== target.rowIndex ? [row.effect] : []))) refuse("staged-effect-mismatch");
+}
+
 export async function stageContactAdditionWithPort(
   port: UcpathContactPagePort,
   input: UcpathEmergencyContactInput,
@@ -111,30 +137,13 @@ export async function stageContactAdditionWithPort(
   await port.fillFields(target.rowIndex, fields);
   const afterFields = UcpathContactPageSnapshotSchema.parse(await port.snapshot());
   assertContactSubject(afterFields, input);
-  if (afterFields.view !== "all" || afterFields.totalRows !== ready.rowCount
-    || afterFields.rows.length !== ready.rowCount
-    || afterFields.rows.some((row, i) => row.rowIndex !== i)) refuse("contact-set-changed");
-  const prepared = afterFields.rows[target.rowIndex];
-  if (prepared === undefined || prepared.name.trim() !== ""
-    || canonicalJsonStringify(contactRowFields(prepared)) !== canonicalJsonStringify(fields)) refuse("staged-effect-mismatch");
-  const protectedRows = ready.rows.filter(row => row.rowIndex !== target.rowIndex);
-  for (const row of protectedRows) {
-    const raw = afterFields.rows.find(value => value.rowIndex === row.rowIndex);
-    if (raw === undefined) refuse("contact-set-changed");
-    if (row.kind !== "contact" || canonicalJsonStringify({ name: raw.name.trim(), ...contactRowFields(raw) })
-      !== canonicalJsonStringify(row.effect)) refuse("contact-set-changed");
-  }
+  verifyPreparedFields(afterFields, ready, target.rowIndex, fields);
   await port.fillName(target.rowIndex, name);
   const afterName = UcpathContactPageSnapshotSchema.parse(await port.snapshot());
   assertContactSubject(afterName, input);
   if (afterName.rows.find(row => row.rowIndex === target.rowIndex)?.name.trim() !== name.trim()) refuse("contact-name-lost");
   const staged = interpretContactPage(afterName, input);
-  const actual = staged.rows[target.rowIndex];
-  if (actual?.kind !== "contact" || !sameEffect(actual.effect, effect)
-    || staged.observation !== "staged"
-    || staged.rowCount !== ready.rowCount || staged.rows.some(row => row.kind === "blank")
-    || !sameContactMultiset(contactEffects(before), staged.rows.flatMap(row =>
-      row.kind === "contact" && row.rowIndex !== target.rowIndex ? [row.effect] : []))) refuse("staged-effect-mismatch");
+  verifyStagedAddition(staged, before, effect, { rowIndex: target.rowIndex, rowCount: ready.rowCount });
   return staged;
 }
 
@@ -158,7 +167,6 @@ export async function stageContactPlanWithPort(port: UcpathContactPagePort, inpu
   if (addition.state !== "add" || canonicalJsonStringify(addition.target) !== canonicalJsonStringify(plan.target)) refuse("contact-plan-refused");
   return stageContactAdditionWithPort(port, { ...input, contact: { ...input.contact, address } }, addition);
 }
-
 
 export interface UcpathContactSavePort {
   save(capability: MutationCapability): Promise<void>;
