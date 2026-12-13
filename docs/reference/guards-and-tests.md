@@ -157,8 +157,8 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes. The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-`pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
+`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes, and on `spike/**` pushes for lint, static and privacy alone. The [full-suite runner](#full-suite-runner) covers pushes to `development`.
+`pr.yml` (`Pull request`) calls it for every other head into development except `docs/`, which runs the docs and privacy checks alone. A `perf/` head adds the perf job and a `deps/` head adds `npm audit`. The
 fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
 affected integration shards (at most eight). Browser-facing Task pushes also select smoke.
 The `development` result verifies the plan and fails for failed or cancelled dependencies.

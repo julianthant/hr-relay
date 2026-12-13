@@ -12,7 +12,7 @@ const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
-    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
+    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**', 'spike/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
     expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development"]);
     const call = job(development, "checks");
@@ -36,7 +36,7 @@ describe("development task push", () => {
   it("selects task-branch push shards like a pull request, refuses other pushes", () => {
     expect(selectUsingAdapter("fast", "push", { head: "task/ci/push" }, filters))
       .toEqual(selectUsingAdapter("fast", "pull_request", { base: "development", head: "task/ci/test" }, filters));
-    expect(() => selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toThrow("Push CI runs only fast checks on task branches.");
+    expect(() => selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toThrow("Push CI runs only fast checks on task and spike branches.");
     const affected = { core: true, shardCount: 9, shards: [["tests/a.integration.test.ts"], ["tests/b.integration.test.ts"]] };
     expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(5))
       .toEqual(affected.shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
@@ -90,7 +90,7 @@ describe("development task push", () => {
         integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped,
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan, {
-        outcomes: { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } }, "package-paths": { result: "success", outputs: { changed: "false" } }, "mac-package": skipped, "mac-update-pair": skipped },
+        outcomes: { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } }, "package-paths": { result: "success", outputs: { changed: "false" } }, "mac-package": skipped, "mac-update-pair": skipped, dependencies: skipped },
         context: { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } },
       });
       expect(run("success", positive)).toBe("success");
@@ -114,7 +114,7 @@ describe("development pull requests", () => {
   it("runs metadata on the requested PR events without polling workflow runs", () => {
     expect(pr.split("\npermissions:\n")[0]).toContain("on:\n  pull_request:\n    branches: [development]\n"
       + "    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]");
-    expect(jobNames(pr)).toEqual(["metadata", "non-task-checks", "docs", "non-task-result"]);
+    expect(jobNames(pr)).toEqual(["metadata", "non-task-checks", "docs", "dependencies", "non-task-result"]);
     expect(pr.split("\njobs:\n")[0]).not.toContain("concurrency:");
     expect(pr).not.toMatch(/listWorkflowRuns|listJobsForWorkflowRun|setTimeout|\bsleep\b/u);
     const metadata = job(pr, "metadata");
@@ -142,7 +142,7 @@ describe("development pull requests", () => {
     assert.ok(condition);
     assert.ok(resultCondition);
     assert.ok(name);
-    expect(result).toContain("needs: [non-task-checks, docs]");
+    expect(result).toContain("needs: [non-task-checks, docs, dependencies]");
     for (const head_ref of [taskBranch, "fix/ci-other", "chore/ci-other", "dependabot/npm_and_yarn/tool"]) {
       for (const [action, rerun] of [
         ["opened", true], ["synchronize", true], ["reopened", true], ["ready_for_review", true],
@@ -155,6 +155,30 @@ describe("development pull requests", () => {
         expect(expression(name, {}, context)).toBe(fast ? "development" : "Non-task result");
       }
     }
+  });
+
+  it("routes docs and deps heads through their own checks and gate arms", () => {
+    const heads = ["docs/reference-links", "deps/vitest-bump", "perf/queue-day"];
+    const runs = (name: string) => heads.map(head_ref =>
+      expression(job(pr, name).match(/^ {4}if: (.+)$/mu)?.[1] ?? "", {}, { head_ref, event: { action: "opened" } }));
+    expect(runs("non-task-checks")).toEqual([false, true, true]);
+    expect(runs("dependencies")).toEqual([false, true, false]);
+    expect(runs("non-task-result")).toEqual([true, true, true]);
+    expect(job(pr, "dependencies")).toContain("run: npm audit --omit=dev --audit-level=high");
+    expect(job(pr, "docs")).toContain("if: startsWith(github.head_ref, 'docs/')\n        run: npm run privacy:check");
+    const plan = planFor("fast");
+    const skipped = { result: "skipped" };
+    const results = { ...portableResults, integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped, unit: skipped, perf: skipped, smoke: skipped };
+    const gate = (head_ref: string, checks: string, dependencies: string) => summary(pr, "non-task-result", plan, {
+      outcomes: { "non-task-checks": { result: checks, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(results) } }, dependencies: { result: dependencies } },
+      context: { head_ref, event_name: "pull_request", event: { action: "opened" } },
+    });
+    expect(gate("fix/ci-other", "success", "skipped")).toBe("success");
+    expect(gate("fix/ci-other", "success", "success")).toBe("failure");
+    expect(gate("deps/vitest-bump", "success", "success")).toBe("success");
+    expect(["skipped", "failure", "cancelled"].map(result => gate("deps/vitest-bump", "success", result))).toEqual(["failure", "failure", "failure"]);
+    expect(gate("docs/reference-links", "skipped", "skipped")).toBe("success");
+    expect(["success", "failure", "cancelled"].map(result => gate("docs/reference-links", result, "skipped"))).toEqual(["failure", "failure", "failure"]);
   });
 
   it.each([

@@ -25,9 +25,9 @@ the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes. On `spike/**` pushes the plan selects lint, static and privacy alone.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
-fix, chore and Dependabot heads. `Staging`
+every other head. A `perf/` head adds the perf job, a `deps/` head adds `npm audit --omit=dev --audit-level=high`, and a `docs/` head runs the docs and privacy checks alone. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
 Production also runs CodeQL on pushes to `main`. Pull request runs are titled with their pull request title.

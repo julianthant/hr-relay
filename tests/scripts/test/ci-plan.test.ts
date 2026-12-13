@@ -40,8 +40,27 @@ describe("flat CI plan", () => {
     expect(() => createCiPlan({ ...fast, affected: undefined })).toThrow("Only fast CI takes the affected integration plan.");
     expect(() => createCiPlan(context("portable", { affected: none }))).toThrow("Only fast CI takes the affected integration plan.");
     for (const invalid of [{ ...fast, event: "push", head: "fix/ci" }, context("portable", { event: "push", head: "task/ci/push" })]) {
-      expect(() => createCiPlan(invalid)).toThrow("Push CI runs only fast checks on task branches.");
+      expect(() => createCiPlan(invalid)).toThrow("Push CI runs only fast checks on task and spike branches.");
     }
+  });
+
+  it("adds the perf job to ready perf pull requests in the fast plan", () => {
+    const perf = context("fast", { base: "development", head: "perf/queue-day", affected: none });
+    expect(createCiPlan(perf)).toMatchObject({ workflow: "fast", perf: true, smoke: false, testJobs: 5 });
+    expect(createCiPlan({ ...perf, draft: true }).perf).toBe(false);
+    expect(createCiPlan({ ...perf, head: "fix/queue-day" }).perf).toBe(false);
+    const skipped = { result: "skipped" };
+    const results = { ...portableResults, integration: skipped, architecture: skipped, macos: skipped, "unit-proofs": skipped, unit: skipped, smoke: skipped };
+    expect(() => verifyCiResults(createCiPlan(perf), results)).not.toThrow();
+    expect(() => verifyCiResults(createCiPlan(perf), { ...results, perf: skipped })).toThrow("CI perf must be success.");
+  });
+
+  it("plans lint and static checks alone for a spike push", () => {
+    const spike = context("fast", { event: "push", base: "development", head: "spike/ocr-engine", filters: { ...filters, smoke: "true" },
+      affected: { core: true, shardCount: 1, shards: [["tests/a.integration.test.ts"]] } });
+    expect(createCiPlan(spike)).toMatchObject({ lint: true, unit: false, integration: false, architecture: false,
+      perf: false, smoke: false, testJobs: 0 });
+    expect(() => createCiPlan({ ...spike, head: "spikes/ocr-engine" })).toThrow("Push CI runs only fast checks on task and spike branches.");
   });
 
   it("runs the selector's integration shards with their files on ready fast runs only", () => {

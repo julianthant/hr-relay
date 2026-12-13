@@ -31,8 +31,9 @@ export function createCiPlan(input: unknown): CiPlan {
   const manual = context.event === "workflow_dispatch";
   const fast = context.workflow === "fast";
   const release = context.workflow === "release";
-  if (context.event === "push" && !(fast && context.head.startsWith("task/"))) {
-    throw new Error("Push CI runs only fast checks on task branches.");
+  const spike = context.event === "push" && context.head.startsWith("spike/");
+  if (context.event === "push" && !(fast && (spike || context.head.startsWith("task/")))) {
+    throw new Error("Push CI runs only fast checks on task and spike branches.");
   }
   if (fast && (manual || context.base !== "development")) {
     throw new Error("Fast CI requires a development pull request.");
@@ -46,7 +47,7 @@ export function createCiPlan(input: unknown): CiPlan {
   if (release && !manual && context.base !== "main") {
     throw new Error("Release CI requires a main pull request or manual release.");
   }
-  const taskPush = context.event === "push";
+  const taskPush = context.event === "push" && !spike;
   const requiredFilters = ["shared", ...suiteNames, ...(taskPush ? ["smoke"] : [])];
   if (!manual && requiredFilters.some(name => !["true", "false"].includes(context.filters[name]))) {
     throw new Error("Path-filter outputs are incomplete or invalid.");
@@ -55,9 +56,9 @@ export function createCiPlan(input: unknown): CiPlan {
   const coverage = stagingCut && !context.draft;
   const fullRelease = release && (manual || stagingCut || context.head.startsWith("hotfix/"));
   const enabled = (suite: typeof suiteNames[number]) =>
-    manual || coverage || context.filters.shared === "true" || context.filters[suite] === "true";
+    !spike && (manual || coverage || context.filters.shared === "true" || context.filters[suite] === "true");
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
-  const affected = context.draft || !context.affected ? [] : context.affected.shards;
+  const affected = context.draft || spike || !context.affected ? [] : context.affected.shards;
   if (fast) selected.integration = affected.length > 0;
   if (!manual && context.draft) {
     selected.integration = false;
@@ -73,7 +74,7 @@ export function createCiPlan(input: unknown): CiPlan {
   const macos = fullRelease ? jobs("native", nativeShards) : [];
   return ciPlanSchema.parse({ ...selected, workflow: context.workflow, fullRelease, coverage,
     lint: !fast || !context.draft,
-    perf: !fast && !manual && !context.draft,
+    perf: (!fast || context.head.startsWith("perf/")) && !manual && !context.draft,
     smoke: !manual && !context.draft && (!fast || (taskPush && context.filters.smoke === "true")),
     ubuntu: { include: ubuntu }, macos: { include: macos },
     testJobs: ubuntu.length + macos.length,
